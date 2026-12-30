@@ -4,15 +4,17 @@
 //
 // A message goes by itself only where its conversation stands as the screen it was written under drew it, so no answer lands on
 // another question, and only once the computer said it does not have it, so none lands twice. Where either cannot be told, the
-// person decides.
+// person decides. One with files goes the same way once they are in again (`uploads.ts`): the phone holds them until the computer took it.
 
+import { useMemo } from "react";
+import type { SentChoice } from "../components/conversation/sending-ring";
 import { KEPT_MS } from "./keptStore";
 import { written } from "./keptBoxes";
-import { agentOf, patch, usePhone, type PhoneState } from "./store";
-import { changed, SENT_MAX, SENT_MAX_ALL, sentBox, type SentMessage } from "./sentWords";
+import { agentOf, outOfReach, patch, usePhone, type PhoneState } from "./store";
+import { changed, isUnsure, SENT_MAX, SENT_MAX_ALL, sentBox, type SentMessage } from "./sentWords";
 import { sameKey } from "./protocol";
 import { giveBack } from "./giveBack";
-import { filesFailed, filesOnTheirWay, hasFiles, sentFilesTaken } from "./uploads";
+import { boxFiles, reuploadFiles, sentFilesTaken } from "./uploads";
 
 type Kind = SentMessage["to"]["kind"];
 export type Way = {
@@ -43,11 +45,12 @@ const holding = new Set<number>();
 /** How long that is waited for: storage that does not answer leaves them to the person. */
 const WRITE_MS = 1_000;
 
-/** Whether the files a message was sent with are still on this page: they are never written to the phone. */
-const holdsFiles = ({ id }: SentMessage): boolean => hasFiles(sentBox(id));
-
-/** Whether the files of `message` can still go: this page holds them, and none failed to go up. */
-const filesGo = (message: SentMessage): boolean => message.files.length === 0 || (holdsFiles(message) && !filesFailed(sentBox(message.id)));
+/** Where the files a message was sent with are: `gone` with the page they were picked on, since they are never written to the phone, or as `boxFiles` says; `none` for one sent without. */
+function filesOf({ id, files }: SentMessage): "none" | "gone" | "going" | "failed" | "in" {
+  if (files.length === 0) return "none";
+  const { state } = boxFiles(sentBox(id));
+  return state === "none" ? "gone" : state;
+}
 
 /** Whether `message`'s conversation can still be opened. One is gone only as the computer says it whole: its list heard on this connection with none left out, and the device it is on connected. */
 function reachable({ to, gone }: SentMessage, state: PhoneState): boolean {
@@ -88,21 +91,49 @@ export function keepForLater(kind: Kind): void {
   patch({ sent: usePhone.getState().sent.map((one) => (!mine(one) || one.state === "asks" ? one : { ...one, state: "later", wrote: one.state === "waiting" ? undefined : one.wrote })) });
 }
 
-/**
- * The message of `kind` that goes next: it waits its turn, and none said before it in its conversation still waits for the link or
- * for its files, which go up again after a lost link, or are asked about, before it goes.
- */
-export function nextToGo(sent: readonly SentMessage[], kind: Kind): SentMessage | undefined {
-  const stays = (one: SentMessage) => holding.has(one.id) || (one.state === "waiting" && filesOnTheirWay(sentBox(one.id)));
-  return sent.find((one, at) => one.to.kind === kind && one.state === "waiting" && !stays(one) && !sent.slice(0, at).some((before) => before.place === one.place && (before.state === "later" || stays(before))));
-}
+/** Whether `one` may not go yet, nor what was said after it: the link is out, the phone still writes that it may leave, or its files go up. */
+const heldUp = (one: SentMessage): boolean => one.state === "later" || holding.has(one.id) || (one.state === "waiting" && filesOf(one) === "going");
 
-/** The computer said something new: what waited for the link goes, asks, or waits on. */
+/** The message of `kind` that goes next: it waits its turn, and nothing holds it up or one said before it in its conversation. */
+export const nextToGo = (sent: readonly SentMessage[], kind: Kind): SentMessage | undefined =>
+  sent.find((one, at) => one.to.kind === kind && one.state === "waiting" && !heldUp(one) && !sent.slice(0, at).some((before) => before.place === one.place && heldUp(before)));
+
+/** The computer said something new, or has a message's files: what waited for the link goes, asks, or waits on. */
 export function resume(way: Way): void {
   letGo();
+  giveBackFailed(way);
   const { sent } = usePhone.getState();
   for (const place of new Set(sent.filter((one) => one.to.kind === way.kind && one.state === "later").map((one) => one.place))) settlePlace(place, way);
   way.send();
+}
+
+/**
+ * A message whose file could not go up goes back to its box with those said behind it: the file says why there, and is pressed to go up
+ * again. One that may have arrived is asked about first.
+ */
+function giveBackFailed(way: Way): void {
+  const waits = (one: SentMessage) => one.to.kind === way.kind && (one.state === "waiting" || (one.state === "later" && one.wrote === undefined));
+  for (;;) {
+    const { sent } = usePhone.getState();
+    const at = sent.findIndex((one) => waits(one) && filesOf(one) === "failed");
+    if (at < 0) return;
+    const { place } = sent[at]!;
+    const back = new Set(sent.slice(at).flatMap((one) => (waits(one) && one.place === place ? [one.id] : [])));
+    way.back(place, null, (one) => back.has(one.id));
+  }
+}
+
+/**
+ * The computer holds a file of message `id` no more, and took nothing: its files go up again and it waits for them. Once: false for
+ * one that did already, or whose files are gone.
+ */
+export function goAgain(id: number): boolean {
+  const { sent } = usePhone.getState();
+  const message = sent.find((one) => one.id === id);
+  if (!message || message.again || filesOf(message) === "none" || filesOf(message) === "gone") return false;
+  patch({ sent: changed(sent, id, { state: "later", wrote: undefined, again: true }) });
+  reuploadFiles(sentBox(id));
+  return true;
 }
 
 const laterOf = (place: string): SentMessage[] => usePhone.getState().sent.filter((one) => one.place === place && one.state === "later");
@@ -120,11 +151,16 @@ function settlePlace(place: string, way: Way): void {
     letAsk(place, left.slice(sentOnce), "uncertain", way);
     return settlePlace(place, way);
   }
+  // They are judged as they go, which files hold up: the conversation may move on while those are on their way.
+  if (left.some((one) => filesOf(one) === "going")) {
+    for (const one of left) verdicts.delete(about(one));
+    return;
+  }
   // All of them before any goes: the first one's going does not make the rest late.
   let go = 0;
   for (; go < left.length; go += 1) {
     const one = left[go]!;
-    const stands = !filesGo(one) || one.stood === null ? false : (verdicts.get(about(one)) ?? way.stands(one));
+    const stands = filesOf(one) === "gone" || one.stood === null ? false : (verdicts.get(about(one)) ?? way.stands(one));
     if (stands === null) return ask(one, way);
     if (!stands) break;
   }
@@ -147,16 +183,16 @@ function letLeave(ids: readonly number[], way: Way): void {
 }
 
 /**
- * The person decides over `messages`, all that is left of `place` from one of them on. One with files goes back to its box, with what
- * waited behind it; where nobody can say whether it arrived and its files went with the page, it stands and may only be taken back.
+ * The person decides over `messages`, all that is left of `place` from one of them on. One whose files went with the page goes back to
+ * its box, with what waited behind it; where nobody can say whether such a one arrived, it stands and may only be taken back.
  */
-function letAsk(place: string, messages: readonly SentMessage[], code: string, way: Way): void {
-  const filed = messages.findIndex((one) => one.files.length > 0 && !(code === "uncertain" && one.wrote !== undefined && !holdsFiles(one)));
-  const asks = new Set((filed < 0 ? messages : messages.slice(0, filed)).map((one) => one.id));
+function letAsk(place: string, messages: readonly SentMessage[], code: "offline" | "uncertain", way: Way): void {
+  const emptied = messages.findIndex((one) => filesOf(one) === "gone" && !(code === "uncertain" && one.wrote !== undefined));
+  const asks = new Set((emptied < 0 ? messages : messages.slice(0, emptied)).map((one) => one.id));
   patch({ sent: usePhone.getState().sent.map((one) => (asks.has(one.id) ? { ...one, state: "asks", line: false } : one)) });
-  if (filed < 0) return;
-  const back = new Set(messages.slice(filed).map((one) => one.id));
-  way.back(place, holdsFiles(messages[filed]!) ? code : "files_gone", (one) => back.has(one.id));
+  if (emptied < 0) return;
+  const back = new Set(messages.slice(emptied).map((one) => one.id));
+  way.back(place, "files_gone", (one) => back.has(one.id));
 }
 
 /**
@@ -177,32 +213,23 @@ export function answered(id: number, has: "taken" | "never" | "unknown", way: Wa
   resume(way);
 }
 
-/** The computer took a file or refused it: what waited for its files goes, and a message one of whose files did not go up comes back with those said after it. */
-export function filesAnswered(way: Way): void {
-  const { sent } = usePhone.getState();
-  const failed = sent.find((one) => one.to.kind === way.kind && one.state === "waiting" && filesFailed(sentBox(one.id)));
-  if (failed) {
-    const back = new Set(sent.slice(sent.indexOf(failed)).filter((one) => one.place === failed.place && one.state === "waiting").map((one) => one.id));
-    way.back(failed.place, "attachment_failed", (one) => back.has(one.id));
-  }
-  way.send();
-}
-
-/** `되돌리기` on message `id`: its words go back to the field, saying so where its files are gone. */
+/** `되돌리기` on message `id`, which asks or waits: its words go back to the field, saying so where its files are gone, and what it held up goes on. */
 export function takeBack(id: number, way: Way): void {
-  const message = usePhone.getState().sent.find((one) => one.id === id && one.state === "asks");
-  if (message) way.back(message.place, message.files.length > 0 && !holdsFiles(message) ? "files_gone" : null, (one) => one.id === id);
+  const message = usePhone.getState().sent.find((one) => one.id === id && (one.state === "asks" || heldUp(one)));
+  if (!message) return;
+  way.back(message.place, filesOf(message) === "gone" ? "files_gone" : null, (one) => one.id === id);
+  resume(way);
 }
 
 /** `보내기` on message `id`, which asks: it goes now, as one said now; one that waited too long goes back to the field instead. */
 export function sendAsked(id: number, way: Way): void {
   const { sent, connected, inputs } = usePhone.getState();
   const message = sent.find((one) => one.id === id && one.state === "asks");
-  if (!connected || !message || message.files.length > 0) return;
+  if (!connected || !message || filesOf(message) === "gone") return;
   if (expired(message)) return takeBack(id, way);
   // The last of its conversation, where it is said. Lost again before it left, it asks again: where it stands is not known.
   patch({ sent: [...sent.filter((one) => one !== message), { ...message, state: "waiting", stood: null, wrote: inputs, line: way.line(message) }] });
-  way.send();
+  resume(way);
 }
 
 /** This phone could not write message `requestId`, said with no link: rather than look kept it goes back to its field, with those said after it. */
@@ -212,4 +239,26 @@ export function notKept(requestId: string, way: Way): void {
   const left = laterOf(message.place);
   const back = new Set(left.slice(left.findIndex((one) => one.id === message.id)).map((one) => one.id));
   way.back(message.place, "not_kept", (one) => back.has(one.id));
+}
+
+/**
+ * What stands by each message this phone said (`sentWords.ts`): the ring until the computer took it, or what the person can do with one
+ * that asks (`onSend`, `onBack`). One that waits with files can be taken back beside its ring, from the moment the loss lasts
+ * (`outOfReach`), and says how many of them are in while they go up again, or that nobody can say whether it arrived.
+ */
+export function useSending(onSend: (id: number) => void, onBack: (id: number) => void): (message: SentMessage) => boolean | SentChoice {
+  const connected = usePhone((s) => s.connected);
+  const out = usePhone(outOfReach);
+  // What `filesOf` and `boxFiles` below read, which moves with the files that are in and not with each piece that goes up.
+  const counts = usePhone((s) => s.sent.map((one) => `${filesOf(one)}${boxFiles(sentBox(one.id)).count.in}`).join());
+  return useMemo(() => (message) => {
+    const { id, state } = message;
+    if (state === "taken") return false;
+    const files = filesOf(message);
+    const back = () => onBack(id);
+    if (state === "asks") return { sends: files !== "gone", onSend: connected ? () => onSend(id) : null, onBack: back, unsure: isUnsure(message) };
+    if (files === "none" || files === "gone" || !heldUp(message)) return true;
+    if (connected && files === "going") return { sends: false, onSend: null, onBack: back, unsure: false, goes: boxFiles(sentBox(id)).count };
+    return out ? { sends: false, onSend: null, onBack: back, unsure: message.wrote !== undefined, goes: null } : true;
+  }, [connected, out, counts, onSend, onBack]);
 }

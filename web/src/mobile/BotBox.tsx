@@ -36,7 +36,7 @@ import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskLimit, DeskThreadBlo
 import type { PhoneBot } from "./protocol";
 import { sentFull } from "./later";
 import { outOfReach, setBotDraft, usePhone } from "./store";
-import { retryFile, useBoxFiles } from "./uploads";
+import { filesMayGo, retryFile, useBoxFiles } from "./uploads";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
 
@@ -195,7 +195,6 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const takesFiles = usePhone((s) => s.takesFiles && s.sentFiles) && box.kind !== "answer";
   const { files, notice: fileNotice } = useBoxFiles(key);
   const refusal = refused ?? (draft?.unsent && standsWithBox(draft.unsent, text, files) ? draft.unsent : null);
-  const filesReady = files.every((file) => file.state === "ready");
   // The agent picked to go on with while nothing was there to send: the next message goes with it, unless its own came back first.
   const picked = draft?.next ?? null;
   const next = agentContinues(blocked) ? picked : null;
@@ -208,8 +207,11 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const tooLong = says && !botSendFits(box, words, files.length);
   const name = agent ? agentProductName(agent) : null;
   const notice = tooLong ? t("mobile.bots.refusal.tooLong") : full && says ? t("mobile.kept.full") : refusal ? botRefusalText(refusal, agent, t) : null;
-  // Words said in a conversation or a thread wait for the link on this phone (`later.ts`); files and another agent do not.
+  // What is said in a conversation or a thread waits for the link on this phone, its files too (`later.ts`); with another agent picked for it, it does not.
   const keeps = box.kind !== "post" && box.kind !== "answer";
+  const waits = keeps && next === null;
+  const linked = usePhone((s) => s.connected);
+  const filesReady = filesMayGo(files, linked || !waits);
   const now = useMinuteClock();
   // Past its agent's limit the box still sends; another agent goes on with the message that turn was cut in.
   const limit = limitStands(stoppedAt, now) ? stoppedAt : null;
@@ -254,7 +256,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           keeps={keeps}
           lead={takesFiles ? <AttachButton disabled={away} onPick={() => pickInto(key)} /> : undefined}
           bar={blocked ? undefined : bar}
-          sendDisabled={(away && (!keeps || files.length > 0 || next !== null)) || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
+          sendDisabled={(away && !waits) || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
           trail={dictation ? <DictateButton dictation={dictation} /> : undefined}
           sendPlace={dictation?.talks && !says && !stuck && !away && sends ? <TalkButton size="phone" chord={null} onPress={dictation.talkPress} /> : undefined}
           input={{

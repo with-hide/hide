@@ -7,7 +7,8 @@
 // copies still on their way with it, so such a file is uploaded again under a new stage once the phone is back, while one the computer
 // had whole is named again under its own stage first and goes up again only when the computer no longer holds it (`finished`); the relay's daily limit ends the upload with its own line. A reply owns the files it
 // named when it was sent, in a box of the message's own from the press (`sendFiles`) where the message stands in its conversation
-// meanwhile: a file picked while it was on its way is the next one's; each photo is kept by its stage as the desktop keeps a file it
+// meanwhile: a file picked while it was on its way is the next one's. One the link was lost under waits there with its files, which go
+// up again as every other does, and goes once they are in (`later.ts`). Each photo is kept by its stage as the desktop keeps a file it
 // sent (`keepSent`), so the message draws it at once (`lineFiles` in `deskComposer.ts`).
 
 import { useMemo } from "react";
@@ -123,13 +124,6 @@ function update(id: string, change: Partial<ComposerFile>): void {
 
 /** The files picked in `box`, in the order picked. */
 const filesIn = (box: string): ComposerFile[] => files().filter((file) => file.box === box);
-
-/** Whether any file stands in `box`. */
-export const hasFiles = (box: string): boolean => filesIn(box).length > 0;
-
-/** Whether any file of `box` is still going up, and whether one could not. */
-export const filesOnTheirWay = (box: string): boolean => filesIn(box).some((file) => file.state === "preparing" || file.state === "uploading");
-export const filesFailed = (box: string): boolean => filesIn(box).some((file) => file.state === "failed");
 
 /** The one line under `box`'s files; null clears it. */
 function say(box: string, notice: FileNotice | null): void {
@@ -264,6 +258,26 @@ export function replyFiles(box: string, only: readonly string[] | null = null): 
   if (list.some((file) => file.state !== "ready")) return null;
   const named = list.map((file) => stages.get(file.id));
   return named.every((stage): stage is string => typeof stage === "string") ? { ids: list.map((file) => file.id), stages: named } : null;
+}
+
+/** Whether a message may take `files`: the computer has every one or, with no link (`linked` false), the phone holds it, to go up before the message goes. */
+export const filesMayGo = (files: readonly ComposerFile[], linked: boolean): boolean => files.every(({ state }) => state === "ready" || (!linked && state === "uploading"));
+
+/** The files a press on send in `box` takes, by what was picked; null while one of them may not go (`filesMayGo`). */
+export function pressedFiles(box: string, linked: boolean): string[] | null {
+  const list = filesIn(box);
+  return filesMayGo(list, linked) ? list.map((file) => file.id) : null;
+}
+
+/**
+ * How far the files of `box` are: every one `in`, some still `going` up, one that `failed` and waits for a press, or none there
+ * (`none`). `count` is how many are in and how many there are.
+ */
+export function boxFiles(box: string): { state: "none" | "going" | "failed" | "in"; count: { in: number; of: number } } {
+  const list = filesIn(box);
+  const count = { in: list.filter((file) => file.state === "ready").length, of: list.length };
+  if (list.length === 0) return { state: "none", count };
+  return { state: list.some((file) => file.state === "failed") ? "failed" : count.in === count.of ? "in" : "going", count };
 }
 
 /** Sends one upload frame, counted until the computer answers it. */
@@ -401,7 +415,7 @@ export function reuploadFiles(box: string): void {
  * Keeps each photo of `ids` by its stage with the bytes that went up, as the desktop keeps what it sent (`keepSent`), so the message
  * draws it at once and opens it large.
  */
-function keepShown(ids: readonly string[]): void {
+export function keepShown(ids: readonly string[]): void {
   for (const file of files()) {
     const stage = stages.get(file.id);
     const bytes = held.get(file.id);
@@ -410,8 +424,12 @@ function keepShown(ids: readonly string[]): void {
   }
 }
 
-/** The files `ids` leave their box for good: their bytes go, and the line under a box emptied by it. */
+/** The files `ids` leave their box for good: their bytes go, and the line under a box emptied by it. One still going up again stops: the computer had its message all along. */
 function letGo(ids: readonly string[]): void {
+  if (active && ids.includes(active.id)) {
+    cancel(active.stage);
+    active = null;
+  }
   for (const id of ids) {
     held.delete(id);
     stages.delete(id);
@@ -420,6 +438,7 @@ function letGo(ids: readonly string[]): void {
   const boxes = new Set(files().flatMap((file) => (ids.includes(file.id) ? [file.box] : [])));
   patch({ files: files().filter((file) => !ids.includes(file.id)) });
   for (const box of boxes) if (filesIn(box).length === 0) say(box, null);
+  pump();
 }
 
 /** The computer took the files `ids` with the words that named them, a session's reply, a start's or a bot's post: they leave the bar, and a file picked since stays. */
@@ -433,6 +452,8 @@ export function sendFiles(box: string, to: string): { name: string; path: string
   const sent = filesIn(box);
   if (sent.length === 0) return [];
   say(box, null);
+  // With no link a file has no stage: it is drawn by the one the computer may still hold it under, or by one of its own and goes up under another.
+  for (const { id } of sent) if (!stages.has(id)) stages.set(id, finished.get(id) ?? newStage());
   keepShown(sent.map((file) => file.id));
   moveFiles(box, to);
   return sent.map((file) => ({ name: file.name, path: `${stages.get(file.id) ?? ""}-${file.name}` }));

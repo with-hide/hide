@@ -31,8 +31,14 @@ class Computer {
   /** How many of the bot's words stand before its newest page. */
   older = 0;
   asked = 0;
-  /** How many files each message that arrived named. */
-  files: number[] = [];
+  /** The files it has whole of this connection, by stage; `holds` false keeps every upload on its way until `finish`. */
+  files = new Map<string, string>();
+  holds = true;
+  /** It has no room for a file. */
+  full = false;
+  /** The files that came with what arrived, in order. */
+  attached: string[][] = [];
+  uploads = 0;
   private run = 1;
   private claims = new Map<string, true>();
   private keys = new Set<string>();
@@ -55,8 +61,23 @@ class Computer {
   talk(): Frame {
     return { type: "conversation", stand: `${this.session}:${this.agent.said}`, device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", session: this.session, messages: [{ id: 1, who: "agent", text: "간단한 쪽으로 할까요?", truncated: false, at_ms: 1_000 }], before: null, running: null };
   }
+  /** The names of the files one message names, or null when one of them is not whole here: hided's `attachment_lost`. */
+  private named(stages: unknown): string[] | null {
+    const names = ((stages ?? []) as string[]).map((stage) => this.files.get(stage));
+    return names.every((name): name is string => name !== undefined) ? names : null;
+  }
+  /** The begun uploads it has not finished (`holds`). */
+  private begun = new Map<string, string>();
+  finish(): Frame[] {
+    return [...this.begun].map(([stage, name]) => { this.begun.delete(stage); this.files.set(stage, name); return { type: "attach_ack", stage, done: true }; });
+  }
   /** Its answer to one message of the phone's; null for one it answers with nothing. */
   read(message: Frame): Frame | null {
+    if (message.type === "attach_begin" && this.full) return { type: "attach_ack", stage: message.stage, failed: "staging_full" };
+    if (message.type === "attach_begin") { this.uploads += 1; this.begun.set(message.stage as string, message.name as string); return { type: "attach_ack", stage: message.stage, begun: true }; }
+    if (message.type === "attach_chunk") return { type: "attach_ack", stage: message.stage, seq: message.seq };
+    if (message.type === "attach_cancel") { this.begun.delete(message.stage as string); this.files.delete(message.stage as string); return { type: "attach_ack", stage: message.stage, cancelled: true }; }
+    if (message.type === "attach_end") return this.holds ? this.finish().find((one) => one.stage === message.stage)! : null;
     if (message.type === "ping") return { type: "pong", id: message.id };
     if (message.type === "open") return this.talk();
     if (message.type === "input") {
@@ -65,9 +86,11 @@ class Computer {
       if (this.claims.has(id)) return answer(true, null);
       if (message.known) { this.asked += 1; return { ...answer(false, "not_known"), stands: this.listed && message.stand === `${this.session}:${this.agent.said}` && message.asks === this.agent.asks }; }
       if (this.refuses) return answer(false, this.refuses);
+      const names = this.named(message.stages);
+      if (!names) return answer(false, "attachment_lost");
       this.claims.set(id, true);
       this.arrived.push(message.text as string);
-      this.files.push((message.stages as string[] | undefined)?.length ?? 0);
+      if (names.length > 0) this.attached.push(names);
       return answer(true, null);
     }
     if (message.type !== "bot_thread") return null;
@@ -78,9 +101,11 @@ class Computer {
     if (!call.send) return null;
     if (this.keys.has(call.send.intent)) return answer({ thread: 90 });
     if (call.send.known) { this.asked += 1; return answer("not_known"); }
+    const names = this.named(call.send.stages);
+    if (!names) return answer("attachment_lost");
     this.keys.add(call.send.intent);
     this.arrived.push(call.send.text);
-    this.files.push(call.send.stages?.length ?? 0);
+    if (names.length > 0) this.attached.push(names);
     return answer({ thread: 90 });
   }
 }
@@ -106,7 +131,7 @@ class Link {
     else if (answer) queueMicrotask(() => this.say(answer, ...(answer.type === "conversation" ? [computer.asksFrame()] : [])));
   }
   close(): void { this.readyState = 3; }
-  lost(): void { this.readyState = 3; this.onclose?.(); }
+  lost(): void { this.readyState = 3; computer.files.clear(); computer.finish(); computer.files.clear(); this.onclose?.(); }
 }
 vi.mock("./relaySocket", () => ({ RelaySocket: Link, directMayRetry: () => undefined }));
 vi.mock("./relayRuntime", async (actual) => ({ ...await actual<typeof import("./relayRuntime")>(), hostedPhone: () => true, takePairing: () => Promise.resolve(null) }));
@@ -281,68 +306,129 @@ describe.each(["session", "bot"] as const)("words said to a %s", (kind) => {
     expect([computer.arrived, computer.asked, page.state().sent.map((one) => [one.state, one.wrote])]).toEqual([["하나"], 0, [["asks", null]]]);
   });
 
-  /** `text` said with a file picked in its box, whole on the computer. */
+  /** Picks a file in its box, and waits until the computer has it. */
+  const pick = async (name = "a.txt") => {
+    const uploads = await import("./uploads");
+    uploads.addFile(uploads.reserveFile(talk.box, name, "file")!, { name, bytes: new Uint8Array(3), kind: "file", thumb: null });
+    await page.settle();
+  };
+  /** `text` said with a file the computer has whole. */
   const sayWithFile = async (text: string) => {
-    const uploads = await import("./uploads");
-    uploads.addFile(uploads.reserveFile(talk.box, "a.txt", "file")!, { name: "a.txt", bytes: new Uint8Array(3), kind: "file", thumb: null });
-    const { stage } = Link.open!.sent.findLast((one) => one.type === "attach_begin") as { stage: string };
-    Link.open!.say({ type: "attach_ack", stage, done: true });
-    talk.say(page, text);
+    await pick();
+    expect(talk.say(page, text)).toBe(true);
   };
+  const filesLeft = () => page.state().files.map((file) => [file.name, file.box, file.state]);
 
-  /** The computer takes whole every file named to it on this link. */
-  const takeFiles = async () => {
-    for (let at = 0; at < Link.open!.sent.length; at += 1) {
-      const { type, stage } = Link.open!.sent[at] as { type: string; stage: string };
-      if (type === "attach_begin") Link.open!.say({ type: "attach_ack", stage, done: true });
-    }
-    await page.settle();
-  };
-  const pick = async (count: number) => {
-    const uploads = await import("./uploads");
-    for (let at = 0; at < count; at += 1) uploads.addFile(uploads.reserveFile(talk.box, `${at}.txt`, "file")!, { name: `${at}.txt`, bytes: new Uint8Array(3), kind: "file", thumb: null });
-    await takeFiles();
-  };
-
-  it("go with their files once those are on the computer again, when they never came", async () => {
+  it.each([
+    ["before the computer read it", "before"],
+    ["after it was written and before the answer", "after"],
+  ] as const)("take their file with them and go by themselves, each once and in order, when the link is cut %s", async (_, cut) => {
     await opened();
-    computer.cut = "before";
-    await sayWithFile("하나");
-    talk.say(page, "둘");
-    await page.settle();
-    await page.link();
-    expect(computer.arrived).toEqual([]);
-    await takeFiles();
-    expect([computer.arrived, talk.field(page), drawn(page), page.state().files]).toEqual([["하나", "둘"], "", [], []]);
-    // With no link a message that holds one does not leave its box.
-    await page.lose();
-    const uploads = await import("./uploads");
-    uploads.addFile(uploads.reserveFile(talk.box, "b.txt", "file")!, { name: "b.txt", bytes: new Uint8Array(3), kind: "file", thumb: null });
-    expect(talk.say(page, "셋")).toBe(false);
-  });
-
-  it("come back with their files and all said behind, once something else was said there", async () => {
-    await opened();
-    computer.cut = "before";
-    await sayWithFile("하나");
-    talk.say(page, "둘");
-    await page.settle();
-    talk.moves();
-    await page.link();
-    await takeFiles();
-    expect([computer.arrived, talk.field(page), page.state().sent, page.state().files.map((file) => file.box)]).toEqual([[], "하나\n둘", [], [talk.box]]);
-  });
-
-  it.each(["before", "after"] as const)("arrive once with every file when the link was cut %s they did", async (cut) => {
-    await opened();
-    await pick(3);
+    await pick();
     computer.cut = cut;
     talk.say(page, "하나");
+    talk.say(page, "둘");
     await page.settle();
+    expect(drawn(page)).toEqual([["하나", "later"], ["둘", "later"]]);
     await page.link();
-    await takeFiles();
-    await takeFiles();
-    expect([computer.arrived, computer.files, talk.field(page), drawn(page), page.state().files]).toEqual([["하나"], [3], "", [], []]);
+    expect([computer.arrived, computer.attached, drawn(page), filesLeft()]).toEqual([["하나", "둘"], [["a.txt"]], [], []]);
+  });
+
+  it("said with no link take the file in their box with them, and go once it is up", async () => {
+    await opened();
+    await pick();
+    await page.lose();
+    expect([talk.say(page, "하나"), drawn(page), talk.field(page)]).toEqual([true, [["하나", "later"]], ""]);
+    await page.link();
+    expect([computer.arrived, computer.attached, drawn(page), filesLeft()]).toEqual([["하나"], [["a.txt"]], [], []]);
+  });
+
+  it("wait for the file with all said behind, and are judged once it is up: what was said there meanwhile leaves them to the person, who sends them with it", async () => {
+    await opened();
+    await pick();
+    await page.lose();
+    talk.say(page, "하나");
+    talk.say(page, "둘");
+    computer.holds = false;
+    await page.link();
+    expect([computer.arrived, drawn(page)]).toEqual([[], [["하나", "later"], ["둘", "later"]]]);
+    talk.moves();
+    Link.open!.say(...computer.lists(), ...computer.finish());
+    await page.settle();
+    expect([computer.arrived, drawn(page)]).toEqual([[], [["하나", "asks"], ["둘", "asks"]]]);
+    talk.send(page, page.state().sent[0]!.id);
+    await page.settle();
+    expect([computer.arrived, computer.attached, drawn(page), filesLeft()]).toEqual([["하나"], [["a.txt"]], [["둘", "asks"]], []]);
+  });
+
+  it("can be taken back while the file goes up, with it, and hold nothing else up", async () => {
+    await opened();
+    await pick();
+    await page.lose();
+    talk.say(page, "하나");
+    talk.say(page, "둘");
+    computer.holds = false;
+    await page.link();
+    talk.back(page, page.state().sent[0]!.id);
+    await page.settle();
+    expect([talk.field(page), filesLeft(), computer.arrived, drawn(page)]).toEqual(["하나", [["a.txt", talk.box, "uploading"]], ["둘"], []]);
+  });
+
+  it("come back with a file the computer refused, and with all said behind", async () => {
+    await opened();
+    await pick();
+    await page.lose();
+    talk.say(page, "하나");
+    talk.say(page, "둘");
+    computer.holds = false;
+    await page.link();
+    const { stage } = Link.open!.sent.findLast((one) => one.type === "attach_begin") as { stage: string };
+    Link.open!.say({ type: "attach_ack", stage, failed: "staging_full" });
+    await page.settle();
+    expect([talk.field(page), filesLeft(), computer.arrived, page.state().sent, page.state().fileNotices[talk.box]]).toEqual(["하나\n둘", [["a.txt", talk.box, "failed"]], [], [], { kind: "failed" }]);
+  });
+
+  it("do not come back for a file the computer refuses while it has the message all along", async () => {
+    await opened();
+    computer.cut = "after";
+    await sayWithFile("하나");
+    talk.say(page, "둘");
+    await page.settle();
+    computer.full = true;
+    await page.link();
+    expect([computer.arrived, talk.field(page), drawn(page), filesLeft()]).toEqual([["하나", "둘"], "", [], []]);
+  });
+
+  it("come back for a file the computer refused when the person sends one that asked, and hold up nothing", async () => {
+    await opened();
+    await pick();
+    await page.lose();
+    talk.say(page, "하나");
+    talk.moves();
+    await page.link();
+    expect(drawn(page)).toEqual([["하나", "asks"]]);
+    computer.full = true;
+    await page.lose();
+    await page.link();
+    talk.send(page, page.state().sent[0]!.id);
+    await page.settle();
+    expect([talk.field(page), filesLeft(), drawn(page)]).toEqual(["하나", [["a.txt", talk.box, "failed"]], []]);
+  });
+
+  it("send a file the computer let go of up again and go by themselves, once: the next time they come back with why", async () => {
+    await opened();
+    await pick();
+    computer.files.clear();
+    talk.say(page, "하나");
+    await page.settle();
+    expect([computer.arrived, computer.attached, computer.uploads, drawn(page)]).toEqual([["하나"], [["a.txt"]], 2, []]);
+    await pick();
+    // It holds none it is sent.
+    vi.spyOn(computer.files, "set").mockReturnThis();
+    computer.files.clear();
+    talk.say(page, "둘");
+    await page.settle();
+    expect([computer.arrived, drawn(page), talk.field(page), talk.unsent(page)]).toEqual([["하나"], [], "둘", "attachment_lost"]);
   });
 
   it("say that the file is gone when the page went with it, and let nothing said behind such a message go alone", async () => {
@@ -571,13 +657,13 @@ it("sends no file to another session that began in the pane while its files went
   computer.cut = "before";
   TALKS.session.say(page, "하나");
   await page.settle();
+  computer.holds = false;
   await page.link();
-  expect(page.state().sent.map((one) => one.state)).toEqual(["waiting"]);
+  expect(page.state().sent.map((one) => one.state)).toEqual(["later"]);
   computer.session = "s2";
-  Link.open!.say(...computer.lists());
-  takeFile();
+  Link.open!.say(...computer.lists(), ...computer.finish());
   await page.settle();
-  expect([computer.arrived, page.state().sent, TALKS.session.field(page), page.state().files.map((file) => [file.box, file.state])]).toEqual([[], [], "하나", [["reply", "ready"]]]);
+  expect([computer.arrived, drawn(page)]).toEqual([[], [["하나", "asks"]]]);
 });
 
 it("counts no words to a pane the computer says is gone among the most that wait, and loses none to a list without their pane or a device that is away until seven days passed", async () => {
