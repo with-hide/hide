@@ -7,7 +7,7 @@ import { StartPanelHost } from "./StartPanel";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
-import { useStartPanel } from "./startDraft";
+import { useStartPanel, type StartPreset } from "./startDraft";
 import { HANDED_ANSWER_MS } from "./computerWork";
 import type { RemoteWorkResult } from "./remoteView";
 import { checkoutKey } from "./startTargets";
@@ -205,7 +205,7 @@ function profileSnapshot(profiles: unknown, automatic: Record<string, string>, p
 
 const weeklyLimits = (used: number) => ({ state: "reading", freshness: "fresh", observed_at_ms: Date.now(), value: { windows: [{ kind: "weekly", scope: { kind: "all" }, outcome: { state: "open", used_percent: used, resets_at_s: Date.now() / 1000 + 3600 } }] } });
 
-async function withPanel(run: (panel: { render: (rest: SnapshotRest, project?: string) => Promise<void>; events: { kind: string; payload: Record<string, unknown> }[]; q: (selector: string) => HTMLElement | null; openItems: () => Promise<void>; pickItem: (key: string) => Promise<void>; root: ReturnType<typeof createRoot> }) => Promise<void>) {
+async function withPanel(run: (panel: { render: (rest: SnapshotRest, project?: string, agent?: StartPreset["agent"]) => Promise<void>; events: { kind: string; payload: Record<string, unknown> }[]; q: (selector: string) => HTMLElement | null; openItems: () => Promise<void>; pickItem: (key: string) => Promise<void>; root: ReturnType<typeof createRoot> }) => Promise<void>) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView = () => {};
@@ -226,12 +226,12 @@ async function withPanel(run: (panel: { render: (rest: SnapshotRest, project?: s
       root,
       events,
       q,
-      render: async (rest, project = "blog") => {
+      render: async (rest, project = "blog", agent = undefined) => {
         await act(async () => {
           useShellStore.setState({ rest, connection: "live" });
           useUiStore.setState({ screen: { kind: "main" }, overlay: "none", workspaceDialog: null });
           useStartPanel.setState(panel, true);
-          useStartPanel.getState().open(false, { projectId: project, kind: "claude" });
+          useStartPanel.getState().open(false, { projectId: project, kind: "claude", agent });
           root.render(<TooltipProvider><StartPanelHost actions={createActions((event) => { events.push(event as never); return true; })} /></TooltipProvider>);
         });
       },
@@ -286,6 +286,14 @@ it("lists each agent with its profiles as items, shows the core's choice chosen 
     expect(q("[data-agent-item]")?.getAttribute("data-agent-item")).toBe("claude/default");
     await act(async () => q("[data-start-submit]")!.click());
     expect(started().at(-1)).toMatchObject({ provider: "claude", profile: "default" });
+    await act(async () => root.render(<></>));
+
+    // Asked for an account, such as one just added, it opens on that one; on another device it says nothing of it.
+    for (const [deviceId, shown] of [["core-machine", "claude/p-side"], ["elsewhere", "claude/p-work"]] as const) {
+      await render(profileSnapshot(profiles, { blog: "p-work" }, "p-work"), "blog", { kind: "claude", profile: "p-side", deviceId });
+      expect(q("[data-agent-item]")?.getAttribute("data-agent-item")).toBe(shown);
+      await act(async () => root.render(<></>));
+    }
   });
 });
 

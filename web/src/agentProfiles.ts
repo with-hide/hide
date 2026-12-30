@@ -128,7 +128,7 @@ export function profileRequestId(): string {
 
 /** What `agent_profile_change` carries. */
 export type ProfileChange =
-  | { op: "add"; kind: string; name: string; account: string | null; program: string | null; env: [string, string][]; default?: boolean; shares?: boolean }
+  | { op: "add"; kind: string; name: string; account: string | null; program: string | null; env: [string, string][]; default?: boolean; shares?: boolean; new_account?: boolean }
   | { op: "share"; id: string; on: boolean }
   | { op: "edit"; id: string; name: string; program: string | null; env: [string, string][] }
   | { op: "default"; kind: string; id: string }

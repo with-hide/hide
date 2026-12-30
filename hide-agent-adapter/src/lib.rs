@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 pub mod account;
 pub use account::{
     Account, AccountKey, AccountRef, LaunchTarget, NodeEnv, Os, Place, Profile, ProfileId, Refusal,
-    default_folder, resolve, resolve_rule,
+    default_folder, new_account_below, port_file, resolve, resolve_rule,
 };
 pub mod composer;
 mod copies;

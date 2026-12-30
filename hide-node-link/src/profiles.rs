@@ -42,6 +42,10 @@ pub enum ProfileOp {
         /// Its account shares the default one's rules, skills and commands.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         shares: bool,
+        /// It runs in a new account, whose place the node makes; `account`
+        /// is then none.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        new_account: bool,
     },
     /// The profile's name, program and variables, each replaced whole.
     Edit {

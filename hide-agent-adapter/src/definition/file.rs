@@ -1861,6 +1861,7 @@ pub struct AccountRule {
     pub arguments: Vec<String>,
     pub login: Option<LoginRule>,
     pub sign_in: Option<SignInRule>,
+    pub new_account: Option<NewAccountRule>,
     pub shared: Option<SharedRule>,
 }
 
@@ -1950,6 +1951,47 @@ pub struct WhoRule {
     pub claims: Option<String>,
 }
 
+/// How an agent that signs in on its own screen alone begins a new account
+/// (`[account.new]`): Hide makes the account's place, and the agent opened
+/// there signs it in.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NewAccountRule {
+    /// The folder of the agent's own that its accounts belong below, for one
+    /// that would set itself up anew anywhere else; Hide keeps the others'.
+    pub below: Option<Template>,
+    /// What the operator types on its screen to sign in, for an agent that
+    /// does not ask by itself.
+    pub types: Option<String>,
+    /// Where an account says the port its own server listens on, since two
+    /// accounts at once cannot have one.
+    pub port: Option<PortRule>,
+}
+
+/// The number at the top level of a JSON file of the account.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PortRule {
+    pub file: Template,
+    pub key: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewAccountFile {
+    #[serde(default)]
+    below: Option<String>,
+    #[serde(default)]
+    types: Option<String>,
+    #[serde(default)]
+    port: Option<PortFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PortFile {
+    file: String,
+    key: String,
+}
+
 /// Nonblank credential values that say this account has signed in.
 /// `/*/` visits each provider or scope in a JSON object.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1995,6 +2037,8 @@ pub struct AccountFile {
     login: Option<LoginFile>,
     #[serde(default)]
     sign_in: Option<SignInRule>,
+    #[serde(default)]
+    new: Option<NewAccountFile>,
     #[serde(default)]
     shared: Option<SharedRule>,
     #[serde(default)]
@@ -2286,6 +2330,25 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
             ));
         }
     }
+    let new_account = file.new.map(|new| {
+        let in_place = |at: &str, text: &str| {
+            template(text, &declared, Side::Default, file.by)
+                .map_err(|why| fail(format!(".new.{at} {why}")))
+        };
+        if file.by == By::None || file.sign_in.is_some() {
+            return Err(fail(".new is for an agent that keeps accounts and signs one in on its own screen alone".into()));
+        }
+        if new.types.as_ref().is_some_and(|typed| !typed.starts_with('/') || typed.chars().any(|c| c.is_whitespace() || c.is_control())) {
+            return Err(fail(".new.types is one slash command".into()));
+        }
+        Ok(NewAccountRule {
+            below: new.below.map(|text| in_place("below", &text)).transpose()?,
+            types: new.types,
+            port: new.port.map(|port| {
+                Ok::<_, String>(PortRule { file: in_place("port.file", &port.file)?, key: port.key })
+            }).transpose()?,
+        })
+    }).transpose()?;
     if let Some(SharedRule { whole, each }) = &file.shared {
         let plain = |name: &String| {
             name.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -2335,6 +2398,7 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
         forbid,
         login,
         sign_in: file.sign_in,
+        new_account,
         shared: file.shared,
     })
 }

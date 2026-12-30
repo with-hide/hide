@@ -26,6 +26,17 @@ The page the agent opens answers to `localhost` of the machine that signs in, so
 A pasted code goes to the agent's input through `Call::AccountSignInCode`, which the node hands to the one sign-in that runs. The core sends only a whole one, since a wrong one ends the sign-in and Claude Code answers a short one with a line of its own words alone.
 A device whose node does not answer is refused before anything runs (`machine_unavailable`).
 
+## An account signed in on the agent's own screen
+
+Pi, omp, Hermes and OpenCode sign in to one of many providers, picked on their own screen, so Hide runs no sign-in of theirs.
+A definition's `[account.new]` says how a new account begins instead: Hide makes its place, and the agent opened there signs it in.
+The place is the node's to make (`ProfileOp::Add::new_account`, protocol 121, `new_place` in `hide-host/src/profiles.rs`): a name for omp, else a folder below `below`, the agent's own folder of accounts, or below Hide's.
+Hermes has one (`{HERMES_HOME}/profiles`), since it puts its packages into any other folder first, for minutes.
+It is called as the profile is where that can name a folder nothing is in yet, else by the profile's id.
+`port` is the setting that gives OpenCode's background server a port: two accounts with none share one, and the second does not start (2.6.7, measured 2026-12-30). The node writes one that nothing listens on and no other profile has.
+`types` is what the operator types there where the agent does not ask by itself: `/connect` for OpenCode, `/login` for Pi.
+The profile is added first, so an account nobody signed in is a row that says `로그인 필요` where Hide can tell, and opens again.
+
 ## What an account shares with the default one
 
 An account made for a second sign-in starts empty, so an agent that goes on in it would lose the operator's own rules and skills.

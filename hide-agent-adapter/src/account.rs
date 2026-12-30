@@ -538,6 +538,49 @@ pub fn default_folder(rule: &AccountRule, path: AccountPath, os: Os) -> Option<V
     Some(parts)
 }
 
+/// Where a place of the agent's `[account.new]` is, its variables read by
+/// `value`.
+fn new_place(
+    rule: &AccountRule,
+    template: &Template,
+    node: &NodeEnv,
+    value: impl Fn(&AccountVar) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let vars = rule.vars.iter();
+    let values = vars
+        .filter_map(|var| Some((var.name.as_str(), value(var)?)))
+        .collect();
+    expand(template, &values, None, node).ok()
+}
+
+/// The folder a new account of the agent goes below on `node`, for an agent
+/// that keeps its own ([`NewAccountRule::below`]).
+///
+/// [`NewAccountRule::below`]: crate::definition::NewAccountRule::below
+pub fn new_account_below(rule: &AccountRule, node: &NodeEnv) -> Option<PathBuf> {
+    let below = rule.new_account.as_ref()?.below.as_ref()?;
+    new_place(rule, below, node, |var| {
+        expand(default_of(var, node.os)?, &BTreeMap::new(), None, node).ok()
+    })
+}
+
+/// The file `account` says its server's port in, and the key it is under
+/// ([`NewAccountRule::port`]).
+///
+/// [`NewAccountRule::port`]: crate::definition::NewAccountRule::port
+pub fn port_file<'r>(
+    rule: &'r AccountRule,
+    account: &Account,
+    node: &NodeEnv,
+) -> Option<(PathBuf, &'r str)> {
+    let port = rule.new_account.as_ref()?.port.as_ref()?;
+    let file = new_place(rule, &port.file, node, |var| {
+        let set = account.env.iter().find(|(name, _)| *name == var.name);
+        set.map(|(_, value)| PathBuf::from(value))
+    })?;
+    Some((file, &port.key))
+}
+
 /// A profile's account, checked against the rule; the stored spelling is
 /// kept as it is.
 #[derive(Clone)]

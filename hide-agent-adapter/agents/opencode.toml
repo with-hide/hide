@@ -85,6 +85,12 @@ background_ends = true
 [account]
 by = "folder"
 
+# Its background server's port is one for every account until an account names
+# its own, and a second one then does not start (2.6.7, 2026-12-30).
+[account.new]
+types = "/connect"
+port = { file = "{XDG_CONFIG_HOME}/opencode/service.json", key = "port" }
+
 [account.vars]
 XDG_CONFIG_HOME = { default = "~/.config", profile = "{account}/config" }
 XDG_DATA_HOME = { default = "~/.local/share", profile = "{account}/data" }

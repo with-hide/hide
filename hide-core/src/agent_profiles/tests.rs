@@ -105,6 +105,7 @@ fn a_field_the_node_refuses_reaches_the_caller_with_its_field_and_words() {
             env: vec![("HOME".into(), "/tmp".into())],
             default: false,
             shares: false,
+            new_account: false,
         },
         3,
     );

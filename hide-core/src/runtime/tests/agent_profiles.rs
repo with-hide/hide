@@ -1838,6 +1838,7 @@ fn added(
         env: Vec::new(),
         default: false,
         shares: false,
+        new_account: false,
     };
     let mut job = runtime.prepare_agent_profiles(&node, add, None).unwrap();
     // The test answers it, under the lock a dropped job would take.

@@ -49,7 +49,11 @@ The browser's way runs the agent's own sign-in in a new folder of Hide's and say
 - An account the machine has already, the built-in one's too, is named with the profile that runs in it and not added: two of one account share its usage limit. `다시 로그인` starts over.
 - Going back, closing the dialog before `추가`, or Settings with it, ends the sign-in and removes the account's folder with its sign-in. A sign-in ends by itself after ten minutes, and a window that signs in while another waits takes its place.
 
-Every other agent has that form alone.
+OpenCode, Hermes, omp and Pi (`new_account` in the adapter contract) sign in on their own screen, so their first tile is `새로 로그인` (`Sign in a new account`).
+It asks for a name alone and says what to type on the screen that opens, for an agent that does not ask by itself (`/connect`, `/login`); `추가하고 열기` (`Add and open`) adds the profile in an account its machine makes and starts the agent there in a new tab, as `열어서 로그인` does.
+On a machine with no checkout to start in, both open the start panel on that agent and account instead, so no other account is signed in over.
+
+An agent with neither has that form alone.
 
 Grok's page and Antigravity's never come back to the agent, so on this machine too the page is opened by the press, and its code is shown or pasted as below.
 

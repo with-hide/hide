@@ -256,6 +256,7 @@ impl Runtime {
                     env,
                     default,
                     shares: false,
+                    new_account: false,
                 })
             }
             ProfileCommand::Edit {
@@ -326,6 +327,7 @@ impl Runtime {
                 env,
                 default,
                 shares,
+                new_account,
             } => {
                 let kind = agent_of(&kind)?;
                 Change::Add {
@@ -336,6 +338,7 @@ impl Runtime {
                     env,
                     default,
                     shares,
+                    new_account,
                 }
             }
             ScreenChange::Share { id, on } => Change::Share {
