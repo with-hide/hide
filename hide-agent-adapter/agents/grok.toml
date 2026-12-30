@@ -270,6 +270,10 @@ reports_path = false
 # Its `plan_mode.json`, and a question call with no result yet.
 waits_while_working = true
 background_ends = true
+# `sessions/<folder>/<id>/`, whose `updates.jsonl` is only added to and whose
+# other files are rewritten; a copy of it resumed by its id in another account
+# goes on with the whole conversation (1.0.52, 2026-12-30).
+carries = "folder"
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).

@@ -30,7 +30,7 @@ use super::SleepRefused;
 use super::auto_switch::profile_id;
 use super::command::refusal_code;
 use super::letters::{Route, Stage};
-use crate::agent_sleep::{MovedFrom, SleepPhase, SleepRecord, WakeMode};
+use crate::agent_sleep::{MovedFrom, SleepMachine, SleepPhase, SleepRecord, WakeMode};
 use crate::agent_sleep_engine::{EndError, EndFor, Opened, WAKE_DIVERGED};
 use crate::delivery::Actor;
 use crate::launch::LaunchProfile;
@@ -485,7 +485,6 @@ impl Runtime {
         to: Option<LaunchProfile>,
     ) -> Result<(), String> {
         let device = crate::address::pane_device(pane);
-        let machine = self.sleep_machine_of_pane(pane);
         let row = self
             .sleep_agents(device)
             .iter()
@@ -494,7 +493,9 @@ impl Runtime {
         // A used-up limit reads as waiting for the operator, or, for a move
         // that begins by itself, as at work already.
         let limited = crate::agent_state::limit_holds(row);
-        if let Some(refusal) = crate::agent_sleep::sleep_refusal(row, machine).filter(|refusal| {
+        // A switch closes no pane, so every machine is as the core's.
+        let refusal = crate::agent_sleep::sleep_refusal(row, SleepMachine::Core);
+        if let Some(refusal) = refusal.filter(|refusal| {
             !(limited
                 && matches!(
                     refusal,

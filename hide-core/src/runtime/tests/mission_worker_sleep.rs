@@ -3106,6 +3106,44 @@ fn exited(shown: &mut SessionSnapshotPayload) {
     }
 }
 
+/// An agent whose sleep closes its pane (Pi, omp, Grok) moves in that pane as
+/// any other does, to another account of its own or its work to another
+/// agent: the pane never closes, and it wakes there with its conversation.
+#[test]
+fn an_agent_whose_sleep_closes_its_pane_moves_in_that_pane() {
+    for kind in ["pi", "omp", "grok"] {
+        for (profile, other) in [("p-spare", None), ("default", Some("codex"))] {
+            let (mut runtime, _views, mut shown) = worker_at_its_limit(false);
+            let node = runtime.node.to_string();
+            let mut kit = runtime.kit_state(&node);
+            kind.clone_into(&mut kit.profiles.as_mut().unwrap().profiles[0].kind);
+            runtime.set_kit_state(&node, kit);
+            let worker = worker_in(&mut shown);
+            worker.agent = Some(kind.to_owned());
+            worker.facts = Some(crate::request_view::RowFacts {
+                native_session_id: Some(native(WORKER)),
+                ..Default::default()
+            });
+            show(&mut runtime, shown);
+            let press = serde_json::json!({"pane_id": WORKER, "profile": profile, "agent": other});
+            assert!(runtime.request_agent_continue(serde_json::from_value(press).unwrap()));
+            assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending), "{kind}");
+            let sleeps = &runtime.snapshot.ui_state.agent_sleep;
+            assert!(sleeps.dormant.is_empty(), "{kind}: its pane stays");
+
+            runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+            assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking), "{kind}");
+            let carried = &runtime.snapshot.ui_state.agent_sleep.carried;
+            if other.is_some() {
+                assert!(carried.is_empty(), "{kind}: nothing is copied");
+            } else {
+                assert_eq!(wakes_on(&runtime), (Some("spare"), true), "{kind}");
+                assert_eq!(carried, &[native(WORKER)], "{kind}");
+            }
+        }
+    }
+}
+
 /// The line that waits first in the worker's pane, and whether it is the first
 /// of the agent that takes its work over.
 fn first_words(runtime: &Runtime) -> (String, bool) {

@@ -1,10 +1,12 @@
 //! Carrying a session's conversation to another account of its agent, so the
 //! agent resumes it there by id (with-hide/hide#3359).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::{AccountKey, AccountRef, Profile};
+use hide_session::label_transcript::LabelTranscriptRequest;
 use hide_session::session_carry::{self, SessionCarried, SessionCarryRequest};
 use hide_session::{Accounts, Agent};
 
@@ -192,6 +194,170 @@ fn a_codex_session_keeps_its_dated_place() {
     );
 }
 
+/// The bytes of every file below `folder`, by its place there.
+fn held(folder: &Path) -> BTreeMap<PathBuf, String> {
+    let mut held = BTreeMap::new();
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let place = path.strip_prefix(folder).unwrap().to_path_buf();
+                held.insert(place, fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+    held
+}
+
+/// Carries the session `named` names from the account `from` to `to`, of the
+/// two the home `home` has: the default one and the profile `spare`.
+fn carry_between(
+    home: &Path,
+    named: &LabelTranscriptRequest,
+    from: &AccountKey,
+    to: &AccountKey,
+    spare: AccountRef,
+) -> Result<usize, String> {
+    let agent = named.agent;
+    let kind = match agent {
+        Agent::Pi => "pi",
+        Agent::Omp => "omp",
+        _ => "grok",
+    };
+    let spare = Profile {
+        account: Some(spare),
+        ..Profile::builtin_default(kind)
+    };
+    let request = SessionCarryRequest {
+        agent,
+        session_id: named.reference_value.clone(),
+        cwd: named.cwd.clone(),
+        from: from.clone(),
+        to: to.clone(),
+    };
+    session_carry::carry(&Accounts::new(home).with_profiles([&spare]), &request)
+        .map(|carried| carried.written)
+        .map_err(|refusal| refusal.reason().to_owned())
+}
+
+/// Pi's conversation is its dated file, at the same place in the other
+/// account; what lies beside it stays.
+#[test]
+fn a_pi_session_moves_as_its_file() {
+    let native = super::adapters::pi::Native::new();
+    let sessions = native.home.path().join(".pi/agent/sessions");
+    let mine = held(&sessions);
+    write(&sessions.join("--elsewhere--/other.jsonl"), "{}\n");
+    let work = hide_platform::fs::identity::canonical(native.home.path())
+        .unwrap()
+        .join("work");
+    fs::create_dir(&work).unwrap();
+    let spare = AccountRef::Folder(work.to_str().unwrap().to_owned());
+
+    let carried = carry_between(
+        native.home.path(),
+        &native.request,
+        &AccountKey::Default,
+        &key(&work),
+        spare,
+    );
+    assert_eq!(carried, Ok(1));
+    assert_eq!(held(&work.join("sessions")), mine);
+}
+
+/// omp keeps a conversation's subagents and long results in the folder named
+/// after its file, and its title on a first line it rewrites in place: a
+/// conversation named anew in the other account comes back as it went on.
+#[test]
+fn an_omp_session_moves_with_its_folder_and_comes_back_under_another_title() {
+    let native = super::adapters::omp::Native::new();
+    let sessions = native.home.path().join(".omp/agent/sessions");
+    let title = |words: &str| {
+        let open = format!("{{\"type\":\"title\",\"v\":1,\"title\":\"{words}\",\"pad\":\"");
+        let pad = " ".repeat(256 - open.len() - "\"}\n".len());
+        format!("{open}{pad}\"}}\n")
+    };
+    let titled = |path: &Path, words: &str, more: &str| {
+        let text = fs::read_to_string(path).unwrap();
+        let (_, records) = text.split_once('\n').unwrap();
+        fs::write(path, format!("{}{records}{more}", title(words))).unwrap();
+    };
+    titled(&native.path, "", "");
+    write(&native.path.with_extension("").join("0.bash.log"), "long");
+    let theirs = native.home.path().join(".omp/profiles/work/agent/sessions");
+    let work = AccountKey::Name("work".to_owned());
+    let carry = |from: &AccountKey, to: &AccountKey| {
+        let spare = AccountRef::Name("work".to_owned());
+        carry_between(native.home.path(), &native.request, from, to, spare)
+    };
+
+    assert_eq!(carry(&AccountKey::Default, &work), Ok(2));
+    assert_eq!(held(&theirs), held(&sessions));
+
+    let there = theirs.join(native.path.strip_prefix(&sessions).unwrap());
+    titled(&there, "Named there", "{\"type\":\"message\"}\n");
+    assert_eq!(carry(&work, &AccountKey::Default), Ok(1));
+    assert_eq!(held(&theirs), held(&sessions));
+
+    titled(&there, "Named there", "{\"theirs\":1}\n");
+    titled(&native.path, "Named here", "{\"mine\":1}\n");
+    assert_eq!(
+        carry(&work, &AccountKey::Default),
+        Err(session_carry::DIVERGED.to_owned())
+    );
+}
+
+/// Grok keeps a conversation as a folder whose `updates.jsonl` it only adds to
+/// and whose other files it rewrites: the folder moves whole when that file
+/// went on, and not at all when the other account's went on by itself.
+#[test]
+fn a_grok_session_moves_as_its_folder_when_its_conversation_went_on() {
+    let native = super::adapters::grok::Native::new();
+    write(&native.folder().join("chat_history.jsonl"), "one\n");
+    write(&native.folder().join("terminal/1.log"), "out");
+    let sessions = native.home.path().join(".grok/sessions");
+    write(&sessions.join("session_search.sqlite"), "index");
+    let work = hide_platform::fs::identity::canonical(native.home.path())
+        .unwrap()
+        .join("work");
+    fs::create_dir(&work).unwrap();
+    let there = work
+        .join("sessions")
+        .join(native.folder().strip_prefix(&sessions).unwrap());
+    let carry = |from: &AccountKey, to: &AccountKey| {
+        let spare = AccountRef::Folder(work.to_str().unwrap().to_owned());
+        carry_between(native.home.path(), &native.request, from, to, spare)
+    };
+    let add = |folder: &Path, line: &str| {
+        let updates = folder.join("updates.jsonl");
+        let text = fs::read_to_string(&updates).unwrap();
+        fs::write(updates, format!("{text}{line}\n")).unwrap();
+    };
+
+    assert_eq!(carry(&AccountKey::Default, &key(&work)), Ok(4));
+    assert_eq!(held(&there), held(native.folder()));
+    assert!(!work.join("sessions/session_search.sqlite").exists());
+
+    // It goes on there, and Grok writes a shorter history anew.
+    add(&there, "{\"there\":1}");
+    write(&there.join("chat_history.jsonl"), "1\n");
+    assert_eq!(carry(&AccountKey::Default, &key(&work)), Ok(0));
+    assert_eq!(carry(&key(&work), &AccountKey::Default), Ok(4));
+    assert_eq!(held(&there), held(native.folder()));
+
+    add(&there, "{\"theirs\":1}");
+    add(native.folder(), "{\"mine\":1}");
+    let before = held(native.folder());
+    assert_eq!(
+        carry(&key(&work), &AccountKey::Default),
+        Err(session_carry::DIVERGED.to_owned())
+    );
+    assert_eq!(held(native.folder()), before);
+}
+
 /// A carry names only accounts the node registered, a session that is
 /// there, an id and an agent whose own resume finds a carried file.
 #[test]
@@ -227,7 +393,7 @@ fn a_carry_is_refused_for_an_unknown_account_a_missing_session_or_another_agent(
     assert_eq!(
         session_carry::carry(
             &f.accounts,
-            &request(Agent::Pi, AccountKey::Default, key(&f.work))
+            &request(Agent::Hermes, AccountKey::Default, key(&f.work))
         )
         .unwrap_err()
         .reason(),

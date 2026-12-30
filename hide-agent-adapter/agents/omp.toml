@@ -117,6 +117,10 @@ proof_reference = "path"
 # (`hide-agent-hooks/src/pi_extension/extension.js`).
 reports_path = true
 background_ends = true
+# Its dated file, and the folder named after it with its subagents'
+# conversations and long tool results; a copy resumed by its id in another
+# profile goes on with the whole conversation (19.4.11, 2026-12-30).
+carries = "file_and_folder"
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).
