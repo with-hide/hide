@@ -8,6 +8,7 @@
 A reply's files, a start's and a bot post's travel in the phone's own application messages, inside the same Noise session and the same relay budgets as every other phone frame; the relay sees only envelopes and has no message of its own for them.
 `hided/src/mobile/uploads.rs` owns the frames and their numbers, and `web/src/mobile/uploads.ts` mirrors them.
 A phone offers files only to a computer whose `hello` carries `attachments: true`; an older computer never sees these frames, and an older phone bundle ignores the field, so `PHONE_PROTOCOL` stays 5.
+The same `hello` names the files one message carries as `max_files` (64); a phone takes 8 where a computer names none, and sends a longer pick as several messages.
 
 | Frame | Fields | Answer |
 | --- | --- | --- |

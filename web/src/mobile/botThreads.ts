@@ -26,7 +26,7 @@ import { giveBack } from "./giveBack";
 import { heldRow, joinedDraft, patch, setBotDraft, startSent, threadLeft, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
 import { answered, keepForLater, nextToGo, resume, sendAsked, sentFull, takeBack as takeBackAsked, type Way } from "./later";
 import { botPlace, botShown, changed, isUnsure, newSentId, pressedAt, sentBox, taken, withSent, type SentMessage } from "./sentWords";
-import { dropFilesOf, filesTaken, moveFiles, replyFiles, reuploadFiles, sendFiles, sentFilesTaken } from "./uploads";
+import { dropFilesOf, filesTaken, messageParts, moveFiles, replyFiles, reuploadFiles, sendFiles, sentFilesTaken } from "./uploads";
 
 /** Sends a message; `tap`: the person pressed it just now, which the phone answers with a tap. */
 type Send = (message: PhoneMessage, tap?: boolean) => boolean;
@@ -295,6 +295,7 @@ export function botSendFits(box: BotBox, text: string, files = 0): boolean {
  * meanwhile, and goes once this one is answered. One not taken comes back to the box with why under it, which stays until the words
  * change. `agent` goes on with another agent where the box's own is blocked (contract, Q-5), which may carry no words of its own: what
  * waits goes with it, and there is nothing to draw, as there is none on a computer whose bots keep a list of posts.
+ * Files past what the computer takes at once go right behind as messages of their own, as an agent's do (`sendMessage`).
  * `spoken`: talk mode's turn (`talkBot`), its words alone, marked 🎤 to a computer whose hello says it keeps the mark.
  */
 export function sendBot(box: BotBox, written: string, draft?: BotDraft, agent: DeskAgentId | null = null, spoken = false): boolean {
@@ -302,7 +303,8 @@ export function sendBot(box: BotBox, written: string, draft?: BotDraft, agent: D
   const text = written.trimEnd();
   const state = usePhone.getState();
   const place = boxKey(box);
-  const attached = spoken || box.kind === "answer" ? { ids: [], stages: [] } : replyFiles(place);
+  const [part = [], ...more] = spoken || box.kind === "answer" ? [] : messageParts(place);
+  const attached = spoken || box.kind === "answer" ? { ids: [], stages: [] } : replyFiles(place) && replyFiles(place, part);
   const says = text.trim() !== "" || (attached?.ids.length ?? 0) > 0;
   if (!attached || (!says && agent === null)) return false;
   // A computer whose bots keep a list of posts takes no other agent for one, and refuses a call that names it (contract B25).
@@ -314,18 +316,31 @@ export function sendBot(box: BotBox, written: string, draft?: BotDraft, agent: D
     patch({ botRefusal: { box: place, code: "offline" } });
     return false;
   }
-  const id = newSentId();
   const { thread, row, page } = conversationOf(box);
   // The words of a press that got no answer, back in the box as they were, are that press's still: they go under its request.
   const last = unanswered.get(unansweredKey(place));
   const again = last !== undefined && last.text === text && last.agent === agent && (last.spoken ?? false) === spoken && sameParts(last, draft, attached.ids);
-  const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(box, state.sent), wrote: state.inputs } : { state: "later", line: false };
-  const message: SentMessage = {
-    ...now, id, requestId: again ? last.requestId : requestId(), place, stood: stood(box, draft), shown: false, text, files: spoken ? [] : sendFiles(place, sentBox(id)), at: pressedAt(), ...(spoken ? { spoken: true as const } : {}),
-    after: botPlace(page, row?.last_at_unix_ms ?? null), to: { kind: "bot", box, draft, agent, begins: thread === undefined, elsewhere: !spoken && answeredThread(draft?.quote) !== null },
+  const say = (request: string, text: string, draft: BotDraft | undefined, agent: DeskAgentId | null, ids: readonly string[]): number => {
+    const id = newSentId();
+    const { sent } = usePhone.getState();
+    const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(box, sent), wrote: state.inputs } : { state: "later", line: false };
+    const message: SentMessage = {
+      ...now, id, requestId: request, place, stood: stood(box, draft), shown: false, text, files: spoken ? [] : sendFiles(place, sentBox(id), ids), at: pressedAt(), ...(spoken ? { spoken: true as const } : {}),
+      after: botPlace(page, row?.last_at_unix_ms ?? null), to: { kind: "bot", box, draft, agent, begins: thread === undefined, elsewhere: !spoken && answeredThread(draft?.quote) !== null },
+    };
+    patch({ sent: withSent(sent, message) });
+    return id;
   };
+  const id = say(again ? last.requestId : requestId(), text, draft, agent, attached.ids);
+  // They go where the first went: the thread a question of it is answered in, and its card is answered once. One that calls other
+  // bots makes a thread of its own, which has no number yet, so what is past it stays in the box.
+  const follow = draft?.quote ? { text: "", quote: { ...draft.quote, card: undefined } } : undefined;
+  for (const ids of draft?.bots?.length ? [] : more) {
+    if (sentFull(usePhone.getState(), place)) break;
+    say(requestId(), "", follow, null, ids);
+  }
   if (!spoken) setBotDraft(place, EMPTIED);
-  patch({ sent: withSent(usePhone.getState().sent, message), botRefusal: state.botRefusal?.box === place ? null : state.botRefusal });
+  patch({ botRefusal: state.botRefusal?.box === place ? null : state.botRefusal });
   sendNextToBot(id);
   return true;
 }

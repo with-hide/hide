@@ -45,7 +45,7 @@ import { NO_CHOICE, delegateSelection, mayHaveStarted, selectionOf, startFailure
 import type { AutomationNotify, AutomationOrigin, AutomationSchedule, AutomationUntil, DeskOutputKind } from "../snapshot";
 import type { QueueAction } from "../actions";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, overAgent, patch, popBack, putLook, REPLY_DRAFTS, replyTaken, resetForHost, setListScope, setReplyDraft, unreadDetail, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type StartSheet, type Viewing } from "./store";
+import { freshCopy, heldOver, CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, applyKept, automationOf, dropUnheard, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, overAgent, patch, popBack, putLook, REPLY_DRAFTS, replyTaken, resetForHost, setListScope, setReplyDraft, unreadDetail, setTab as setPhoneTab, takesLines, usePhone, withAnswer, type ChoiceState, type LookScope, type ReplyDraft, type StartSheet, type Viewing } from "./store";
 import { listOrder, talkOrder } from "./lookPages";
 import { dropKept, dropUnlisted, keepLook, listKept, readKept, startKeeping, sweepKept, type KeptBy, type KeptRow } from "./keptStore";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, keptFrames, writeKept, type KeptFrame } from "./keptList";
@@ -66,7 +66,7 @@ import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, botWay, refuseWaitingBotCalls, resumeBotWords, threadReads } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindComputerVoice, computerVoiceConnected, computerVoiceLost, onVoiceFrame } from "./computerVoice";
-import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, hasFiles, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
+import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, messageParts, onAttachAck, hasFiles, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
 import { followBars, giveBack, openBar } from "./giveBack";
 import { answered, keepForLater, nextToGo, notKept, resume, sendAsked, sentFull, takeBack, type Way } from "./later";
 import { agentPlace, changed, isCommand, newSentId, pressedAt, sentBox, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
@@ -1319,8 +1319,9 @@ function onMissionResult(frame: Extract<ServerFrame, { type: "mission_result" }>
 function pressedReply(text: string) {
   const state = usePhone.getState();
   const detail = state.detail;
-  // The files picked on the reply bar; a bot box's are its own.
-  const attached = detail && replyFiles(REPLY_BAR);
+  // The files picked on the reply bar, once all are in; a bot box's are its own. This reply takes those of its first message.
+  const [first = [], ...more] = messageParts(REPLY_BAR);
+  const attached = detail && replyFiles(REPLY_BAR) && replyFiles(REPLY_BAR, first);
   if (!detail || !attached) return null;
   const lines = takesLines(state);
   const problem = replyProblem(text, lines, detail.key, attached.stages.length);
@@ -1334,7 +1335,7 @@ function pressedReply(text: string) {
   const before = sentReplies.get(tag);
   const requestId = before?.intent === intent ? before.requestId : newRequestId();
   sentReplies.delete(tag);
-  return { detail, attached, intent, tag, requestId, draft: state.replyDrafts[tag] ?? { text } };
+  return { detail, attached, more, intent, tag, requestId, draft: state.replyDrafts[tag] ?? { text } };
 }
 
 function rememberReply(tag: string, reply: SentReply): void {
@@ -1345,7 +1346,7 @@ function rememberReply(tag: string, reply: SentReply): void {
 
 /**
  * Types a reply over the terminal with Enter after it, with the files on the bar; its words leave the field only once the computer
- * took them (B26, B27, `replyLanded`), since the terminal draws them itself.
+ * took them (B26, B27, `replyLanded`), since the terminal draws them itself. Files past one message stay on the bar for the next press.
  */
 export function sendReply(text: string): boolean {
   if (usePhone.getState().pendingInput) return false;
@@ -1405,7 +1406,8 @@ export const takeKept = (id: number): void => takeBack(id, agentWay);
  * Says `text` in the open conversation (mission-186): the words and files leave the bar at the press and stand at the conversation's
  * end, or in the waiting line where the computer will put them, until its own record shows them (`sentWords.ts`). One pressed while
  * another input is on its way goes once that is answered, in the order pressed (`sendNext`); one not taken comes back (`wordsBack`).
- * With no link the words, and never files, wait on this phone (`later.ts`).
+ * With no link the words, and never files, wait on this phone (`later.ts`). Files past what the computer takes at once go right behind
+ * as messages of their own, the words with the first; those the conversation has no room for stay on the bar.
  */
 export function sendMessage(written: string): boolean {
   // Blank lines at the end go nowhere: some records keep them and some do not, and what is drawn is what the record will hold.
@@ -1419,15 +1421,24 @@ export function sendMessage(written: string): boolean {
   }
   const pressed = pressedReply(text);
   if (!pressed) return false;
-  const { detail, requestId, draft } = pressed;
+  const { detail, attached, more, requestId, draft } = pressed;
   const { key } = detail;
   // What is said goes at the session's end, so the conversation goes back there from where a find took it.
   if (detail.conversation && detail.conversation !== "none" && detail.conversation.apart) readLatest();
   const agent = agentOf(state.groups, key, state.folded);
-  const id = newSentId();
-  const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(key, state.sent), wrote: state.inputs } : { state: "later", line: false };
-  const message: SentMessage = { ...now, id, requestId, place, stood: typeof detail.said === "string" && detail.asks !== undefined ? { said: detail.said, asks: detail.asks } : null, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id)), at: pressedAt(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, draft } };
-  patch({ sent: withSent(usePhone.getState().sent, message), inputError: null });
+  const say = (requestId: string, text: string, draft: ReplyDraft, ids: readonly string[]): number => {
+    const id = newSentId();
+    const { sent } = usePhone.getState();
+    const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(key, sent), wrote: state.inputs } : { state: "later", line: false };
+    const message: SentMessage = { ...now, id, requestId, place, stood: typeof detail.said === "string" && detail.asks !== undefined ? { said: detail.said, asks: detail.asks } : null, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id), ids), at: pressedAt(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, draft } };
+    patch({ sent: withSent(sent, message), inputError: null });
+    return id;
+  };
+  const id = say(requestId, text, draft, attached.ids);
+  for (const ids of more) {
+    if (sentFull(usePhone.getState(), place)) break;
+    say(newRequestId(), "", { text: "" }, ids);
+  }
   setReplyDraft(key, { text: "", question: undefined, unsent: undefined });
   sendNext(id);
   return true;

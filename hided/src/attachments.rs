@@ -7,7 +7,7 @@
 //! staged file's path is what the core pastes, so it lands in the app state
 //! dir, where it outlives the paste; only the newest `STAGED_KEEP` files are
 //! kept, so the directory cannot grow with use (engineering 15). The caps are
-//! the core's own numbers (20 MiB per file, 40 MiB and 8 files per batch);
+//! the core's own numbers (20 MiB per file, 40 MiB and 64 files per batch);
 //! hided refuses past them here rather than making the core read a file it will
 //! reject. A clipboard image stages at the exact path the core reads it from.
 
@@ -25,7 +25,7 @@ pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 /// Bytes one batch may hold, the same cap the core enforces.
 pub const MAX_BATCH_BYTES: u64 = 40 * 1024 * 1024;
 /// Files one batch may carry, the same cap the core enforces.
-pub const MAX_FILES: usize = 8;
+pub const MAX_FILES: usize = hide_node_link::attachments::MAX_FILES;
 /// The socket a stage [`Attachments::stage_file`] made belongs to: none,
 /// so no socket's close lets it go before its commit.
 const NO_CONNECTION: u64 = u64::MAX;
@@ -46,7 +46,7 @@ const MAX_STAGED_BYTES: u64 = 256 * 1024 * 1024;
 /// given within `COMMIT_GRACE`, and a message those alone would push past
 /// either is refused (`desk_full`). A message sent again whose file went is
 /// told so under it (`hide-core/src/runtime/desk/worker.rs`).
-const DESK_KEEP: usize = 64;
+const DESK_KEEP: usize = STAGED_KEEP;
 const DESK_KEEP_BYTES: u64 = 256 * 1024 * 1024;
 /// The folder of a session input's and a phone reply's files keeps this many
 /// and no more bytes than this, the staging folder's own bounds: past
@@ -1211,8 +1211,8 @@ mod tests {
         );
     }
 
-    /// letter-47595: while Desk answers, nine messages of eight files wait
-    /// (72 files, past the folder's 64). The folder never removes a file a
+    /// letter-47595: while Desk answers, nine messages of 64 files wait
+    /// (576 files, past the folder's 512). The folder never removes a file a
     /// waiting message names: a message only those files would push past the
     /// cap is refused `desk_full` and its staged files let go, and once
     /// messages went, the next one removes the oldest file no message waits on.

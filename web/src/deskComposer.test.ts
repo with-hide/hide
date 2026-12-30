@@ -166,12 +166,12 @@ describe("a composer's tray (desk-2-ui B41, B42)", () => {
     expect(trayEntries([], [{ id: "a", name: "edge.bin", size: MIB20 }, { id: "b", name: "big.png", size: MIB20 + 1 }]).map((one) => one.state)).toEqual(["reading", "too_large"]);
   });
 
-  it("reads no file a message could not carry: past 8 files or 40 MiB with the ones it holds, the rest are held red and unread", () => {
+  it("reads no file a message could not carry: past 64 files or 40 MiB with the ones it holds, the rest are held red and unread", () => {
     const held = (id: string, state: TrayFile["state"], size: number): TrayFile => ({ id, name: id, size, preview: null, state, read: 0 });
-    const photos = Array.from({ length: 50 }, (_, index) => ({ id: `p${index}`, name: `p${index}.jpg`, size: 1024 }));
-    const fifty = trayEntries([], photos).map((one) => one.state);
-    expect(fifty.filter((state) => state === "reading")).toHaveLength(8);
-    expect(fifty.slice(8).every((state) => state === "over_batch")).toBe(true);
+    const photos = Array.from({ length: 80 }, (_, index) => ({ id: `p${index}`, name: `p${index}.jpg`, size: 1024 }));
+    const eighty = trayEntries([], photos).map((one) => one.state);
+    expect(eighty.filter((state) => state === "reading")).toHaveLength(64);
+    expect(eighty.slice(64).every((state) => state === "over_batch")).toBe(true);
     // Bytes count what the tray already holds; a file past 20 MiB or a red one does not.
     const holding = [held("a", "ready", MIB20), held("x", "too_large", MIB20 + 1), held("y", "over_batch", 1)];
     expect(trayEntries(holding, [{ id: "b", name: "b", size: MIB20 }, { id: "c", name: "c", size: 1 }]).map((one) => one.state)).toEqual(["reading", "over_batch"]);

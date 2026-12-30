@@ -604,7 +604,7 @@ pub fn next_action(code: &str) -> &'static str {
         "too_large" | "batch_too_large" => {
             "A file is at most 20 MiB and a message's files 40 MiB together; send fewer or smaller files"
         }
-        "too_many_files" => "A message carries at most 8 files; send the rest in another reply",
+        "too_many_files" => "A message carries at most 64 files; send the rest in another reply",
         "desk_full" => {
             "Hide Bot's files are full of ones it still has to send; send again once its threads have gone on"
         }

@@ -140,6 +140,55 @@ it("sends the words and the files as one input once every file is in, and draws 
   }
 });
 
+/** Picks `count` made-up files on the reply bar and answers each one's upload; their stages in the order picked. */
+async function uploadAll({ serve, of, uploads }: Pick<Awaited<ReturnType<typeof openDetail>>, "serve" | "of" | "uploads">, count: number): Promise<string[]> {
+  await act(async () => {
+    for (let index = 0; index < count; index += 1) uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, `${index}.txt`, "file")!, { name: `${index}.txt`, bytes: new Uint8Array([index]), kind: "file", thumb: null });
+  });
+  for (let index = 0; index < count; index += 1) await serve({ type: "attach_ack", stage: (of("attach_begin")[index] as { stage: string }).stage, done: true });
+  return (of("attach_begin") as { stage: string; name: string }[]).map((begin) => begin.stage);
+}
+
+it("sends twenty files as one reply to a computer that takes them", async () => {
+  const page = await openDetail({ attachments: true, max_files: 64 });
+  try {
+    const stages = await uploadAll(page, 20);
+    await page.type("순서대로 봐 줘");
+    await page.submit();
+    expect(page.of("input")).toEqual([expect.objectContaining({ text: "순서대로 봐 줘", stages })]);
+  } finally {
+    await page.unmount();
+  }
+});
+
+it("sends twenty files to a computer that takes eight as replies one behind the other, and gives back only what one it refused left", async () => {
+  const page = await openDetail({ attachments: true });
+  const { container, serve, type, submit, of, send, unmount } = page;
+  const answer = (at: number, ok: boolean, reason: string | null = null) => serve({ type: "input_result", request_id: (of("input")[at] as { request_id: string }).request_id, ok, reason });
+  try {
+    const stages = await uploadAll(page, 20);
+    await type("순서대로 봐 줘");
+    await submit();
+    // The next goes once the one before it was taken.
+    expect(of("input")).toEqual([expect.objectContaining({ text: "순서대로 봐 줘", stages: stages.slice(0, 8) })]);
+    expect(container.querySelectorAll("[data-phone-attached]")).toHaveLength(0);
+    await answer(0, true);
+    expect(of("input")[1]).toEqual(expect.objectContaining({ text: "", stages: stages.slice(8, 16) }));
+    await answer(1, false, "queue_files_full");
+    expect([...container.querySelectorAll("[data-phone-attached]")].map((file) => file.textContent)).toEqual(Array.from({ length: 12 }, (_, index) => expect.stringContaining(`${index + 8}.txt`)));
+    expect(send().disabled).toBe(false);
+    await submit();
+    expect(of("input")[2]).toEqual(expect.objectContaining({ text: "", stages: stages.slice(8, 16) }));
+    await answer(2, true);
+    expect(of("input")[3]).toEqual(expect.objectContaining({ text: "", stages: stages.slice(16) }));
+    await answer(3, true);
+    expect(container.querySelectorAll("[data-phone-attached]")).toHaveLength(0);
+    expect(of("input")).toHaveLength(4);
+  } finally {
+    await unmount();
+  }
+});
+
 it("offers the same + on a page the agent opened, sending a photo and a log with the page's name in front (Doop 11)", async () => {
   const { container, serve, type, submit, of, uploads, unmount } = await openDetail({ attachments: true });
   try {

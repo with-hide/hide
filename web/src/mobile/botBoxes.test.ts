@@ -247,7 +247,7 @@ it("leaves out a file past what every box together may hold, and keeps each box'
   for (let box = 0; box < 2; box += 1) for (let file = 0; file < BATCH_BYTES / FILE_BYTES; file += 1) addFile(reserveFile(`thread:${box}`, `${file}`, "file")!, { name: `${file}`, bytes: new Uint8Array(FILE_BYTES), kind: "file", thumb: null });
   addFile(reserveFile(start, "more.txt", "file")!, { name: "more.txt", bytes: new Uint8Array(1), kind: "file", thumb: null });
   expect([filesOf("thread:0").length, filesOf("thread:1").length, filesOf(start)]).toEqual([4, 4, []]);
-  expect(usePhone.getState().fileNotices).toEqual({ [start]: { kind: "too_much" } });
+  expect(usePhone.getState().fileNotices).toEqual({ [start]: { kind: "too_much", limit: 2 * BATCH_BYTES } });
 });
 
 it("sends a room message that names a bot picked with @ as a new thread that bot leads, while the words go on after the pick", () => {

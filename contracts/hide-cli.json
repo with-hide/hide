@@ -7486,7 +7486,7 @@
                 },
                 {
                     "name": "--file",
-                    "repeats_at_most": 8,
+                    "repeats_at_most": 64,
                     "required": false,
                     "requires": [],
                     "value": {
@@ -7562,7 +7562,7 @@
                 },
                 {
                     "name": "--file",
-                    "repeats_at_most": 8,
+                    "repeats_at_most": 64,
                     "required": false,
                     "requires": [],
                     "value": {
@@ -7639,7 +7639,7 @@
                 },
                 {
                     "name": "--file",
-                    "repeats_at_most": 8,
+                    "repeats_at_most": 64,
                     "required": false,
                     "requires": [],
                     "value": {
@@ -7718,7 +7718,7 @@
                 },
                 {
                     "name": "--file",
-                    "repeats_at_most": 8,
+                    "repeats_at_most": 64,
                     "required": false,
                     "requires": [],
                     "value": {
@@ -15644,7 +15644,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:0ff919b748f9f525e8a1240f102e04f7fd17afd0bafe68363b3f65f9c7afbea4",
+    "digest": "sha256:5c7665c81d17de62e7eed05f9ebfd4d7f761edab5d2f4a4931da53a16380aced",
     "envelopes": {
         "access": {
             "answer": "value",

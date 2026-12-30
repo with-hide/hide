@@ -136,7 +136,7 @@ const MAX_OPEN_REQUESTS: usize = 8;
 /// The terminal attachments one link staged on this machine: each request's
 /// files, written one call at a time into the account's own folder
 /// (`hide_kit::layout::terminal_attachments`), with generated names only,
-/// owner-only, kept 24 hours past their last use and at most 128 files and
+/// owner-only, kept 24 hours past their last use and at most 512 files and
 /// 256 MiB. A request whose files did not all arrive when the link ends, or
 /// that its core cancels, is removed, so a link lost mid-transfer leaves
 /// nothing behind; a file being written then is removed when its write
@@ -315,7 +315,7 @@ impl Staging {
                     .saturating_add(bytes.len() as u64)
                     > MAX_STAGED_BYTES
             {
-                return Err("This machine's attachment storage is full (128 files or 256 MiB). Files expire after 24 hours; retry later.".to_owned());
+                return Err("This machine's attachment storage is full (512 files or 256 MiB). Files expire after 24 hours; retry later.".to_owned());
             }
             write_new(&path, bytes)?;
         }

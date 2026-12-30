@@ -194,6 +194,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   // A computer that takes a bot's files offers the `+` on a message's box; a card's answer is words alone.
   const takesFiles = usePhone((s) => s.takesFiles && s.sentFiles) && box.kind !== "answer";
   const { files, notice: fileNotice } = useBoxFiles(key);
+  const maxFiles = usePhone((s) => s.maxFiles);
   const refusal = refused ?? (draft?.unsent && standsWithBox(draft.unsent, text, files) ? draft.unsent : null);
   const filesReady = files.every((file) => file.state === "ready");
   // The agent picked to go on with while nothing was there to send: the next message goes with it, unless its own came back first.
@@ -205,7 +206,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const stuck = blocked !== null && next === null;
   const says = text.trim().length > 0 || files.length > 0;
   const words = quote && says ? withQuote(quote, t, i18n.language, text) : text;
-  const tooLong = says && !botSendFits(box, words, files.length);
+  const tooLong = says && !botSendFits(box, words, Math.min(files.length, maxFiles));
   const name = agent ? agentProductName(agent) : null;
   const notice = tooLong ? t("mobile.bots.refusal.tooLong") : full && says ? t("mobile.kept.full") : refusal ? botRefusalText(refusal, agent, t) : null;
   // Words said in a conversation or a thread wait for the link on this phone (`later.ts`); files and another agent do not.

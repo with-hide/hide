@@ -115,7 +115,7 @@ const STAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 /// this machine's own.
 pub(crate) fn quoted_paths(paths: &[String], on_device: bool) -> Result<Vec<String>, String> {
     if paths.is_empty() || paths.len() > MAX_FILES {
-        return Err("Choose between 1 and 8 regular files.".to_owned());
+        return Err("Choose between 1 and 64 regular files.".to_owned());
     }
     let mut quoted = Vec::with_capacity(paths.len());
     for path in paths {

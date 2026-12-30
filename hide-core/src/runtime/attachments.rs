@@ -289,7 +289,7 @@ impl Runtime {
         } else if payload.paths.len() > ingress::MAX_FILES
             || (!payload.clipboard && payload.paths.is_empty())
         {
-            Some("Choose between 1 and 8 regular files.")
+            Some("Choose between 1 and 64 regular files.")
         } else {
             None
         };

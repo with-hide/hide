@@ -5,13 +5,15 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-pub const MAX_FILES: usize = 8;
+/// Files one message carries. A person picks photos by the dozen, so the bytes
+/// are the bound met first; this one keeps a request finite.
+pub const MAX_FILES: usize = 64;
 pub const MAX_PATH_BYTES: usize = 4096;
 pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_REQUEST_BYTES: u64 = 40 * 1024 * 1024;
 /// Files and bytes staged on a device at once, and how long a staged file
 /// may wait there before a later staging removes it.
-pub const MAX_STAGED_FILES: usize = 128;
+pub const MAX_STAGED_FILES: usize = 512;
 pub const MAX_STAGED_BYTES: u64 = 256 * 1024 * 1024;
 pub const STAGING_TTL_SECONDS: u64 = 24 * 60 * 60;
 

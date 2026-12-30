@@ -1862,6 +1862,10 @@ async fn run(
     // offers to attach files to a reply (`uploads.rs`) only on a computer
     // that says it takes them; an older bundle ignores the field.
     hello["attachments"] = json!(true);
+    // An addition: the files one message carries. A bundle sends a longer
+    // pick as several messages, and takes 8 where a computer says nothing;
+    // an older bundle ignores the field.
+    hello["max_files"] = json!(operator_input::MAX_FILES);
     // An addition (docs/adr/0059-mobile-companion/frames-and-push.md): a
     // bundle offers a Hide Bot box's `+` (`bot_thread` sends with `stages`)
     // and reads a sent picture back by the name Hide gave it (`still_open`

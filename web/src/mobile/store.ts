@@ -15,7 +15,7 @@ import type { LiveTurnFacts } from "../desk";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PrFileChange, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, PhoneThreadUpdate, PhoneUsage, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { GROUP_ORDER, askOf, askThread, inputFailure, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, rejoined, renumbered, sameKey, type OwnListed } from "./protocol";
+import { GROUP_ORDER, OLDER_MAX_FILES, askOf, askThread, inputFailure, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, rejoined, renumbered, sameKey, type OwnListed } from "./protocol";
 import { resultContent, sameContent, type LookContent } from "./lookContent";
 import { listOrder } from "./lookPages";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -398,6 +398,8 @@ export type PhoneState = {
   answer: boolean | null;
   /** Whether the open computer takes files attached to a reply (`attachments` in its hello on this page); false until it says so, so a computer before it shows no `+`. */
   takesFiles: boolean;
+  /** The files the open computer takes in one message (`max_files` in its hello); a longer pick goes as several (`messageParts`). */
+  maxFiles: number;
   /**
    * Whether the open computer takes a box's files on a Hide Bot post or reply and reads a sent picture back by the name Hide gave
    * it (`sent_files` in its hello on this page); false until it says so, so a computer before it keeps a bot's box without `+` and
@@ -613,6 +615,7 @@ const initial: PhoneState = {
   threadLook: false,
   answer: null,
   takesFiles: false,
+  maxFiles: OLDER_MAX_FILES,
   sentFiles: false,
   switches: false,
   spokenPosts: false,
@@ -769,6 +772,7 @@ export function applyFrame(frame: ServerFrame): void {
         threadLook: frame.thread_look === true,
         answer: frame.answer === true,
         takesFiles: frame.attachments === true,
+        maxFiles: typeof frame.max_files === "number" && frame.max_files >= 1 ? Math.floor(frame.max_files) : OLDER_MAX_FILES,
         sentFiles: frame.sent_files === true,
         switches: frame.switch === true,
         spokenPosts: frame.spoken === true,

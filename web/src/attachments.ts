@@ -393,7 +393,7 @@ export function preflightRefusal(files: AttachmentInput[]): string | null {
 /** The caps the daemon enforces, so the page refuses the same shapes first. */
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_BATCH_BYTES = 40 * 1024 * 1024;
-export const MAX_FILES = 8;
+export const MAX_FILES = 64;
 
 /** A name the daemon accepts: one path component, at most 96 bytes. A Finder
  * name outside that shape is staged under a neutral one, not refused. */

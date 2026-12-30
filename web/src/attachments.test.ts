@@ -161,7 +161,7 @@ describe("attachment upload", () => {
     const bytes = (size: number): AttachmentInput => ({ name: "x", bytes: new Uint8Array(size) });
     expect(preflightRefusal([bytes(1)])).toBeNull();
     expect(preflightRefusal([bytes(20 * 1024 * 1024 + 1)])).toBe("too_large");
-    expect(preflightRefusal(Array.from({ length: 9 }, () => bytes(1)))).toBe("too_many_files");
+    expect(preflightRefusal(Array.from({ length: 65 }, () => bytes(1)))).toBe("too_many_files");
     expect(preflightRefusal([bytes(20 * 1024 * 1024), bytes(20 * 1024 * 1024), bytes(1)])).toBe("batch_too_large");
   });
 
@@ -173,7 +173,7 @@ describe("attachment upload", () => {
     };
     expect(filesRefusal([sized(1)])).toBeNull();
     expect(filesRefusal([sized(20 * 1024 * 1024 + 1)])).toBe("too_large");
-    expect(filesRefusal(Array.from({ length: 9 }, () => sized(1)))).toBe("too_many_files");
+    expect(filesRefusal(Array.from({ length: 65 }, () => sized(1)))).toBe("too_many_files");
     expect(filesRefusal([sized(20 * 1024 * 1024), sized(20 * 1024 * 1024), sized(1)])).toBe("batch_too_large");
   });
 
@@ -198,7 +198,7 @@ describe("attachment upload", () => {
   it("turns a reason into one line", () => {
     expect(refusalText("too_large", en)).toContain("20 MiB");
     expect(refusalText("batch_too_large", en)).toContain("40 MiB");
-    expect(refusalText("too_many_files", en)).toContain("1 and 8");
+    expect(refusalText("too_many_files", en)).toContain("1 and 64");
     expect(refusalText("staging_full", en)).toContain("being prepared");
     expect(refusalText("desk_full", en)).toContain("waiting to be sent");
     expect(refusalText("size_mismatch", en)).toContain("changed");
@@ -207,7 +207,7 @@ describe("attachment upload", () => {
 
   it("states the daemon's caps in the chosen language", () => {
     expect(refusalText("too_large", ko)).toBe("파일 하나가 첨부 한도 20 MiB를 넘어요.");
-    expect(refusalText("too_many_files", ko)).toBe("일반 파일을 1개에서 8개까지 선택하세요.");
+    expect(refusalText("too_many_files", ko)).toBe("일반 파일을 1개에서 64개까지 선택하세요.");
   });
 });
 

@@ -25,7 +25,7 @@ Only admission, completion and actionable failure transitions publish a notice t
 The node that holds the picked files reads them (`hide-host/src/attachments.rs`, the `read_attachments` call, asking the core before each file whether to go on, so a cancel stops the read between files): only explicitly selected regular files, refusing final-component symlinks, special files, control-character paths and files that change while read; `terminal_attachments.rs` keeps the limits' admission and constructs ordered quoted terminal input.
 One rule quotes every path typed into a pane, `typed_path` in `hide-shell/src/quote.rs`, by the path alone and not by who reads it: PowerShell, Git Bash, cmd.exe and an agent's input all take a Windows path as it is in double quotes, and what runs in a pane can change between a look and the paste (with-hide/hide#4376).
 The page writes the same text for an Explorer drag (`terminalPathText` in `web/src/explorerDrag.ts`) and reads a message's files back from it (`attachedOf` in `web/src/deskComposer.ts`).
-The bounds are eight files, 20 MiB per file and 40 MiB per intent; clipboard decoding additionally allows at most 16 megapixels.
+The bounds are 64 files, 20 MiB per file and 40 MiB per intent; clipboard decoding additionally allows at most 16 megapixels.
 A device stages the immutable bytes through its node's link, the same way over every device link (`Call::StageAttachment`, one file per call so each stays under the link's line cap, answered by `hide-host/src/attachments.rs`, `Staging`), not a shell command, a subprocess or an SSH-only channel, and answers only device paths.
 Device staging lives in the node's private `<state>/terminal-attachments` folder, with generated exclusive filenames, 0700 folder and 0600 file permissions, ownership checks and same-byte verification before adopting a completed file on retry; the folder an earlier build staged into, `~/.hide-terminal-attachments`, is swept of expired files and removed once empty.
 The node tracks each request until its last file arrives: a link that ends with a request part way removes that request's files, and `Call::RemoveAttachments` removes a request's files when the core cancels, retires or finishes it.
@@ -35,7 +35,7 @@ A node whose process is its link waits, up to five seconds, for a write the link
 Each file's call is bounded at 60 seconds, a cancel stops the request between files and removes what it staged, and a device whose link is down refuses the request without waking it.
 Neither filesystem nor network I/O runs under `Mutex<Runtime>`.
 
-Both staging locations admit at most 128 files and 256 MiB.
+Both staging locations admit at most 512 files and 256 MiB.
 Cleanup scans only their immediate generated entries on the next explicit attachment intent and expires entries older than 24 hours; there is no background janitor and successful paths may therefore survive longer while idle.
 Local clipboard PNGs remain available after a successful local paste, while remote success releases the local PNG after upload; the core's own node removes it (`Call::RemoveClipboard`, refused for any path that is not a clipboard image), so the core touches no file.
 Cancellation, retirement and destruction attempt to remove only that intent's exact generated files; failed remote cleanup is diagnostic and remains bounded by the next-intent expiry policy.
