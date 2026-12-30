@@ -120,7 +120,7 @@ pub fn read_only_prepared(home: &Path) -> Result<PathBuf, &'static str> {
         Err(_) => return Err("antigravity_read_only_missing"),
     }
     let spelled = folder.to_str().ok_or("antigravity_read_only_missing")?;
-    let trusted = trusted_entries(home)
+    let trusted = trusted_entries(&settings_path(home))
         .map_err(|reason| reason.unwrap_or("antigravity_read_only_untrusted"))?
         .iter()
         .any(|entry| entry == spelled);
@@ -131,10 +131,10 @@ pub fn read_only_prepared(home: &Path) -> Result<PathBuf, &'static str> {
     }
 }
 
-/// The folders agy's settings list as trusted; `Err(None)` when there are
-/// no settings to read, `Err(Some(reason))` when they are not agy's JSON.
-fn trusted_entries(home: &Path) -> Result<Vec<String>, Option<&'static str>> {
-    let settings = std::fs::File::open(settings_path(home))
+/// The folders agy's `settings` file lists as trusted; `Err(None)` when there
+/// is none to read, `Err(Some(reason))` when it is not agy's JSON.
+fn trusted_entries(settings: &Path) -> Result<Vec<String>, Option<&'static str>> {
+    let settings = std::fs::File::open(settings)
         .and_then(|file| {
             let mut bytes = Vec::new();
             std::io::Read::read_to_end(&mut std::io::Read::take(file, SETTINGS_LIMIT), &mut bytes)
@@ -157,9 +157,10 @@ fn trusted_entries(home: &Path) -> Result<Vec<String>, Option<&'static str>> {
 
 /// Whether agy trusts `folder` (canonical), so starting agy there asks no
 /// trust question: an entry of agy's list names the same folder, however it
-/// is spelled.
-pub fn trusts(home: &Path, folder: &Path) -> bool {
-    trusted_entries(home).is_ok_and(|entries| {
+/// is spelled. `settings` is the settings file of the account agy runs in
+/// (`AccountPath::FolderTrust`).
+pub fn trusts(settings: &Path, folder: &Path) -> bool {
+    trusted_entries(settings).is_ok_and(|entries| {
         entries.iter().any(|entry| {
             hide_platform::fs::identity::canonical(Path::new(entry))
                 .is_ok_and(|entry| entry == folder)

@@ -303,11 +303,34 @@ pub fn valid_conversation(id: &str) -> bool {
         })
 }
 
-/// The transcript agy writes for `conversation`. The path is built from the
-/// id rather than read from the payload's `transcriptPath`, so a hook never
-/// opens a file outside agy's own folder.
-pub fn transcript(home: &Path, conversation: &str) -> PathBuf {
-    hide_session::antigravity::transcript(home, conversation)
+/// The folder of the conversations of the account the agy that runs this
+/// hook is in: the account's variable, which every start of Hide's sets and
+/// agy leaves in its hooks' environment, else the default account's under
+/// `home`. `None` when the variable names no folder.
+pub fn sessions(home: &Path) -> Option<PathBuf> {
+    sessions_of(home, |name| std::env::var_os(name))
+}
+
+fn sessions_of(
+    home: &Path,
+    variable: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    use hide_agent_adapter::{AccountPath, NodeEnv, Profile};
+    let adapter = hide_agent_adapter::AgentId::Antigravity.adapter();
+    let node = NodeEnv::new(Some(home.to_path_buf()))
+        .with_account_variables(adapter.account_rule(), variable);
+    adapter
+        .resolve(&Profile::builtin_default(adapter.id), &node)
+        .ok()?
+        .path(AccountPath::Sessions)
+        .map(Path::to_path_buf)
+}
+
+/// The transcript agy writes for `conversation`, below [`sessions`]. The path
+/// is built from the id rather than read from the payload's
+/// `transcriptPath`, so a hook never opens a file outside agy's own folder.
+fn transcript(sessions: &Path, conversation: &str) -> PathBuf {
+    hide_session::antigravity::transcript(sessions, conversation)
 }
 
 /// How much of a transcript's opening is read: the steps hooks injected at
@@ -330,11 +353,11 @@ const NESTING_LIMIT: usize = 8;
 /// runs as agy writes that message (both stamped the same second), so a start
 /// waits until `deadline` for it to appear; the parents above it are already
 /// written.
-pub fn root_of(home: &Path, conversation: &str, deadline: Instant) -> Option<String> {
-    let mut root = parent_of(home, conversation, deadline)?;
+pub fn root_of(sessions: &Path, conversation: &str, deadline: Instant) -> Option<String> {
+    let mut root = parent_of(sessions, conversation, deadline)?;
     let mut seen = vec![conversation.to_owned(), root.clone()];
     while seen.len() <= NESTING_LIMIT {
-        match parent_of(home, &root, Instant::now()) {
+        match parent_of(sessions, &root, Instant::now()) {
             Some(parent) if !seen.contains(&parent) => {
                 seen.push(parent.clone());
                 root = parent;
@@ -350,8 +373,8 @@ pub fn root_of(home: &Path, conversation: &str, deadline: Instant) -> Option<Str
 // A production wait, not test code: agy gives the hook no event for the
 // line it is about to write, and the deadline bounds the wait.
 #[allow(clippy::disallowed_methods)]
-fn parent_of(home: &Path, conversation: &str, deadline: Instant) -> Option<String> {
-    let path = transcript(home, conversation);
+fn parent_of(sessions: &Path, conversation: &str, deadline: Instant) -> Option<String> {
+    let path = transcript(sessions, conversation);
     loop {
         match opening(&path) {
             Opening::Message(message) => {
@@ -369,8 +392,8 @@ fn parent_of(home: &Path, conversation: &str, deadline: Instant) -> Option<Strin
 /// What the parent asked subagent `conversation` to do: the `content=` of the
 /// `[Message]` that opens its transcript; none for a conversation of its own
 /// or one whose message is not written yet.
-pub fn subagent_task(home: &Path, conversation: &str) -> Option<String> {
-    let Opening::Message(message) = opening(&transcript(home, conversation)) else {
+pub fn subagent_task(sessions: &Path, conversation: &str) -> Option<String> {
+    let Opening::Message(message) = opening(&transcript(sessions, conversation)) else {
         return None;
     };
     sender(&message)?;
@@ -430,8 +453,8 @@ const TAIL_LIMIT: u64 = 256 * 1024;
 /// does not carry: the last `USER_INPUT` step of the transcript's tail, with
 /// agy's `<USER_REQUEST>` wrapper taken off. It is only the search input of
 /// Memory; the prompt itself is never changed.
-pub fn last_prompt(home: &Path, conversation: &str) -> Option<String> {
-    let tail = hide_session::read_tail(&transcript(home, conversation), TAIL_LIMIT).ok()?;
+pub fn last_prompt(sessions: &Path, conversation: &str) -> Option<String> {
+    let tail = hide_session::read_tail(&transcript(sessions, conversation), TAIL_LIMIT).ok()?;
     tail.records()
         .filter_map(|(_, line)| serde_json::from_str::<Value>(line).ok())
         .filter(|step| step.get("type").and_then(Value::as_str) == Some("USER_INPUT"))
@@ -459,8 +482,8 @@ mod tests {
     const PARENT: &str = "ade08778-fcdd-4e96-88ba-fd1c4e594fa2";
     const CHILD: &str = "7956974a-cd2e-41c0-bd3b-4c12822badd5";
 
-    fn write_transcript(home: &Path, conversation: &str, lines: &[Value]) {
-        let path = transcript(home, conversation);
+    fn write_transcript(sessions: &Path, conversation: &str, lines: &[Value]) {
+        let path = transcript(sessions, conversation);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
         std::fs::write(path, text).unwrap();
@@ -768,6 +791,23 @@ mod tests {
         );
         assert_eq!(root_of(home.path(), PARENT, now), None);
         assert_eq!(subagent_task(home.path(), PARENT), None);
+    }
+
+    #[test]
+    fn a_hook_reads_the_conversations_of_the_account_its_agy_runs_in() {
+        let home = tempfile::tempdir().unwrap();
+        let brain = |folder: &Path| Some(folder.join("antigravity-cli").join("brain"));
+        assert_eq!(
+            sessions_of(home.path(), |_| None),
+            brain(&home.path().join(".gemini"))
+        );
+        let account = home.path().join("accounts").join("agy");
+        let named = |name: &str| (name == "AGY_ACCOUNT_DIR").then(|| account.clone().into());
+        assert_eq!(sessions_of(home.path(), named), brain(&account));
+        assert_eq!(
+            sessions_of(home.path(), |_| Some("accounts/agy".into())),
+            None
+        );
     }
 
     #[test]

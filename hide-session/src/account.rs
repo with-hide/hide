@@ -197,8 +197,8 @@ impl Accounts {
     }
 
     /// The home of the node's account, which an agent that names a
-    /// checkout's sessions by it reads (omp), and which retired Cursor and
-    /// agy, whose accounts cannot move, keep their sessions under.
+    /// checkout's sessions by it reads (omp), and which retired Cursor, whose
+    /// account cannot move, keeps its sessions under.
     pub fn home(&self) -> &Path {
         &self.home
     }

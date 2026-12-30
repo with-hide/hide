@@ -246,7 +246,8 @@ fn run(
     };
     let account = account_at(agent, home, &folder).map_err(|error| io("account", &error))?;
     let mut command = Command::new(&program.file);
-    command.args(&program.leading).args(arguments);
+    command.args(&program.leading).args(&account.arguments);
+    command.args(arguments);
     command.envs(environment.iter().map(|(name, value)| (name, value)));
     command.envs(account.env.iter().map(|(name, value)| (name, value)));
     for name in &agent.rule.without {

@@ -1214,7 +1214,10 @@ mod tests {
             let cwd = hide_platform::fs::identity::canonical(home.path()).unwrap();
             let id = "a9c0e2f4-0000-4000-8000-000000000001";
             crate::fixture::antigravity_conversation(home.path(), &cwd, id, 4, None);
-            let transcript = hide_session::antigravity::transcript(home.path(), id);
+            let transcript = hide_session::antigravity::transcript(
+                &home.path().join(".gemini/antigravity-cli/brain"),
+                id,
+            );
             std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
             std::fs::write(
                 &transcript,

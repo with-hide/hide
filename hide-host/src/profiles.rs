@@ -388,9 +388,16 @@ fn runnable(env: &Env, kind: &str, id: &ProfileId) -> HostResult<Result<Runnable
             ));
         }
     };
-    let program = match profile.program.as_deref().map(program_start) {
+    // An account no variable moves is the agent's own program with its words.
+    let own = (!account.arguments.is_empty())
+        .then(|| hide_agent_adapter::adapter(kind).map(|adapter| adapter.executables[0]))
+        .flatten();
+    let program = match profile.program.as_deref().or(own).map(program_start) {
         None => None,
-        Some(Ok(found)) => Some(found),
+        Some(Ok(mut found)) => {
+            found.leading.extend(account.arguments.iter().cloned());
+            Some(found)
+        }
         Some(Err(why)) => {
             return refused(format!(
                 "the profile {} cannot start its program: {why}",
@@ -978,6 +985,7 @@ fn account_facts(home: &Path, stored: &Stored) -> AccountFacts {
         .then(|| crate::login::login(&profile.kind, &account))
         .flatten();
     AccountFacts {
+        words: !account.arguments.is_empty(),
         key: Some(account.key),
         login,
         variables,
@@ -990,6 +998,8 @@ struct AccountFacts {
     key: Option<hide_agent_adapter::AccountKey>,
     login: Option<hide_node_link::profiles::ProfileLogin>,
     variables: Vec<(String, String)>,
+    /// Its program starts with words of the account's own.
+    words: bool,
 }
 
 /// The account of the profile `id` that a usage read of `source` reads
@@ -1082,11 +1092,12 @@ fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> ProfileList
                 login: facts.login,
                 account_variables: facts.variables,
                 account_key: facts.key,
-                program_words: profile
-                    .program
-                    .as_deref()
-                    .and_then(|program| program_start(program).ok())
-                    .is_some_and(|start| !start.leading.is_empty()),
+                program_words: facts.words
+                    || profile
+                        .program
+                        .as_deref()
+                        .and_then(|program| program_start(program).ok())
+                        .is_some_and(|start| !start.leading.is_empty()),
                 shares: stored.shares,
             }
         })
@@ -1830,12 +1841,6 @@ mod tests {
                 ProfileField::Account,
                 None,
                 ProfileReason::AccountRelative,
-            ),
-            (
-                add("antigravity", "moved", folder("/tmp/agy")),
-                ProfileField::Account,
-                None,
-                ProfileReason::AccountUnsupported,
             ),
             (
                 reserved,
