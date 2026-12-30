@@ -72,7 +72,7 @@ describe("the reply field", () => {
     expect(refused(q(lines ? "textarea" : "input"))).toBe(false);
   });
 
-  it("grows by whole lines and stops at four", async () => {
+  it("grows by whole lines and stops at six", async () => {
     vi.spyOn(window, "getComputedStyle").mockImplementation(() => ({ lineHeight: `${20}px` }) as CSSStyleDeclaration);
     const tall = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get");
     tall.mockReturnValue(60);
@@ -84,7 +84,7 @@ describe("the reply field", () => {
     const root = createRoot(container);
     unmount = async () => { await act(async () => root.unmount()); container.remove(); };
     await act(async () => root.render(<Reply start={"가\n나\n다\n라\n마\n바\n사"} />));
-    expect(Number.parseFloat(q("textarea").style.height)).toBe(80);
+    expect(Number.parseFloat(q("textarea").style.height)).toBe(120);
     vi.restoreAllMocks();
   });
 });

@@ -950,6 +950,17 @@ pub(super) struct MemoryActionPayload {
     pub(super) change: Option<u64>,
 }
 
+impl MemoryActionPayload {
+    /// The cards it acts on: a bundle's, else the one it names.
+    pub(super) fn cards(&self) -> Vec<u64> {
+        if self.numbers.is_empty() {
+            self.number.into_iter().collect()
+        } else {
+            self.numbers.clone()
+        }
+    }
+}
+
 /// Opens a catalog Project's Memory for a screen; none closes it.
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct MemoryOpenPayload {
@@ -1720,6 +1731,14 @@ pub(super) struct AiSettingsPayload {
     /// 100, or `"none"`. A value that is neither is refused with the event.
     #[serde(default)]
     pub(super) usage_limit: Option<hide_ai::UsageLimit>,
+    /// Memory for every project. Either value also says the operator was
+    /// told of it: it comes from the one-time notice or from Settings, which
+    /// both say what Memory sends.
+    #[serde(default)]
+    pub(super) memory: Option<bool>,
+    /// Gives the model of the item `provider` names back to Hide (`알아서`).
+    #[serde(default)]
+    pub(super) model_auto: Option<bool>,
 }
 
 /// One pane search. An empty `term` clears the search rather than needing its
@@ -1970,6 +1989,8 @@ pub(super) enum Event {
     PlaceVisit(super::recent_places::PlaceVisitPayload),
     PaneViewing(super::pane_viewing::PaneViewingPayload),
     AgentWake(AgentWakePayload),
+    AgentContinue(AgentContinuePayload),
+    AutoSwitchSet(AutoSwitchSetPayload),
     WakeSleepingSession(SleepingSessionPayload),
     CheckSleepingSession(SleepingSessionPayload),
     PaneReopen(PaneTargetPayload),
@@ -2025,6 +2046,10 @@ pub(super) enum Event {
     SessionThreadClose,
     SessionThreadInput(super::session_thread::ThreadInputPayload),
     SessionThreadSwitch(super::session_thread::ThreadSwitchPayload),
+    /// `session_asks_answer`: `보내기` on the sheet of a pane that asks.
+    SessionAsksAnswer(super::asks_answer::AsksAnswerPayload),
+    /// `session_asks_take_back`: `취소` on its answers that wait.
+    SessionAsksTakeBack(super::asks_answer::AsksTakeBackPayload),
     SessionWorkSearch(super::links::RecordSearchPayload),
     SessionMissedStatus(super::links::MissedStatusPayload),
     BacklogAdd(super::backlog::BacklogAddPayload),
@@ -2106,6 +2131,7 @@ pub(super) enum Event {
     IssueSourceSet(IssueSourceSetPayload),
     ProjectSettingsSet(super::project_settings::SetPayload),
     AgentProfileChange(super::agent_profiles::ProfileChangePayload),
+    AgentAccountSignIn(super::account_sign_in::AccountSignInPayload),
     IssueSettingsSet(IssueSettingsSetPayload),
     ConductorSettingsSet(ConductorSettingsSetPayload),
     SettingsCopyAsk(super::settings_copy::SettingsCopyAskPayload),
@@ -2123,6 +2149,9 @@ pub(super) enum Event {
     /// `turn_answer_read`: the operator opened the whole answer on a turn
     /// card.
     TurnAnswerRead(super::turn_answer::TurnAnswerReadPayload),
+    /// `ask_context_read`: the operator opened a question a session put to
+    /// them, to read why it was asked.
+    AskContextRead(super::turn_answer::AskContextReadPayload),
     /// `mission_shown`: the mission the page's mission screen shows in its
     /// detail, or none (PRD mission-screen D-16).
     MissionShown(super::mission_events::MissionShownPayload),
@@ -2312,6 +2341,8 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "place_visit" => decode!(super::recent_places::PlaceVisitPayload, PlaceVisit),
         "pane_viewing" => decode!(super::pane_viewing::PaneViewingPayload, PaneViewing),
         "agent_wake" => decode!(AgentWakePayload, AgentWake),
+        "agent_continue" => decode!(AgentContinuePayload, AgentContinue),
+        "auto_switch_set" => decode!(AutoSwitchSetPayload, AutoSwitchSet),
         "wake_sleeping_session" => decode!(SleepingSessionPayload, WakeSleepingSession),
         "check_sleeping_session" => decode!(SleepingSessionPayload, CheckSleepingSession),
         "pane_reopen" => decode!(PaneTargetPayload, PaneReopen),
@@ -2402,6 +2433,12 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 super::session_thread::ThreadSwitchPayload,
                 SessionThreadSwitch
             )
+        }
+        "session_asks_answer" => {
+            decode!(super::asks_answer::AsksAnswerPayload, SessionAsksAnswer)
+        }
+        "session_asks_take_back" => {
+            decode!(super::asks_answer::AsksTakeBackPayload, SessionAsksTakeBack)
         }
         // Made by hided from a screen's `thread_input`; hided refuses a
         // client that sends it.
@@ -2546,6 +2583,10 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
             super::agent_profiles::ProfileChangePayload,
             AgentProfileChange
         ),
+        "agent_account_sign_in" => decode!(
+            super::account_sign_in::AccountSignInPayload,
+            AgentAccountSignIn
+        ),
         "issue_settings_set" => decode!(IssueSettingsSetPayload, IssueSettingsSet),
         "conductor_settings_set" => decode!(ConductorSettingsSetPayload, ConductorSettingsSet),
         "settings_copy_ask" => decode!(
@@ -2569,6 +2610,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         ),
         "mission_brief_read" => decode!(super::mission_brief::BriefReadPayload, MissionBriefRead),
         "turn_answer_read" => decode!(super::turn_answer::TurnAnswerReadPayload, TurnAnswerRead),
+        "ask_context_read" => decode!(super::turn_answer::AskContextReadPayload, AskContextRead),
         "mission_shown" => decode!(super::mission_events::MissionShownPayload, MissionShown),
         "mission_reopen" => decode!(MissionEndPayload, MissionReopen),
         "mission_handover" => decode!(MissionHandoverPayload, MissionHandover),
@@ -2789,6 +2831,8 @@ impl Runtime {
             Event::SessionThreadClose => self.close_session_thread(),
             Event::SessionThreadInput(payload) => self.send_session_thread_input(payload),
             Event::SessionThreadSwitch(payload) => self.switch_session_thread(payload),
+            Event::SessionAsksAnswer(payload) => self.answer_session_asks(payload),
+            Event::SessionAsksTakeBack(payload) => self.take_back_asks_answers(payload, None),
             Event::SessionWorkSearch(payload) => self.search_work_sessions(payload),
             Event::SessionMissedStatus(payload) => self.set_missed_status(payload),
             Event::BacklogAdd(payload) => self.add_backlog(payload),
@@ -2878,6 +2922,8 @@ impl Runtime {
             Event::PlaceVisit(payload) => self.record_place_visit(payload.place),
             Event::PaneViewing(payload) => self.view_pane(payload, crate::observed::now_unix_ms()),
             Event::AgentWake(payload) => self.request_agent_wake(payload),
+            Event::AgentContinue(payload) => self.request_agent_continue(payload),
+            Event::AutoSwitchSet(payload) => self.set_auto_switch(payload),
             Event::WakeSleepingSession(payload) => self.request_dormant_wake(&payload.sleep_id),
             Event::CheckSleepingSession(payload) => self.request_dormant_status(&payload.sleep_id),
             Event::PaneReopen(payload) => self.request_pane_reopen(&payload.pane_id),
@@ -4053,6 +4099,26 @@ impl Runtime {
                     );
                     return true;
                 }
+                // Hide's own script in the agent makes the fork for a CLI
+                // that has no option for one.
+                let machine = crate::address::pane_device(&pane_id).unwrap_or(self.node.as_str());
+                if let Err(refusal) = self.start_choice_hook(
+                    machine,
+                    &agent_kind,
+                    profile.as_ref().map(|profile| profile.id.0.as_str()),
+                    &launch,
+                    Some(&session_id),
+                ) {
+                    self.set_error(
+                        "pane.fork_hook_not_ready",
+                        format!(
+                            "Pane {pane_id} is not forked: Hide's plugin in the agent makes the fork, and it is not in place ({})",
+                            refusal.code()
+                        ),
+                        false,
+                    );
+                    return true;
+                }
                 self.fork_sequence += 1;
                 let name = fork_name(
                     &pane_id,
@@ -4775,6 +4841,7 @@ impl Runtime {
             Event::IssueSourceSet(payload) => self.set_issue_source(payload),
             Event::ProjectSettingsSet(payload) => self.set_project_settings(payload),
             Event::AgentProfileChange(payload) => self.change_agent_profile(payload),
+            Event::AgentAccountSignIn(payload) => self.account_sign_in(payload),
             Event::IssueSettingsSet(payload) => self.set_issue_settings(payload),
             Event::SettingsCopyAsk(payload) => self.ask_settings_copy(payload),
             Event::SettingsCopyApply(payload) => self.apply_settings_copy(payload),
@@ -4826,6 +4893,7 @@ impl Runtime {
             Event::MissionAttention(payload) => self.mission_attention_event(payload),
             Event::MissionBriefRead(payload) => self.mission_brief_read(payload),
             Event::TurnAnswerRead(payload) => self.turn_answer_read(payload),
+            Event::AskContextRead(payload) => self.ask_context_read(payload),
             Event::MissionShown(payload) => self.mission_shown(payload),
             Event::MissionReopen(payload) => self.mission_reopen_event(&payload.mission),
             Event::MissionHandover(payload) => {
@@ -5284,6 +5352,8 @@ impl Runtime {
                     // `agent_sleep_set` owns the setting and the core owns
                     // the sleep records; a shared save carries both through.
                     agent_sleep_after_hours: current.agent_sleep_after_hours,
+                    // `auto_switch_set` owns it.
+                    auto_switch: current.auto_switch,
                     // Settings › Issues owns these through their own events.
                     project_issue_sources: current.project_issue_sources,
                     issue_settings: current.issue_settings,

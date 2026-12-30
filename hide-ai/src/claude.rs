@@ -47,6 +47,11 @@ use crate::{
 /// thinking took 56 to 81 s. Measured 2026-10-02 on claude 2.1.287.
 pub const DEFAULT_MODEL: &str = "sonnet";
 
+/// What Memory is asked for while nobody picked a model: it reads every
+/// conversation in the background, where nobody waits for the answer, so the
+/// cheaper token matters more than the seconds its thinking takes.
+pub const LIGHT_MODEL: &str = "haiku";
+
 /// The variable and value that turn thinking off for a model turn.
 ///
 /// Print mode thinks by default, and a background answer is a short JSON
@@ -119,10 +124,11 @@ pub struct ClaudeConfig {
     pub binary: PathBuf,
     /// A model alias (`haiku`, `sonnet`, `opus`, `fable`) or a full name.
     pub model: String,
-    /// Working directory for the child. A neutral directory keeps a project's
-    /// own CLAUDE.md out of the prompt; `--setting-sources ''` does not stop
-    /// CLAUDE.md discovery, the directory does.
-    pub cwd: PathBuf,
+    /// The folder a child runs in; `None` is Hide AI's own
+    /// (`runner::folder`), which keeps a project's own CLAUDE.md out of the
+    /// prompt: `--setting-sources ''` does not stop CLAUDE.md discovery, the
+    /// folder does.
+    pub cwd: Option<PathBuf>,
     /// The `PATH` the CLI is looked for on and run with. `None` is this
     /// account's search (`hide_platform::programs`); a caller that has to
     /// choose it, such as a test with a stand-in login shell, gives one built
@@ -139,7 +145,7 @@ impl Default for ClaudeConfig {
         Self {
             binary: PathBuf::from("claude"),
             model: DEFAULT_MODEL.to_owned(),
-            cwd: std::env::temp_dir(),
+            cwd: None,
             search_path: None,
             run: ItemRun::default(),
         }
@@ -275,7 +281,7 @@ impl ClaudeCliBackend {
             &Spec {
                 binary: &binary,
                 args: &Self::usage_arguments(),
-                cwd: &self.config.cwd,
+                cwd: self.config.cwd.as_deref(),
                 stdin: None,
                 environment: Environment::Login,
                 set: &variables,
@@ -366,7 +372,7 @@ impl ClaudeCliBackend {
             &Spec {
                 binary,
                 args: &Self::models_arguments(),
-                cwd: &self.config.cwd,
+                cwd: self.config.cwd.as_deref(),
                 stdin: Some(Self::MODELS_REQUESTS),
                 environment: Environment::Inherit,
                 set: &self.config.run.set(),
@@ -584,7 +590,7 @@ impl AiBackend for ClaudeCliBackend {
             &Spec {
                 binary: &binary,
                 args: &Self::auth_arguments(),
-                cwd: &self.config.cwd,
+                cwd: self.config.cwd.as_deref(),
                 stdin: None,
                 environment: Environment::Inherit,
                 set: &self.config.run.set(),
@@ -673,7 +679,7 @@ impl AiBackend for ClaudeCliBackend {
                     &system,
                     schema,
                 ),
-                cwd: &self.config.cwd,
+                cwd: self.config.cwd.as_deref(),
                 stdin: Some(&request.input),
                 environment: Environment::Inherit,
                 set: &variables,

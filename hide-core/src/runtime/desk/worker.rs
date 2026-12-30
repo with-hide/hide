@@ -852,11 +852,12 @@ mod tests {
     ) -> Vec<(&'static str, (DeskAgentState, Option<String>))> {
         AdapterId::all()
             .filter_map(|adapter| {
-                // The catalog's six by their kinds, and Hermes, which its
-                // built-in file adds.
-                let name = ["claude", "codex", "grok", "pi", "omp", "agy", "hermes"]
-                    .into_iter()
-                    .find(|name| *name == adapter.as_str())?;
+                // Every built-in agent but Echo, by its kind.
+                let name = [
+                    "claude", "codex", "grok", "pi", "omp", "agy", "hermes", "opencode",
+                ]
+                .into_iter()
+                .find(|name| *name == adapter.as_str())?;
                 Some((
                     name,
                     look(
@@ -880,13 +881,14 @@ mod tests {
             [
                 ("claude", fetched()),
                 ("codex", fetched()),
+                ("agy", (DeskAgentState::Ready, None)),
                 ("grok", (DeskAgentState::Ready, None)),
                 ("pi", fetched()),
                 ("omp", (DeskAgentState::Ready, None)),
-                ("agy", (DeskAgentState::Ready, None)),
                 // An agent a definition file adds runs its own program:
                 // nothing is fetched for it.
                 ("hermes", (DeskAgentState::Ready, None)),
+                ("opencode", (DeskAgentState::Ready, None)),
             ]
         );
         // An installed adapter is ready without the network.
@@ -906,11 +908,11 @@ mod tests {
             ("codex", (DeskAgentState::CliMissing, Some("codex".into())))
         );
         assert_eq!(
-            looked[3],
+            looked[4],
             ("pi", (DeskAgentState::CliMissing, Some("pi".into())))
         );
         assert_eq!(
-            looked[4],
+            looked[5],
             ("omp", (DeskAgentState::CliMissing, Some("omp".into())))
         );
         // The program an added agent's `[acp] run` starts with.

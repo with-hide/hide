@@ -536,15 +536,11 @@ impl AgentRuntime {
     /// folder (`crate::plugin`), and Grok's, Cursor's and agy's hooks are
     /// written by `crate::guidance`; none has a settings file.
     pub const fn from_dialect(dialect: hide_agent_adapter::HookDialect) -> Option<Self> {
-        match dialect {
-            hide_agent_adapter::HookDialect::ClaudeCode => Some(Self::ClaudeCode),
-            hide_agent_adapter::HookDialect::Codex => Some(Self::Codex),
-            hide_agent_adapter::HookDialect::Grok
-            | hide_agent_adapter::HookDialect::Cursor
-            | hide_agent_adapter::HookDialect::Pi
-            | hide_agent_adapter::HookDialect::Omp
-            | hide_agent_adapter::HookDialect::Antigravity
-            | hide_agent_adapter::HookDialect::Hermes => None,
+        use hide_agent_adapter::{HookDialect, HookInstall};
+        match dialect.adapter().hook {
+            HookInstall::Runtime(HookDialect::ClaudeCode) => Some(Self::ClaudeCode),
+            HookInstall::Runtime(HookDialect::Codex) => Some(Self::Codex),
+            _ => None,
         }
     }
 

@@ -198,6 +198,13 @@
                 "device_id": {
                     "type": "string"
                 },
+                "group_unplaced": {
+                    "description": "On the answer of `hide agent spawn --group` alone: why the agent's tab is not in that group (`group_limit`, the checkout holds as many groups as it can). The agent runs in a tab outside every group, which goes in the group once the checkout has room for it; absent otherwise.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "hostScope": {
                     "type": "string"
                 },
@@ -588,6 +595,13 @@
                 "device_id": {
                     "type": "string"
                 },
+                "group_unplaced": {
+                    "description": "On the answer of `hide agent spawn --group` alone: why the agent's tab is not in that group (`group_limit`, the checkout holds as many groups as it can). The agent runs in a tab outside every group, which goes in the group once the checkout has room for it; absent otherwise.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "hostScope": {
                     "type": "string"
                 },
@@ -732,6 +746,13 @@
                         },
                         "device_id": {
                             "type": "string"
+                        },
+                        "group_unplaced": {
+                            "description": "On the answer of `hide agent spawn --group` alone: why the agent's tab is not in that group (`group_limit`, the checkout holds as many groups as it can). The agent runs in a tab outside every group, which goes in the group once the checkout has room for it; absent otherwise.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
                         },
                         "hostScope": {
                             "type": "string"
@@ -1518,6 +1539,13 @@
                 },
                 "device_id": {
                     "type": "string"
+                },
+                "group_unplaced": {
+                    "description": "On the answer of `hide agent spawn --group` alone: why the agent's tab is not in that group (`group_limit`, the checkout holds as many groups as it can). The agent runs in a tab outside every group, which goes in the group once the checkout has room for it; absent otherwise.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "hostScope": {
                     "type": "string"
@@ -2942,6 +2970,7 @@
                     "type": "object"
                 }
             },
+            "description": "`hide letter send`, `reply`, `show`, `ack` and `cancel`: the letter.",
             "properties": {
                 "answer_wait_ended": {
                     "anyOf": [
@@ -3177,6 +3206,13 @@
                 "waiting_answer": {
                     "type": "boolean"
                 },
+                "waits": {
+                    "description": "Why the caller's own letter does not wake its recipient, and what reads it, in one line, while the letter waits; absent for any other letter.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "watch_warning": {
                     "anyOf": [
                         {
@@ -3236,7 +3272,7 @@
                 "bell_ended",
                 "core_id"
             ],
-            "title": "Letter",
+            "title": "LetterAnswer",
             "type": "object"
         },
         "mission": {
@@ -6964,6 +7000,79 @@
         },
         {
             "answers": [
+                "agent"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "agent switch",
+            "options": [
+                {
+                    "name": "--profile",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--actor",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "agent_pane_required",
+                "agent_unavailable",
+                "agent_ended",
+                "parent_authority_required",
+                "actor_identity_conflict",
+                "agent_switch_unsupported",
+                "agent_switch_working",
+                "agent_switch_waiting_for_you",
+                "agent_switch_activity_unknown",
+                "agent_switch_no_conversation",
+                "agent_switch_unsent_text",
+                "agent_switch_waking",
+                "agent_switch_running",
+                "agent_switch_busy",
+                "agent_switch_unreachable",
+                "agent_switch_not_ended",
+                "agent_switch_not_copied",
+                "agent_switch_diverged",
+                "agent_switch_not_resumed",
+                "agent_switch_not_opened",
+                "agent_switch_not_started",
+                "agent_switch_folder_trust",
+                "agent_switch_sign_in",
+                "agent_switch_question",
+                "profile_gone",
+                "profile_refused",
+                "profile_signed_out",
+                "profile_invalid",
+                "profiles_unread",
+                "profile_unanswered",
+                "profiles_unsupported"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
                 "agent_archived"
             ],
             "arguments": [
@@ -7040,6 +7149,14 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--group",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
                 },
                 {
                     "name": "--name",
@@ -7233,6 +7350,10 @@
                 "beside_tab_busy",
                 "beside_with_parent",
                 "beside_pane_unavailable",
+                "group_with_beside",
+                "group_with_parent",
+                "invalid_group_name",
+                "group_limit",
                 "plan_missing",
                 "plan_node_unknown",
                 "plan_node_finished",
@@ -15571,7 +15692,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:8208ef40bf01c30872506f5e18a0cc5723aee7dcec613e39078492a63a0b90bf",
+    "digest": "sha256:f5ad978f81e6fc15a991271a3bb777315eed0ac298ed2e1d4f9befba123e3594",
     "envelopes": {
         "access": {
             "answer": "value",

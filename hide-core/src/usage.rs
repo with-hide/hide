@@ -816,7 +816,7 @@ mod tests {
     #[test]
     fn registry_has_all_agents_but_only_three_distinct_limit_reads() {
         let rows = AgentUsage::initial_rows();
-        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.len(), hide_agent_adapter::ADAPTERS.len());
         assert_eq!(
             rows.iter()
                 .filter(|r| matches!(r.limits, Cell::Loading))

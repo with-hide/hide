@@ -171,7 +171,10 @@ fn an_ended_pairing_leaves_the_thread_and_nothing_else() {
         pair.mac
             .call(json!({"send": {"thread": thread, "text": "이제 네가 해 줘"}}))
             .unwrap();
-        assert!(pair.mac.sent().text.contains("이제 네가 해 줘"));
+        // The first answer goes back to the room as well, since the follow-up
+        // came before it had: its turn may start first.
+        let next = std::iter::repeat_with(|| pair.mac.sent()).find(|turn| turn.thread == thread);
+        assert!(next.unwrap().text.contains("이제 네가 해 줘"));
     }
 }
 

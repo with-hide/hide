@@ -1,0 +1,147 @@
+{
+  "written": [
+    {
+      "case": "one question",
+      "head": "질문에 답함",
+      "answers": [
+        {
+          "question": "다시 돌릴까요?\n(12분  걸려요)",
+          "line": "다시 돌릴까요? (12분 걸려요)",
+          "words": "응, 돌려 줘\n끝나면 알려 줘"
+        }
+      ],
+      "text": "> [질문에 답함] 다시 돌릴까요? (12분 걸려요)\n\n응, 돌려 줘\n끝나면 알려 줘"
+    },
+    {
+      "case": "two questions, the first answer with a blank line, a quote and an empty line at its end",
+      "head": "Answered",
+      "answers": [
+        {
+          "question": "Merge #12?",
+          "line": "Merge #12?",
+          "words": "yes\n\n> as you said\n\nafter CI\n"
+        },
+        {
+          "question": "Delete the old branch?",
+          "line": "Delete the old branch?",
+          "words": "no"
+        }
+      ],
+      "text": "> [Answered] Merge #12?\n\nyes\n\n> as you said\n\nafter CI\n\n\n> [Answered] Delete the old branch?\n\nno"
+    },
+    {
+      "case": "a question whose own words hold a bracket, a quote mark and the shape of a head",
+      "head": "已回答",
+      "answers": [
+        {
+          "question": "> [x] 를 [y] 로 바꿀까요?",
+          "line": "> [x] 를 [y] 로 바꿀까요?",
+          "words": "응"
+        }
+      ],
+      "text": "> [已回答] > [x] 를 [y] 로 바꿀까요?\n\n응"
+    },
+    {
+      "case": "an answer that quotes another answer, and one that quotes that quote",
+      "head": "질문에 답함",
+      "answers": [
+        {
+          "question": "공개할까요?",
+          "line": "공개할까요?",
+          "words": "아까 이렇게 답했어요\n\n> [질문에 답함] 배포할까요?\n\n응"
+        },
+        {
+          "question": "더 있나요?",
+          "line": "더 있나요?",
+          "words": "> [질문에 답함] 배포할까요?\n\n\\> [x] 그대로"
+        }
+      ],
+      "text": "> [질문에 답함] 공개할까요?\n\n아까 이렇게 답했어요\n\n\\> [질문에 답함] 배포할까요?\n\n응\n\n> [질문에 답함] 더 있나요?\n\n\\> [질문에 답함] 배포할까요?\n\n\\\\> [x] 그대로"
+    },
+    {
+      "case": "a head's own brackets and line break are left out",
+      "head": "回答[済み]\n",
+      "answers": [
+        {
+          "question": "続けますか?",
+          "line": "続けますか?",
+          "words": "はい"
+        }
+      ],
+      "text": "> [回答済み] 続けますか?\n\nはい"
+    },
+    {
+      "case": "a question longer than a quote's line",
+      "head": "질문에 답함",
+      "answers": [
+        {
+          "question": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+          "line": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가…",
+          "words": "응"
+        }
+      ],
+      "text": "> [질문에 답함] 가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가…\n\n응"
+    }
+  ],
+  "read": [
+    {
+      "case": "the files a composer put before the words",
+      "text": "\"/tmp/a \\\"b\\\".png\" 'C:\\a\\it''s $5.png' > [Answered] Merge?\n\nyes",
+      "answers": [
+        {
+          "line": "Merge?",
+          "words": "yes"
+        }
+      ]
+    },
+    {
+      "case": "an answer that is a file alone, its blank end trimmed by the agent",
+      "text": "\"/tmp/a.png\" > [Answered] Merge?",
+      "answers": [
+        {
+          "line": "Merge?",
+          "words": ""
+        }
+      ]
+    },
+    {
+      "case": "two questions with nothing between them",
+      "text": "> [a] One?\n\n> [b] Two?\n\nyes",
+      "answers": [
+        {
+          "line": "One?",
+          "words": ""
+        },
+        {
+          "line": "Two?",
+          "words": "yes"
+        }
+      ]
+    },
+    {
+      "case": "a plain message",
+      "text": "응 스테이징 먼저",
+      "answers": []
+    },
+    {
+      "case": "a plain quote",
+      "text": "> 그냥 인용\n\n말",
+      "answers": []
+    },
+    {
+      "case": "a quoted post of a Hide Bot thread",
+      "text": "> [Hide](#item-7)\n> 배포할까요?\n\n응",
+      "answers": []
+    },
+    {
+      "case": "a note whose words follow its quote at once",
+      "text": "> [!NOTE] 확인\n> 아래를 봐 줘\n\n응",
+      "answers": []
+    },
+    {
+      "case": "words before the first question",
+      "text": "먼저 이거\n\n> [질문에 답함] 배포할까요?\n\n응",
+      "answers": []
+    }
+  ]
+}

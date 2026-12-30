@@ -32,7 +32,7 @@ import { DEVICE_BOT_MOMENTS, deviceMoment } from "./deviceBotData";
 import { noticeItem } from "../noticeStandIn";
 import type { Away } from "../mobile/link";
 import { NO_CHOICE } from "../mobile/start";
-import { START_BOX, type ComposerFile } from "../mobile/uploads";
+import { REPLY_BAR, START_BOX, type ComposerFile, type LeftOut } from "../mobile/uploads";
 import { sampleShot } from "../components/sample-shot";
 import { patch, usePhone, type BotDraft, type BotPage } from "../mobile/store";
 import { followVisualViewport } from "../mobile/viewport";
@@ -42,17 +42,20 @@ import { FLOW_MISSIONS, PRESETS_MISSION, RELEASE_MISSION, phoneMissions, type Ph
 import { AGENT_PR, FAILED_PR, PR_FILE, READY_PR, phoneFeedback, phonePrRead, phonePrs } from "./mobilePhonePrsData";
 import { ASKING, START_ITEM, TALK, phoneBotAutomations, phoneBotTalk, trailerMission } from "./mobilePhoneBotData";
 import { PHONE_FILLED, PHONE_VOICE_SCENES, phoneVoiceStandIn, usePhoneVoiceScene, type PhoneVoiceSceneState } from "./voiceScene";
-import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneTerminalDetail, phoneLookDetail, phoneLookGroups, phoneRoomDetail, phoneRoomGroups, phoneSent, atWork, phoneUsage, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
+import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneTerminalDetail, phoneLookDetail, phoneLookGroups, phoneRoomDetail, phoneRoomGroups, phoneSent, withFilesAgain, atWork, phoneUsage, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
 import { agentPlace } from "../mobile/sentWords";
 
 /** The start sheet: its words alone, with files going up beside them, where a file cannot go, and listening. */
 /** Words just sent, which the computer does not show yet (mission-186): to a session at rest, to one at work, and to a bot's thread; then said with no link, and waiting for the person once it is back. */
-const PHONE_SENT_SCENES = ["phone-sent", "phone-sent-waits", "phone-bot-sent", "phone-kept", "phone-kept-asks", "phone-bot-kept-asks"] as const;
+const PHONE_SENT_SCENES = ["phone-sent", "phone-sent-waits", "phone-bot-sent", "phone-kept", "phone-kept-files", "phone-kept-files-up", "phone-kept-asks", "phone-bot-kept-asks", "phone-bot-kept-files-up"] as const;
 type PhoneSentScene = (typeof PHONE_SENT_SCENES)[number];
-const PHONE_START_SCENES = ["phone-start", "phone-start-files", "phone-start-no-files", "phone-start-voice"] as const;
+/** Files on a reply's box: going up again after a lost link, and stopped after the third; refused by the computer, past the message's 40 MB, and photos of a kind the phone cannot draw. */
+const PHONE_FILES_SCENES = ["phone-files-again", "phone-files-cut", "phone-files-refused", "phone-files-too-much", "phone-files-heic"] as const;
+type PhoneFilesScene = (typeof PHONE_FILES_SCENES)[number];
+const PHONE_START_SCENES = ["phone-start", "phone-start-no-list", "phone-start-files", "phone-start-no-files", "phone-start-voice"] as const;
 type PhoneStartScene = (typeof PHONE_START_SCENES)[number];
 
-export type PhoneSceneState = "phone-parts" | "phone-ask" | "phone-asks" | "phone-automation" | "phone-automation-asking" | "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-gathered-devices" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | PhoneStartScene | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhoneFlowScene | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-room" | "phone-room-asks" | "phone-room-asks-open" | "phone-room-running" | PhoneSentScene | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-voice" | "phone-conversation-notices" | "phone-conversation-new" | "phone-find" | "phone-keys" | "phone-bot-thread" | "phone-bot-queued" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older" | "phone-bot-model-sheet" | BotToBotPhoneScene | DevicePhoneScene;
+export type PhoneSceneState = "phone-parts" | "phone-ask" | "phone-asks" | "phone-automation" | "phone-automation-asking" | "phone-connecting" | "phone-add" | "phone-list" | "phone-agents-no-bots" | "phone-gathered" | "phone-gathered-devices" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | PhoneStartScene | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | "phone-mission-net" | "phone-mission-net-parent" | "phone-mission-net-old" | PhoneFlowScene | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-room" | "phone-room-asks" | "phone-room-asks-open" | "phone-room-running" | PhoneSentScene | PhoneFilesScene | "phone-conversation" | "phone-conversation-rail" | "phone-conversation-voice" | "phone-conversation-notices" | "phone-conversation-new" | "phone-find" | "phone-keys" | "phone-bot-thread" | "phone-bot-queued" | "phone-bot-room" | PhoneTalkScene | "phone-bot-model" | "phone-bot-model-long" | "phone-bot-model-older" | "phone-bot-model-sheet" | BotToBotPhoneScene | DevicePhoneScene;
 
 /** A bot's lasting conversation (drawings 14-1 to 14-5): the conversation, a new thread written from a message, a thread that asks, its threads, and its box while its agent is signed out. */
 const PHONE_TALK_SCENES = ["phone-bot-talk", "phone-bot-talk-new", "phone-bot-talk-start", "phone-bot-talk-thread", "phone-bot-talk-threads", "phone-bot-talk-blocked", "phone-bot-auto", "phone-bot-auto-list", ...PHONE_VOICE_SCENES.map((one) => one.state)] as const;
@@ -87,6 +90,8 @@ const CATALOG = {
 
 /** The start sheet's (`phone-start`): a project whose machine lists a second Claude account, which its starts run in. */
 const START_CATALOG: StartCatalog = { ...CATALOG, targets: [{ id: "c1", device_id: "local", place: "shop-api · main", project: "shop-api", project_id: "p1", branch: "main", main: true, device_label: null, connected: true, files: true, profiles: { claude: "회사" } }] };
+/** An agent with no model list, whose page takes a typed name. */
+const NO_LIST_CATALOG: StartCatalog = { ...START_CATALOG, kinds: [...START_CATALOG.kinds, { id: "hermes", models: [], efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] }], remembered: { ...START_CATALOG.remembered, kind: "hermes" } };
 /** A machine whose node dials this computer, which takes no file from a phone. */
 const NO_FILES_CATALOG: StartCatalog = { ...START_CATALOG, targets: [{ ...START_CATALOG.targets[0]!, id: "c2", device_id: "studio", device_label: "studio", files: false, profiles: undefined }] };
 const START_TEXT = "이 화면처럼 정산표를 보여 줘. 엑셀 칸 이름은 그대로 써 줘.";
@@ -95,6 +100,22 @@ const startFiles = (): ComposerFile[] => [
   { id: "s1", box: START_BOX, name: "IMG_2041.jpg", size: 1_258_291, kind: "photo", thumb: sampleShot(), state: "ready", sent: 1_258_291, reason: null },
   { id: "s2", box: START_BOX, name: "정산표.xlsx", size: 86_016, kind: "file", thumb: null, state: "uploading", sent: 48_000, reason: null },
 ];
+
+/** Three files on the reply bar of `PHONE_FILES_SCENES`: in, or two of them going up again, stopped or refused, each with its own reason. */
+const replyFiles = (state: string): ComposerFile[] =>
+  ["IMG_2041.jpg", "IMG_2042.jpg", "test.log"].map((name, at) => {
+    const photo = name.endsWith(".jpg");
+    const file: ComposerFile = { id: `r${at}`, box: REPLY_BAR, name, size: 1_258_291, kind: photo ? "photo" : "file", thumb: photo ? sampleShot() : null, state: "ready", sent: 1_258_291, reason: null };
+    if (at > 0 && state === "phone-files-again") return { ...file, state: "uploading", sent: at === 1 ? 500_000 : 0, lost: "again" };
+    if (at > 0 && state === "phone-files-cut") return { ...file, state: "failed", sent: 0, reason: "cut" };
+    return state === "phone-files-refused" && at > 0 ? { ...file, state: "failed", sent: 0, reason: at === 1 ? "stage_failed" : "staging_full" } : file;
+  });
+/** What the last pick left out there. */
+const replyLeftOut = (state: string): Record<string, LeftOut[]> => {
+  const kind = state === "phone-files-too-much" ? "too_much" : state === "phone-files-heic" ? "photo_kind" : null;
+  const names = kind === "too_much" ? ["녹화.mp4", "정산표.xlsx"] : ["IMG_0042.HEIC"];
+  return kind ? { [REPLY_BAR]: [{ kind, files: names.map((name) => ({ name, size: 0 })) }] } : {};
+};
 
 /** A Hide Bot thread on the phone whose agent reported its context (`phone-bot-thread`): the reply box draws the share before send. */
 const BOT_THREAD = 12;
@@ -224,7 +245,7 @@ function reviewAsk(): PhoneBotAsk {
 }
 
 /** The scene names this component draws: the list, the device sheet, the missions tab and a mission (its decision with nothing to look at, or with Views linked to it), the PR tab and the 볼 것 tab with its viewers. */
-export const PHONE_SCENES: readonly string[] = ["phone-parts", "phone-ask", "phone-asks", "phone-automation", "phone-automation-asking", "phone-connecting", "phone-add", "phone-list", "phone-agents-no-bots", "phone-gathered", "phone-gathered-devices", "phone-add-hint", "phone-list-cut", "phone-devices", ...PHONE_START_SCENES, "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", "phone-mission-net", "phone-mission-net-parent", "phone-mission-net-old", ...Object.keys(FLOW_MISSIONS), ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-room", "phone-room-asks", "phone-room-asks-open", "phone-room-running", ...PHONE_SENT_SCENES, "phone-conversation", "phone-conversation-rail", "phone-conversation-voice", "phone-conversation-notices", "phone-conversation-new", "phone-find", "phone-keys", "phone-bot-thread", "phone-bot-queued", "phone-bot-room", ...PHONE_TALK_SCENES, "phone-bot-model", "phone-bot-model-long", "phone-bot-model-older", "phone-bot-model-sheet", ...BOT_TO_BOT_PHONE, ...DEVICE_PHONE];
+export const PHONE_SCENES: readonly string[] = ["phone-parts", "phone-ask", "phone-asks", "phone-automation", "phone-automation-asking", "phone-connecting", "phone-add", "phone-list", "phone-agents-no-bots", "phone-gathered", "phone-gathered-devices", "phone-add-hint", "phone-list-cut", "phone-devices", ...PHONE_START_SCENES, "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", "phone-mission-net", "phone-mission-net-parent", "phone-mission-net-old", ...Object.keys(FLOW_MISSIONS), ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-room", "phone-room-asks", "phone-room-asks-open", "phone-room-running", ...PHONE_SENT_SCENES, ...PHONE_FILES_SCENES, "phone-conversation", "phone-conversation-rail", "phone-conversation-voice", "phone-conversation-notices", "phone-conversation-new", "phone-find", "phone-keys", "phone-bot-thread", "phone-bot-queued", "phone-bot-room", ...PHONE_TALK_SCENES, "phone-bot-model", "phone-bot-model-long", "phone-bot-model-older", "phone-bot-model-sheet", ...BOT_TO_BOT_PHONE, ...DEVICE_PHONE];
 
 /** The `-cut` states: a list hided cut to fit one relay message, with the line that counts what it left out. */
 const CUT = { agents: 37, missions: 3 };
@@ -247,7 +268,8 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
   const asks = state === "phone-ask" ? 1 : state === "phone-asks" ? 3 : 0;
   // Something of every kind over the box: a question, three, or none.
   const roomAsks = state === "phone-room" ? 1 : state === "phone-room-asks" || state === "phone-room-asks-open" ? 3 : state === "phone-room-running" ? 0 : null;
-  const conversation = roomAsks !== null || state === "phone-conversation" || state === "phone-conversation-rail" || state === "phone-conversation-voice" || state === "phone-conversation-notices" || state === "phone-conversation-new" || state === "phone-find" || state === "phone-keys" || state === "phone-sent" || state === "phone-sent-waits" || state === "phone-kept" || state === "phone-kept-asks" || asks > 0;
+  const boxed = (PHONE_FILES_SCENES as readonly string[]).includes(state);
+  const conversation = roomAsks !== null || state === "phone-conversation" || state === "phone-conversation-rail" || state === "phone-conversation-voice" || state === "phone-conversation-notices" || state === "phone-conversation-new" || state === "phone-find" || state === "phone-keys" || state === "phone-sent" || state === "phone-sent-waits" || state.startsWith("phone-kept") || boxed || asks > 0;
   const starting = (PHONE_START_SCENES as readonly string[]).includes(state);
   const talkScene = (PHONE_TALK_SCENES as readonly string[]).includes(state);
   const flow = state in FLOW_MISSIONS ? FLOW_MISSIONS[state as PhoneFlowScene] : null;
@@ -284,8 +306,8 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
       missionFolds: missionPage ? { [`done:${opened}`]: true } : {}, missionDrafts: {}, missionAnswer: null, missionAnswerError: null,
       prs, prOpen: prKey, prFiles: true, prFile: state.startsWith("phone-pr-file") ? PR_FILE : null, prRead: state.startsWith("phone-pr-file") ? phonePrRead(state) : null, prPending: null, prNotice: null, prDelegated: null,
       prConfirm: state === "phone-pr-merge" && page ? confirmOf(page, prHostOf(page, prs.projects)) : null,
-      startCatalog: state === "phone-pr-delegate" ? CATALOG : state === "phone-start-no-files" ? NO_FILES_CATALOG : starting ? START_CATALOG : null,
-      takesFiles: starting || conversation, files: state === "phone-start-files" ? startFiles() : [],
+      startCatalog: state === "phone-pr-delegate" ? CATALOG : state === "phone-start-no-files" ? NO_FILES_CATALOG : state === "phone-start-no-list" ? NO_LIST_CATALOG : starting ? START_CATALOG : null,
+      takesFiles: starting || conversation, files: state === "phone-start-files" ? startFiles() : boxed ? replyFiles(state) : [], fileNotices: replyLeftOut(state),
       ...(starting ? { startSheet: { ...before.startSheet, open: true, text: state === "phone-start-files" ? START_TEXT : "" } } : {}),
       prDelegate: state === "phone-pr-delegate" && page
         ? { key: page.key, prompt: "", edited: false, choice: NO_CHOICE, feedbackId: "gallery-feedback", pending: null, error: null }
@@ -345,13 +367,19 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
       const { groups: listed, detail } = usePhone.getState();
       patch({ ...phoneSent(agentPlace(detail!.key), language, false, state === "phone-kept" ? "later" : "asks"), groups: atWork(listed!, false), ...(state === "phone-kept" ? { connected: false, away: "reconnecting" as const } : {}) });
     }
+    if (state === "phone-kept-files" || state === "phone-kept-files-up") {
+      const { groups: listed, detail } = usePhone.getState();
+      const linked = state === "phone-kept-files-up";
+      patch({ ...withFilesAgain(phoneSent(agentPlace(detail!.key), language, false, "later"), sampleShot(), linked), groups: atWork(listed!, false), ...(linked ? {} : { connected: false, away: "reconnecting" as const }) });
+    }
     if (state === "phone-sent" || state === "phone-sent-waits") {
       const { groups: listed, detail } = usePhone.getState();
       const waits = state === "phone-sent-waits";
       patch({ ...phoneSent(agentPlace(detail!.key), language, waits), groups: atWork(listed!, waits), queues: true, detail: { ...detail!, queue: waits ? { state: "waiting", max: 8, full: false, lines: [{ id: 1, text: language === "ko" ? "문서도 같이 고쳐 줘" : "Fix the docs too", files: [], sending: false }] } : null } });
     }
-    if (state === "phone-bot-sent" || state === "phone-bot-kept-asks") {
-      patch({ tab: "agents", botOpen: PHONE_BOT.id, threadOpen: BOT_THREAD, ...phoneSent(`thread:${BOT_THREAD}`, language, false, state === "phone-bot-sent" ? undefined : "asks"), bots: { bots: [PHONE_BOT], rows: [BOT_ROW], omitted: 0, asks: [], unreadable: false }, botPage: { thread: BOT_THREAD, page: BOT_PAGE, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false } });
+    if (state === "phone-bot-sent" || state === "phone-bot-kept-asks" || state === "phone-bot-kept-files-up") {
+      const said = phoneSent(`thread:${BOT_THREAD}`, language, false, state === "phone-bot-sent" ? undefined : "asks");
+      patch({ tab: "agents", botOpen: PHONE_BOT.id, threadOpen: BOT_THREAD, ...(state === "phone-bot-kept-files-up" ? withFilesAgain(said, sampleShot(), true) : said), bots: { bots: [PHONE_BOT], rows: [BOT_ROW], omitted: 0, asks: [], unreadable: false }, botPage: { thread: BOT_THREAD, page: BOT_PAGE, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false } });
     }
     // The feedback the core read for the hand-over, as the frame carries it.
     if (state === "phone-pr-delegate") patch({ prs: { ...prs, feedback: phoneFeedback("gallery-feedback") } });
@@ -397,7 +425,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
           <div className="flex h-screen flex-col">
             {state === "phone-device-call" ? <BotRoom bot={devicePhoneState(state).bots.bots[0]!} /> : <BotThread bot={TALK_BOTS[0]!} thread={devicePhoneState(state).threadOpen!} />}
           </div>
-        ) : state === "phone-bot-thread" || state === "phone-bot-queued" || state === "phone-bot-sent" || state === "phone-bot-kept-asks" || MODEL_SCENES.includes(state) ? (
+        ) : state === "phone-bot-thread" || state === "phone-bot-queued" || state === "phone-bot-sent" || state.startsWith("phone-bot-kept") || MODEL_SCENES.includes(state) ? (
           <div className="flex h-screen flex-col">
             <BotThread bot={PHONE_BOT} thread={BOT_THREAD} />
           </div>

@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
 import { clientI18n } from "./i18n/translator";
 import type { DeskItem, DeskLiveTurn, DeskThreadAsk, DeskThreadRow } from "./snapshot";
-import { lineAt, lineRetries, lineWords, pastThread, shownLines, startedByItem, threadTitles, toldThreads, withStarted } from "./talkLines";
+import { bringsResult, lineAt, lineRetries, lineWords, pastThread, shownLines, startedByItem, threadTitles, toldThreads, withStarted } from "./talkLines";
 
 const TALK = 99;
 const row = (number: number, extra: Partial<DeskThreadRow> = {}): DeskThreadRow => ({
@@ -29,6 +29,12 @@ describe("the threads started from a message", () => {
     expect([...startedByItem(held.values(), TALK)].map(([item, rows]) => [item, rows.map((one) => one.number)])).toEqual([[2, [1]]]);
     const elsewhere = row(8, { origin: { conversation: 7, item: 2, opened_by: "bot", asked_in: "conversation" } });
     expect([...startedByItem([elsewhere], TALK)]).toEqual([]);
+  });
+
+  // Decision of 2026-12-28: the message that tells a result is headed by its thread, so what brought it is drawn once.
+  it("bring a result by a letter the main conversation draws no line for, and a call by one it does", () => {
+    const letter = (letter_kind: string, thread?: number) => ({ kind: "letter", letter_kind, ...(thread === undefined ? {} : { thread }) });
+    expect([letter("report", 7), letter("request", 7), letter("report"), { kind: "handed", letter_kind: "report", thread: 7 }].map(bringsResult)).toEqual([true, false, false, false]);
   });
 
   it("keep the newer copy of a row, and the same map when nothing newer came", () => {

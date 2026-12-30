@@ -102,6 +102,7 @@ fn the_session_that_wore_the_badge_reads_restart_once_after_the_update() {
         state: ComponentState::Installed,
         why: None,
         location: None,
+        settings: None,
         repairs: false,
     };
     set_row(&mut runtime, "omp", |row| {
@@ -170,6 +171,7 @@ fn a_read_that_finds_the_agent_updated_queues_the_install_and_an_install_queues_
             reason: None,
             why: None,
             location: None,
+            settings: None,
         });
         row
     };
@@ -211,6 +213,7 @@ fn a_read_that_finds_the_agents_folder_made_queues_the_install() {
             reason: None,
             why: cause.map(|cause| hide_kit::PartWhy { cause, value: None }),
             location: None,
+            settings: None,
         });
         row
     };

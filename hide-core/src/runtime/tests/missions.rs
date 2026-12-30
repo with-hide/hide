@@ -207,6 +207,7 @@ fn spawn(machine: Option<&str>, intent: &str, brief: Option<&str>) -> crate::del
             plan_node: None,
             plan: None,
             beside: false,
+            group: None,
             profile: None,
         },
     }
@@ -1488,6 +1489,7 @@ fn a_carry_to_another_pane_does_not_hold_a_resumed_conductors_pane_back() {
                 to: elsewhere,
                 pane: "elsewhere".into(),
                 terminal_id: None,
+                session: None,
             },
         );
     resumed.registered_at_once(&resumed.seen(true, None));
@@ -3699,7 +3701,13 @@ fn a_devices_catalog_says_why_it_has_no_models_rather_than_listing_none() {
     for item in items {
         if item["takes_model"] == true {
             assert!(item["models"].is_null(), "{item}");
-            assert_eq!(item["models_unavailable_reason"], "models_unread", "{item}");
+            // Hide AI reads no list of an agent it does not run, on any machine.
+            let row = hide_agent_adapter::adapter(item["id"].as_str().unwrap()).unwrap();
+            let reason = match row.ai.is_some() {
+                true => "models_unread",
+                false => "models_not_read_by_hide_ai",
+            };
+            assert_eq!(item["models_unavailable_reason"], reason, "{item}");
         }
     }
     assert!(items.iter().any(|item| item["takes_model"] == true));
@@ -4084,6 +4092,7 @@ fn conductor_runs_team(runtime: &mut Runtime) {
             empty_env_keys: Vec::new(),
             version: 1,
             program_words: false,
+            shares: false,
             install: None,
             folder: None,
             hook: None,
@@ -4929,7 +4938,7 @@ fn the_open_missions_published_events_share_the_cores_list() {
     );
 }
 
-/// 1.3.0 stops supporting OpenCode: a mission saved while OpenCode ran its
+/// A mission saved while an agent Hide no longer supports (Goose) ran its
 /// Conductor and a node's worker reads back whole, its Conductor taking no
 /// banner answer as any agent the doorbell does not ring, and its node's
 /// worker kept as written for the Conductor to replan.
@@ -4946,8 +4955,8 @@ fn a_mission_saved_with_an_agent_hide_no_longer_supports_reads_back() {
     .unwrap();
     let encoded = crate::missions::encode_mission(&guard.missions.book.missions[0]).unwrap();
     let mut written: Value = serde_json::from_slice(&encoded).unwrap();
-    written["missions"][0]["conductor"]["actor"]["kind"] = json!("opencode");
-    written["missions"][0]["nodes"][0]["worker"]["agent"] = json!("opencode");
+    written["missions"][0]["conductor"]["actor"]["kind"] = json!("goose");
+    written["missions"][0]["nodes"][0]["worker"]["agent"] = json!("goose");
     let saved = fixture._root.path().join("saved");
     std::fs::create_dir(&saved).unwrap();
     std::fs::write(
@@ -4963,10 +4972,10 @@ fn a_mission_saved_with_an_agent_hide_no_longer_supports_reads_back() {
     ));
     guard.install_mission_store(store, restored);
     let mission = &guard.missions.book.missions[0];
-    assert_eq!(mission.conductor.actor.kind, "opencode");
+    assert_eq!(mission.conductor.actor.kind, "goose");
     assert_eq!(
         mission.blueprint.nodes[0].worker.as_ref().unwrap().agent,
-        "opencode"
+        "goose"
     );
     guard.refresh_missions();
     assert!(!guard.snapshot.missions.items[0].conductor.takes_answers);
@@ -25385,9 +25394,9 @@ fn the_parents_notice_is_one_report_letter_in_the_ledger_from_hide() {
     assert_eq!(kept.kind, "report");
     assert_eq!(kept.intent, format!("safety-net:mission-1:{now}"));
     assert_eq!(kept.recipient.pane_id, "recipient");
-    // A report rings an awake recipient and owes no answer; a sleeping one
-    // reads it at its next wake.
-    assert!(kept.rings() && !kept.waiting_answer && !kept.wakes_a_sleeper());
+    // A report rings an awake recipient, wakes a sleeping one and owes no
+    // answer.
+    assert!(kept.rings() && !kept.waiting_answer && kept.wakes_a_sleeper());
     assert!(
         kept.body
             .contains(&format!("hide letter send {conductor_id} --kind request")),

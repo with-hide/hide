@@ -225,6 +225,28 @@ describe("where a question Hide found was asked (Doop N3 가)", () => {
     expect(askPlace(turns, { at_unix_ms: 1_200 }, read)).toMatchObject({ state: "found", sentence: null });
   });
 
+  it("is where a later answer asked it again once its sentence is that answer's, never an older message", () => {
+    const again = conversationTurns(threadLines([
+      text("user_message_chunk", "배포 준비해 줘"),
+      answer("스테이징에 먼저 올릴까요?", 1_000),
+      { sessionUpdate: "tool_call", toolCallId: "c", title: "Bash", kind: "execute", status: "completed", _meta: { hide: { at_ms: 1_100 } } },
+      answer("도구 실행 결과를 확인해 볼게요.", 1_200),
+      text("user_message_chunk", "리뷰가 끝났어요"),
+      answer("리뷰를 반영했어요. 이제 스테이징 배포를 시작해도 될까요?", 5_000),
+      text("user_message_chunk", "CI가 끝났어요"),
+      answer("CI도 통과했어요.", 9_000),
+    ]));
+    const at = (quote: string) => {
+      const place = askPlace(again, { at_unix_ms: 1_200, quoted_at_unix_ms: 5_000, quote }, read);
+      return place.state === "found" ? [place.line.text, place.line.text.slice(place.sentence!.from, place.sentence!.to)] : place.state;
+    };
+    const asked = "리뷰를 반영했어요. 이제 스테이징 배포를 시작해도 될까요?";
+    expect(at("이제 스테이징 배포를 시작해도 될까요?")).toEqual([asked, "이제 스테이징 배포를 시작해도 될까요?"]);
+    // Worded a little differently by the reader, it is that answer whole; a sentence written after it moves nothing.
+    expect(at("이제 배포를 시작할까요?")).toEqual([asked, asked]);
+    expect(at("CI도 통과했어요.")).toEqual([asked, asked]);
+  });
+
   it("is not known while pages before remain or the record is being read, and gone once every page is read without it", () => {
     expect(askPlace(turns, { at_unix_ms: 500 }, read).state).toBe("gone");
     expect(askPlace(conversationTurns(threadLines([text("user_message_chunk", "해줘"), answer("할까요?", null)])), { at_unix_ms: 9_000 }, read).state).toBe("gone");

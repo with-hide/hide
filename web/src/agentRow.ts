@@ -163,8 +163,20 @@ export function leadWord(t: TFunction<"translation">, agent: Pick<AgentRow, "sta
   return LEAD_WORDS.has(agent.status_code) ? statusText(t, agent.status_code) : null;
 }
 
+/** What `이어하기` calls where it goes: another agent by its name and its profile's, an account of the agent's own by the profile's alone. */
+export function continueName(t: TFunction<"translation">, to: { agent?: string | null; to: string | null }): string {
+  if (!to.agent) return to.to ?? t("agentProfiles.builtIn");
+  return to.to ? `${agentProductName(to.agent)} ${to.to}` : agentProductName(to.agent);
+}
+
+/** Where an agent's conversation, or its work, moves to while it does, in place of anything else its row says; null while it stays. */
+export function movingWords(t: TFunction<"translation">, stop: AgentRow["limit_stop"]): string | null {
+  if (!stop?.moving) return null;
+  return t(stop.moving.agent ? "agents.continue.movingAgent" : "agents.continue.moving", { name: continueName(t, stop.moving) });
+}
+
 /** What `lineText` reads off a row: a desktop row, or the phone's. */
-export type LineAgent = WaitAgent & LeftAgent & { asks_behind?: number | null; status_code: AgentStatusCode; look?: { count: number } | null; request?: { pull_requests: readonly { number: number; reference?: ChangeRequestRef | null }[] } | null };
+export type LineAgent = WaitAgent & LeftAgent & { limit_stop?: AgentRow["limit_stop"]; asks_behind?: number | null; status_code: AgentStatusCode; look?: { count: number } | null; request?: { pull_requests: readonly { number: number; reference?: ChangeRequestRef | null }[] } | null };
 
 /** The line's pull request as its host names it (`PR #12`, `MR !12`), by the reference the line or the row's own list carries. */
 function linePull(agent: LineAgent, line: RowLine): string {
@@ -197,6 +209,8 @@ export function lineParts(t: TFunction<"translation">, agent: LineAgent, line: R
   const looks = line.look === undefined ? (agent.look ? t("agents.line.lookTail", { count: agent.look.count }) : null) : line.look > 1 ? t("agents.line.lookOthers", { count: line.look - 1 }) : null;
   const tail = [leftTail(t, agent), line.mode === "news" || line.mode === "request" ? asksBehindTail(t, agent) : null, looks].filter(Boolean).join(" · ") || null;
   const parts = (lead: string | null, text: string | null): LineParts => ({ lead, text: text || null, tail });
+  const moving = movingWords(t, agent.limit_stop);
+  if (moving) return parts(null, moving);
   switch (line.mode) {
     case "vanished":
       return parts(statusText(t, "stopped"), t("agents.line.vanished"));

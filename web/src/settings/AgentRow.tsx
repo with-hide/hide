@@ -1,5 +1,5 @@
 import { ExternalLinkIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { Actions } from "../actions";
 import { AgentLogo } from "../components/agent-logo";
 import { Note, Row, Status } from "../components/settings-rows";
@@ -7,6 +7,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
+import { cn } from "../lib/utils";
 import { coreErrorText } from "../coreError";
 import { useErrorSince } from "../errorSince";
 import { useShellStore } from "../store";
@@ -35,9 +36,9 @@ function OutLink({ href, label, aria, className = "", ...data }: { href: string;
   );
 }
 
-function Name({ agent }: { agent: KitAgent }) {
+function Name({ agent, off = false }: { agent: KitAgent; off?: boolean }) {
   return (
-    <span className="flex min-w-0 items-center gap-sm">
+    <span className={cn("flex min-w-0 items-center gap-sm", off && "opacity-(--opacity-dimmed)")}>
       <AgentLogo agent={agent.id} />
       <span className="min-w-0 truncate font-semibold">{agent.label}</span>
     </span>
@@ -193,7 +194,8 @@ function PermissionField({ device, agent, offer, state }: { device: Device; agen
 
 /**
  * One installed agent of one machine (D-08, D-09) on one line: its mark and
- * name, the 일부 기능 chip when Hide does only some things for it, how many
+ * name, the 일부 기능 chip when Hide does only some things for it, `+ 계정`
+ * while it has the one account it came with (`accounts`), how many
  * sessions run when any do, its 권한 and the switch; a healthy agent says
  * nothing more. A Docs link shows on hover or keyboard focus only (B12).
  * What needs the operator shows under the row, on this row alone, in plain
@@ -203,7 +205,7 @@ function PermissionField({ device, agent, offer, state }: { device: Device; agen
  * and the one command that updates it; why a hook waits; a removal that did
  * not finish.
  */
-export function AgentRow({ device, agent, actions, onAct, readOnly = false }: { device: Device; agent: KitAgent; actions: Actions; onAct: () => void; readOnly?: boolean }) {
+export function AgentRow({ device, agent, actions, onAct, readOnly = false, accounts }: { device: Device; agent: KitAgent; actions: Actions; onAct: () => void; readOnly?: boolean; /** What the row holds of its accounts: the add, while it has one alone. */ accounts?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const detailId = useId();
   const busy = device.kit?.busy === true;
@@ -228,8 +230,9 @@ export function AgentRow({ device, agent, actions, onAct, readOnly = false }: { 
       controlsEnd
       label={
         <span className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs">
-          <Name agent={agent} />
+          <Name agent={agent} off={!agent.enabled && !unsupported} />
           {agent.partial ? <PartialChip agent={agent} /> : null}
+          {accounts}
           {docs ? (
             <OutLink
               href={docs}

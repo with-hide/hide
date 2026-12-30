@@ -375,6 +375,7 @@ impl Runtime {
             files: words.files,
             intent: Some(format!("answer:{room}:{}:{item}", words.item)),
             way: Some(DeskAnswerWay::Direct),
+            from_conversation: true,
             ..DeskThreadSend::default()
         };
         if self.desk_sent_before(&send).is_none() {

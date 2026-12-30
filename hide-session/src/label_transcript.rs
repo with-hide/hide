@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::store::Records;
 use crate::turns::TurnTracker;
 use crate::{
     Agent, ConfirmedLabelSession, ConversationCheckpoint, ConversationCursor, EventKind,
@@ -75,6 +76,10 @@ pub struct WorkTurnRequest {
 pub struct WorkTurn {
     pub request: String,
     pub assistant: String,
+    /// Where each of the agent's messages begins in `assistant`, in bytes;
+    /// empty from a node that does not say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<usize>,
 }
 
 impl WorkTurn {
@@ -87,6 +92,31 @@ impl WorkTurn {
         }
         format!("{:x}", digest.finalize())
     }
+
+    /// Adds the agent's next message, on a line of its own.
+    fn say(&mut self, message: &str) {
+        if !self.assistant.is_empty() {
+            self.assistant.push('\n');
+        }
+        self.messages.push(self.assistant.len());
+        self.assistant.push_str(message);
+    }
+
+    /// The agent's messages, in order; all of them as one from a node that
+    /// does not say where each begins.
+    pub fn said(&self) -> impl DoubleEndedIterator<Item = &str> {
+        let starts: &[usize] = if self.messages.is_empty() {
+            &[0]
+        } else {
+            &self.messages
+        };
+        starts.iter().enumerate().filter_map(move |(at, start)| {
+            let end = starts.get(at + 1).copied().unwrap_or(self.assistant.len());
+            self.assistant
+                .get(*start..end)
+                .map(|said| said.trim_end_matches('\n'))
+        })
+    }
 }
 
 /// The same original-turn material from a label worker's already read events.
@@ -98,7 +128,11 @@ pub fn work_turn(events: &[LabelEvent], offset: u64) -> Option<WorkTurn> {
     if request.chars().count() > WORK_TURN_REQUEST_CHARS {
         return None;
     }
-    let mut assistant = String::new();
+    let mut turn = WorkTurn {
+        request,
+        assistant: String::new(),
+        messages: Vec::new(),
+    };
     let mut chars = 0;
     for event in events[first + 1..]
         .iter()
@@ -111,12 +145,9 @@ pub fn work_turn(events: &[LabelEvent], offset: u64) -> Option<WorkTurn> {
         if chars > WORK_TURN_ASSISTANT_CHARS {
             return None;
         }
-        if !assistant.is_empty() {
-            assistant.push('\n');
-        }
-        assistant.push_str(&event.text);
+        turn.say(&event.text);
     }
-    Some(WorkTurn { request, assistant })
+    Some(turn)
 }
 
 fn witnessed(answer: Option<WorkTurn>, expected: &str) -> Result<WorkTurn, String> {
@@ -134,12 +165,15 @@ const WORK_TURN_PAGES: usize = 64;
 /// Return only the requested original turn, through the same location,
 /// owner and replacement checks as labels. No other turn reaches a caller.
 pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<WorkTurn, String> {
-    let (kind, value) = if turn.agent == Agent::Cursor {
-        ("id", turn.session_id.as_str())
-    } else {
-        turn.path
-            .as_deref()
-            .map_or(("id", turn.session_id.as_str()), |path| ("path", path))
+    // A graph has no offset to start from, so its turn is found from the
+    // start, by the session's id.
+    let reads_on = match crate::store::of(turn.agent).records {
+        Records::Lines | Records::Rows(_) => true,
+        Records::Graph => false,
+    };
+    let (kind, value) = match turn.path.as_deref() {
+        Some(path) if reads_on => ("path", path),
+        _ => ("id", turn.session_id.as_str()),
     };
     let mut request = LabelTranscriptRequest {
         agent: turn.agent,
@@ -152,7 +186,7 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
         turns: None,
         tools: None,
     };
-    if turn.agent != Agent::Cursor {
+    if reads_on {
         let (path, confirmed) =
             locate_confirmed(accounts, turn.agent, kind, value, Some(&turn.cwd))?;
         if confirmed.native_session_id.as_deref() != Some(&turn.session_id) {
@@ -188,6 +222,7 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
                     answer = Some(WorkTurn {
                         request: event.text,
                         assistant: String::new(),
+                        messages: Vec::new(),
                     });
                 }
             } else if event.kind == LabelEventKind::Assistant
@@ -197,10 +232,7 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
                 if chars > WORK_TURN_ASSISTANT_CHARS {
                     return Err("work_turn_assistant_capacity".into());
                 }
-                if !answer.assistant.is_empty() {
-                    answer.assistant.push('\n');
-                }
-                answer.assistant.push_str(&event.text);
+                answer.say(&event.text);
             }
         }
         if !page.has_more {
@@ -369,9 +401,6 @@ pub const MAX_SUBAGENT_FILES: usize = 16;
 pub const SUBAGENT_FILES_CAPPED: &str = "subagent_files_capped";
 /// The most subagent bytes one read takes; the rest waits for the next read.
 const SUBAGENT_READ_BUDGET: u64 = 2 * 1024 * 1024;
-/// How much of the end of Codex's `session_index.jsonl` is read for a
-/// session's `thread_name`; the newest entries are last.
-const CODEX_INDEX_TAIL_BYTES: u64 = 64 * 1024;
 
 /// The request's session, its proven owner, and the next bounded chunk.
 ///
@@ -400,8 +429,9 @@ pub fn read(
         .clone()
         .map(ConversationCursor::restore)
         .unwrap_or_default();
-    let read = if request.agent == Agent::Cursor {
-        cursor.read_confirmed(
+    let read = match crate::store::of(request.agent).records {
+        Records::Lines | Records::Rows(_) => cursor.read(request.agent, &path),
+        Records::Graph => cursor.read_confirmed(
             accounts.home(),
             request.agent,
             &path,
@@ -415,9 +445,7 @@ pub fn read(
                     .clone()
                     .ok_or_else(|| "label_session_cwd_unconfirmed".to_owned())?,
             },
-        )
-    } else {
-        cursor.read(request.agent, &path)
+        ),
     };
     let parsed = read?;
     for reason in [
@@ -494,9 +522,10 @@ pub fn read(
         for (offset, mark) in &parsed.turn_marks {
             turns.fold(*offset, mark);
         }
-        if request.agent == Agent::Grok {
-            turns.set_plan_hold(parsed.plan_hold.clone());
+        if let Some((offset, mark)) = &parsed.open_mark {
+            turns.fold_open(*offset, mark);
         }
+        turns.set_plan_hold(parsed.plan_hold.clone());
         turns
     });
     let (tools, failed_tools) = fold_tools(request, &parsed);
@@ -504,24 +533,18 @@ pub fn read(
     let mut subagents = BTreeMap::new();
     let mut subagents_pending = false;
     let mut subagents_left_out = 0;
-    if request.agent == Agent::Claude {
+    let store = crate::store::of(request.agent);
+    if let Some(folder) = store.subagents.and_then(|folder| folder(&path)) {
         (subagents_pending, subagents_left_out) = read_subagents(
             accounts,
-            &path,
+            request.agent,
+            &folder,
             &request.subagents,
             &mut subagents,
             &mut pr_sightings,
         );
     }
-    let title = match request.agent {
-        Agent::Codex => codex_thread_name(accounts, request, &path),
-        Agent::Cursor => None,
-        // agy keeps a conversation's title in its index, not its transcript.
-        Agent::Antigravity => crate::antigravity::title(&path),
-        Agent::Claude | Agent::Grok | Agent::Pi | Agent::Omp | Agent::Hermes => {
-            parsed.title.clone()
-        }
-    };
+    let title = (store.title)(accounts, request, &path, &parsed);
     let anchor = events
         .iter()
         .rev()
@@ -630,8 +653,8 @@ pub(crate) fn locate_confirmed(
     Ok((path, confirmed))
 }
 
-/// Reads what was appended to each of a Claude Code session's subagent files
-/// (`<session>/subagents/*.jsonl`), for the pull request addresses their
+/// Reads what was appended to each of a session's subagent files
+/// (`<folder>/*.jsonl`), for the pull request addresses their
 /// tools printed: a subagent's work is its session's (D-46). At most
 /// [`MAX_SUBAGENT_FILES`] files, the most recently written first, and
 /// [`SUBAGENT_READ_BUDGET`] bytes per read; says whether bytes remain and how
@@ -639,16 +662,13 @@ pub(crate) fn locate_confirmed(
 /// checkpoint and is tried again on the next read.
 fn read_subagents(
     accounts: &Accounts,
-    session: &Path,
+    agent: Agent,
+    folder: &Path,
     before: &BTreeMap<String, ConversationCheckpoint>,
     after: &mut BTreeMap<String, ConversationCheckpoint>,
     sightings: &mut Vec<crate::PrSighting>,
 ) -> (bool, usize) {
-    let (Some(folder), Some(stem)) = (session.parent(), session.file_stem()) else {
-        return (false, 0);
-    };
-    let folder = folder.join(stem).join("subagents");
-    let Ok(entries) = std::fs::read_dir(&folder) else {
+    let Ok(entries) = std::fs::read_dir(folder) else {
         return (false, 0);
     };
     let mut files = entries
@@ -682,14 +702,14 @@ fn read_subagents(
             pending = true;
             continue;
         }
-        let Ok(file) = inside_agent_root(accounts, Agent::Claude, &folder.join(&name)) else {
+        let Ok(file) = inside_agent_root(accounts, agent, &folder.join(&name)) else {
             continue;
         };
         let mut cursor = checkpoint
             .clone()
             .map(ConversationCursor::restore)
             .unwrap_or_default();
-        let parsed = cursor.read_with_budget(Agent::Claude, &file, SUBAGENT_READ_BUDGET - spent);
+        let parsed = cursor.read_with_budget(agent, &file, SUBAGENT_READ_BUDGET - spent);
         spent += cursor.read_bytes();
         match parsed {
             Ok(parsed) => {
@@ -705,48 +725,6 @@ fn read_subagents(
         }
     }
     (pending, left_out.len())
-}
-
-/// Codex's name for the session, from the newest `session_index.jsonl`
-/// entry for its id; `None` when it has none or the index cannot be read.
-fn codex_thread_name(
-    accounts: &Accounts,
-    request: &LabelTranscriptRequest,
-    path: &Path,
-) -> Option<String> {
-    let id = if request.reference_kind == "id" {
-        request.reference_value.clone()
-    } else {
-        codex_id_from_file_name(path)?
-    };
-    let index = accounts
-        .place(Agent::Codex, hide_agent_adapter::AccountPath::State)?
-        .join("session_index.jsonl");
-    let tail = crate::read_tail(&index, CODEX_INDEX_TAIL_BYTES).ok()?;
-    tail.records_newest_first().find_map(|line| {
-        let entry = serde_json::from_str::<serde_json::Value>(line).ok()?;
-        (entry.get("id")?.as_str()? == id)
-            .then(|| {
-                entry
-                    .get("thread_name")?
-                    .as_str()
-                    .map(str::trim)
-                    .map(str::to_owned)
-            })
-            .flatten()
-            .filter(|name| !name.is_empty())
-    })
-}
-
-/// A rollout file is `rollout-<time>-<uuid>.jsonl`, and the uuid is the id.
-fn codex_id_from_file_name(path: &Path) -> Option<String> {
-    let stem = path.file_stem()?.to_str()?;
-    let id = stem.get(stem.len().checked_sub(36)?..)?;
-    (id.len() == 36
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-'))
-    .then(|| id.to_owned())
 }
 
 /// A native session id as Claude and Codex write them; anything else (a

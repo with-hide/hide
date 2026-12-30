@@ -179,6 +179,9 @@ pub enum Place {
 pub struct Account {
     pub key: AccountKey,
     pub env: Vec<(String, String)>,
+    /// The words the agent's program starts with in this account, before any
+    /// other: none for the default one.
+    pub arguments: Vec<String>,
     paths: BTreeMap<AccountPath, Place>,
 }
 
@@ -193,6 +196,16 @@ impl Account {
 
     pub fn place(&self, feature: AccountPath) -> &Place {
         self.paths.get(&feature).unwrap_or(&Place::Absent)
+    }
+
+    /// The folder an account of a profile is: the one the profile names, which
+    /// holds the agent's own folder ([`AccountPath::State`]) or is it. The
+    /// agent's own folder where none was named, as in the default account.
+    pub fn folder(&self) -> Option<&Path> {
+        match &self.key {
+            AccountKey::Folder(folder) => Some(Path::new(folder)),
+            AccountKey::Default | AccountKey::Name(_) => self.path(AccountPath::State),
+        }
     }
 }
 
@@ -459,6 +472,15 @@ pub fn resolve_rule(
         (Some(account), _) => Some(account.clone()),
         (None, inherited) => inherited.transpose()?,
     };
+    let mut arguments = Vec::new();
+    if let (Some(rule), Some(Checked::Folder(folder))) = (rule, &account) {
+        env.extend(rule.set.iter().cloned());
+        let word = |word: &String| match word.strip_suffix(ACCOUNT_PART) {
+            Some(before) => format!("{before}{folder}"),
+            None => word.clone(),
+        };
+        arguments.extend(rule.arguments.iter().map(word));
+    }
     env.extend(checked_env(rule, &profile.env, node.os)?);
     let mut paths = BTreeMap::new();
     for feature in AccountPath::ALL {
@@ -475,7 +497,12 @@ pub fn resolve_rule(
         };
         paths.insert(feature, place);
     }
-    Ok(Account { key, env, paths })
+    Ok(Account {
+        key,
+        env,
+        arguments,
+        paths,
+    })
 }
 
 /// Where the agent puts `var`'s folder on `os` when the variable is unset.
@@ -486,11 +513,11 @@ fn default_of(var: &AccountVar, os: Os) -> Option<&Template> {
     }
 }
 
-/// The folders below the home where `path` is for the default profile of a
-/// node that honours no variable: what a fake home lays out for the agent
+/// The folders below the home where `path` is on `os` for the default profile
+/// of a node that honours no variable: what a fake home lays out for the agent
 /// (`journey::JourneyAdapter::home_folder`). `None` when the agent has no
 /// such place of its own.
-pub fn default_folder(rule: &AccountRule, path: AccountPath) -> Option<Vec<String>> {
+pub fn default_folder(rule: &AccountRule, path: AccountPath, os: Os) -> Option<Vec<String>> {
     let template = match rule.path(path) {
         PathRule::Same(template)
         | PathRule::Split {
@@ -501,7 +528,7 @@ pub fn default_folder(rule: &AccountRule, path: AccountPath) -> Option<Vec<Strin
     let mut parts = match &template.base {
         Base::Home => Vec::new(),
         Base::Var(name) => {
-            let default = default_of(rule.var(name)?, Os::current())?;
+            let default = default_of(rule.var(name)?, os)?;
             debug_assert_eq!(default.base, Base::Home);
             default.parts.clone()
         }
@@ -509,6 +536,49 @@ pub fn default_folder(rule: &AccountRule, path: AccountPath) -> Option<Vec<Strin
     };
     parts.extend(template.parts.iter().cloned());
     Some(parts)
+}
+
+/// Where a place of the agent's `[account.new]` is, its variables read by
+/// `value`.
+fn new_place(
+    rule: &AccountRule,
+    template: &Template,
+    node: &NodeEnv,
+    value: impl Fn(&AccountVar) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let vars = rule.vars.iter();
+    let values = vars
+        .filter_map(|var| Some((var.name.as_str(), value(var)?)))
+        .collect();
+    expand(template, &values, None, node).ok()
+}
+
+/// The folder a new account of the agent goes below on `node`, for an agent
+/// that keeps its own ([`NewAccountRule::below`]).
+///
+/// [`NewAccountRule::below`]: crate::definition::NewAccountRule::below
+pub fn new_account_below(rule: &AccountRule, node: &NodeEnv) -> Option<PathBuf> {
+    let below = rule.new_account.as_ref()?.below.as_ref()?;
+    new_place(rule, below, node, |var| {
+        expand(default_of(var, node.os)?, &BTreeMap::new(), None, node).ok()
+    })
+}
+
+/// The file `account` says its server's port in, and the key it is under
+/// ([`NewAccountRule::port`]).
+///
+/// [`NewAccountRule::port`]: crate::definition::NewAccountRule::port
+pub fn port_file<'r>(
+    rule: &'r AccountRule,
+    account: &Account,
+    node: &NodeEnv,
+) -> Option<(PathBuf, &'r str)> {
+    let port = rule.new_account.as_ref()?.port.as_ref()?;
+    let file = new_place(rule, &port.file, node, |var| {
+        let set = account.env.iter().find(|(name, _)| *name == var.name);
+        set.map(|(_, value)| PathBuf::from(value))
+    })?;
+    Some((file, &port.key))
 }
 
 /// A profile's account, checked against the rule; the stored spelling is
@@ -599,6 +669,7 @@ fn checked_env(
             rule.vars
                 .iter()
                 .map(|var| var.name.as_str())
+                .chain(rule.set.iter().map(|(name, _)| name.as_str()))
                 .chain(rule.forbid.iter().map(String::as_str))
         })
         .collect();

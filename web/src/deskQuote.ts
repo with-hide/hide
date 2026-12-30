@@ -89,20 +89,38 @@ export function answeredThread(quote: DeskQuote | null | undefined): number | nu
   return quote?.asks !== undefined && quote.thread !== undefined ? quote.thread : null;
 }
 
+/** A question of a session a message answers: its head as the sender wrote it, the question on one line and the words that answer it. */
+export type SessionAnswer = { head: string; line: string; words: string };
+
+const ANSWER_HEAD = /^> \[([^\]]*)\] (.+)$/su;
+
 /**
- * An answer to a session's question as it is typed into the session: the question first, then the operator's words, so
- * the agent reads which of its questions they answer.
+ * The answers to a session's questions as one message typed into it: each question on a line of its own, a blank line,
+ * then the operator's words, one after another, so the agent reads which of its questions each answers and the core
+ * closes those alone (`named_questions` in `hide-core/src/session_answer.rs`; `contracts/fixtures/session-answer.json`
+ * holds the two equal). A line of the words that opens as a question's does gets one `\` before it, so it is never read as one.
  */
-export function sessionAnswer(question: string, head: string, words: string): string {
-  return `> [${plainHead(head)}] ${questionLine(question)}\n\n${words}`;
+export function sessionAnswers(answers: readonly { question: string; words: string }[], head: string): string {
+  return answers.map(({ question, words }) => `> [${plainHead(head)}] ${questionLine(question)}\n\n${words.replace(/^\\*> \[/gmu, "\\$&")}`).join("\n\n");
 }
 
-const SESSION_ANSWER = /^> \[([^\]\n]*)\] ([^\n]*)\n\n/u;
+/** The questions a session message answers, each with its words; none for a message that does not begin with one. */
+export function splitSessionAnswers(text: string): SessionAnswer[] {
+  const lines = text.split("\n");
+  const heads = lines.flatMap((line, at) => {
+    const found = (at === 0 || lines[at - 1] === "") && !lines[at + 1] ? ANSWER_HEAD.exec(line) : null;
+    return found ? [{ at, head: found[1]!, line: found[2]! }] : [];
+  });
+  if (heads[0]?.at !== 0) return [];
+  return heads.map(({ at, head, line }, index) => ({
+    head, line, words: lines.slice(at + 2, index + 1 < heads.length ? heads[index + 1]!.at - 1 : undefined).join("\n").replace(/^\\(?=\\*> \[)/gmu, ""),
+  }));
+}
 
-/** A session message's question and the words that answer it; one typed any other way has no question. */
-export function splitSessionAnswer(text: string): { answers: { head: string; line: string } | null; words: string } {
-  const found = SESSION_ANSWER.exec(text);
-  return found ? { answers: { head: found[1]!, line: found[2]! }, words: text.slice(found[0].length) } : { answers: null, words: text };
+/** A session message's own words, the questions it answers left out: what is copied and called back with ↑. */
+export function answeringWords(text: string): string {
+  const answers = splitSessionAnswers(text);
+  return answers.length > 0 ? answers.map(({ words }) => words).filter((words) => words !== "").join("\n\n") : text;
 }
 
 const SENT_QUOTE = /^> \[([^\]\n]*)\]\(#(?:thread-(\d+)-)?item-(\d+)\)\n> ([^\n]*)\n\n/u;

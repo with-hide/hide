@@ -17,5 +17,6 @@ Every sample is cut from a real record and redacted the same way:
 | `grok-1.0.106` | Grok 1.0.106, `updates.jsonl` and `summary.json` | the scene, run on 2026-12-09 |
 | `antigravity-1.5.27` | Antigravity CLI 1.5.27 | the scene, run on 2026-12-09 |
 | `hermes-1.1.1` | Hermes Agent 1.1.1, rows of `state.db` | the scene, run on 2026-12-26 against a stand-in model provider (`../../adapters/hermes-1.1.1/README.md`) |
+| `opencode-2.6.7` | OpenCode 2.6.7, rows of `opencode.db` | the scene, run on 2026-12-28 against a stand-in model provider (`../../adapters/opencode-2.6.7/README.md`), with the effort `high` chosen: with none chosen its records say `default` |
 | `pi-1.0.4` | Pi 1.0.4 | one finished turn of a session of 2026-11-26, its prompt and reply replaced by the scene's: the scene on 2026-12-09 failed sign-in (401), which writes the chosen model on a failed reply and proves nothing |
 | `omp-18.7.0` | omp 18.7.0 | one finished turn of a session of 2026-11-26, as Pi's: the scene on 2026-12-09 failed its provider's key check (400) |

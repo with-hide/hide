@@ -12,6 +12,11 @@ export type AccountKey =
   | {
       name: string;
     };
+export type AccountSignInState = "failed" | "waiting" | "checking" | "signed_in" | "same_account";
+/**
+ * Which way the code of a sign-in elsewhere goes.
+ */
+export type SignInElsewhere = "paste_code" | "type_code";
 /**
  * How far an added agent's test is.
  */
@@ -402,6 +407,11 @@ export type TurnWait = "background" | "children" | "subagents" | "reply";
  */
 export type TurnEnd = "done" | "interrupted" | "never_ran";
 export type UserTurnKind = "plan_approval" | "question";
+/**
+ * Why a line did not go, drawn under it while the line is paused (B23,
+ * B24).
+ */
+export type InputQueueFailure = "uncertain" | "device_unreachable" | "file_missing" | "refused" | "asks_settled";
 /**
  * Why a quiet row is waiting rather than finished or stopped.
  */
@@ -1403,10 +1413,14 @@ export type DeskItem =
        */
       bot?: string;
       /**
-       * An event, letter or answer opened this turn while the thread
-       * conducted active work. It leaves the operator's read mark alone.
+       * It answers no message of the operator's: a session's letter, an
+       * event or an answer Hide handed the agent, another bot, a
+       * connection or the agent itself began its turn. The operator has no
+       * such reply to read while the thread's work goes on, as a
+       * session's turn a child's letter woke. Saved as `mission_wake`
+       * while only a mission's wakes were told apart.
        */
-      mission_wake?: boolean;
+      wake?: boolean;
       /**
        * From the message to the reply's first words: `생각 8초`.
        */
@@ -1941,11 +1955,6 @@ export type DeskThreadAskKind =
       line?: string;
     };
 /**
- * Why a line did not go, drawn under it while the line is paused (B23,
- * B24).
- */
-export type InputQueueFailure = "uncertain" | "device_unreachable" | "file_missing" | "refused";
-/**
  * Why `되돌리기` could not bring a cleared line back: the waiting line would
  * hold too much.
  */
@@ -2378,7 +2387,7 @@ export type DeviceCatalogState = "resolving" | "ready" | "unavailable";
  * Where a review and its confirmation stand.
  */
 export type DiskCleanupPhase = "loading" | "review" | "removing" | "complete" | "failed";
-export type DocumentAuthority = "outdated" | "card_newer" | "ask";
+export type DocumentAuthority = "outdated" | "card_newer";
 export type DormantPhase =
   | (
       | "saving_close"
@@ -2649,9 +2658,10 @@ export type MachineProfilesState = "idle" | "loading" | "ready" | "failed";
  * One operator action on a Project's Memory (`memory_action`).
  */
 export type MemoryAction =
-  | ("enable" | "disable" | "delete" | "forget" | "undo" | "card_right" | "doc_right")
+  | ("enable" | "disable" | "delete" | "forget" | "undo")
   | "promote"
   | "dismiss"
+  | "card_right"
   | "revive"
   | "recheck"
   | "undo_change";
@@ -2710,43 +2720,8 @@ export type MemoryChange1 =
  * What a card is; the same words the extraction and `hide memory show`
  * use.
  */
-export type MemoryCardKind = "rule" | "decision" | "lesson" | "fact" | "preference";
-export type MemoryPromotionState =
-  ("running" | "pr_open") | "merged" | "failed" | "unconfirmed" | "building" | "unbuilt" | "ready";
-/**
- * One thing the Memory tab asks the operator (B28-B32).
- */
-export type MemoryQuestion =
-  | {
-      kind: "docs_disagree";
-      number: number;
-      title: string;
-      document: MemoryDocument;
-    }
-  | {
-      kind: "promote";
-      number: number;
-      title: string;
-      /**
-       * Distinct sessions that carried the operator's own words.
-       */
-      human_session_count: number;
-      pulled_session_count: number;
-    }
-  | {
-      kind: "failed";
-      number: number;
-      title: string;
-      start_failure: MemoryStartFailure | null;
-    }
-  | {
-      kind: "unbuilt";
-      number: number;
-      title: string;
-      reason: string | null;
-    };
-export type MemoryStartFailureCode =
-  "card_not_processed" | "shell_starting" | "agent_not_started" | "agent_hook_not_ready" | "other";
+export type MemoryCardKind = ("rule" | "decision" | "lesson" | "fact" | "preference") | "habit";
+export type MemoryPromotionState = ("running" | "pr_open") | "merged" | "failed" | "unconfirmed" | "building" | "ready";
 /**
  * Why a Project's Memory cannot be read.
  */
@@ -3214,8 +3189,8 @@ export type SuggestionsGithub = "connected" | "missing";
  */
 export type SuggestionQuantity = "few" | "normal" | "many";
 /**
- * How a raised suggestion is applied (D-28): the operator confirms each,
- * or Hide opens its pull request or issue by itself. Hide never merges.
+ * How a raised suggestion is applied (D-28): Hide fixes it ahead on its own
+ * branch, or asks the operator before each. Hide never merges.
  */
 export type SuggestionApplyMode = "confirm" | "auto_pr";
 /**
@@ -3420,9 +3395,10 @@ export type RemovalStop =
 export type SessionsProviderFilter = "all" | SessionFormat;
 /**
  * The local agent session formats Hide reads, each a file per session but
- * Hermes's, one database of every session.
+ * Hermes's and OpenCode's, one database of every session.
  */
-export type SessionFormat = "codex" | "claude" | "grok" | "pi" | "omp" | "cursor" | "antigravity" | "hermes";
+export type SessionFormat =
+  "codex" | "claude" | "grok" | "pi" | "omp" | "cursor" | "antigravity" | "hermes" | "opencode";
 /**
  * The right panel's persisted sections. AgentSessions never opens Memory.
  */
@@ -3649,7 +3625,7 @@ export type ThreadViewKind = "browser" | "file" | "diff";
 /**
  * What became of the words the thread's input box sent.
  */
-export type ThreadInputState = "sending" | "sent" | "queued" | "refused";
+export type ThreadInputState = "sending" | "sent" | "queued" | "taken_back" | "refused";
 /**
  * Where the read of the page before the oldest one stands
  * (`session_thread_older`).
@@ -3667,10 +3643,13 @@ export type SessionThreadState = "ready" | "closed" | "loading" | "failed";
 
 export interface SnapshotTypes {
   AccountKey?: AccountKey;
+  AccountSignIn?: AccountSignIn;
+  AccountSignInState?: AccountSignInState;
   AddedAgent?: AddedAgent;
   AddedAgentTest?: AddedAgentTest;
   AddedAgentUntested?: AddedAgentUntested;
   AddedTalkSnapshot?: AddedTalkSnapshot;
+  AgentAccountMove?: AgentAccountMove;
   AgentActionRefusal?: AgentActionRefusal;
   AgentAsk?: AgentAsk;
   AgentAsked?: AgentAsked;
@@ -3685,6 +3664,7 @@ export interface SnapshotTypes {
   AgentHooks?: AgentHooks;
   AgentLayoutSnapshot?: AgentLayoutSnapshot;
   AgentLayoutTab?: AgentLayoutTab;
+  AgentLimitStop?: AgentLimitStop;
   AgentLogoMode?: AgentLogoMode;
   AgentOnboarding?: AgentOnboarding;
   AgentPermission?: AgentPermission;
@@ -3710,6 +3690,7 @@ export interface SnapshotTypes {
   AgentStartState?: AgentStartState;
   AgentState?: AgentState;
   AgentStatusCode?: AgentStatusCode;
+  AgentSwitchFailed?: AgentSwitchFailed;
   AgentTreeRow?: AgentTreeRow;
   AgentTreeScope?: AgentTreeScope;
   AgentTreeTurn?: AgentTreeTurn;
@@ -3735,6 +3716,7 @@ export interface SnapshotTypes {
   AskHuman?: AskHuman;
   AskSubject?: AskSubject;
   AsyncOperation?: AsyncOperation;
+  AutoSwitchSettings?: AutoSwitchSettings;
   Automation?: Automation;
   AutomationAgent?: AutomationAgent;
   AutomationBot?: AutomationBot;
@@ -4152,17 +4134,15 @@ export interface SnapshotTypes {
   MemoryChange?: MemoryChange;
   MemoryDocument?: MemoryDocument;
   MemoryDocumentComparison?: MemoryDocumentComparison;
+  MemoryHabit?: MemoryHabit;
   MemoryPreviousSnapshot?: MemoryPreviousSnapshot;
   MemoryPromotionAgentSnapshot?: MemoryPromotionAgentSnapshot;
   MemoryPromotionSnapshot?: MemoryPromotionSnapshot;
   MemoryPromotionState?: MemoryPromotionState;
-  MemoryQuestion?: MemoryQuestion;
   MemoryRow?: MemoryRow;
   MemorySearchSnapshot?: MemorySearchSnapshot;
   MemorySection?: MemorySection;
   MemorySourceSnapshot?: MemorySourceSnapshot;
-  MemoryStartFailure?: MemoryStartFailure;
-  MemoryStartFailureCode?: MemoryStartFailureCode;
   MemoryUnavailableSnapshot?: MemoryUnavailableSnapshot;
   MemoryUndoBlocked?: MemoryUndoBlocked;
   MemoryUnread?: MemoryUnread;
@@ -4520,6 +4500,7 @@ export interface SnapshotTypes {
   SidebarSection?: SidebarSection;
   SidebarSections?: SidebarSections;
   SidebarTabName?: SidebarTabName;
+  SignInElsewhere?: SignInElsewhere;
   Skip?: Skip;
   SleepCause?: SleepCause;
   SleepWait?: SleepWait;
@@ -4593,7 +4574,7 @@ export interface SnapshotTypes {
   SuggestionImprovementKind?: SuggestionImprovementKind;
   SuggestionLocal?: SuggestionLocal;
   SuggestionLocalFailure?: SuggestionLocalFailure;
-  SuggestionMemory?: SuggestionMemory;
+  SuggestionMemoryCard?: SuggestionMemoryCard;
   SuggestionOutcome?: SuggestionOutcome;
   SuggestionPlan?: SuggestionPlan;
   SuggestionQuantity?: SuggestionQuantity;
@@ -4679,6 +4660,7 @@ export interface SnapshotTypes {
   ViewRect?: ViewRect;
   ViewReopen?: ViewReopen;
   ViewSplitSnapshot?: ViewSplitSnapshot;
+  WaitingAnswers?: WaitingAnswers;
   WindowKind?: WindowKind;
   WorkAuthor?: WorkAuthor;
   WorkFlow?: WorkFlow;
@@ -4698,6 +4680,49 @@ export interface SnapshotTypes {
   WslDistribution?: WslDistribution;
   WslListingProblem?: WslListingProblem;
   WslProblem?: WslProblem;
+}
+/**
+ * A new account of an agent, signed in by the agent itself in the browser
+ * (`runtime/account_sign_in.rs`).
+ */
+export interface AccountSignIn {
+  request_id: string;
+  device_id: string;
+  /**
+   * The agent, by its adapter's id.
+   */
+  agent: string;
+  state: AccountSignInState;
+  /**
+   * While it waits: the page it signs in on, once the agent named one.
+   */
+  address?: string;
+  /**
+   * The operator sits at another machine than the one that signs in: they
+   * open the page themselves, and a code goes between the two.
+   */
+  elsewhere?: SignInElsewhere;
+  /**
+   * The code the page asks for, once the agent said it.
+   */
+  page_code?: string;
+  /**
+   * Signed in: the account's folder, which the add of its profile names.
+   */
+  folder?: string;
+  /**
+   * The email it was signed in with, when the agent says.
+   */
+  who?: string;
+  /**
+   * The same account: the profile that runs in it already, by id.
+   */
+  profile?: string;
+  /**
+   * Failed: why, as a code the web words; while it waits: why the last
+   * pasted code was not taken.
+   */
+  code?: string;
 }
 /**
  * One agent a definition file adds, as Settings › Agents lists it.
@@ -4746,6 +4771,20 @@ export interface AddedTalkSnapshot {
    * Why an `untested` one was not run, for the screen to word.
    */
   cause: AddedAgentUntested | null;
+}
+/**
+ * Where a conversation, or the work in it, moves to.
+ */
+export interface AgentAccountMove {
+  /**
+   * The other agent that takes the work over; `None` for a move to another
+   * account of its own.
+   */
+  agent?: string;
+  /**
+   * The profile's name; `None` for the agent's built-in default.
+   */
+  to: string | null;
 }
 /**
  * A Needs You row's second line: a verb and what to do, nothing else (PRD
@@ -5014,6 +5053,60 @@ export interface ViewLimitsSnapshot {
   displays: number;
 }
 /**
+ * What `이어하기` on an agent its usage limit stopped has to know.
+ */
+export interface AgentLimitStop {
+  /**
+   * The first profile of the account it runs in now, by id: whose usage
+   * says when it opens again. None in an account no profile lists.
+   */
+  current: string | null;
+  /**
+   * The profiles of its agent on its machine in another account, by id,
+   * `default` being the built-in one, in the machine's order.
+   */
+  elsewhere: string[];
+  /**
+   * The profiles a conversation went to by the operator's word before, by
+   * id: going there again asks nothing.
+   */
+  known: string[];
+  /**
+   * The other agents' profiles work went to by the operator's word before,
+   * `<agent kind>/<profile id>` each: going there again asks nothing.
+   */
+  known_agents?: string[];
+  /**
+   * The last move from here that did not happen.
+   */
+  failed?: AgentSwitchFailed;
+  /**
+   * Its conversation moves to another account now, the operator's pick or
+   * the next one by itself (`auto_switch.rs`), or its work to another agent
+   * by the operator's pick. The row reads as at work meanwhile.
+   */
+  moving?: AgentAccountMove;
+  /**
+   * Every account it may go on in by itself was at its limit too.
+   */
+  spent?: boolean;
+}
+/**
+ * A move to another account that did not happen: where it was to go, and why
+ * not, as the code `hide agent switch` answers, which the web words.
+ */
+export interface AgentSwitchFailed {
+  /**
+   * The other agent that was to take the work over.
+   */
+  agent?: string;
+  /**
+   * The profile's name; `None` for the agent's built-in default.
+   */
+  to: string | null;
+  code: string;
+}
+/**
  * What the screen's last profile request came to
  * (`status.agent_profile_answer`): the request id it carried and the
  * machine, then its outcome.
@@ -5128,6 +5221,10 @@ export interface AgentProfileWire {
    * and the kit's judgment of it ([`ProfilesSnapshot::judged`]).
    */
   startable: boolean;
+  /**
+   * Its account shares the default one's rules, skills and commands.
+   */
+  shares?: boolean;
 }
 export interface KitPiece {
   state: KitComponentState;
@@ -5136,6 +5233,10 @@ export interface KitPiece {
    */
   why: KitWhy | null;
   location: string | null;
+  /**
+   * The agent's own settings file the piece adds a line to as well.
+   */
+  settings?: string;
   /**
    * Whether Reinstall repairs this piece ([`reinstall_repairs`]).
    */
@@ -5844,6 +5945,12 @@ export interface AgentRow {
   spawn_origin_pane_id: string | null;
   lineage_collapsed: boolean;
   /**
+   * Present while its account's used-up usage limit holds this agent and
+   * Hide can carry its conversation to another account, which `이어하기`
+   * does (`Runtime::lay_profiles`).
+   */
+  limit_stop?: AgentLimitStop;
+  /**
    * Present while Hide has ended this agent's process and holds its
    * conversation to resume (`agent_sleep.rs`). It rides beside `group`,
    * never as a group or transport value, and is absent from the wire when
@@ -6252,6 +6359,11 @@ export interface UserTurnContent {
 export interface OpenAsks {
   session: WorkSession;
   items: OpenAsk[];
+  /**
+   * The operator's answers to them that wait for the agent's rest, first
+   * to go first; absent while none does.
+   */
+  waiting?: WaitingAnswers[];
 }
 export interface WorkSession {
   device_id: string;
@@ -6266,6 +6378,11 @@ export interface OpenAsk {
    * The record's id for it, which 무시하기 names.
    */
   id: string;
+  /**
+   * The id it was first asked under, for one a plain message closed and
+   * the turn it began listed again: what is written for it stays with it.
+   */
+  first_id?: string;
   text: string;
   at_unix_ms: number;
   /**
@@ -6274,6 +6391,55 @@ export interface OpenAsk {
    * on one recorded before Hide kept it, whose line shows `text`.
    */
   quote?: string;
+  /**
+   * When the later answer that asks it again in `quote` was written, which
+   * is where the thread goes for it; absent while that is the answer it
+   * was first asked in, at `at_unix_ms`.
+   */
+  quoted_at_unix_ms?: number;
+  /**
+   * Whether only a person can settle it (a sign-in, an approval, a
+   * permission, information to type in), so no surface offers to leave it
+   * to the agent; absent on one recorded before Hide kept it.
+   */
+  operator_only?: boolean;
+}
+/**
+ * Answers to a session's questions in the pane's waiting line, one message
+ * that names each question it answers (`crate::session_answer`).
+ */
+export interface WaitingAnswers {
+  /**
+   * The line's id, which `session_asks_take_back` names.
+   */
+  line: number;
+  text: string;
+  /**
+   * The session it was written for, when a pane's sheet sent it.
+   */
+  session_id?: string;
+  /**
+   * The line stopped and goes only once the operator sends it on.
+   */
+  paused: boolean;
+  /**
+   * `이어 보내기` here sends on answers alone. It sends on all that waits
+   * in the pane, so a message among them, or one that may have landed, is
+   * seen first where it was written.
+   */
+  resumes?: boolean;
+  /**
+   * It is on its way into the terminal, where nothing takes it back.
+   */
+  typing?: boolean;
+  /**
+   * It stopped at words left in the terminal's input, which it is not typed over.
+   */
+  over_words?: boolean;
+  /**
+   * Why it did not go, for one that stopped so.
+   */
+  failure?: InputQueueFailure;
 }
 /**
  * How many live descendants of a row are in each state the badge draws.
@@ -7441,6 +7607,19 @@ export interface AsyncOperation {
   message: string | null;
   retryable: boolean;
 }
+/**
+ * Settings › Agents' `자동 계정 전환`: the agents it is on for, by adapter id,
+ * on every machine, and the profiles the operator kept out of it. Off for
+ * every agent at first.
+ */
+export interface AutoSwitchSettings {
+  agents: string[];
+  /**
+   * `<adapter id>/<profile id>` each: a profile's id is one machine's
+   * alone, and the built-in default's is every machine's.
+   */
+  skipped: string[];
+}
 export interface Automation {
   id: string;
   name: string;
@@ -7921,6 +8100,20 @@ export interface BackgroundAi {
    * No limit (PRD hide-ai-usage-limit D-01).
    */
   usage_limit: number | null;
+  /**
+   * Memory for every project (Settings › Hide AI › Memory).
+   */
+  memory: boolean;
+  /**
+   * The operator has yet to be told that Memory is on for every project;
+   * until they answer, none is turned on by itself.
+   */
+  memory_notice: boolean;
+  /**
+   * The operator picked `model`; not picked, Hide picks by the work and
+   * `model` is what the rest of Hide AI is asked for.
+   */
+  model_picked: boolean;
 }
 /**
  * One backlog item made from the backlog's input, the quick add or a
@@ -8575,7 +8768,7 @@ export interface PullRequestWork {
   asked_of_me: ReviewAsk;
   /**
    * The checks of an open pull request that failed, by name, and how many
-   * are still running: the second line's `✗ <name>` and `CI · N`.
+   * are still running: the second line's failed check and `CI · N`.
    */
   failed_checks: PrFailedCheck[];
   pending_checks: number;
@@ -10124,7 +10317,9 @@ export interface DeskThreadRow {
    */
   waiting_since_unix_ms: number | null;
   /**
-   * Hide Bot replied since the operator last read its replies.
+   * It holds something for the operator to read, by the rule its mark
+   * follows: over work of its own that goes on, only a finished answer to
+   * them, a mission's end or a reply they marked unread.
    */
   unread: boolean;
   /**
@@ -10993,6 +11188,11 @@ export interface DeskJob {
    * The panes of a Conductor's workers, each its thread's key.
    */
   workers: string[];
+  /**
+   * A failed start that cannot go on, since the pane it made is gone:
+   * `다시 시도` is not offered. Absent for every other card.
+   */
+  no_retry?: boolean;
   /**
    * The Hide Bot thread that started it (D-06, D-28); none for a card
    * that is no thread's (a named or worker card, or one from before
@@ -14162,6 +14362,11 @@ export interface MemorySourceSnapshot {
    * The operator's own words.
    */
   human: boolean;
+  /**
+   * Where an agent lost time, as the end of its turn named it: a habit's
+   * source alone has one.
+   */
+  note?: string;
 }
 export interface MemoryPreviousSnapshot {
   body: string;
@@ -14189,6 +14394,27 @@ export interface MemoryDocument {
    * The sentence that replaces `document_sentence`.
    */
   replacement: string | null;
+}
+/**
+ * How a mistake agents kept making went since sessions are told of it.
+ */
+export interface MemoryHabit {
+  /**
+   * The sessions it was seen in.
+   */
+  sessions: number;
+  /**
+   * Every new session starts with it now; only so many do.
+   */
+  given: boolean;
+  /**
+   * Sessions that began with it and made it all the same.
+   */
+  repeated: number;
+  /**
+   * Told, and not seen again for longer than it used to take.
+   */
+  quiet: boolean;
 }
 export interface MemoryPromotionAgentSnapshot {
   name: string;
@@ -14229,19 +14455,6 @@ export interface MemoryPromotionSnapshot {
   github_failure: GithubFailureCategory | null;
 }
 /**
- * Why a failed promotion's agent never started, as its spawn answered.
- */
-export interface MemoryStartFailure {
-  code: MemoryStartFailureCode;
-  /**
-   * The last line the new pane's shell showed for `shell_starting`, at
-   * most [`MemoryStartFailure::DETAIL_CHARS`] characters, or the reason
-   * a worker could not process a card; the other
-   * answers' words are the diagnostic log's (`promotion.start_failed`).
-   */
-  detail: string | null;
-}
-/**
  * One card of a Project's Memory list (B21).
  */
 export interface MemoryRow {
@@ -14270,6 +14483,10 @@ export interface MemoryRow {
   pull_count: number;
   updated_at_unix_ms: number;
   /**
+   * When Memory made the card, which its text's corrections do not move.
+   */
+  learned_at_unix_ms: number;
+  /**
    * The card waits to be checked against the repository again and is not
    * given to agents meanwhile (`확인 중`).
    */
@@ -14285,6 +14502,15 @@ export interface MemoryRow {
    */
   promotion: MemoryPromotionSnapshot | null;
   document_comparison?: MemoryDocument;
+  /**
+   * In how many sessions the operator asked for what the card says, once
+   * those are enough that every session starts with it.
+   */
+  asked_sessions?: number;
+  /**
+   * Present for a [`MemoryCardKind::Habit`] card alone.
+   */
+  habit?: MemoryHabit;
 }
 /**
  * The cards a `memory_search` matched, best first.
@@ -14342,11 +14568,6 @@ export interface ProjectMemory {
    * Live cards, the most recently changed first.
    */
   rows: MemoryRow[];
-  /**
-   * What the operator is asked about (B28): cards suggested for a
-   * repository file, then promotions that ended without a pull request.
-   */
-  questions: MemoryQuestion[];
   analysis: MemoryAnalysisState;
   /**
    * Only the card admitted by the running check, never the whole backlog.
@@ -17279,6 +17500,11 @@ export interface SuggestionRow {
    */
   escalated: SuggestionEscalationSnapshot | null;
   evidence: SuggestionEvidence[];
+  /**
+   * The sessions the problem was seen in, each once: all of them, where
+   * `evidence` holds the newest records alone.
+   */
+  sessions: number;
   attempt: SuggestionAttemptSnapshot | null;
   watch: SuggestionWatchSnapshot | null;
   /**
@@ -17291,16 +17517,10 @@ export interface SuggestionRow {
    */
   evidence_unconfirmed: boolean;
   /**
-   * The Memory cards a promotion batch's row carries, which the row
-   * names `정정 N개 문서에 반영` (PRD hide-ai-branch-first-apply B20);
-   * empty for a notebook line.
+   * The Memory cards a bundle's row puts into the documents, which the
+   * row counts in its title and lists; empty for a notebook line.
    */
-  memory_cards: number[];
-  /**
-   * A Memory card offered for the documents: what it says and how much
-   * the operator leaned on it; none for other rows.
-   */
-  memory: SuggestionMemory | null;
+  cards: SuggestionMemoryCard[];
 }
 /**
  * What a document fix changes, written by the investigation once it has
@@ -17492,26 +17712,15 @@ export interface SuggestionLocal {
   failure: SuggestionLocalFailure | null;
 }
 /**
- * A Memory card offered for the documents, as its row opens: the card's
- * text and its evidence. The document it goes into is the agent's choice,
- * shown as a branch before it merges.
+ * One Memory card of a bundle, as its row lists it. The document it goes
+ * into is the agent's choice, shown as a branch before it merges.
  */
-export interface SuggestionMemory {
-  /**
-   * The card's text, cut as the Memory list cuts it.
-   */
-  body: string | null;
-  /**
-   * Sessions that carried the operator's own words for it.
-   */
-  human_sessions: number;
-  /**
-   * Sessions whose agent read it in full.
-   */
-  pulled_sessions: number;
+export interface SuggestionMemoryCard {
+  number: number;
+  title: string;
 }
 /**
- * The tab's number and the rail's (D-01).
+ * The tab's number, which the rail shows too (D-01).
  */
 export interface SuggestionCountsSnapshot {
   /**
@@ -17519,11 +17728,6 @@ export interface SuggestionCountsSnapshot {
    * rows that are the operator's turn.
    */
   suggestions: number;
-  /**
-   * The 제안 tab's number plus the Memory tab's own; none while the head
-   * switch is off.
-   */
-  rail: number;
 }
 /**
  * The Hide global instruction, as the 제안 tab shows it: its file, which
@@ -17864,19 +18068,27 @@ export interface RestSections {
   status: StatusSections;
 }
 /**
- * The answer the operator opened, for one card at a time.
+ * The answer the operator opened, for one card or one question at a time.
  */
 export interface TurnAnswerRead {
   pane_id: string | null;
   /**
-   * The offset of the request whose turn it answers.
+   * The offset of the request whose turn it answers, for a turn card.
    */
   offset: number | null;
+  /**
+   * The question it asks, by its id on the row, for a pane's sheet.
+   */
+  ask?: string;
   /**
    * Absent while nothing was asked.
    */
   phase: ReadPhase | null;
   text: string | null;
+  /**
+   * The question's sentence in `text`, when the record kept one.
+   */
+  quote?: string;
 }
 export interface Sessions {
   project_id: string | null;
@@ -18310,6 +18522,10 @@ export interface UiState {
    * hours, or `None` for Off.
    */
   agent_sleep_after_hours: number | null;
+  /**
+   * Which agents go on in another account by themselves at a usage limit.
+   */
+  auto_switch: AutoSwitchSettings;
   /**
    * Each local project's chosen issue source, `github` or `local`, by the
    * project's path; a project without an entry reads its default source
@@ -18757,6 +18973,7 @@ export interface StatusSections {
   project_adds: ProjectAddReceipt[];
   agent_definitions: AgentDefinitions | null;
   agent_profile_answer: AgentProfileAnswer | null;
+  account_sign_in: AccountSignIn | null;
   settings_copy: {
     [k: string]: SettingsCopy;
   };

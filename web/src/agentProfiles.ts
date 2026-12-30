@@ -94,7 +94,7 @@ export function agentProfilesView(profiles: MachineAgentProfiles | null, agent: 
   const way = accountWay(agent);
   if (!way) return null;
   const chosen = profiles?.defaults[agent] ?? BUILT_IN_PROFILE;
-  const builtIn: ProfileView = { id: BUILT_IN_PROFILE, builtIn: true, name: "", isDefault: chosen === BUILT_IN_PROFILE, account: null, program: null, envKeys: [], install: null, login: null, usageLeft: usage ? weeklyLeft(usage.limits, now) : null, wrapperFolder: false };
+  const builtIn: ProfileView = { id: BUILT_IN_PROFILE, builtIn: true, name: "", isDefault: chosen === BUILT_IN_PROFILE, account: null, program: null, envKeys: [], install: null, login: null, usageLeft: usage ? weeklyLeft(usage.limits, now) : null, wrapperFolder: false, shares: false };
   const own = (profiles?.profiles ?? [])
     .filter((profile) => profile.kind === agent)
     .map((profile): ProfileView => ({
@@ -109,6 +109,7 @@ export function agentProfilesView(profiles: MachineAgentProfiles | null, agent: 
       login: profile.login ?? null,
       usageLeft: profileUsageLeft(usage, profile.id, now),
       wrapperFolder: profile.wrapper_folder === true,
+      shares: profile.shares === true,
     }));
   return { agent, label, way, program: agentAdapter(agent)?.program ?? agent, profiles: [builtIn, ...own] };
 }
@@ -127,7 +128,8 @@ export function profileRequestId(): string {
 
 /** What `agent_profile_change` carries. */
 export type ProfileChange =
-  | { op: "add"; kind: string; name: string; account: string | null; program: string | null; env: [string, string][]; default?: boolean }
+  | { op: "add"; kind: string; name: string; account: string | null; program: string | null; env: [string, string][]; default?: boolean; shares?: boolean; new_account?: boolean }
+  | { op: "share"; id: string; on: boolean }
   | { op: "edit"; id: string; name: string; program: string | null; env: [string, string][] }
   | { op: "default"; kind: string; id: string }
   | { op: "remove_check"; id: string }
@@ -233,8 +235,8 @@ function draftEnv(draft: ProfileDraft): [string, string][] {
 
 const blank = (text: string) => text.trim() || null;
 
-export function addChange(kind: string, way: ProfileAccountWay, draft: ProfileDraft): ProfileChange {
-  return { op: "add", kind, name: draft.name.trim(), account: way === "none" ? null : blank(draft.account), program: blank(draft.program), env: draftEnv(draft) };
+export function addChange(kind: string, draft: ProfileDraft): Extract<ProfileChange, { op: "add" }> {
+  return { op: "add", kind, name: draft.name.trim(), account: blank(draft.account), program: blank(draft.program), env: draftEnv(draft) };
 }
 
 export function editChange(id: string, draft: ProfileDraft): ProfileChange {

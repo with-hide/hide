@@ -25,6 +25,7 @@ export const QUEUE_FAILURE: Record<InputQueueFailure, MessageKey> = {
   device_unreachable: "desk.queue.failure.device_unreachable",
   file_missing: "desk.queue.failure.file_missing",
   refused: "desk.queue.failure.refused",
+  asks_settled: "desk.queue.failure.asks_settled",
 };
 
 /** Why a `되돌리기` could not bring the cleared lines back, the words a send past the same cap says. */

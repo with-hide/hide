@@ -268,8 +268,11 @@ mod tests {
             creating: false,
             reason: None,
             reopened,
+            operator_only: None,
             given: false,
             quote: None,
+            quoted_at_unix_ms: None,
+            first: None,
         }
     }
 

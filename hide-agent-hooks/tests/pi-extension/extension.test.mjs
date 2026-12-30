@@ -345,7 +345,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 20 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 22 });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -566,6 +566,8 @@ test("the pane's session reports its turn: working from a run's start, done once
   answer({ prompt: { context: "", letters: [] }, turn: { reported: true } });
   const run = async (end) => {
     await host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+    // Its start is told before its end is there to take its place.
+    if (!made("turn").length) await until("turn", 1, (input) => input.turn === "working");
     await host.emit("agent_end", end, context("agent_end"));
     // Pi may still go on after a run ends; its settle is the turn's end. omp has none and ends at the run.
     await host.emit("agent_settled", { type: "agent_settled" }, context("agent_end"));
@@ -581,6 +583,65 @@ test("the pane's session reports its turn: working from a run's start, done once
   // The second run's start may wait behind the first run's end and be replaced by its abort before it is sent.
   assert.deepEqual(turns.slice(0, 2).map((call) => call.input.turn), ["working", "done"]);
   assert.equal(turns.at(-1).input.turn, "idle");
+});
+
+// Pi 1.9.1 and omp 19.4.11 end a refused run with the provider's words in its last answer (2026-12-30).
+test("a turn that failed says why with its end, and the next one says nothing of it", async () => {
+  const host = await extension();
+  await started(host, "");
+  answer({ prompt: { context: "", letters: [] }, turn: { reported: true } });
+  const ended = async (messages) => {
+    await host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+    await host.emit("agent_end", { type: "agent_end", messages }, context("agent_end"));
+    await host.emit("agent_settled", { type: "agent_settled" }, context("agent_end"));
+  };
+  const errorMessage = "429 The usage limit has been reached (type=usage_limit_reached)";
+  await ended([{ role: "assistant", stopReason: "error", content: [], errorMessage }]);
+  await until("turn", 1, (input) => input.turn === "done" && input.failed?.message === errorMessage);
+  await ended([{ role: "assistant", stopReason: "stop", content: [] }]);
+  await until("turn", 1, (input) => input.turn === "done" && input.failed === undefined);
+  assert.ok(made("turn").every((call) => call.input.turn === "done" || call.input.failed === undefined));
+});
+
+test("a failure is told anew once, and never of an aborted run or of another conversation", async () => {
+  const host = await extension();
+  await started(host, "");
+  answer({ prompt: { context: "", letters: [] }, session: { reported: true }, turn: { reported: true } });
+  const start = () => host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+  const fails = () => host.emit("agent_end", { type: "agent_end", messages: [{ role: "assistant", stopReason: "error", content: [], errorMessage: `500 ${"x".repeat(1995)}\u{1f600}` }] }, context("agent_end"));
+  const settle = (aborted) => host.emit("agent_settled", { type: "agent_settled", aborted }, context("agent_end"));
+  const last = (turn) => made("turn").filter((call) => call.input.turn === turn).at(-1)?.input;
+  await start();
+  await fails();
+  await settle(false);
+  await until("turn", 1, (input) => input.turn === "done");
+  assert.equal(last("done").failed.again, undefined);
+  assert.equal(last("done").failed.message.length, 1999, "a character is not cut in half");
+  // Something that stood over the finished turn closes: it is said again, and nothing failed anew.
+  const dialog = (name, sessionFile) => host.emit(name, { reason: "ui_prompt", kind: "custom" }, context("agent_end", sessionFile && { sessionFile }));
+  await dialog("ui_prompt_start");
+  await until("turn", 1, (input) => input.turn === "waiting");
+  await dialog("ui_prompt_end");
+  await until("turn", 1, (input) => input.turn === "done" && input.failed.again === true);
+  if (process.env.HIDE_EXTENSION_AGENT === "pi") {
+    // The host says it aborted the run after the failed answer.
+    await start();
+    await fails();
+    await settle(true);
+    await until("turn", 1, (input) => input.turn === "idle");
+    assert.equal(last("idle").failed, undefined);
+  }
+  await start();
+  await fails();
+  await settle(false);
+  await until("turn", 3, (input) => input.turn === "done");
+  const other = "/fixture-home/.pi/agent/sessions/-fixture-home-work-/switched.jsonl";
+  await host.emit("session_switch", sample("session_start").event, context("session_start", { sessionFile: other }));
+  await dialog("ui_prompt_start", other);
+  await until("turn", 1, (input) => input.turn === "waiting" && input.session_id === other);
+  await dialog("ui_prompt_end", other);
+  await until("turn", 1, (input) => input.session_id === other && input.turn !== "waiting");
+  assert.ok(made("turn").every((call) => call.input.session_id !== other || call.input.failed === undefined));
 });
 
 // A dialog over the screen takes the keys while the empty composer stays on show under it, so only this report keeps a
@@ -803,7 +864,7 @@ test("a shell call that hands a result to the system opener is refused with the 
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
   const native_session = sample("session_start").ctx.sessionId;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: 20 });
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: 22 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -830,7 +891,7 @@ test("while a project has a protection on, file and shell calls ask the helper w
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
     const native_session = sample("session_start").ctx.sessionId;
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: 20 });
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: 22 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).

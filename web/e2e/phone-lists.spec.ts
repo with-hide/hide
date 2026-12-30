@@ -3,6 +3,7 @@
 // new place in the list's own scroller while nothing that comes late moves them. What only the page's layout shows is read as it is drawn.
 import { expect, type Page } from "@playwright/test";
 import { pairRelay, relayTest as test, SIGN_IN_AT, startPhoneRelay } from "./phone-relay-fixture";
+import { unchangedForFrames } from "./wait";
 import { screenshot } from "./wire";
 
 test.use({ viewport: { width: 393, height: 852 }, locale: "en-US", hasTouch: true, isMobile: true });
@@ -29,14 +30,18 @@ async function followed(page: Page, pane: string, change: () => Promise<unknown>
 }
 
 for (const tab of ["agents", "missions", "prs"]) {
-  test(`+ on the ${tab} list starts an agent, whose row comes into the agents' list in sight`, async ({ page, relay }) => {
-    // More at work than a screen holds, so the new row's group is not all in sight.
+  test(`+ on the ${tab} list starts an agent, whose row comes into the agents' list where the person left it`, async ({ page, relay }) => {
+    // More at work than a screen holds, read further down than the new row comes in.
     relay.state.workers = 20;
     relay.state.started = "pane-new";
     await pairRelay(page, relay);
     relay.state.started = null;
     await relay.announce();
-    await page.locator("[data-phone-scroller]").evaluate((box) => box.scrollTo(0, 700));
+    const list = page.locator('[data-phone-page-key="list:agents"] [data-phone-scroller]');
+    const place = () => list.evaluate((box) => box.scrollTop);
+    await list.evaluate((box) => box.scrollTo(0, 700));
+    const read = await place();
+    expect(read).toBeGreaterThan(300);
     await page.locator(`[data-phone-tab="${tab}"]`).tap();
     await page.locator("[data-phone-start]").tap();
     await page.locator("[data-phone-start-text]").fill("Start the next task");
@@ -44,9 +49,12 @@ for (const tab of ["agents", "missions", "prs"]) {
     await page.locator("[data-phone-start-submit]").tap();
     await expect(page.locator('[data-phone-tab="agents"]')).toHaveAttribute("aria-current", "page");
     const row = page.locator('[data-phone-group="working"] [data-phone-agent$="|pane-new"]');
-    await expect(row).toBeInViewport({ ratio: 1 });
+    await expect(row).toBeAttached();
     await expect(page.locator("[data-phone-start-sheet]")).toHaveCount(0);
     await expect(page.locator("[data-phone-detail]")).toHaveCount(0);
+    // It goes nowhere for the row (operator, 2026-12-28), but by what keeps the rows being read in place as one joins over them.
+    await unchangedForFrames(page, place);
+    expect(Math.abs((await place()) - read)).toBeLessThan(100);
   });
 }
 

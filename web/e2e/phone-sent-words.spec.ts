@@ -3,7 +3,7 @@
 // conversation at the press, and the computer's own record takes their place with none missing, none twice and nothing moved.
 
 import { expect, type Page } from "@playwright/test";
-import { atRest, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { atRest, pairRelay, relayTest as test, saying } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
 
 test.use({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, locale: "ko-KR", hasTouch: true, isMobile: true });
@@ -71,7 +71,7 @@ test("words to an agent stand in its conversation at the press and the record ta
   await pairRelay(page, relay);
   await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
   await atRest(page);
-  await expect(page.getByText("24번째 말이에요.")).toBeInViewport();
+  await expect(saying(page, "24번째 말이에요.")).toBeInViewport();
   relay.state.linkMs = ONE_WAY_MS;
   await followed(page, "[data-phone-reply]", LONG, async () => {
     await expect(page.locator('[data-sending="true"]')).toBeVisible();
@@ -123,7 +123,7 @@ for (const [who, row, field] of [["an agent's", '[data-phone-agent$="|pane-one"]
     await watch(page, field, LONG);
     await page.locator(field).evaluate((element) => (element as HTMLTextAreaElement).form!.requestSubmit());
     await expect(page.locator('[data-sending="true"]')).toBeVisible();
-    await expect(page.getByText(who === "a bot's" ? /^29번째 답이에요\./ : /^24번째 말이에요\./)).toBeInViewport();
+    await expect(saying(page, who === "a bot's" ? "29번째 답이에요." : "24번째 말이에요.")).toBeInViewport();
     const seen = (await frames(page)).filter((one) => one.field === "" && one.words.length === 1);
     expect(seen.length).toBeGreaterThan(5);
     // The heights over it may end on half a pixel, which a list scrolls by whole ones.

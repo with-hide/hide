@@ -3,9 +3,10 @@ import type { Actions } from "../actions";
 import { AgentMark } from "../AgentMark";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
-import { Group, Note, Row, Status } from "../components/settings-rows";
+import { Disclosure, Group, Note, Row, Status } from "../components/settings-rows";
 import {
   NO_USAGE_LIMIT,
+  fallbackItems,
   firstEnabledAgent,
   itemKey,
   itemRef,
@@ -64,6 +65,12 @@ export function HideAiTab({ actions }: { actions: Actions }) {
   const listed = [selected, ...(ai?.fallback ?? []).map((entry) => orderItem(ai, lists, entry.provider, entry.profile ?? null))];
   const everyAgentPast = listed.length > 1 && listed.every((provider) => provider?.past_limit === true);
   const signInAgent = firstEnabledAgent(kitAgents);
+  // The folded rows in one line: who stands in first, and the limit.
+  const next = ai && selected ? fallbackItems(ai, lists)[0] : undefined;
+  const details = [
+    next ? t("hideAi.detailsFallback", { agent: name(next.item) }) : null,
+    usageLimit === null ? t("hideAi.usageLimitNone") : t("hideAi.detailsLimit", { limit: usageLimit }),
+  ].filter(Boolean).join(" · ");
   const agentLines = [
     aiError ? (
       <Note key="error" tone="error" data-ai-error="true" data-core-error={aiError.kind}>
@@ -109,6 +116,25 @@ export function HideAiTab({ actions }: { actions: Actions }) {
             data-ai-use={String(enabled)}
           />
         </Row>
+        <Row
+          label={
+            <span className="flex min-w-0 flex-col gap-xxs">
+              <span>{t("hideAi.memory")}</span>
+              <span className="text-body text-muted-foreground">{t("hideAi.memoryDescription")}</span>
+            </span>
+          }
+        >
+          <Switch
+            checked={ai?.memory ?? true}
+            disabled={!ai || !enabled}
+            onCheckedChange={(next) => {
+              changed();
+              actions.setMemoryForAll(next);
+            }}
+            aria-label={t("hideAi.memory")}
+            data-ai-memory={String(ai?.memory ?? true)}
+          />
+        </Row>
       </Group>
       {!ai ? <Note tone="pending">{t("hideAi.reading")}</Note> : null}
       {/* Off dims the rest and takes it out of reach; the values stay stored and come back as they were (B33). */}
@@ -140,11 +166,16 @@ export function HideAiTab({ actions }: { actions: Actions }) {
             {selected && !selected.missing ? <ProviderState provider={selected} /> : null}
           </Row>
           {selected ? (
-            <Row label={t("hideAi.model")} detail={modelsFailed(selected) ? <Note data-ai-models-failed="true">{t("hideAi.modelsFailed")}</Note> : null}>
+            <Row label={t("hideAi.model")} detail={modelsFailed(selected) ? <Note data-ai-models-failed="true">{t("hideAi.modelsFailed")}</Note> : ai && !ai.model_picked && !selected.cli_default ? <Note data-ai-model-auto="true">{t("hideAi.modelAutoNote")}</Note> : null}>
               <HideAiModel
                 item={selected}
                 model={model}
                 label={t("hideAi.modelAria")}
+                picked={ai?.model_picked ?? true}
+                onAuto={() => {
+                  changed();
+                  actions.chooseAiModelAuto(itemRef(selected));
+                }}
                 onChoose={(next) => {
                   changed();
                   actions.chooseAi(itemRef(selected), next);
@@ -164,8 +195,10 @@ export function HideAiTab({ actions }: { actions: Actions }) {
             />
           ) : null}
         </Group>
+        {/* What is looked at now and then: who answers in the agent's place, how much of a week it may use, and what it writes. */}
+        <Group data-settings-group="hide-ai-details">
+          <Disclosure title={t("hideAi.details")} summary={details} data-hide-ai-details="true">
         {ai ? <HideAiFallback ai={ai} lists={lists} actions={actions} onChange={changed} /> : null}
-        <Group data-settings-group="hide-ai-usage-limit">
           <Row
             label={
               <span className="flex min-w-0 flex-col gap-xxs">
@@ -198,8 +231,7 @@ export function HideAiTab({ actions }: { actions: Actions }) {
               </SelectContent>
             </Select>
           </Row>
-        </Group>
-        <Group title={t("hideAi.features")} data-settings-group="hide-ai-features">
+          <div className="divide-y divide-border" data-settings-group="hide-ai-features">
           <Row label={t("hideAi.agentSummaries")} detail={<Note>{t("hideAi.agentSummariesDescription")}</Note>}>
             <Switch
               checked={ai?.agent_summary ?? true}
@@ -235,6 +267,8 @@ export function HideAiTab({ actions }: { actions: Actions }) {
               data-issue-ai-worktree-name={String(issueSettings?.ai_worktree_name ?? true)}
             />
           </Row>
+          </div>
+          </Disclosure>
         </Group>
       </div>
     </div>

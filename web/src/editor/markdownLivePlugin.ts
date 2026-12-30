@@ -18,7 +18,7 @@ import { holdsCommandKey } from "../host";
 import { useShellStore } from "../store";
 import { hasVisibleHtml, imageTarget, liveLinkAddress, resolveInCheckout, sanitizeHtml, type ImageBase } from "./liveHtml";
 import { LiveImages, readImageFile } from "./liveImages";
-import { enclosingLink, linkHref, LIST_BULLETS, markdownLivePlan, MARKDOWN_LIVE_BYTE_LIMIT } from "./markdownLive";
+import { enclosingLink, linkDefinitions, linkHref, LIST_BULLETS, markdownLivePlan, MARKDOWN_LIVE_BYTE_LIMIT } from "./markdownLive";
 import { drawMermaid, showMermaidSvg, watchPalette } from "../markdownMermaid";
 import { renderMarkdown, type InlinePart } from "../mobile/markdown";
 import { CodeBlockHead, INLINE_CODE } from "../components/code-block";
@@ -547,7 +547,7 @@ function anchorClick(event: MouseEvent, anchor: Element, drawing: Drawing, view:
 /** What the link at `pos` opens (`enclosingLink`, `linkHref`); null where no link stands. */
 function addressAt(state: EditorState, pos: number): string | null {
   const link = enclosingLink(syntaxTree(state).resolveInner(pos, 1));
-  return link ? linkHref(link, state.doc, syntaxTree(state)) : null;
+  return link ? linkHref(link, state.doc, linkDefinitions(syntaxTree(state), state.doc)) : null;
 }
 
 /** No selection anywhere in the document, so no mark is revealed. */
@@ -556,6 +556,8 @@ const NOWHERE = { from: -1, to: -1 };
 function build(state: EditorState, reveal: boolean, drawing: Drawing): DecorationSet {
   const doc = state.doc;
   if (doc.length > MARKDOWN_LIVE_BYTE_LIMIT) return Decoration.none;
+  // Only a read-only text asks where its links go as it is drawn.
+  const definitions = reveal ? new Map<string, string>() : linkDefinitions(syntaxTree(state), doc);
   const plan = markdownLivePlan(syntaxTree(state), doc, reveal ? state.selection.main : NOWHERE, state.field(engaged, false) === true);
   const ranges: Range<Decoration>[] = [];
   const base = drawing.files.base();
@@ -619,7 +621,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
       case "link": {
         // A read-only text draws a link only where a click opens something; the editor draws every one, its source a press away.
         const link = reveal ? null : enclosingLink(syntaxTree(state).resolveInner(range.from, 1));
-        const opening = reveal || (link !== null && opens(linkHref(link, doc, syntaxTree(state)), drawing.files));
+        const opening = reveal || (link !== null && opens(linkHref(link, doc, definitions), drawing.files));
         ranges.push((reveal ? LINK : opening ? OPENING_LINK : PLAIN).range(range.from, range.to));
         break;
       }

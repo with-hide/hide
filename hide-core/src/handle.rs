@@ -1009,6 +1009,24 @@ impl Core {
                     }
                 }
             }
+            "session_asks_answer" => {
+                match serde_json::from_value::<crate::runtime::AsksAnswerPayload>(payload) {
+                    Ok(payload) => runtime.answer_session_asks_answered(payload, Some(reply)),
+                    Err(_) => {
+                        reply(Err("invalid_request"));
+                        false
+                    }
+                }
+            }
+            "session_asks_take_back" => {
+                match serde_json::from_value::<crate::runtime::AsksTakeBackPayload>(payload) {
+                    Ok(payload) => runtime.take_back_asks_answers(payload, Some(&reply)),
+                    Err(_) => {
+                        reply(Err("invalid_request"));
+                        false
+                    }
+                }
+            }
             "session_thread_interrupt" => {
                 match serde_json::from_value::<crate::runtime::ThreadInterruptPayload>(payload) {
                     Ok(payload) => runtime.interrupt_session_thread_answered(payload, Some(reply)),
@@ -1772,6 +1790,36 @@ impl Core {
         Ok(answer)
     }
 
+    /// Runs `hide agent switch` (with-hide/hide#3359): the end and the wake it
+    /// starts are the runtime's, so it is asked under the lock. `check` asks
+    /// how the switch the caller began stands and starts nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn agent_switch(
+        &self,
+        device: &str,
+        caller: &str,
+        expected: &crate::workspace_control::Context,
+        id: &str,
+        actor: Option<&str>,
+        profile: &str,
+        check: bool,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "agent.switch") {
+            return Err("agent_unavailable".into());
+        }
+        let mut runtime = lock_recover(&self.runtime);
+        let (answer, changed) = if check {
+            runtime.agent_switch_check(device, caller, expected, id, actor, profile)?
+        } else {
+            runtime.agent_switch_command(device, caller, expected, id, actor, profile)?
+        };
+        drop(runtime);
+        if changed {
+            notify_change(self);
+        }
+        Ok(answer)
+    }
+
     /// Runs `hide agent archive`: the screen's `세션 보관` for one registered
     /// agent, admitted under the lock like the screen's event.
     pub fn agent_archive(
@@ -1794,36 +1842,65 @@ impl Core {
     }
 
     /// Starts `hide checkout remove`: the delete dialog's removal of a
-    /// worktree on the caller's machine, admitted under the lock. The id is
-    /// the removal record [`Self::worktree_removal_answer`] reads.
+    /// worktree on the caller's machine, admitted under the lock, or asks for
+    /// the worktrees to be read again before it is judged. The id is the
+    /// removal record [`Self::worktree_removal_answer`] reads, and the read
+    /// the one [`Self::worktrees_read_landed`] follows; `waited` is that read
+    /// once the caller waited for it.
     pub fn worktree_remove(
         &self,
         device: &str,
         caller: &str,
         expected: &crate::workspace_control::Context,
         command: &crate::worktree_command::WorktreeRemove,
-    ) -> Result<u64, String> {
+        waited: Option<&crate::worktree_command::WorktreesRead>,
+    ) -> Result<crate::worktree_command::RemoveTurn, String> {
         if !check_owner_thread(self, "worktree.remove") {
             return Err("worktree_remove_worker_unavailable".into());
         }
-        let started =
-            lock_recover(&self.runtime).worktree_remove_command(device, caller, expected, command);
+        let started = lock_recover(&self.runtime)
+            .worktree_remove_command(device, caller, expected, command, waited);
         // A refusal can still have asked for a fresh worktree list.
         notify_change(self);
         started
     }
 
     /// How the removal `id` ended, `None` while it runs. A record another
-    /// removal replaced answers that its result is unknown.
-    pub fn worktree_removal_answer(&self, id: u64) -> Option<Result<serde_json::Value, String>> {
+    /// removal replaced answers that its result is unknown. The caller waits
+    /// for the next announcement in between, so this read answers the last
+    /// one as a window's does: with no window open nothing else would, and no
+    /// later change would be announced.
+    pub fn worktree_removal_answer(&self, id: u64) -> Option<crate::worktree_command::RemovalEnd> {
+        use crate::worktree_command::{RemovalEnd, answer, misread};
+        let refused = |code: &str| {
+            Some(RemovalEnd {
+                answer: Err(code.into()),
+                misread: false,
+            })
+        };
         if !check_owner_thread(self, "worktree.removal_answer") {
-            return Some(Err("worktree_remove_worker_unavailable".into()));
+            return refused("worktree_remove_worker_unavailable");
         }
+        self.notifier.clear_announcement();
         let runtime = lock_recover(&self.runtime);
         match runtime.worktree_removal_record(id) {
-            Some(removal) => crate::worktree_command::answer(removal),
-            None => Some(Err("worktree_remove_result_unknown".into())),
+            Some(removal) => answer(removal).map(|answer| RemovalEnd {
+                answer,
+                misread: misread(removal),
+            }),
+            None => refused("worktree_remove_result_unknown"),
         }
+    }
+
+    /// Whether the read of worktrees a command waits for has landed, or none
+    /// is left to land. It answers the last announcement, as
+    /// [`Self::worktree_removal_answer`] does.
+    pub fn worktrees_read_landed(&self, read: &crate::worktree_command::WorktreesRead) -> bool {
+        if !check_owner_thread(self, "worktree.read_landed") {
+            return true;
+        }
+        self.notifier.clear_announcement();
+        lock_recover(&self.runtime).worktrees_read_landed(read)
     }
 
     /// Runs a `hide task` command (PRD hide-plan D-27): one change under the
@@ -1892,6 +1969,9 @@ impl Core {
                 // One the engine did not heal was never cut (PRD
                 // letters-missions-simplify D-19, B17).
                 Ok(healed) => {
+                    if report.turn == Some(hide_node_link::panes::HookTurn::Working) {
+                        engine.turn_taken(&pane);
+                    }
                     // A resume the engine said is taken and settled first,
                     // in the same step, so this report never meets one
                     // taken and not settled.

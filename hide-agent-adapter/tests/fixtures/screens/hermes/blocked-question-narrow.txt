@@ -1,0 +1,26 @@
+command — it did not run.]
+
+────────────────────────────────────────
+☤ Hermes
+DONE approve
+────────────────────────────────────────
+
+─ 5.2s · 3:11 PM
+
+
+────────────────────────────────────────
+❯ ASKONE now
+────────────────────────────────────────
+╭─ Hermes Agent needs your input ──────────────╮
+│ 1 question                                   │
+│ ▸ Which colour do you want?                  │
+│   ❯ 1. Red (Recommended)                     │
+│     2. Blue                                  │
+│     3. Green                                 │
+│     4. Other (type your answer)              │
+╰──────────────────────────────────────────────╯
+
+  ↑/↓ to select, Enter to lock, Tab next question
+── ⠸ ❓ Which colour do you want? · 2s · ↓ 50 tok
+?
+ ☤ journey-model · 6m · …ojects/measured (main)

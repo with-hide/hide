@@ -344,6 +344,8 @@ pub struct PreparedMemory {
     pub(crate) ai_usage: Arc<dyn hide_ai::AiUsageSink>,
     pub(crate) database: PathBuf,
     pub(crate) caller: MemoryCaller,
+    /// Memory is on for every project (Settings › Hide AI › Memory).
+    pub(crate) on: bool,
     /// Hide AI's settings while it is on.
     pub(crate) settings: Option<AiSettings>,
     /// The core's output language, which an `add`'s cards are written in.
@@ -371,7 +373,7 @@ impl PreparedMemory {
 
     fn run_with(self, router: impl FnOnce(&AiSettings) -> AiRouter) -> Result<Value, String> {
         let deadline = Instant::now() + ADD_TIMEOUT - ADD_ANSWER_MARGIN;
-        if !MemoryStore::exists(&self.database) {
+        if !self.on || !MemoryStore::exists(&self.database) {
             return Err("memory_off".into());
         }
         let mut store =
@@ -1190,6 +1192,9 @@ pub fn next_action(code: &str) -> &'static str {
         "memory_recheck_full" => {
             "This Project already has 20 cards waiting to be checked; try again once some are checked"
         }
+        "memory_recheck_habit" => {
+            "This card says what agents kept getting wrong, which no document can confirm; if it is wrong, forget it with hide memory forget"
+        }
         "memory_stale_index_only" => {
             "A card seen only in the session-start list cannot be reported; only a card a prompt gave this session in full can be reported"
         }
@@ -1397,6 +1402,7 @@ mod tests {
                 ai_usage: crate::usage_ledger::ai_usage::AiUsageQueue::new(),
                 database: self.database.clone(),
                 caller,
+                on: true,
                 settings: ai.then(AiSettings::default),
                 language: hide_ai::OutputLanguage::English,
                 caller_agents: vec!["agent-9".to_owned()],
@@ -1602,6 +1608,7 @@ mod tests {
             "memory_recheck_ai_off",
             "memory_recheck_not_given",
             "memory_recheck_full",
+            "memory_recheck_habit",
             "memory_stale_receipts_full",
             "memory_stale_session_limit",
             "memory_stale_project_limit",

@@ -8,11 +8,14 @@ import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { AgentPickerView } from "../components/agent-picker";
 import {
+  AccountSignInDialog,
+  AddProfileButton,
   InlineProfiles,
   ProfileDeleteDialog,
   ProfileFormDialog,
   ProfilesMachineNote,
   ProjectAgentAccounts,
+  hasAccounts,
   type AgentProfilesView,
   type ProfileDraft,
   type ProfileRefusal,
@@ -32,9 +35,17 @@ import { useShellStore } from "../store";
 export const AGENT_PROFILES_STATES = [
   "list-a",
   "list-a-edit",
+  "sign-in-choose",
+  "sign-in-choose-open",
+  "sign-in-open",
+  "sign-in-waiting",
+  "sign-in-paste",
+  "sign-in-type",
+  "sign-in-named",
+  "sign-in-same",
+  "sign-in-failed",
   "form-folder",
   "form-name",
-  "form-none",
   "form-wrapper",
   "form-refused",
   "states",
@@ -51,9 +62,9 @@ const FEATURES: KitFeatureId[] = ["skill", "guidance", "letters", "bell", "memor
 const ok: KitPiece = { state: "installed", why: null, location: null, repairs: false };
 const kit = (id: string, label: string, sessions = 0): KitAgent => ({ id, label, availability: "available", enabled: true, chosen: true, skill: ok, hook: ok, partial: false, features: FEATURES.map((feature) => ({ id: feature, supported: true })), sessions, doc_url: "", update: null });
 
-const KIT: KitAgent[] = [kit("claude-code", "Claude Code", 12), kit("codex", "Codex", 3), kit("omp", "omp", 1), kit("antigravity", "Antigravity")];
+const KIT: KitAgent[] = [kit("claude-code", "Claude Code", 12), kit("codex", "Codex", 3), kit("antigravity", "Antigravity"), kit("omp", "omp", 1)];
 
-const base: Omit<ProfileView, "id" | "name"> = { builtIn: false, isDefault: false, account: null, program: null, envKeys: [], install: "installed", login: "signed_in", usageLeft: null, wrapperFolder: false };
+const base: Omit<ProfileView, "id" | "name"> = { builtIn: false, isDefault: false, account: null, program: null, envKeys: [], install: "installed", login: "signed_in", usageLeft: null, wrapperFolder: false, shares: false };
 const builtIn = (account: string, over: Partial<ProfileView> = {}): ProfileView => ({ ...base, id: "default", name: "", builtIn: true, isDefault: true, account, install: null, ...over });
 const profile = (id: string, over: Partial<ProfileView>): ProfileView => ({ ...base, id, name: id, ...over });
 
@@ -66,7 +77,7 @@ function fixtures(long: boolean) {
     way: "folder",
     program: "claude",
     profiles: [
-      builtIn("~/.claude", { usageLeft: 40, isDefault: false }),
+      builtIn("~/.claude", { usageLeft: 3, isDefault: false }),
       profile("work", { name: work, account: workPath, usageLeft: 72, isDefault: true }),
       profile("side", { account: "~/accounts/claude-side", login: "signed_out" }),
       profile("lab", { account: "~/accounts/claude-lab", install: "failed", login: null }),
@@ -75,8 +86,8 @@ function fixtures(long: boolean) {
   };
   const codex: AgentProfilesView = { agent: "codex", label: "Codex", way: "folder", program: "codex", profiles: [builtIn("~/.codex", { usageLeft: 55 })] };
   const omp: AgentProfilesView = { agent: "omp", label: "omp", way: "name", program: "omp", profiles: [builtIn("", { account: null, login: null }), profile("personal", { account: "personal", login: null })] };
-  const agy: AgentProfilesView = { agent: "antigravity", label: "Antigravity", way: "none", program: "agy", profiles: [builtIn("~/.gemini", { login: null })] };
-  return { claude, codex, omp, agy, views: [claude, codex, omp, agy] };
+  const agy: AgentProfilesView = { agent: "antigravity", label: "Antigravity", way: "folder", program: "agy", profiles: [builtIn("~/.gemini", { login: null })] };
+  return { claude, codex, omp, agy, views: [claude, codex, agy, omp] };
 }
 
 
@@ -84,7 +95,7 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
   const { t } = useInterfaceTranslation();
   const data = useMemo(() => fixtures(long), [long]);
   const actions = useMemo(() => createActions(() => true), []);
-  const agentRow = (agent: KitAgent) => <AgentRow device={device} agent={agent} actions={actions} onAct={() => {}} />;
+  const agentRow = (agent: KitAgent, view?: AgentProfilesView) => <AgentRow device={device} agent={agent} actions={actions} onAct={() => {}} accounts={view && !hasAccounts(view) ? <AddProfileButton agent={agent.id} label={agent.label} short /> : undefined} />;
   const machines = (
     <ToggleGroup type="single" value="local" aria-label={t("agents.machine")} className="mb-lg">
       <ToggleGroupItem value="local">Mac mini</ToggleGroupItem>
@@ -95,8 +106,8 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
     <Group title={t("agents.builtinCount", { count: KIT.length })}>
       {KIT.map((agent, index) => (
         <div key={agent.id} data-agent-with-profiles={agent.id}>
-          {agentRow(agent)}
-          <InlineProfiles view={data.views[index]!} machine={machine} />
+          {agentRow(agent, data.views[index]!)}
+          <InlineProfiles view={data.views[index]!} machine={machine} autoSwitch={agent.id === "claude-code" ? { on: true, skipped: (id) => id === "gateway" } : undefined} />
         </div>
       ))}
     </Group>
@@ -110,12 +121,30 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
       return <>{machines}{list()}</>;
     case "list-a-edit":
       return <>{machines}{list()}<ProfileFormDialog open view={claude} mode="edit" profile={work} draft={workDraft} /></>;
+    case "sign-in-choose":
+      return <>{list()}<AccountSignInDialog view={claude} machine={long ? "회의실-공용-맥-미니-2층" : undefined} step={{ step: "choose" }} name="" /></>;
+    case "sign-in-choose-open":
+      return <>{list()}<AccountSignInDialog view={{ ...claude, agent: "opencode", label: "OpenCode" }} step={{ step: "choose", opens: true }} name="" /></>;
+    case "sign-in-open":
+      return <>{list()}<AccountSignInDialog view={{ ...claude, agent: "opencode", label: "OpenCode" }} machine={long ? "회의실-공용-맥-미니-2층" : undefined} step={{ step: "open", types: "/connect" }} name={long ? "회사-고객사-프로젝트-전용-계정" : ""} refusal={long ? "이 에이전트에 같은 이름의 프로필이 있어요." : null} /></>;
+    case "sign-in-waiting":
+      return <>{list()}<AccountSignInDialog view={claude} step={{ step: "waiting", address: "https://sign.in/example" }} name="" /></>;
+    case "sign-in-paste":
+      return <>{list()}<AccountSignInDialog view={{ ...claude, agent: "antigravity", label: "Antigravity" }} machine={long ? "회의실-공용-맥-미니-2층" : undefined} step={{ step: "waiting", address: "https://sign.in/example", elsewhere: { way: "paste_code", code: null, checking: false, refused: long ? "code_not_whole" : null } }} name="" /></>;
+    case "sign-in-type":
+      return <>{list()}<AccountSignInDialog view={{ ...claude, agent: "grok", label: "Grok" }} machine={long ? "회의실-공용-맥-미니-2층" : undefined} step={{ step: "waiting", address: "https://sign.in/example", elsewhere: { way: "type_code", code: "ABCD-EFGH", checking: false, refused: null } }} name="" /></>;
+    case "sign-in-named": {
+      const who = long ? "a.very.long.name.of.someone@department.company.example.test" : "me.two@example.test";
+      return <>{list()}<AccountSignInDialog view={claude} step={{ step: "named", who }} name={who} switchedTo shares /></>;
+    }
+    case "sign-in-same":
+      return <>{list()}<AccountSignInDialog view={claude} step={{ step: "same", who: "me@example.test", profile: long ? "회사-고객사-프로젝트-전용-계정" : "work" }} name="" /></>;
+    case "sign-in-failed":
+      return <>{list()}<AccountSignInDialog view={claude} step={{ step: "failed", code: "refused" }} name="" /></>;
     case "form-folder":
       return <>{list()}<ProfileFormDialog open view={claude} mode="add" draft={{ name: long ? "회사-고객사-프로젝트-전용-계정" : "client", account: long ? "~/accounts/회사-고객사-프로젝트-전용-계정-폴더/claude" : "~/accounts/claude-client", program: "", env: [] }} /></>;
     case "form-name":
       return <>{list()}<ProfileFormDialog open view={data.omp} mode="add" draft={{ name: "work", account: "work", program: "", env: [] }} /></>;
-    case "form-none":
-      return <>{list()}<ProfileFormDialog open view={data.agy} mode="add" draft={{ name: "gateway", account: "", program: "agy-gateway", env: [] }} /></>;
     case "form-wrapper":
       return <>{list()}<ProfileFormDialog open view={claude} mode="add" draft={{ name: "gateway", account: "", program: "~/bin/claude-gateway", env: [{ key: "ANTHROPIC_BASE_URL", value: "https://gateway.example.test" }, { key: "MAX_THINKING_TOKENS", value: "8000" }] }} /></>;
     case "form-refused": {
@@ -161,7 +190,7 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
     case "start-none": {
       const none = state === "start-none";
       const list = none
-        ? ["claude", "codex", "grok", "pi", "omp", "agy"].map((kind) => ({ kind, profile: "default", name: null, version: null, left: null }))
+        ? ["claude", "codex", "agy", "grok", "pi", "omp"].map((kind) => ({ kind, profile: "default", name: null, version: null, left: null }))
         : [
             { kind: "claude", profile: "default", name: null, version: null, left: 62 },
             { kind: "claude", profile: "work", name: "work", version: 1, left: 15 },

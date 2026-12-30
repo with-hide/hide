@@ -165,7 +165,26 @@ impl Runtime {
     }
 
     /// The plan's link and version, taking the one slot changes share.
-    fn prepare_agent_profiles(
+    /// The link to the machine whose profiles are changed, or the code of why
+    /// it cannot be asked now.
+    pub(super) fn profiles_node(
+        &self,
+        machine: &str,
+    ) -> Result<Arc<dyn crate::node_access::NodeLink>, &'static str> {
+        if machine == self.node.as_str() {
+            return Ok(self.own_node());
+        }
+        self.ready_device_channels()
+            .into_iter()
+            .find_map(|(ready, link)| (ready == machine).then_some(link))
+            .ok_or(if self.device_registration(machine).is_some() {
+                "machine_unavailable"
+            } else {
+                "machine_unknown"
+            })
+    }
+
+    pub(super) fn prepare_agent_profiles(
         &mut self,
         machine: &str,
         change: Change,
@@ -174,24 +193,12 @@ impl Runtime {
         if self.agent_profile_busy {
             return Err(Refusal::code(profiles::BUSY));
         }
-        let link = if machine == self.node.as_str() {
-            self.own_node()
-        } else {
-            self.ready_device_channels()
-                .into_iter()
-                .find_map(|(ready, link)| (ready == machine).then_some(link))
-                .ok_or_else(|| {
-                    Refusal::code(if self.device_registration(machine).is_some() {
-                        "machine_unavailable"
-                    } else {
-                        "machine_unknown"
-                    })
-                })?
-        };
+        let link = self.profiles_node(machine).map_err(Refusal::code)?;
         let context = self
             .worker_context
             .as_ref()
             .ok_or_else(|| Refusal::code(profiles::UNANSWERED))?;
+        let (runtime, notifier) = (context.runtime.clone(), context.notifier.clone());
         let version = self
             .machine_profiles(machine)
             .map_or(0, |listed| listed.version);
@@ -205,6 +212,7 @@ impl Runtime {
                 })?;
         }
         self.agent_profile_busy = true;
+        self.account_add_begins(&change);
         Ok(Prepared {
             machine: machine.to_owned(),
             link,
@@ -212,8 +220,8 @@ impl Runtime {
             version,
             kind: None,
             request: request.map(str::to_owned),
-            runtime: context.runtime.clone(),
-            notifier: context.notifier.clone(),
+            runtime,
+            notifier,
             settled: false,
         })
     }
@@ -247,6 +255,8 @@ impl Runtime {
                     program,
                     env,
                     default,
+                    shares: false,
+                    new_account: false,
                 })
             }
             ProfileCommand::Edit {
@@ -316,6 +326,8 @@ impl Runtime {
                 program,
                 env,
                 default,
+                shares,
+                new_account,
             } => {
                 let kind = agent_of(&kind)?;
                 Change::Add {
@@ -325,8 +337,14 @@ impl Runtime {
                     program,
                     env,
                     default,
+                    shares,
+                    new_account,
                 }
             }
+            ScreenChange::Share { id, on } => Change::Share {
+                id: listed(&id)?,
+                on,
+            },
             ScreenChange::Edit {
                 id,
                 name,
@@ -501,6 +519,84 @@ impl Runtime {
             .find(|profile| profile.kind == agent && profile.name.eq_ignore_ascii_case(name))
             .map(|profile| ProfileId(profile.id.clone()))
             .ok_or_else(|| Refusal::detailed(profiles::GONE, format!("{agent} {name}")))
+    }
+
+    /// The profile a switch of the `kind` agent on `machine` names (`hide
+    /// agent switch --profile`, with-hide/hide#3359): the built-in default by
+    /// its own name (`None`), else a profile the machine lists that a start
+    /// may take now and whose account is not known to be signed out, with the
+    /// account its node keyed it by, which the conversation is carried to.
+    pub(super) fn switch_profile(
+        &self,
+        machine: &str,
+        kind: &str,
+        name: &str,
+    ) -> Result<Option<crate::launch::LaunchProfile>, Refusal> {
+        let agent = agent_of(kind)?;
+        let builtin = hide_agent_adapter::Profile::builtin_default(&agent);
+        if name.eq_ignore_ascii_case(&builtin.name) {
+            return Ok(None);
+        }
+        self.switch_profile_where(machine, &agent, name, |profile| {
+            profile.name.eq_ignore_ascii_case(name)
+        })
+        .map(Some)
+    }
+
+    /// [`Runtime::switch_profile`] for a window, which names the profile by
+    /// its id; `default` is the built-in one.
+    pub(super) fn switch_profile_by_id(
+        &self,
+        machine: &str,
+        kind: &str,
+        id: &str,
+    ) -> Result<Option<crate::launch::LaunchProfile>, Refusal> {
+        if ProfileId(id.to_owned()).is_default() {
+            return Ok(None);
+        }
+        let agent = agent_of(kind)?;
+        self.switch_profile_where(machine, &agent, id, |profile| profile.id == id)
+            .map(Some)
+    }
+
+    fn switch_profile_where(
+        &self,
+        machine: &str,
+        agent: &str,
+        name: &str,
+        named: impl Fn(&crate::model::ProfileSnapshot) -> bool,
+    ) -> Result<crate::launch::LaunchProfile, Refusal> {
+        let listed = self.listed_profiles(machine)?;
+        let profile = listed
+            .profiles
+            .iter()
+            .find(|profile| profile.kind == agent && named(profile))
+            .ok_or_else(|| Refusal::detailed(profiles::GONE, format!("{agent} {name}")))?;
+        if !profile.startable {
+            return Err(Refusal::detailed(
+                profiles::REFUSED,
+                format!("{agent} {name} cannot be started now"),
+            ));
+        }
+        // A profile with variables of its own may sign in by one of them,
+        // which the look at its account does not see.
+        if profile.env_keys.is_empty()
+            && profile.login == Some(hide_node_link::profiles::ProfileLogin::SignedOut)
+        {
+            return Err(Refusal::detailed(
+                profiles::SIGNED_OUT,
+                format!("{agent} {name} is signed out"),
+            ));
+        }
+        let account = profile
+            .account_key
+            .clone()
+            .ok_or_else(|| Refusal::detailed(profiles::UNANSWERED, format!("{agent} {name}")))?;
+        Ok(crate::launch::LaunchProfile {
+            id: ProfileId(profile.id.clone()),
+            name: profile.name.clone(),
+            account,
+        })
     }
 
     /// The profile `id` as `machine` lists it.
@@ -701,6 +797,11 @@ impl Runtime {
         if let Some(list) = &outcome.list {
             changed |= self.ingest_profiles(&job.machine, kit::ProfilesRead::Listed(list.clone()));
         }
+        changed |= self.account_add_ended(match &outcome.result {
+            Ok(_) => Some(true),
+            Err(refusal) if refusal.code == profiles::UNANSWERED => None,
+            Err(_) => Some(false),
+        });
         if let (Change::Remove { id, .. }, Ok(_)) = (&job.change, &outcome.result) {
             changed |= self.forget_project_profile(&job.machine, id);
         }
@@ -736,6 +837,7 @@ impl Runtime {
         // A removal that ended without an outcome may still be made: its
         // profile reads as being removed until a list settles it.
         self.agent_profile_busy = false;
+        self.account_add_ended(None);
         if let Some(answer) = self
             .snapshot
             .status

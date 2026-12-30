@@ -44,6 +44,12 @@ pub struct AgentView {
     /// work`); null for its agent's built-in default (PRD agent-profiles
     /// B17).
     pub profile: Option<String>,
+    /// On the answer of `hide agent spawn --group` alone: why the agent's tab
+    /// is not in that group (`group_limit`, the checkout holds as many groups
+    /// as it can). The agent runs in a tab outside every group, which goes in
+    /// the group once the checkout has room for it; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_unplaced: Option<String>,
     pub runtime: Runtime,
     pub connection: Connection,
     pub registered: bool,
@@ -395,6 +401,18 @@ pub struct RegisterCheck {
     pub pane: String,
 }
 
+/// `hide letter send`, `reply`, `show`, `ack` and `cancel`: the letter.
+#[derive(Serialize, JsonSchema)]
+pub struct LetterAnswer {
+    #[serde(flatten)]
+    pub letter: Letter,
+    /// Why the caller's own letter does not wake its recipient, and what
+    /// reads it, in one line, while the letter waits; absent for any other
+    /// letter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waits: Option<String>,
+}
+
 /// `hide inbox`: the caller's letters as one bundle, as a handover gives
 /// them (`docs/delivery.md`, One bundle per handover).
 #[derive(Default, Serialize, JsonSchema)]
@@ -458,7 +476,7 @@ pub fn answer_schemas() -> Value {
         "agent_list": answer_schema::<AgentList>(),
         "agent_register_check": answer_schema::<RegisterCheck>(),
         "ps": answer_schema::<Ps>(),
-        "letter": answer_schema::<Letter>(),
+        "letter": answer_schema::<LetterAnswer>(),
         "inbox": answer_schema::<Inbox>(),
         "acknowledged": answer_schema::<Acknowledged>(),
         "watch": answer_schema::<Watch>(),
@@ -478,11 +496,13 @@ pub fn answer_schemas() -> Value {
 const OMITTED: &[&str] = &[
     "ack_command",
     "bell_failure",
+    "group_unplaced",
     "last_write_mark",
     "names",
     "resting_since_unix_ms",
     "return_acknowledged_at_unix_ms",
     "sent_to",
+    "waits",
 ];
 
 /// Marks every property of every object schema in `schema` required, but
@@ -535,6 +555,17 @@ mod tests {
         }
         let watch = &schemas["agent"]["definitions"]["Watch"]["required"];
         assert!(watch.as_array().unwrap().contains(&json!("generation")));
+        let letter = &schemas["letter"];
+        assert_eq!(
+            letter["properties"]["waits"]["type"],
+            json!(["string", "null"])
+        );
+        assert!(
+            !letter["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("waits"))
+        );
         let inbox = schemas["inbox"]["required"].as_array().unwrap();
         assert!(inbox.contains(&json!("folded")));
         assert!(!inbox.contains(&json!("ack_command")));
@@ -598,6 +629,7 @@ mod tests {
                 origin: origin.map(str::to_owned),
                 origin_tool: None,
                 project: None,
+                group_unplaced: None,
                 runtime: Runtime::Running,
                 connection: Connection::Connected,
                 registered: true,

@@ -13,7 +13,7 @@ pub(crate) const CLAUDE: &str = concat!(
 #[test]
 fn declared_usage_sources_have_native_accounting_contracts() {
     use hide_agent_adapter::usage::{Support, TokenSource};
-    for agent in Agent::supported() {
+    for agent in Agent::ALL {
         let row = agent.adapter();
         let Support::Supported(source) = row.usage.tokens else {
             continue;
@@ -38,6 +38,7 @@ fn declared_usage_sources_have_native_accounting_contracts() {
             TokenSource::PiSession | TokenSource::OmpSession => pi_or_omp_usage(agent),
             TokenSource::AntigravityTranscript => antigravity_usage(),
             TokenSource::HermesHook => hermes_calls_are_read_as_its_hook_told_them(),
+            TokenSource::OpenCodeMessages => crate::opencode::usage_of_every_step(),
         }
     }
 }
@@ -47,7 +48,10 @@ fn declared_usage_sources_have_native_accounting_contracts() {
 fn antigravity_usage() {
     let home = tempfile::tempdir().unwrap();
     let id = "a9c0e2f4-0000-4000-8000-000000000008";
-    let file = hide_session::antigravity::transcript(home.path(), id);
+    let file = hide_session::antigravity::transcript(
+        &home.path().join(".gemini/antigravity-cli/brain"),
+        id,
+    );
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, concat!(
         "{\"step_index\":0,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"created_at\":\"2026-10-01T12:00:00Z\",\"content\":\"PRIVATE_BODY_SENTINEL\"}\n",
@@ -206,6 +210,13 @@ fn a_hermes_call_whose_prompt_was_not_said_is_incomplete_and_never_zero() {
     let unsaid = usage_with("prompt_reported", false.into()).unwrap();
     assert!(unsaid.incomplete);
     assert_eq!(unsaid.tokens.input, 800);
+    // 0.23.4 has no such word: the plugin hands on null.
+    let older = usage_with("prompt_reported", serde_json::Value::Null).unwrap();
+    assert!(!older.incomplete);
+    let nothing = usage::hermes::event(hermes_call(serde_json::json!({"usage": {
+        "input_tokens": 0, "output_tokens": 5, "cache_read_tokens": 0, "cache_write_tokens": 0,
+        "cache_write_by_ttl": [], "reasoning_tokens": 0, "prompt_reported": null}})));
+    assert!(nothing.unwrap().incomplete);
     let none = usage::hermes::event(hermes_call(serde_json::json!({"usage": null}))).unwrap();
     assert!(none.incomplete);
     // The whole of what Hermes 1.1.1 told of a provider that names no
@@ -268,7 +279,8 @@ fn agy_index(home: &std::path::Path, id: &str, uris: &str) {
 }
 
 fn agy_transcript(home: &std::path::Path, id: &str) -> std::path::PathBuf {
-    let file = hide_session::antigravity::transcript(home, id);
+    let file =
+        hide_session::antigravity::transcript(&home.join(".gemini/antigravity-cli/brain"), id);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "{\"step_index\":1,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-10-01T12:00:01Z\",\"input_tokens\":7,\"output_tokens\":3}\n").unwrap();
     file

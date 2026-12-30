@@ -52,7 +52,7 @@ import { MISSED_FOLD, sessionOfAgent, workKey } from "./sessionWork";
 import { expectSurface, recentPanes, type Surface } from "./recent";
 import { callGuestClose, guestCloseFailure } from "./guestCloseCall";
 import { afterGuestClose, guestPanes } from "./guestWork";
-import { useStartPanel, useInlineStarts } from "./startDraft";
+import { useStartPanel, useInlineStarts, type StartPreset } from "./startDraft";
 import { contextAgents, remoteConnected, remoteContext, remoteControl, remoteRequestId, remoteTargetOfPane, remoteView, withDeviceForward, type RemoteAction, type RemoteView } from "./remote";
 import { armKeyTarget } from "./keyTarget";
 import {
@@ -118,6 +118,8 @@ import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DE
 import { useShellStore } from "./store";
 import { stripToClose } from "./stripClose";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
+import { submitPaneAnswers, submitTakeBack } from "./attachments";
+import { type AnswersOwner, dropReturned, refuseAnswers, sendAnswers, visitAnswersTerminal, type WaitingAnswers } from "./paneAnswers";
 import { visitSessionTerminal } from "./sessionDrafts";
 import { comeToBot, type DeskRoomSide } from "./deskSides";
 import type { ShownTalk } from "./windowThread";
@@ -1712,6 +1714,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "agent_sleep", payload: { pane_id: paneId } });
     },
 
+    /** `이어하기` on an agent its usage limit stopped: its conversation goes on in the account `profile` of its agent, `default` being the agent's own, or its work in that profile of the agent `agent`. */
+    continueAgent(paneId: string, profile: string, agent?: string) {
+      dispatch({ schema_version: 2, kind: "agent_continue", payload: { pane_id: paneId, profile, ...(agent ? { agent } : {}) } });
+    },
+
+    /** `자동 계정 전환` of `agent`, by its adapter's id: at its usage limit it goes on in the next account by itself, on every machine. */
+    setAutoSwitch(agent: string, enabled: boolean) {
+      dispatch({ schema_version: 2, kind: "auto_switch_set", payload: { op: "enable", agent, enabled } });
+    },
+
+    /** Keeps one profile of `agent` out of `자동 계정 전환`, or lets it in again. */
+    skipAutoSwitch(agent: string, profile: string, skipped: boolean) {
+      dispatch({ schema_version: 2, kind: "auto_switch_set", payload: { op: "skip", agent, profile, skipped } });
+    },
+
     /**
      * Done on a person's turn (PRD ask-human B18): the core sends the agent
      * that declared `declaration` one letter and takes the declaration down;
@@ -1938,6 +1955,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const named = { provider: item.provider, ...(item.profile ? { profile: item.profile } : {}) };
       dispatch({ schema_version: 2, kind: "ai_settings", payload: model === undefined ? { ...named, device: item.device } : { ...named, model } });
     },
+    /** Gives an item's model back to Hide (`알아서`): each piece of work is asked of the model that fits it. */
+    chooseAiModelAuto(item: AiItemRef) {
+      dispatch({ schema_version: 2, kind: "ai_settings", payload: { provider: item.provider, ...(item.profile ? { profile: item.profile } : {}), model_auto: true } });
+    },
+    /** Memory for every project, from its one-time notice or Settings › Hide AI; either answer also settles the notice. */
+    setMemoryForAll(on: boolean) {
+      dispatch({ schema_version: 2, kind: "ai_settings", payload: { memory: on } });
+    },
     /** The `에이전트 요약` switch (PRD overview-request-view D-11): off, agent labels are neither asked for nor shown. */
     setAgentSummary(on: boolean) {
       dispatch({ schema_version: 2, kind: "ai_settings", payload: { agent_summary: on } });
@@ -2057,6 +2082,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "agent_profile_change", payload: { device_id: deviceId, request_id: requestId, change } });
     },
 
+    /** Signs a new account of `agent` in by the agent's own sign-in in the browser; `account_sign_in` with this request id says how it goes. */
+    startAccountSignIn(deviceId: string, requestId: string, agent: string, away: boolean) {
+      dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "start", request_id: requestId, device_id: deviceId, agent, away } });
+    },
+
+    /** The code the sign-in's page gave, for an account made on another machine than this window's. */
+    pasteAccountSignInCode(requestId: string, code: string) {
+      dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "code", request_id: requestId, code } });
+    },
+
+    /** Lets go of that sign-in: one that waits ends, and an account with no name yet is removed. */
+    endAccountSignIn(requestId: string) {
+      dispatch({ schema_version: 2, kind: "agent_account_sign_in", payload: { op: "end", request_id: requestId } });
+    },
+
     /**
      * Changes to one machine's store of skills and MCP items, in order (PRD
      * skill-mcp-manager): a switch, an install, a delete, an undo, a take-over,
@@ -2163,7 +2203,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "core_link", payload: { action } });
     },
 
-    /** Answers what ssh asks the core link's dial on this window's strip (PRD system-ssh-device-link B33). */
+    /** Answers what ssh asks the core link's dial on this window's connection notice (PRD system-ssh-device-link B33). */
     answerCoreLinkSignIn(question: number, reply: SignInReply) {
       dispatch({ schema_version: 2, kind: "core_link", payload: { action: "sign_in", question, ...reply } });
     },
@@ -2409,10 +2449,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * Opens the start panel. Over Settings the panel takes Settings' place,
      * because Settings holds the keyboard, and Settings is what was in front (B25).
      */
-    openStartPanel(projectId?: string, options?: { stay?: boolean }) {
+    openStartPanel(projectId?: string, options?: { stay?: boolean; agent?: StartPreset["agent"] }) {
       const overSettings = ui().overlay === "settings";
       if (overSettings) ui().closeOverlay("settings");
-      useStartPanel.getState().open(overSettings, projectId ? { projectId } : null, options?.stay === true);
+      useStartPanel.getState().open(overSettings, projectId || options?.agent ? { projectId, agent: options?.agent } : null, options?.stay === true);
     },
 
     /**
@@ -2753,6 +2793,44 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** A turn card's `전체 보기` was pressed: the core reads that turn's last message and puts it in the `turn_answer` section. */
     readTurnAnswer(paneId: string, offset: number) {
       dispatch({ schema_version: 2, kind: "turn_answer_read", payload: { pane_id: paneId, offset } });
+    },
+    /** A question opened on a pane's sheet: the core reads the message that asked it into the same `turn_answer` section, named by the question. */
+    readAskContext(paneId: string, id: string) {
+      dispatch({ schema_version: 2, kind: "ask_context_read", payload: { pane_id: paneId, id } });
+    },
+    /** `보내기` on a pane's sheet: `text` answers the questions `ids`, which stay on the sheet until the pane took it (`sessionDraftSends.ts`). */
+    sendPaneAnswers(owner: AnswersOwner, ids: readonly string[], text: string) {
+      const request = useShellStore.getState().connection === "live" ? submitPaneAnswers(owner.pane, owner.session, text) : null;
+      useUiStore.setState((s) => ({ paneAnswers: request === null ? refuseAnswers(s.paneAnswers, owner, "unavailable") : sendAnswers(s.paneAnswers, owner, request, ids) }));
+    },
+    /** `취소` on answers that wait for the agent's rest: they are the sheet's again once the core says they left the pane's line (`sessionDraftSends.ts`). Gives the request to wait for, none when it could not be asked. */
+    takeBackPaneAnswers(paneId: string, waiting: readonly WaitingAnswers[]): string | null {
+      const request = useShellStore.getState().connection === "live" ? submitTakeBack(paneId, waiting.map(({ line }) => line)) : null;
+      if (request !== null) useUiStore.setState((s) => ({ answersTakenBack: { ...s.answersTakenBack, pending: [...s.answersTakenBack.pending, { request, pane: paneId, waiting }] } }));
+      return request;
+    },
+    /** `×` on an answer taken back whose question waits no more. */
+    dropReturnedAnswer(session: string, at: number) {
+      useUiStore.setState((s) => ({ paneAnswers: dropReturned(s.paneAnswers, session, at) }));
+    },
+    /** Shows a pane's terminal with the keyboard in it, over its conversation too. */
+    goToPaneTerminal(paneId: string) {
+      useUiStore.setState((s) => ({ paneAnswers: visitAnswersTerminal(s.paneAnswers, paneId) }));
+      if (ui().paneConversation?.paneId === paneId) {
+        this.togglePaneConversation(paneId);
+        return;
+      }
+      this.focusPane(paneId);
+      focusTerminal(paneId);
+    },
+    /** The pane turns to its conversation, when it is not there already. */
+    showPaneConversation(paneId: string) {
+      if (ui().paneConversation?.paneId !== paneId) this.togglePaneConversation(paneId);
+    },
+    /** `대화에서 보기`: the pane turns to its conversation, at the place question `id` was asked. */
+    showAskInConversation(paneId: string, id: string) {
+      this.showPaneConversation(paneId);
+      if (ui().paneConversation?.paneId === paneId) useUiStore.setState({ askSought: { paneId, id } });
     },
     takeOverMission(missionId: string, request?: { requestId: string; confirmOnly: boolean }) {
       const mission = rest()?.missions?.items.find((row) => row.id === missionId);
@@ -5357,21 +5435,30 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * a registered checkout opens where `linkWhere` says, under the checkout
      * whose physical root holds it longest (`openCheckoutPath`); a file
      * outside every checkout opens read-only in the Workspace in front
-     * (`openOutsideFile`).
+     * (`openOutsideFile`). A project's path another machine answered for
+     * (`found.device`) opens as a plain click opens it on the modifier too,
+     * since this computer's system has no such file.
      */
     openTerminalPath(found: FoundPath, line: number | null, column: number | null, external: boolean, mode: "auto" | "source" = "auto", openerPane?: string) {
-      const bridge = hostBridge();
-      if (!bridge) return diagnostic("terminal link: this host cannot open a path");
+      const away = found.device !== undefined;
+      const bridge = away ? null : hostBridge();
+      if (!away && !bridge) return diagnostic("terminal link: this host cannot open a path");
       // Where it goes is read at the press; the modifier, or a folder in a bot's room, needs no owner.
-      const where = linkHere(found.kind === "directory" ? "folder" : "file", external);
-      if (where.to === "system") return bridge.openPath(found.real);
+      const where = linkHere(found.kind === "directory" ? "folder" : "file", external && !away);
+      if (where.to === "system") return bridge ? bridge.openPath(found.real) : diagnostic("terminal link: a bot's room holds no folder of another machine");
       void terminalPathOwner(found).then((owner) => {
         if (owner === undefined) return;
         if (owner) return this.openCheckoutPath(owner, found.kind, line, column, mode, where, openerPane, [owner.path, found.real]);
+        if (!bridge) return;
         const outside = linkHere("outside", external);
         if (outside.to === "system") return bridge.openPath(found.real);
         this.openOutsideFile(found, line, column, mode, outside, openerPane);
       });
+    },
+
+    /** A program's link to a file outside every project of `device`, which only that machine's own window opens: says so, and what opens it here. */
+    outsideDeviceProjects(device: string) {
+      ui().showNotice({ level: "info", text: translate("panes.link.outsideDeviceProjects", { device: machineName(rest()?.navigator?.devices, device, translate) }), refreshable: false, key: "terminal_link_outside" });
     },
 
     /**
@@ -5394,8 +5481,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // The core keeps a Workspace in front while the page shows All
       // projects or an Overview; a tab opened there would land out of sight.
       const front = ui().screen?.kind === "workspace" ? frontViewWorkspace() : null;
-      const paneRoot = !front && !onDesk && openerPane ? (paneContext(now, openerPane, windowDeviceId(now?.navigator?.devices))?.root ?? null) : null;
-      const target = front ?? (paneRoot ? { device_id: windowDeviceId(now?.navigator?.devices), path: paneRoot } : null);
+      const own = windowDeviceId(now?.navigator?.devices);
+      const pane = !front && !onDesk && openerPane ? paneContext(now, openerPane) : null;
+      const target = front ?? (pane?.root && pane.device === own ? { device_id: own, path: pane.root } : null);
       if (!external || !onCore || found.kind !== "file" || !(target || onDesk)) {
         bridge.openPath(found.real);
         return;

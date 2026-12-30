@@ -239,16 +239,16 @@ it("lists a thread's own agent's lines alone, and stays a fixed value for an age
 // mission-164: an agent's kind is the id of any definition file that names `[acp]`, so a bar lists one the start panel has no row
 // for under the name its file gives it, beside the neutral mark, and picks it as it picks any other.
 it("lists an agent a definition file adds by its file's name and picks it", async () => {
-  const hermes: DeskAgent = { id: "hermes", label: "Hermes Agent", state: "ready", detail: null, signed_in: null, login_command: "hermes", models: [], efforts: [], profiles: [] };
+  const echo: DeskAgent = { id: "echo", label: "Echo Agent", state: "ready", detail: null, signed_in: null, login_command: "echo", models: [], efforts: [], profiles: [] };
   const plain = AGENTS.map((agent) => ({ ...agent, profiles: [] }));
-  const onAgent = await mountBar({ agents: [...plain, hermes], usage: null, selection: { agent: "hermes", model: null, effort: null } });
+  const onAgent = await mountBar({ agents: [...plain, echo], usage: null, selection: { agent: "echo", model: null, effort: null } });
   // With no usage shown the catalog's agents take the start panel's short names; the added one has none there.
   expect(line("claude/default")?.textContent).toBe("Claude");
   // The neutral mark (`>_`) stands where Hide has no logo for the kind.
-  expect(line("hermes/default")?.textContent).toBe(">_Hermes Agent");
-  expect(document.body.querySelector<HTMLElement>("[data-desk-bar='agent']")!.textContent).toBe(">_Hermes Agent");
-  await act(async () => line("hermes/default")!.click());
-  expect(onAgent).toHaveBeenCalledWith("hermes", "default");
+  expect(line("echo/default")?.textContent).toBe(">_Echo Agent");
+  expect(document.body.querySelector<HTMLElement>("[data-desk-bar='agent']")!.textContent).toBe(">_Echo Agent");
+  await act(async () => line("echo/default")!.click());
+  expect(onAgent).toHaveBeenCalledWith("echo", "default");
 });
 
 it("keeps a thread on an agent with no profile as a fixed value", async () => {

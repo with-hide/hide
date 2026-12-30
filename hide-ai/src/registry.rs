@@ -9,7 +9,7 @@
 //! Where its CLI is found is not kept here: that is `hide_platform::programs`,
 //! the one search the install kit uses too. Settings, the router and the
 //! core's Settings reader all iterate [`PROVIDERS`], in the declarations'
-//! order (D-06, D-18): Claude Code, Codex, Grok, Pi, omp, Antigravity.
+//! order (D-06, D-18): Claude Code, Codex, Antigravity, Grok, Pi, omp.
 //!
 //! The id is a string the declaration owns, not a closed enum, so a file
 //! written by a newer Hide that names an agent this build does not know is
@@ -88,6 +88,14 @@ impl ProviderId {
     /// default is its own CLI's (D-18).
     pub fn default_model(self) -> &'static str {
         self.binding().default_model
+    }
+
+    /// The model Memory's reading of every conversation is asked for while
+    /// the operator picked none ([`crate::AiSettings::for_memory`]): the
+    /// provider's small one where Hide knows its name, else its default.
+    pub fn light_model(self) -> &'static str {
+        let binding = self.binding();
+        binding.light_model.unwrap_or(binding.default_model)
     }
 
     /// The reasoning efforts a request may pick for this agent: the menu its
@@ -169,11 +177,13 @@ enum Backend {
 }
 
 /// What only Hide AI decides for one declared provider: the model it is
-/// asked for when nobody chose one, and its backend. A provider declared
+/// asked for when nobody chose one, the lighter one Memory is asked for then,
+/// and its backend. A provider declared
 /// without its row fails `every_declared_provider_is_bound_and_nothing_else_is`.
 struct Binding {
     provider: ProviderId,
     default_model: &'static str,
+    light_model: Option<&'static str>,
     backend: Backend,
 }
 
@@ -181,31 +191,37 @@ const BINDINGS: &[Binding] = &[
     Binding {
         provider: ProviderId::CLAUDE,
         default_model: crate::claude::DEFAULT_MODEL,
+        light_model: Some(crate::claude::LIGHT_MODEL),
         backend: Backend::Claude,
     },
     Binding {
         provider: ProviderId::CODEX,
         default_model: crate::codex::DEFAULT_MODEL,
+        light_model: None,
         backend: Backend::Codex,
     },
     Binding {
         provider: ProviderId::GROK,
         default_model: CLI_DEFAULT_MODEL,
+        light_model: None,
         backend: Backend::Grok,
     },
     Binding {
         provider: ProviderId::PI,
         default_model: CLI_DEFAULT_MODEL,
+        light_model: None,
         backend: Backend::Pi,
     },
     Binding {
         provider: ProviderId::OMP,
         default_model: crate::omp::DEFAULT_MODEL,
+        light_model: None,
         backend: Backend::Omp,
     },
     Binding {
         provider: ProviderId::ANTIGRAVITY,
         default_model: CLI_DEFAULT_MODEL,
+        light_model: None,
         backend: Backend::Antigravity,
     },
 ];
@@ -276,7 +292,7 @@ mod tests {
         let labels: Vec<_> = PROVIDERS.iter().map(|provider| provider.label()).collect();
         assert_eq!(
             labels,
-            ["Claude Code", "Codex", "Grok", "Pi", "omp", "Antigravity"]
+            ["Claude Code", "Codex", "Antigravity", "Grok", "Pi", "omp"]
         );
     }
 

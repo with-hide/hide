@@ -4,7 +4,7 @@
 // (`kit.profiles`); this keeps only which dialog is open, its draft and the
 // one request it waits on.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Actions } from "../actions";
 import { hostWays } from "../addProject";
 import {
@@ -23,15 +23,16 @@ import {
   type ProfileChange,
   type Worded,
 } from "../agentProfiles";
-import { InlineProfiles, ProfileDeleteDialog, ProfileFormDialog, ProfilesMachineNote, type ProfileDraft, type ProfileUse, type ProfileView } from "../components/agent-profiles";
+import { AccountSignInDialog, AddProfileButton, InlineProfiles, hasAccounts, ProfileDeleteDialog, ProfileFormDialog, ProfilesMachineNote, profileName, type ProfileDraft, type ProfileUse, type ProfileView, type SignInStep } from "../components/agent-profiles";
 import { Note } from "../components/settings-rows";
-import { agentSignIn } from "../agentAdapters";
+import { agentAdapter, agentSignIn } from "../agentAdapters";
 import { signedOutOnCore } from "../hideAi";
 import { coreMachineAway, isCoreMachine } from "../screenMachine";
 import { SignInCommand } from "./SignInCommand";
 import { hostBridge } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
 import type { AgentProfileAnswer, Device, KitAgent } from "../snapshot";
+import { PROVIDER_KINDS } from "../agentPicker";
 import { startRequestId } from "../startAnswer";
 import { startTargets } from "../startTargets";
 import { useShellStore } from "../store";
@@ -43,6 +44,12 @@ type Open =
   // then, since an edit replaces every variable); `closing` holds a close
   // the operator asked for until the last draft is saved.
   | { kind: "edit"; agent: string; id: string; draft: ProfileDraft; saved: ProfileDraft | null; closing: boolean }
+  // A new account's own sign-in: the core's slot of this request says where
+  // it stands, `name` is what the operator typed over the email it offers,
+  // and `skipped` keeps it out of `자동 계정 전환`.
+  // `request` is the browser's sign-in; none while the way to add is still to be picked, and for an agent that
+  // signs in on its own screen, which is named (`opens`) and opened once it is added.
+  | { kind: "sign_in"; agent: string; request: string | null; opens?: boolean; name: string | null; skipped: boolean; shares: boolean }
   // `found` is what the core's last check, or a refused delete, says the
   // delete meets: kept while the delete itself is on its way.
   | { kind: "delete"; agent: string; id: string; found: Found | null };
@@ -61,11 +68,12 @@ function profileUses(answer: AgentProfileAnswer): ProfileUse[] {
 type Sent = { id: string; change: ProfileChange; draft?: ProfileDraft };
 
 /**
- * One machine's profiles for the Agents tab: `inline(agent)` under each
+ * One machine's profiles for the Agents tab: `add(agent)` in the row of an
+ * agent with one account, `inline(agent)` under each
  * installed agent's row, `overlay` once for the dialogs and the line a
  * refused change leaves when no dialog is open.
  */
-export function useMachineProfiles(device: Device, live: boolean, actions: Actions, name: string): { inline: (agent: KitAgent) => ReactNode; note: ReactNode; overlay: ReactNode } {
+export function useMachineProfiles(device: Device, live: boolean, actions: Actions, name: string): { add: (agent: KitAgent) => ReactNode; inline: (agent: KitAgent) => ReactNode; note: ReactNode; overlay: ReactNode } {
   const { t } = useInterfaceTranslation();
   const listed = listedProfiles(device);
   const machine = profilesMachine(device, live);
@@ -117,7 +125,11 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       else if (next !== open) setOpen(next);
       return;
     }
-    if (change.op === "add" && done && open.kind === "add") setOpen(null);
+    if (change.op === "add" && done && (open.kind === "add" || open.kind === "sign_in")) {
+      if (open.kind === "sign_in" && open.skipped && answer.added) actions.skipAutoSwitch(open.agent, answer.added, true);
+      setOpen(null);
+      if (open.kind === "sign_in" && open.opens && answer.added) signIn(open.agent, answer.added);
+    }
     if (open.kind !== "delete") return;
     if (change.op === "remove_check" && done) setOpen({ ...open, found: { inUse: answer.in_use ?? [], uses: profileUses(answer) } });
     // An agent that started with it since the check refuses the delete: the
@@ -125,9 +137,55 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     else if (change.op === "remove") setOpen(answer.code === "profile_in_use" ? { ...open, found: { inUse: answer.in_use ?? [], uses: [] } } : null);
   }, [sent?.id, answer?.state]);
 
+  // The agent opens its page where it runs, so an operator who sits elsewhere opens it themselves.
+  const here = useShellStore((s) => isCoreMachine(s.rest?.navigator?.devices, device.id)) && signInMachine === null;
+  const away = here ? undefined : name;
+  const request = open?.kind === "sign_in" ? open.request : null;
+  const slot = useShellStore((s) => (request && s.rest?.status?.account_sign_in?.request_id === request ? s.rest.status.account_sign_in : null));
+  // Once seen, a slot that is gone is one another window or a new start of Hide took.
+  const [seen, setSeen] = useState<string | null>(null);
+  useEffect(() => { if (slot) setSeen(slot.request_id); }, [slot]);
+  // Leaving Settings ends a sign-in as its own `취소` does.
+  const leaving = useRef<() => void>(() => {});
+  useEffect(() => { leaving.current = () => { if (request) actions.endAccountSignIn(request); }; }, [request, actions]);
+  useEffect(() => () => leaving.current(), []);
+  const startSignIn = (agent: string) => {
+    if (!waiting) setSent(null);
+    const id = profileRequestId();
+    setOpen({ kind: "sign_in", agent, request: id, name: null, skipped: false, shares: true });
+    actions.startAccountSignIn(device.id, id, agent, signInMachine !== null);
+  };
+  const chooseWay = (agent: string) => {
+    if (!waiting) setSent(null);
+    setOpen({ kind: "sign_in", agent, request: null, name: null, skipped: false, shares: true });
+  };
+  const signInStep = (agent: string): SignInStep => {
+    const own = agentAdapter(agent)?.new_account ?? null;
+    if (open?.kind === "sign_in" && open.opens) return { step: "open", types: own?.types ?? null };
+    if (request === null) return { step: "choose", opens: own !== null };
+    if (!slot) return seen === request && !waiting ? { step: "failed", code: null } : { step: "waiting", address: null, elsewhere: { way: "type_code", code: null, checking: false, refused: null } };
+    const who = slot.who ?? null;
+    switch (slot.state) {
+      case "waiting":
+      case "checking": return {
+        step: "waiting",
+        address: slot.address ?? null,
+        elsewhere: slot.elsewhere && { way: slot.elsewhere, code: slot.page_code ?? null, checking: slot.state === "checking", refused: slot.code ?? null },
+      };
+      case "signed_in": return { step: "named", who };
+      case "same_account": {
+        const same = view(agent)?.profiles.find((row) => row.id === slot.profile);
+        return { step: "same", who, profile: same ? profileName(same, t) : t("agentProfiles.builtIn") };
+      }
+      case "failed": return { step: "failed", code: slot.code === "machine_unknown" ? "machine_unavailable" : (slot.code ?? null) };
+    }
+  };
+
   function view(agent: string) {
     const kit = device.kit?.agents.find((row) => row.id === agent);
-    return agentProfilesView(listed, agent, kit?.label ?? agent, ownUsage ? ownAgentUsage(ownUsage, agent) : null);
+    const shown = agentProfilesView(listed, agent, kit?.label ?? agent, ownUsage ? ownAgentUsage(ownUsage, agent) : null);
+    if (!shown || !signedOut(agent)) return shown;
+    return { ...shown, profiles: shown.profiles.map((row) => (row.builtIn ? { ...row, login: "signed_out" as const } : row)) };
   }
 
   const refusal = answerRefusal(answer);
@@ -180,14 +238,37 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
   /**
    * Signing in happens in the agent the profile starts (B10): a new tab with it,
    * as the start panel would start it over Settings; the agent shows its own
-   * sign-in. A device with no checkout opens the start panel instead.
+   * sign-in. A device with no checkout opens the start panel instead, on that agent and profile.
    */
   const signIn = (agent: string, id: string) => {
     const ui = useUiStore.getState();
     const start = signInStart(startTargets(useShellStore.getState().rest, ui.screen, t, true), device.id, agent);
-    if (!start) return actions.openStartPanel();
+    const kind = PROVIDER_KINDS.find((each) => each === agentAdapter(agent)?.agent_cli);
+    if (!start) return actions.openStartPanel(undefined, kind ? { agent: { kind, profile: id, deviceId: device.id } } : undefined);
     ui.closeOverlay("settings");
     actions.startAgent({ target: { checkoutPath: start.checkoutPath }, deviceId: device.id, provider: start.provider, launch: null, profile: id, requestId: startRequestId() });
+  };
+
+  const settings = useShellStore((s) => s.rest?.ui_state?.auto_switch);
+  const autoSwitch = (agent: string) => (agentAdapter(agent)?.can_carry
+    ? { on: settings?.agents.includes(agent) ?? false, skipped: (id: string) => settings?.skipped.includes(`${agent}/${id}`) ?? false }
+    : undefined);
+
+  /** Whether Hide makes the agent's account itself, by a sign-in in the browser or on the agent's own screen; the others are the form's alone. */
+  const twoWays = (agent: string) => agentAdapter(agent)?.can_sign_in === true || (agentAdapter(agent)?.new_account ?? null) !== null;
+
+  const canShare = (agent: string) => agentAdapter(agent)?.can_share === true;
+
+  const openAdd = (agent: string) => {
+    if (!waiting) setSent(null);
+    setOpen({ kind: "add", agent, draft: profileDraft(null) });
+  };
+
+  const startAdd = (agent: string) => (live && twoWays(agent) ? chooseWay(agent) : openAdd(agent));
+
+  const add = (agent: KitAgent) => {
+    const shown = machine === "live" && agent.enabled ? view(agent.id) : null;
+    return shown && !hasAccounts(shown) ? <AddProfileButton agent={agent.id} label={shown.label} short onAdd={() => startAdd(agent.id)} /> : null;
   };
 
   const inline = (agent: KitAgent) => {
@@ -198,11 +279,11 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       <InlineProfiles
         view={shown}
         machine={machine}
+        off={!agent.enabled}
         signIn={signedOut(agent.id) && agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={signInMachine} actions={actions} /> : undefined}
-        onAdd={() => {
-          if (!waiting) setSent(null);
-          setOpen({ kind: "add", agent: agent.id, draft: profileDraft(null) });
-        }}
+        autoSwitch={autoSwitch(agent.id)}
+        onAutoSwitch={(on) => actions.setAutoSwitch(agent.id, on)}
+        onAdd={() => startAdd(agent.id)}
         onOpen={(id) => {
           const profile = shown.profiles.find((row) => row.id === id);
           if (profile) openEdit(agent.id, profile);
@@ -217,7 +298,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
   };
 
   const shown = open ? view(open.agent) : null;
-  const profile = open && open.kind !== "add" ? (shown?.profiles.find((row) => row.id === open.id) ?? null) : null;
+  const profile = open && open.kind !== "add" && open.kind !== "sign_in" ? (shown?.profiles.find((row) => row.id === open.id) ?? null) : null;
   // A refusal is the open form's (its requests are the last ones sent), else a line under the list.
   const note =
     !open && answer?.state === "refused" && errorText ? (
@@ -229,11 +310,44 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     ) : null;
 
   let overlay: ReactNode = null;
-  if (open && shown && (open.kind === "add" || profile)) {
+  // The core lets go of the slot as it answers the add: the dialog closes with that answer.
+  const added = sent?.change.op === "add" && answer?.state === "done";
+  if (open?.kind === "sign_in" && shown && !added) {
+    const step = signInStep(open.agent);
+    const name = open.name ?? (step.step === "named" ? step.who : null) ?? "";
+    const end = () => { if (open.request) actions.endAccountSignIn(open.request); };
+    overlay = (
+      <AccountSignInDialog
+        key={open.agent}
+        view={shown}
+        machine={away}
+        step={step}
+        name={name}
+        refusal={fieldRefusals.find((row) => row.field === "name")?.text}
+        error={fieldRefusals.some((row) => row.field === "name") ? null : errorText}
+        busy={waiting}
+        switchedTo={autoSwitch(open.agent)?.on ? !open.skipped : undefined}
+        onName={(typed) => setOpen({ ...open, name: typed })}
+        onSwitchedTo={(on) => setOpen({ ...open, skipped: !on })}
+        shares={canShare(open.agent) ? open.shares : undefined}
+        onShares={(on) => setOpen({ ...open, shares: on })}
+        onCopy={(text) => actions.copyText(text, "sign_in_address")}
+        onOpen={(address) => actions.openLink(address, true)}
+        onCode={(code) => { if (open.request) actions.pasteAccountSignInCode(open.request, code); }}
+        onBrowser={() => (agentAdapter(open.agent)?.new_account ? setOpen({ ...open, opens: true }) : startSignIn(open.agent))}
+        onBack={() => { end(); chooseWay(open.agent); }}
+        onClose={() => { end(); close(); }}
+        onManual={() => { end(); openAdd(open.agent); }}
+        onAgain={() => startSignIn(open.agent)}
+        onSubmit={() => open.opens ? send({ ...addChange(open.agent, { name, account: "", program: "", env: [] }), new_account: true }) : slot?.folder && send({ ...addChange(open.agent, { name, account: slot.folder, program: "", env: [] }), shares: canShare(open.agent) && open.shares })}
+      />
+    );
+  } else if (open && open.kind !== "sign_in" && shown && (open.kind === "add" || profile)) {
     if (open.kind === "delete" && profile) {
       const found = open.found;
       overlay = (
         <ProfileDeleteDialog
+          of={{ agent: open.agent, id: open.id }}
           open={found !== null}
           onOpenChange={(next) => !next && close()}
           profile={profile.name}
@@ -255,6 +369,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         <ProfileFormDialog
           open
           onOpenChange={(next) => !next && requestClose()}
+          onBack={open.kind === "add" && live && twoWays(open.agent) ? () => chooseWay(open.agent) : undefined}
           view={shown}
           mode={open.kind}
           profile={profile ?? undefined}
@@ -265,9 +380,13 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
           envLoading={editing?.saved === null}
           canChoose={native}
           onChooseFolder={() => void chooseFolder()}
-          onDraft={(draft) => setOpen((now) => (now && now.kind !== "delete" ? { ...now, draft } : now))}
+          onDraft={(draft) => setOpen((now) => (now && now.kind !== "delete" && now.kind !== "sign_in" ? { ...now, draft } : now))}
           onCommit={(draft) => editing && commit(editing.id, editing.saved, draft)}
-          onSubmit={() => send(addChange(open.agent, shown.way, open.draft))}
+          onSubmit={() => send(addChange(open.agent, open.draft))}
+          switchedTo={editing && autoSwitch(open.agent)?.on ? !autoSwitch(open.agent)?.skipped(editing.id) : undefined}
+          onSwitchedTo={(on) => editing && actions.skipAutoSwitch(open.agent, editing.id, !on)}
+          shares={canShare(open.agent) && profile?.account ? profile.shares : undefined}
+          onShares={(on) => profile && !waiting && send({ op: "share", id: profile.id, on })}
           onMakeDefault={() => send({ op: "default", kind: open.agent, id: open.kind === "edit" ? open.id : "" })}
           onDelete={() => {
             if (open.kind !== "edit") return;
@@ -278,5 +397,5 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       );
     }
   }
-  return { inline, note, overlay };
+  return { add, inline, note, overlay };
 }

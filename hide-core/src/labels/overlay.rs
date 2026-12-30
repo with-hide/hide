@@ -419,6 +419,7 @@ fn row_facts(facts: &SessionFacts) -> RowFacts {
         native_custom_title: facts.custom_title.clone(),
         native_custom_title_settled: facts.custom_title_read.clone(),
         operator_request: facts.operator_request.clone(),
+        answered: facts.answered(),
         other_request: facts.other_request.clone(),
         last_reply_at_unix_ms: facts.last_reply_at_unix_ms,
         replies: facts.replies.clone(),

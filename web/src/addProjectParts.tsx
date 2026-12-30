@@ -5,11 +5,12 @@
 // and Add N stand in the same place; and Clone and Create name their parent
 // folder in the same location field.
 
-import { ArrowLeftIcon, FolderOpenIcon } from "lucide-react";
+import { FolderOpenIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { DeviceChip } from "./components/device-chip";
 import { Button } from "./components/ui/button";
-import { DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
+import { DialogPageHead } from "./components/dialog-page-head";
+import { DialogFooter } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -21,17 +22,10 @@ export type ViewDevice = { label: string; local: boolean };
 
 /** A view's head: Back, its title and the machine, on one line (the dialog's × keeps the corner). */
 export function ViewHead({ title, device, onBack, backDisabled = false, back }: { title: string; device: ViewDevice; onBack: () => void; backDisabled?: boolean; back: Data }) {
-  const { t } = useInterfaceTranslation();
   return (
-    <DialogHeader className="flex-row items-center gap-xxs pl-md pr-xxxl" data-add-project-head="view">
-      <Hint label={t("common.back")}>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={t("common.back")} disabled={backDisabled} onClick={onBack} {...back}>
-          <ArrowLeftIcon />
-        </Button>
-      </Hint>
-      <DialogTitle className="min-w-0 flex-1 truncate">{title}</DialogTitle>
+    <DialogPageHead title={title} onBack={onBack} backDisabled={backDisabled} back={back} data-add-project-head="view">
       <DeviceChip label={device.label} local={device.local} variant="inline" className="shrink-0 text-body" />
-    </DialogHeader>
+    </DialogPageHead>
   );
 }
 

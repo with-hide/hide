@@ -4,6 +4,7 @@ release passed against the pins measured on the same commit, which release
 last did, and keeps one failure issue per agent until a release passes
 again."""
 
+import hashlib
 import http.server
 import importlib.util
 import io
@@ -34,6 +35,8 @@ CONTRACT = load_contract(ROOT)
 AGENTS = [row["id"] for row in active_rows(CONTRACT)]
 KINDS = {row["id"]: row["agent_cli"] for row in active_rows(CONTRACT)}
 
+HERMES_COMMIT = "c0" * 20
+
 
 def agy_manifest(system, version="1.4.9"):
     return json.dumps({"version": version, "url": f"https://agy/{version}/{system}", "sha512": "AB" * 64})
@@ -43,6 +46,9 @@ def sources(url):
     return {
         latest.GROK_CHANNEL: "1.0.70\n",
         latest.OMP_LATEST: json.dumps({"tag_name": "v18.13.1"}),
+        f"{latest.HERMES_REPOSITORY}/releases/latest": json.dumps({"tag_name": "v1.2.0"}),
+        f"{latest.HERMES_REPOSITORY}/commits/v1.2.0": json.dumps({"sha": HERMES_COMMIT}),
+        **{latest.HERMES_SCRIPT.format(commit=HERMES_COMMIT, name=name): f"# {name}" for name in clis.HERMES_SCRIPTS},
         **{manifest: agy_manifest(system) for system, manifest in latest.AGY_MANIFESTS.items()},
     }[url]
 
@@ -106,6 +112,10 @@ class Latest(unittest.TestCase):
         # The row the canary installs from is the row a pin move copies.
         self.assertEqual(versions["agy"]["files"], {system: {"url": f"https://agy/1.4.9/{system}", "sha512": "ab" * 64}
                                                     for system in clis.AGY_SYSTEMS})
+        # A tag moves and a branch does; the commit and the scripts' sha256 do not.
+        self.assertEqual({field: versions["hermes"][field] for field in ("version", "commit", "scripts")},
+                         {"version": "1.2.0", "commit": HERMES_COMMIT,
+                          "scripts": {name: hashlib.sha256(f"# {name}".encode()).hexdigest() for name in clis.HERMES_SCRIPTS}})
         self.assertEqual(versions["claude"]["version"], "9.9.9")
         self.assertEqual(versions["claude"]["package"], clis.table()["claude"]["package"])
 

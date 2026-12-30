@@ -1,4 +1,4 @@
-//! The one-time retirement of the sixteen agents Hide stopped supporting
+//! The one-time retirement of the fifteen agents Hide stopped supporting
 //! (PRD settings-cleanup D-06, Gemini CLI once the support list became the
 //! agents the pinned Herdr shipped an integration for, and OpenCode in
 //! 1.3.0): only what the kit's
@@ -548,14 +548,22 @@ fn opencode_as_an_earlier_build_left_it(fixture: &Fixture) {
     );
     let profile = opencode_profile(fixture);
     opencode_plugins_as_an_earlier_build_left_them(&profile.join("config/opencode/plugins"));
-    let folder = profile.display().to_string();
+    // A target is known by the agent's own folder in the account.
+    let named = |path: &Path| {
+        hide_platform::fs::identity::canonical(path)
+            .unwrap()
+            .display()
+            .to_string()
+    };
+    let folder = named(&profile);
+    let own = named(&profile.join("config").join("opencode"));
     write(
         &fixture.home().join(".hide/kit/installed.json"),
         &serde_json::json!({
             "format": 1,
             "installed": ["hook:opencode"],
             "agents": { "opencode": true },
-            "targets": { format!("opencode:{folder}"): {
+            "targets": { format!("opencode:{own}"): {
                 "agent": "opencode",
                 "account": { "folder": folder },
                 "pieces": ["hook:opencode"],
@@ -591,77 +599,44 @@ fn hides_opencode_files_left(fixture: &Fixture) -> Vec<PathBuf> {
     .collect()
 }
 
-/// 1.3.0 stops supporting OpenCode: the first pass after the update takes
-/// Hide's plugin out of the default account and of the profile account the
-/// record names, leaves every file of the operator's byte for byte (their
-/// plugin, their configuration and the MCP server in it), forgets OpenCode in
-/// the record, and a second pass changes nothing.
+/// A machine from before 1.3.0 that updates in one step has the plugin that
+/// build wrote and a record that says OpenCode is on: the first pass puts
+/// today's in its place, once, in the default account and in the profile's,
+/// keeps the operator's switch and leaves their files byte for byte.
 #[test]
-fn opencodes_plugin_goes_from_every_account_and_the_operators_files_stay() {
+fn todays_opencode_plugin_takes_the_old_ones_place_in_every_account_once() {
     let fixture = Fixture::new();
+    installed(&fixture.home().join(".local/bin"), "opencode");
     opencode_as_an_earlier_build_left_it(&fixture);
     let own = opencode_own_files(&fixture);
     assert_eq!(own.len(), 4, "{own:?}");
 
     let report = apply(&fixture.target, &Scope::automatic());
 
-    assert_eq!(hides_opencode_files_left(&fixture), Vec::<PathBuf>::new());
-    assert_eq!(opencode_own_files(&fixture), own);
-    let removed = &report.legacy_retirement.removed;
-    assert!(
-        removed.iter().any(|what| what == "OpenCode hook"),
-        "{removed:?}"
-    );
-    assert!(
-        removed
-            .iter()
-            .any(|what| what == "OpenCode hook in a profile"),
-        "{removed:?}"
-    );
-    assert!(report.legacy_retirement.failures.is_empty(), "{report:?}");
-    let record = record(&fixture);
-    assert!(!record.contains("opencode"), "{record}");
-    // OpenCode is not a row Settings lists any more.
-    assert!(report.agents.iter().all(|agent| agent.id != "opencode"));
+    let plugins = fixture.home().join(".config/opencode/plugins");
+    assert!(!plugins.join("hide.js").exists() && !plugins.join("hide-opencode").exists());
+    for half in ["server.js", "tui.js"] {
+        assert!(plugins.join("hide").join(half).is_file(), "{half}");
+    }
+    assert!(report.legacy_retirement.is_empty(), "{report:?}");
+    let agent = report.agents.iter().find(|agent| agent.id == "opencode");
+    assert!(agent.is_some_and(|agent| agent.enabled), "{report:?}");
+    let kept = |(path, _): &(PathBuf, Vec<u8>)| !path.starts_with(".config/opencode/plugins/hide");
+    let left: Vec<_> = opencode_own_files(&fixture)
+        .into_iter()
+        .filter(kept)
+        .collect();
+    assert_eq!(left, own);
 
     let tree = home_tree(fixture.home());
-    let again = apply(&fixture.target, &Scope::automatic());
-    assert!(again.legacy_retirement.is_empty(), "{again:?}");
+    apply(&fixture.target, &Scope::automatic());
     assert_eq!(home_tree(fixture.home()), tree);
-}
-
-/// A plugin file the operator edited makes the plugin theirs: every file of
-/// it stays, and the record lets go of it all the same.
-#[test]
-fn an_edited_opencode_plugin_stays_and_leaves_the_record() {
-    let fixture = Fixture::new();
-    opencode_as_an_earlier_build_left_it(&fixture);
-    let edited = fixture
-        .home()
-        .join(".config/opencode/plugins/hide-opencode/tui.js");
-    let text = std::fs::read_to_string(&edited).unwrap();
-    write(&edited, &format!("{text}// mine\n"));
-
-    let report = apply(&fixture.target, &Scope::automatic());
-
-    assert!(report.legacy_retirement.failures.is_empty(), "{report:?}");
-    let plugins = fixture.home().join(".config/opencode/plugins");
-    assert!(plugins.join("hide.js").is_file());
-    assert!(plugins.join("hide-opencode/server.js").is_file());
-    assert!(edited.is_file());
-    // The profile's unedited copy is Hide's and goes.
-    assert!(
-        !opencode_profile(&fixture)
-            .join("config/opencode/plugins/hide-opencode")
-            .exists()
-    );
-    assert!(!record(&fixture).contains("opencode"));
 }
 
 /// Taking Hide off a Mac that has not run a pass since the update takes
 /// the OpenCode plugin out of the default account and the profile account.
 #[test]
-fn removing_the_kit_takes_opencodes_plugin_out_of_every_account() {
+fn removing_the_kit_takes_opencodes_old_plugin_out_of_every_account() {
     let fixture = Fixture::new();
     opencode_as_an_earlier_build_left_it(&fixture);
     let own = opencode_own_files(&fixture);

@@ -10,7 +10,7 @@ import { UsageRings } from "./UsageRings";
 import { TabBar } from "./TabBar";
 import { BotSection, botTileItems } from "./BotsScreen";
 import { ListConnectionLine } from "./OfflineText";
-import { scrollerOf, useKeptTop } from "./keptTop";
+import { useKeptTop } from "./keptTop";
 import { ScreenHead } from "./layout";
 import { ownCount, type OwnListed } from "./protocol";
 import { closeStaleNotifications } from "./push";
@@ -130,7 +130,7 @@ const STILL: RefObject<HTMLElement | null> = { current: null };
 /** How long a started agent may take to come into the list and still be shown as it does. */
 const ARRIVES_MS = 15_000;
 
-/** The row of the agent started from this phone comes into the list in sight, lit once (mission-184). */
+/** The row of the agent started from this phone comes into the list lit once, and the list stays where it is (operator, 2026-12-28). */
 function useArrival(screen: RefObject<HTMLElement | null>): void {
   const started = usePhone((s) => s.startedAgent);
   const groups = usePhone((s) => s.groups);
@@ -143,12 +143,11 @@ function useArrival(screen: RefObject<HTMLElement | null>): void {
   }, [started]);
   useEffect(() => {
     const list = screen.current;
-    const scroller = list && scrollerOf(list);
     const name = started && rowMotion({ kind: "agent", ...started });
     const row = name && [...(list?.querySelectorAll<HTMLElement>("[data-motion-key]") ?? [])].find((one) => one.dataset.motionKey === name);
-    if (!row || !list || !scroller) return;
+    if (!row || !list) return;
     patch({ startedAgent: null });
-    arrive(list, row, scroller);
+    arrive(list, row);
   }, [screen, started, groups]);
 }
 

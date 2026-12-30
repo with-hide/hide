@@ -18,6 +18,7 @@ pub(super) fn agent(id: &str, enabled: bool, skill: ComponentState) -> AgentRepo
             reason: (skill == ComponentState::Failed).then(|| "permission denied".to_owned()),
             why: None,
             location: None,
+            settings: None,
         },
         hook: None,
         update: None,
@@ -255,6 +256,7 @@ fn a_chosen_agent_too_old_does_not_hold_the_first_step() {
             value: Some("2.1.278".to_owned()),
         }),
         location: None,
+        settings: None,
     });
     run_queued_pass(
         &mut runtime,

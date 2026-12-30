@@ -6,6 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) mod access;
 mod account_reports;
+mod account_sign_in;
 mod agent_areas;
 mod agent_asks;
 pub(crate) mod agent_catalog;
@@ -24,6 +25,7 @@ pub(crate) mod agent_show;
 mod agent_sleep;
 mod agents;
 mod appearance;
+mod asks_answer;
 mod attachments;
 mod backlog;
 mod base_push;
@@ -35,6 +37,7 @@ mod checks_wait;
 mod child_ends;
 mod clone;
 mod closed_registrations;
+pub(crate) use asks_answer::{AsksAnswerPayload, AsksTakeBackPayload};
 pub(crate) use bot_week::BotWeek;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;
@@ -93,6 +96,7 @@ pub(crate) mod memory;
 pub(crate) mod memory_analysis;
 mod memory_branch;
 pub(crate) mod memory_evidence;
+mod memory_habits;
 pub(crate) mod memory_promotion;
 mod memory_verify;
 pub(crate) mod mission_asks;
@@ -134,6 +138,7 @@ mod project_tasks;
 mod projects;
 mod seen_agents;
 pub(crate) mod spawn_folder;
+pub(crate) mod spawn_group;
 pub(crate) use projects::CheckoutKind;
 mod ps;
 mod pull_requests;
@@ -204,6 +209,9 @@ pub(crate) use store_cli::StoreAskWhat;
 
 use agent_areas::AgentLayoutPayload;
 use agent_groups::AgentGroupPayload;
+use agent_sleep::auto_switch::AutoSwitchSetPayload;
+pub(crate) use agent_sleep::auto_switch::BeforeMove;
+use agent_sleep::switch::AgentContinuePayload;
 use agent_sleep::{AgentSleepSetPayload, AgentWakePayload, SleepingSessionPayload};
 use control_lane::ControlLane;
 pub(crate) use control_lane::LaneStart;
@@ -1616,6 +1624,8 @@ pub struct Runtime {
     /// operator did not ask for the move and cannot act on its failure
     /// (PRD B2, D-45).
     pane_relocations_in_flight: BTreeMap<String, Relocation>,
+    /// The spawns that owe their tab a group (`spawn_group`).
+    spawn_groups: spawn_group::SpawnGroups,
     /// What Hide's hook last reported for each pane, read out of the pane
     /// tokens the session snapshot already carries. Kept between ingests so
     /// the projection does not have to hold the whole payload alive.
@@ -1878,7 +1888,10 @@ pub struct Runtime {
     archive_detail_load_generation: u64,
     /// What the link worker was last handed, and its panel reads.
     links_work: links::LinksWork,
-    /// The turn card's whole-answer read (`turn_answer.rs`).
+    /// The answers sent from a pane's own sheet (`asks_answer.rs`).
+    asks_answer: asks_answer::AsksAnswerWork,
+    /// The read of one whole answer, a turn card's or the one a question was
+    /// asked in (`turn_answer.rs`).
     turn_answer_work: turn_answer::TurnAnswerWork,
     /// The one session thread a screen has open (`runtime/session_thread.rs`).
     session_thread: session_thread::ThreadWork,
@@ -2135,6 +2148,12 @@ pub struct Runtime {
     node_sleep_shown_tabs: HashMap<String, Vec<String>>,
     /// Panes whose agent would not end, and until when they are left alone (B8).
     agent_sleep_backoff: HashMap<String, agent_sleep::Backoff>,
+    /// The panes whose agent moves to another profile of its own, and how
+    /// each move ended until its caller is told (`hide agent switch`).
+    agent_switches: HashMap<String, agent_sleep::switch::AgentSwitch>,
+    /// The accounts that refused each pane's agent, one a pane, dropped with
+    /// it.
+    auto_switch_tried: HashMap<String, agent_sleep::auto_switch::Tried>,
     /// Each machine's last memory pressure answer, by device id (the core's
     /// own under its node id), which each machine's coordinator reads off
     /// the lock and the minute decision acts on: one entry per machine.
@@ -2302,6 +2321,11 @@ pub struct Runtime {
     /// count it started under, so the core can tell a read that began before
     /// a removal from one that began after it.
     worktree_removals: u64,
+    /// What the stored worktree catalog of this machine answers.
+    worktrees_answered: Option<crate::worktrees::WorktreeRequest>,
+    /// The reads of worktrees a command waits for, at most one a machine:
+    /// what is asked later holds what was asked before.
+    awaited_worktrees: Vec<crate::worktree_command::WorktreesRead>,
     /// Checkouts a settled removal dropped from the catalog, with the count
     /// that dropped them. A read that started earlier still lists them; a
     /// read that started later retires the entry.
@@ -2326,6 +2350,9 @@ pub struct Runtime {
     next_repository_clone_id: u64,
     /// The clone `snapshot.repository_clone` reports, while its worker runs.
     repository_clone_job: Option<clone::CloneJob>,
+    /// The sign-in of a new account in the `account_sign_in` slot.
+    account_sign_in_job: Option<account_sign_in::SignInJob>,
+    account_added: Option<account_sign_in::AddedAccount>,
     next_ssh_hosts_id: u64,
     /// The listing `status.ssh_hosts` reports as loading, while its worker runs.
     ssh_hosts_job: Option<ssh_hosts::SshHostsJob>,
@@ -2785,6 +2812,7 @@ impl Runtime {
             relocation_retries_looked_ms: 0,
             floor_reports: pane_floor::FloorReports::default(),
             pane_relocations_in_flight: BTreeMap::new(),
+            spawn_groups: spawn_group::SpawnGroups::default(),
             pane_hook_tokens: BTreeMap::new(),
             hook_diagnosis: None,
             device_hook_diagnoses: BTreeMap::new(),
@@ -2884,6 +2912,7 @@ impl Runtime {
             memory_sessions_load_generation: 0,
             archive_detail_load_generation: 0,
             links_work: links::LinksWork::default(),
+            asks_answer: Default::default(),
             turn_answer_work: Default::default(),
             session_thread: session_thread::ThreadWork::default(),
             thread_cards: desk::thread_cards::ThreadCards::default(),
@@ -2992,6 +3021,8 @@ impl Runtime {
             node_sleep_next_decision_unix_ms: HashMap::new(),
             node_sleep_shown_tabs: HashMap::new(),
             agent_sleep_backoff: HashMap::new(),
+            agent_switches: HashMap::new(),
+            auto_switch_tried: HashMap::new(),
             memory_pressure: HashMap::new(),
             agent_wake_started: HashMap::new(),
             letter_wakes: Default::default(),
@@ -3044,6 +3075,8 @@ impl Runtime {
             review_merge_proofs: BTreeMap::new(),
             worktree_generation: 0,
             worktree_removals: 0,
+            worktrees_answered: None,
+            awaited_worktrees: Vec::new(),
             removed_worktrees: Vec::new(),
             next_worktree_removal_id: 0,
             unlisted_worktree_removal: None,
@@ -3052,6 +3085,8 @@ impl Runtime {
             next_task_operation_id: 0,
             next_repository_clone_id: 0,
             repository_clone_job: None,
+            account_sign_in_job: None,
+            account_added: None,
             next_ssh_hosts_id: 0,
             ssh_hosts_job: None,
             agent_definitions: None,
@@ -3109,12 +3144,14 @@ impl Runtime {
 
     /// Tells the shell that the start whose run holds the start line moved
     /// (`coordination::executor::StartLine`), so a mission's view, which
-    /// counts that start under its cap, is made again on the next snapshot.
+    /// counts that start under its cap, is made again on the next snapshot,
+    /// and makes Desk's cards again, which read a start by its run.
     /// A run that let the line go answered for its start's wait until now:
     /// the machine that start waits on (`released`) reads its session again,
     /// so the wait is judged by lists read after the run whether or not
     /// anything there moved (`identity_wait::plan`).
     pub(crate) fn start_line_moved(&mut self, released: Option<&str>) {
+        self.compose_desk_jobs();
         if let Some(context) = self.worker_context.as_ref() {
             context.notifier.notify();
         }

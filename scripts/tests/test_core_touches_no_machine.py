@@ -56,10 +56,11 @@ class CoreTouchesNoMachine(unittest.TestCase):
                                             'fn advice() -> &\'static str { "see std::fs" }\n'})
         self.assertEqual(check.findings(root / 'hide-core/src/name.rs'), [])
 
-    def test_classifying_a_folder_error_performs_no_machine_access(self):
+    def test_classifying_an_error_performs_no_machine_access(self):
         root, check = self.tree({
             'store.rs': 'fn classify(error: std::io::Error) -> bool {\n'
                         '    hide_platform::fs::below::is_refusal(&error)\n'
+                        '        || hide_platform::fs::in_use::held_by_another(&error)\n'
                         '}\n'
                         'fn remove(desk: &Path) {\n'
                         '    hide_platform::fs::below::remove_dir_below(desk, &["bots", "b1"]);\n'

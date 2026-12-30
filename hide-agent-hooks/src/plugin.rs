@@ -1,8 +1,8 @@
 //! The script files Hide owns in an agent's own extension folder: the one
 //! extension Pi and omp share (`crate::pi_extension`), Hermes's plugin
-//! (`crate::hermes_plugin`), and the plugin an
-//! earlier build wrote for OpenCode, which only the kit's one-time
-//! retirement still reads, to take it out ([`RetiredPlugin`]).
+//! (`crate::hermes_plugin`), OpenCode's (`crate::opencode_plugin`), and the
+//! one builds before 1.3.0 wrote for OpenCode, which today's takes the place
+//! of ([`RetiredPlugin`]).
 //!
 //! These agents have no command hook. Their extension point is a module the
 //! agent loads from a folder at startup and runs inside its own process, so
@@ -37,11 +37,50 @@ use crate::account::AccountAt;
 use crate::route::HookTarget;
 use crate::yaml_list::{self, ListAt};
 use hide_agent_adapter::PluginDialect;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 /// The placeholder of the helper's path, written as a JSON string, which is a
 /// string of JavaScript and of Python alike.
 const HELPER_PLACEHOLDER: &str = "__HIDE_HELPER__";
+
+/// How every placeholder of a template starts.
+const PLACEHOLDER: &str = "__HIDE_";
+
+/// How long every script of Hide's waits for each of its questions, in
+/// milliseconds, after which it gives the question up and the agent goes on:
+/// the hosts themselves wait far longer or for ever. The helper answers inside
+/// them (`src/plugin/helper.rs`).
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Budgets {
+    /// A prompt, which is held for the answer.
+    pub prompt: u64,
+    /// A tool call, which is held for the guards.
+    pub tool: u64,
+    /// A tool's result, which is held for the letters due.
+    pub letters: u64,
+    /// The guidance a session starts with, read beside its first turn.
+    pub start: u64,
+    /// What a script only tells: a turn, a count, a letter received.
+    pub report: u64,
+}
+
+pub const BUDGETS: Budgets = Budgets {
+    prompt: 1_850,
+    tool: 2_500,
+    letters: 1_500,
+    start: 8_000,
+    report: 2_000,
+};
+
+/// The guards' look at a tool call before a script starts the helper for it,
+/// the one text of every script that is JavaScript. Hermes's plugin does the
+/// same in Python.
+const GUARD_LOOK: &str = include_str!("plugin/guard_look.js");
+
+/// How a script starts its helper and reads its answer, with what it does to
+/// the text it hands over: the one text of every script that is JavaScript.
+const HELPER_CALL: &str = include_str!("plugin/helper_call.js");
 
 /// What a plugin's file is written in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,7 +116,7 @@ impl Language {
 pub struct PluginFile {
     /// The agent's name in a sentence.
     pub agent: &'static str,
-    /// What the agent calls the file: a plugin or an extension.
+    /// What the agent calls the file (`PluginDialect::noun`).
     pub noun: &'static str,
     pub language: Language,
     /// Hide's own folder inside the agent's that holds the file, for an agent
@@ -112,6 +151,9 @@ pub struct Plugin {
     /// Where the agent's settings name the plugins it loads, for an agent that
     /// loads no other.
     pub listing: Option<Listing>,
+    /// What an earlier Hide wrote for the same agent under other names, which
+    /// would run beside this one: writing this plugin takes it out.
+    pub replaces: Option<&'static RetiredPlugin>,
 }
 
 /// The lists of an agent's settings file its plugins are turned on and off
@@ -130,6 +172,7 @@ pub fn of(dialect: PluginDialect) -> &'static Plugin {
         PluginDialect::Pi => &crate::pi_extension::PI_PLUGIN,
         PluginDialect::Omp => &crate::pi_extension::OMP_PLUGIN,
         PluginDialect::Hermes => &crate::hermes_plugin::PLUGIN,
+        PluginDialect::OpenCode => &crate::opencode_plugin::PLUGIN,
     }
 }
 
@@ -215,6 +258,7 @@ impl Plugin {
             .files
             .iter()
             .map(|file| file.observe(at, helper))
+            .chain(self.earlier(at, helper.install()))
             .max_by_key(PluginObserved::weight)
             .expect("a plugin has a file");
         let Some(listing) = self.listing else {
@@ -229,6 +273,29 @@ impl Plugin {
             }
             (Ok(Some(_)), files) => files,
         }
+    }
+
+    /// How the plugin this one replaces makes it read, where that one is still
+    /// there: a pass takes it out for this one, unless the operator edited it,
+    /// which Reinstall answers as it does an edit of this one.
+    fn earlier(&self, at: AccountAt<'_>, install: Option<&str>) -> Option<PluginObserved> {
+        let folder = self.entry().scripts_directory(at);
+        match self.replaces?.owner(&folder, install) {
+            Ok(Owner::Hide) => Some(PluginObserved::Stale(format!(
+                "the {} an earlier Hide wrote is still there",
+                self.noun()
+            ))),
+            Ok(Owner::Edited) => Some(PluginObserved::Edited),
+            Ok(Owner::Absent | Owner::Other) => None,
+            Err(reason) => Some(PluginObserved::Unreadable(reason)),
+        }
+    }
+
+    /// The agent's settings file that turns the plugin on, for an agent that
+    /// loads only the ones its settings list.
+    pub fn settings<'h>(&self, at: impl Into<AccountAt<'h>>) -> Option<PathBuf> {
+        let listing = self.listing?;
+        Some(self.config_directory(at).join(listing.file))
     }
 
     /// The name the agent knows the plugin of installation `install` by.
@@ -314,12 +381,20 @@ impl Plugin {
         let at = at.into();
         let helper = helper.into();
         for file in self.files {
+            file.whole(helper)?;
             file.refusal(at, &file.observe(at, helper), helper.install())?;
         }
         // The settings first: files the settings do not turn on would read as
         // the operator's change, and a name without its files loads nothing.
         let listed = self.list(at, helper.install(), true)?;
         let mut changed = listed;
+        if let Some(earlier) = self.replaces {
+            changed |= earlier.take_out(
+                &self.entry().scripts_directory(at),
+                helper.install(),
+                &[Owner::Hide, Owner::Edited],
+            )?;
+        }
         for file in self.files {
             changed |= file.install(at, helper).inspect_err(|_| {
                 // A name whose files could not be written goes with them.
@@ -402,6 +477,9 @@ impl Plugin {
         }
         for file in self.files.iter().filter(|file| file.own_folder.is_some()) {
             remove_if_empty(&file.folder(at, install))?;
+        }
+        if let Some(earlier) = self.replaces {
+            removed |= earlier.remove(&self.entry().scripts_directory(at), install)?;
         }
         Ok(removed)
     }
@@ -507,23 +585,55 @@ impl PluginFile {
         let (first, body) = text.split_once('\n').unwrap_or((text.as_str(), ""));
         self.marker(first)
             .is_some_and(|(_, hash)| digest(body).eq_ignore_ascii_case(hash))
-            && (self.language.helper_line().is_none()
+            && (self.helper_line().is_none()
                 || self
                     .helper_of(body)
                     .is_some_and(|found| Path::new(&found) == &**helper))
     }
 
+    /// The line of this file that names the helper, around its name; none for a
+    /// manifest and for a half that takes it from the other's file.
+    fn helper_line(&self) -> Option<(&'static str, &'static str)> {
+        self.language
+            .helper_line()
+            .filter(|_| self.template.contains(HELPER_PLACEHOLDER))
+    }
+
     fn body<'a>(&self, helper: impl Into<HookTarget<'a>>) -> String {
         let helper = helper.into();
         // A JSON string is a string literal of JavaScript and of Python,
-        // whatever the path holds.
+        // whatever the path holds. It goes in last, so a placeholder's
+        // spelling inside the helper's path is left as the path's.
         let literal = serde_json::to_string(&helper.display().to_string())
             .expect("a string always serializes");
-        // The constants go in first, so a placeholder's spelling inside the
-        // helper's path is left as the path's. The global instruction guard's
-        // prefilter is the guard's own (`crate::global_guard`), the same in
-        // every script that asks the helper about a tool call, and a manifest
-        // carries none of its placeholders.
+        self.filled(helper)
+            .replacen(HELPER_PLACEHOLDER, &literal, 1)
+    }
+
+    /// Refuses a body a placeholder is left in: the agent would fail to load
+    /// it, and end at its start.
+    fn whole(&self, helper: HookTarget<'_>) -> Result<(), String> {
+        let body = self.filled(helper).replacen(HELPER_PLACEHOLDER, "", 1);
+        let Some(at) = body.find(PLACEHOLDER) else {
+            return Ok(());
+        };
+        let left: String = body[at..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        Err(format!(
+            "this build's {} for {} still holds {left}; Hide did not write it",
+            self.noun, self.agent
+        ))
+    }
+
+    /// The body with everything but the helper's path in it, in LF whatever
+    /// line ends the checkout this build was made from has.
+    fn filled(&self, helper: HookTarget<'_>) -> String {
+        // The global instruction guard's prefilter is the guard's own
+        // (`crate::global_guard`), the same in every script that asks the
+        // helper about a tool call, and a manifest carries none of its
+        // placeholders.
         let mut guard = crate::global_guard::prefilter_constants(self.language);
         // The tools it asks about, from the guards that judge them.
         guard.push((
@@ -540,7 +650,22 @@ impl PluginFile {
                 "__HIDE_OPENERS__",
                 crate::opener_guard::script_openers().to_string(),
             ),
+            (
+                "__HIDE_PANE_NAMES__",
+                serde_json::json!(crate::pane::GIVEN_NAMES).to_string(),
+            ),
+            (
+                "__HIDE_BUDGETS__",
+                serde_json::to_value(BUDGETS)
+                    .expect("numbers serialize")
+                    .to_string(),
+            ),
         ]);
+        // The look carries placeholders of its own, so it goes in before them.
+        let template = self
+            .template
+            .replacen("__HIDE_HELPER_CALL__", HELPER_CALL.trim_end(), 1)
+            .replacen("__HIDE_GUARD_LOOK__", GUARD_LOOK.trim_end(), 1);
         let constants = self
             .constants
             .iter()
@@ -551,7 +676,7 @@ impl PluginFile {
                     .map(|(placeholder, value)| (*placeholder, value.as_str())),
             );
         constants
-            .fold(self.template.to_owned(), |body, (placeholder, value)| {
+            .fold(template, |body, (placeholder, value)| {
                 body.replacen(placeholder, value, 1)
             })
             .replacen(
@@ -565,7 +690,7 @@ impl PluginFile {
                 &named(self.own_folder.unwrap_or("hide"), helper.install()),
                 1,
             )
-            .replacen(HELPER_PLACEHOLDER, &literal, 1)
+            .replace("\r\n", "\n")
     }
 
     /// The version and hash a first line states, when it is this file's
@@ -576,7 +701,7 @@ impl PluginFile {
 
     /// The helper path a body names.
     fn helper_of(&self, body: &str) -> Option<String> {
-        let (before, after) = self.language.helper_line()?;
+        let (before, after) = self.helper_line()?;
         let literal = body
             .lines()
             .find_map(|line| line.strip_prefix(before))?
@@ -747,24 +872,20 @@ fn remove_owned(path: &Path, language: Language, source_name: &str) -> Result<bo
     if owner(path, language, source_name)? != Owner::Hide {
         return Ok(false);
     }
+    remove_file(path).map(|()| true)
+}
+
+fn remove_file(path: &Path) -> Result<(), String> {
     std::fs::remove_file(path)
-        .map(|()| true)
         .map_err(|error| format!("{} could not be removed: {error}", path.display()))
 }
 
-/// The plugin an earlier build wrote for an agent Hide no longer supports:
-/// the files it put in the agent's plugin folder, each by its name and the
-/// marker that proves it Hide's. Nothing writes one any more; the kit's
-/// one-time retirement takes it out of the default account and of every
-/// profile account it recorded (`hide_kit`'s `retired_agents`), by the rules
-/// every plugin is taken out by: only an unedited file of Hide's goes, an
-/// edit keeps every file, and Hide's own folder goes once empty.
+/// The plugin an earlier build wrote for an agent under names no build writes
+/// any more: the files it put in the agent's plugin folder, each by its name
+/// and the marker that proves it Hide's. The plugin that replaces it takes it
+/// out ([`Plugin::replaces`]), in every account it is written in.
 #[derive(Debug)]
 pub struct RetiredPlugin {
-    /// The plugin folder in the default account, under its home.
-    pub default_folder: &'static str,
-    /// The plugin folder in a profile's account, under the account's folder.
-    pub profile_folder: &'static str,
     pub files: &'static [RetiredFile],
 }
 
@@ -779,12 +900,8 @@ pub struct RetiredFile {
 }
 
 /// What builds before 1.3.0 wrote for OpenCode: its 1.x file and the folder
-/// its 2.x loaded, the server's and the terminal's halves
-/// (`~/.config/opencode/plugins`, and `<account>/config/opencode/plugins` for a
-/// profile, OpenCode's `XDG_CONFIG_HOME` being `<account>/config`).
+/// its 2.x loaded, the server's and the terminal's halves.
 pub const RETIRED_OPENCODE: RetiredPlugin = RetiredPlugin {
-    default_folder: ".config/opencode/plugins",
-    profile_folder: "config/opencode/plugins",
     files: &[
         RetiredFile {
             own_folder: None,
@@ -811,42 +928,56 @@ impl RetiredFile {
             None => folder.join(named(self.file_name, install)),
         }
     }
+
+    fn owner(&self, folder: &Path, install: Option<&str>) -> Result<Owner, String> {
+        owner(
+            &self.path(folder, install),
+            Language::JavaScript,
+            self.source_name,
+        )
+    }
 }
 
 impl RetiredPlugin {
-    /// The plugin folder of the default account under `home`.
-    pub fn default_folder(&self, home: &Path) -> PathBuf {
-        home.join(self.default_folder)
-    }
-
-    /// The plugin folder of the profile account whose folder is `account`.
-    pub fn profile_folder(&self, account: &Path) -> PathBuf {
-        account.join(self.profile_folder)
-    }
-
     /// Takes the installation `install`'s unedited files out of the plugin
     /// folder `folder`, unless one of them is edited, which makes the plugin
     /// the operator's, and Hide's own folder once nothing is left in it.
     /// Absent files and a folder that is gone are nothing to do. True when a
     /// file went.
-    pub fn remove(&self, folder: &Path, install: Option<&str>) -> Result<bool, String> {
-        for file in self.files {
-            if owner(
-                &file.path(folder, install),
-                Language::JavaScript,
-                file.source_name,
-            )? == Owner::Edited
-            {
-                return Ok(false);
-            }
+    fn remove(&self, folder: &Path, install: Option<&str>) -> Result<bool, String> {
+        if self.owner(folder, install)? == Owner::Edited {
+            return Ok(false);
         }
+        self.take_out(folder, install, &[Owner::Hide])
+    }
+
+    /// Whose the plugin is: the operator's once any file of it is edited.
+    fn owner(&self, folder: &Path, install: Option<&str>) -> Result<Owner, String> {
+        let owners = self
+            .files
+            .iter()
+            .map(|file| file.owner(folder, install))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok([Owner::Edited, Owner::Hide, Owner::Other]
+            .into_iter()
+            .find(|owner| owners.contains(owner))
+            .unwrap_or(Owner::Absent))
+    }
+
+    /// Removes each file that is one of `whose`, and Hide's own folder once
+    /// nothing is left in it. True when a file went.
+    fn take_out(
+        &self,
+        folder: &Path,
+        install: Option<&str>,
+        whose: &[Owner],
+    ) -> Result<bool, String> {
         let mut removed = false;
         for file in self.files {
-            removed |= remove_owned(
-                &file.path(folder, install),
-                Language::JavaScript,
-                file.source_name,
-            )?;
+            if whose.contains(&file.owner(folder, install)?) {
+                remove_file(&file.path(folder, install))?;
+                removed = true;
+            }
         }
         for own in self.files.iter().filter_map(|file| file.own_folder) {
             remove_if_empty(&folder.join(named(own, install)))?;

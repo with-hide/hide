@@ -261,6 +261,7 @@ impl Runtime {
                 "candidates": self.candidate_items(machine),
             }));
         };
+        let test_of = |id: &str| tests.iter().find(|(of, _)| of == id).map(|(_, test)| test);
         for item in &mut items {
             let id = item["id"].as_str().unwrap_or_default().to_owned();
             let definition = definitions
@@ -269,7 +270,7 @@ impl Runtime {
                 .iter()
                 .find(|definition| definition.id == id);
             if let (Some(row), Some(definition)) = (item.as_object_mut(), definition) {
-                row.extend(definition_fields(definition, true, None));
+                row.extend(definition_fields(definition, true, test_of(&id)));
             }
         }
         let started: Vec<&str> = hide_agent_adapter::ADAPTERS
@@ -305,12 +306,12 @@ impl Runtime {
                 "weekly_resets_at_ms": Value::Null,
                 "past_usage_limit": false,
             });
-            let test = tests
-                .iter()
-                .find(|(id, _)| *id == definition.id)
-                .map(|(_, test)| test);
             if let Some(row) = row.as_object_mut() {
-                row.extend(definition_fields(definition, false, test));
+                row.extend(definition_fields(
+                    definition,
+                    false,
+                    test_of(&definition.id),
+                ));
             }
             items.push(row);
         }

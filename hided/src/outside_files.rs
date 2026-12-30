@@ -59,6 +59,12 @@ static KINDS: LazyLock<Kinds> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../contracts/outside-kinds.json"))
         .expect("the build's own table of outside files")
 });
+/// Whether a lower-case extension names a video or a sound.
+pub(crate) fn is_media(extension: &str) -> bool {
+    let holds = |list: &[String]| list.iter().any(|one| one == extension);
+    holds(&KINDS.video) || holds(&KINDS.audio)
+}
+
 /// How much of a file tells a program, a PDF and text apart.
 const HEAD_BYTES: usize = 8192;
 /// How long a read may take before its file cannot be read: a folder on a

@@ -5,14 +5,14 @@
 //! answered (D-35). Records older than [`policy::RECORD_RETENTION_MS`] and
 //! past [`policy::RECORD_CAP`] are pruned as new ones arrive.
 
-use super::ledger::{Observation, Record, RecordEntry, RecordId, RecordIndex, Signal};
+use super::ledger::{Observation, Record, RecordEntry, RecordId, RecordIndex, SessionRef, Signal};
 use super::lifecycle::LineLife;
 use super::notebook::{Applied, Line, LineId, Notebook};
 use super::policy;
 use super::settings::Settings;
-use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -85,6 +85,10 @@ pub struct ProjectState {
     /// threshold (D-10).
     #[serde(default)]
     pub quiet_since: Option<u64>,
+    /// When suggestions were last turned back on: one open since before could
+    /// not be answered while they were off, so its two weeks begin here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_at_unix_ms: Option<u64>,
     /// The last run failed, so nothing rose from it: the Project shows
     /// `조사 못 함` and the next run investigates even with no new records.
     #[serde(default)]
@@ -109,6 +113,107 @@ pub enum Opened {
 
 pub struct SuggestionStore {
     connection: Connection,
+}
+
+/// The Projects whose Hide AI the operator turned off as a whole, those
+/// where Hide starts no fix by itself, and those whose record cannot be read,
+/// which nobody can say are on.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct HideAiSwitches {
+    pub off: BTreeSet<String>,
+    /// Suggestions are off, or each fix waits for the operator's press.
+    pub asks: BTreeSet<String>,
+    pub unread: BTreeSet<String>,
+}
+
+/// Opens the store beside the worker that writes it, only to read; `None`
+/// for a store not made yet. It is opened for writing all the same: a
+/// read-only connection cannot open a WAL store that no writer holds open.
+fn beside(path: &Path) -> Result<Option<Connection>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let connection =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(failed)?;
+    connection
+        .busy_timeout(Duration::from_secs(2))
+        .map_err(failed)?;
+    Ok(Some(connection))
+}
+
+/// A point where an agent lost time, as the end of its turn named it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImprovementNote {
+    pub session: SessionRef,
+    pub at_unix_ms: u64,
+    pub text: String,
+}
+
+/// The Project's improvement points since `since_unix_ms`, which Memory looks
+/// for habits in.
+pub fn improvement_notes(
+    path: &Path,
+    project: &str,
+    since_unix_ms: u64,
+) -> Result<Vec<ImprovementNote>, String> {
+    let Some(connection) = beside(path)? else {
+        return Ok(Vec::new());
+    };
+    let mut statement = connection
+        .prepare("SELECT fact FROM records WHERE project=?1 AND at>=?2 ORDER BY id")
+        .map_err(failed)?;
+    let facts = statement
+        .query_map(params![project, since_unix_ms as i64], |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(failed)?;
+    let mut notes = Vec::new();
+    for fact in facts {
+        let fact: Observation = decode(&fact.map_err(failed)?)?;
+        if let (Signal::Improvement, Some(session)) = (fact.signal, fact.session) {
+            notes.push(ImprovementNote {
+                session,
+                at_unix_ms: fact.at_unix_ms,
+                text: fact.tag,
+            });
+        }
+    }
+    Ok(notes)
+}
+
+/// The Projects' Hide AI switches, read beside the worker that writes the
+/// store. A store not made yet holds none; one that cannot be read is an
+/// error, never "none off".
+pub fn hide_ai_switches(path: &Path) -> Result<HideAiSwitches, String> {
+    let mut switches = HideAiSwitches::default();
+    let Some(connection) = beside(path)? else {
+        return Ok(switches);
+    };
+    let mut statement = connection
+        .prepare("SELECT id,state FROM projects")
+        .map_err(failed)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(failed)?;
+    for row in rows {
+        let (project, state) = row.map_err(failed)?;
+        match decode::<ProjectState>(&state) {
+            Ok(state) if state.settings.hide_ai_enabled => {
+                if !state.settings.fixes_ahead() {
+                    switches.asks.insert(project);
+                }
+            }
+            Ok(_) => {
+                switches.off.insert(project);
+            }
+            Err(_) => {
+                switches.unread.insert(project);
+            }
+        }
+    }
+    Ok(switches)
 }
 
 enum OpenFailure {
@@ -641,9 +746,9 @@ impl SuggestionStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::suggestions::ledger::{ImprovementKind, PrRef, SessionRef, Signal, SignalGroup};
+    use crate::suggestions::ledger::{ImprovementKind, PrRef, SignalGroup};
     use crate::suggestions::notebook::{NotebookEdit, Stage};
-    use crate::suggestions::policy::DAY_MS;
+    use crate::suggestions::policy::{DAY_MS, Quantity};
 
     const NOW: u64 = 400 * DAY_MS;
 
@@ -962,5 +1067,89 @@ mod tests {
         drop(store);
         let (store, _) = SuggestionStore::open(&file).unwrap();
         assert_eq!(store.state("p").unwrap(), loaded);
+    }
+
+    /// A store of before 알아서 고쳐 두기 was the default holds 먼저 물어보기
+    /// where nobody chose: that follows the default, and one chosen since is
+    /// the operator's, which Memory's pass reads too.
+    #[test]
+    fn a_way_of_applying_nobody_chose_follows_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = path(dir.path());
+        let (mut store, _) = SuggestionStore::open(&file).unwrap();
+        store.save_state("p", &ProjectState::default()).unwrap();
+        let stored = |mode: &str, picked: Option<bool>| {
+            let mut state = serde_json::to_value(ProjectState::default()).unwrap();
+            let settings = state["settings"].as_object_mut().unwrap();
+            settings.insert("apply_mode".into(), mode.into());
+            match picked {
+                Some(picked) => settings.insert("apply_mode_picked".into(), picked.into()),
+                None => settings.remove("apply_mode_picked"),
+            };
+            state.to_string()
+        };
+        for (state, asks) in [
+            (stored("confirm", None), false),
+            (stored("auto_pr", None), false),
+            (stored("confirm", Some(false)), false),
+            (stored("confirm", Some(true)), true),
+        ] {
+            store
+                .connection
+                .execute("UPDATE projects SET state=?1 WHERE id='p'", [&state])
+                .unwrap();
+            assert_eq!(
+                store.state("p").unwrap().settings.fixes_ahead(),
+                !asks,
+                "{state}"
+            );
+            assert_eq!(
+                hide_ai_switches(&file).unwrap().asks.contains("p"),
+                asks,
+                "{state}"
+            );
+        }
+        // Saved again, a mode nobody chose stays the older build's default,
+        // whose automatic mode also opens issues.
+        let unchosen = serde_json::to_value(ProjectState::default()).unwrap();
+        assert_eq!(unchosen["settings"]["apply_mode"], "confirm");
+    }
+
+    /// A store of before 적게 was the default holds 보통 where nobody chose:
+    /// that follows the default, and any other amount, or 보통 chosen since,
+    /// is the operator's.
+    #[test]
+    fn an_amount_nobody_chose_follows_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = SuggestionStore::open(&path(dir.path())).unwrap();
+        let state = |quantity: &str, picked: Option<bool>| {
+            let mut state = serde_json::to_value(ProjectState::default()).unwrap();
+            let settings = state["settings"].as_object_mut().unwrap();
+            settings.insert("quantity".into(), quantity.into());
+            match picked {
+                Some(picked) => settings.insert("quantity_picked".into(), picked.into()),
+                None => settings.remove("quantity_picked"),
+            };
+            state.to_string()
+        };
+        store.save_state("p", &ProjectState::default()).unwrap();
+        for (stored, quantity, picked) in [
+            (state("normal", None), Quantity::Few, false),
+            (state("many", None), Quantity::Many, true),
+            (state("few", None), Quantity::Few, true),
+            (state("normal", Some(true)), Quantity::Normal, true),
+            (state("normal", Some(false)), Quantity::Few, false),
+        ] {
+            store
+                .connection
+                .execute("UPDATE projects SET state=?1 WHERE id='p'", [&stored])
+                .unwrap();
+            let settings = store.state("p").unwrap().settings;
+            assert_eq!(
+                (settings.quantity, settings.quantity_picked),
+                (quantity, picked),
+                "{stored}"
+            );
+        }
     }
 }

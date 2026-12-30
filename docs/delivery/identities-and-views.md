@@ -50,15 +50,25 @@ A seat's spawn without a parent is refused with `mission_spawn_parent_required` 
 Arguments for the agent's own CLI after `--` are refused with `desk_spawn_args`.
 `hide:desk` and each thread's `hide:thread:<n>` are in `code_owned_authority_current` while this daemon runs Desk and keeps that thread, so a spawn waiting in its queue starts after a restart as the thread that asked for it; a seat's `hide:desk:<grant>` holds there only while its seat holds the grant, so a command checked again after the seat let its process go is refused, and its capability holds only while its process runs.
 A spawn of Desk's past its places (Settings › 봇, 8 at most) is taken into Desk's queue in `desk.json` and answered `{"queued":true,"intent","position","next_action"}` without running; asking again with the same intent answers the same place.
-The core starts the first waiting spawn as the thread that asked for it (`hide:desk` for one queued before threads were parents) on an OS thread of its own when a place frees, and a spawn whose start failed waits in the queue as failed until the operator retries it; a retry resumes the same intent, so the ledger's unfinished record converges.
+The core starts the first waiting spawn as the thread that asked for it (`hide:desk` for one queued before threads were parents) on an OS thread of its own when a place frees.
+An unfinished start in the ledger reads starting, on its card and in its thread's work, only while a run carries it (`coordination::running`).
+With no run it reads failed, also when hided ended under it and when an earlier build left it (with-hide/hide#4585); while the queue has it waiting, starting again or cancelled, its card is the queue's.
+A mission's and a plan's cap go by `SpawnRecord::going` instead, which also counts a start whose agent is still owed its registration, so one whose agent rests unregistered reads failed here and keeps its place there.
+The queue's failed job only adds the code that says why, and is all there is of a start refused before the ledger held it.
+The card of a failed start follows the agent it left in its pane, open while that agent works or asks, only while the ledger owes that agent its registration (`identity_wait`), since the pane's id can name another agent's later.
+`다시 시도` queues a failed start again, from the queue's job or else from the ledger's record (`SpawnRecord::command`), and resumes the same intent, so the unfinished record converges.
+It is offered only while the start can go on: one that made no place yet makes it, and one placed goes on only in the pane it made, so once that pane is gone the card reads failed with nothing to press (`no_retry`).
+The queue asks the thread's mission again for a start whose command names none, as one read back from `desk.json` or made from the record does (`desk_admitted`): a mission's worker starts as one, or fails with the mission's refusal.
 The parent's watch follows an ordinary delegation.
 Older stored starts keep their existing watch handling.
 The job counts as watched once the watch's answer came back; a refused ask is logged (`desk.watch_refused`) and asked again on a later publish, three times at most.
 
 ### Delegating from the conversation
 
-The bot answers short questions in the lasting conversation.
-For edits or longer work it runs `hide thread open --brief <text> --intent <key>` while answering the operator.
+The bot works in the lasting conversation by default: answers, research, a table, a note on how work goes, a small edit.
+A thread is for complex or long work only, since each needless one makes the bot harder to follow: the bot opens one when the operator asks for it, or when the work is a code change carried to its merge, goes on for days, or takes several agents or a mission (`hide-desk/src/instructions.md`).
+Unsure, it begins in the conversation and moves the work with its findings once it grows that big.
+It opens a thread with `hide thread open --brief <text> --intent <key>` while answering the operator.
 The thread belongs to that bot and points to the bot reply of that turn, even before the first word.
 The handover ends at the operator message and the brief carries the bot's authorship.
 A retry with the same brief and intent during that turn recovers the original number.
@@ -72,7 +82,7 @@ A bot of a device this one opens is named with `--device <device id>` beside its
 
 `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>` addresses existing work even before the thread has a registered child.
 The sender and receiver keep the other thread's number on the letter.
-A request from a conversation brings the finished work back automatically.
+A request from a conversation brings the finished work back automatically, and an answer the operator gives there to the thread's question does too; one they give in the thread stays in it.
 Like opening work, a new request to a thread requires a turn carrying an operator message.
 A summary alone cannot start another round of work, but a turn carrying both the message and results can.
 The one exception is a talk between bots: a turn with no operator message may answer, with `hide thread call <bot> --thread <n>`, in a thread its conversation opened while that thread's talk has calls left, each call counted ([ADR 0071](../adr/0071-bots-talk-in-a-thread.md), The talk).
@@ -147,7 +157,7 @@ A letter keeps the endpoint names it was written with, so a letter written befor
 Only a registered agent in its own pane may declare (`agent_pane_required` otherwise); a kind other than the two is refused `human_kind_unknown` with the next action of a letter to the parent, a place that is empty or longer than 300 characters `human_place_required` or `human_place_too_long`; any other place is kept as written on one line, a URL's query and fragment included, and leaves the ledger with its declaration.
 The answer is `{outcome, agent, machine, declaration, operator_notified}`: `declared`, `unchanged` for the same kind and place, `replaced` for another, `cleared`, and `nothing_to_clear` when nothing stood, which is no failure.
 Only the operator's identity settles a declaration (`operator_authority_required` otherwise), by its id, so a settle of one that no longer stands does nothing.
-Done sends the declaring agent one letter from the operator, kind `report` under the intent `ask-human-done:<id>`, first line in the operator's language naming the kind as their screen did (`Done by the operator: Sign-in` in English, `운영자가 처리함: 인증` in Korean), since the bell types it into the conversation as theirs, and without the place, since the letter stays after the declaration is gone, so two presses or two surfaces send one letter; it wakes the agent when it sleeps, the one report that does (`Letter::wakes_a_sleeper`), and waits for no answer, so the row has no reply to wait for after it.
+Done sends the declaring agent one letter from the operator, kind `report` under the intent `ask-human-done:<id>`, first line in the operator's language naming the kind as their screen did (`Done by the operator: Sign-in` in English, `운영자가 처리함: 인증` in Korean), since the bell types it into the conversation as theirs, and without the place, since the letter stays after the declaration is gone, so two presses or two surfaces send one letter; it wakes the agent when it sleeps, as every report does, and waits for no answer, so the row has no reply to wait for after it.
 The letter is saved before the declaration goes, so a letter that could not be saved leaves the declaration for another press, and the diagnostic log says why (`ask_human.settle_failed`); a press while one is being written starts nothing more.
 When the agent's pane is gone, neither drawn nor asleep, no letter can reach it, and Done takes the declaration down with none (`ask_human.done_unaddressed`); a pane still drawn that Hide has not yet seen, as right after a restart, keeps the declaration for another press.
 The operator's own message to the agent takes the declaration down with no letter.

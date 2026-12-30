@@ -37,6 +37,93 @@
       ],
       "description": "An account's identity: the value set into the agent's account variable,\nas set, or none for the default. Two profiles with one key are one account."
     },
+    "AccountSignIn": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string",
+          "description": "The agent, by its adapter's id."
+        },
+        "state": {
+          "$ref": "#/$defs/AccountSignInState"
+        },
+        "address": {
+          "type": "string",
+          "description": "While it waits: the page it signs in on, once the agent named one."
+        },
+        "elsewhere": {
+          "description": "The operator sits at another machine than the one that signs in: they\nopen the page themselves, and a code goes between the two.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/SignInElsewhere"
+            }
+          ]
+        },
+        "page_code": {
+          "type": "string",
+          "description": "The code the page asks for, once the agent said it."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Signed in: the account's folder, which the add of its profile names."
+        },
+        "who": {
+          "type": "string",
+          "description": "The email it was signed in with, when the agent says."
+        },
+        "profile": {
+          "type": "string",
+          "description": "The same account: the profile that runs in it already, by id."
+        },
+        "code": {
+          "type": "string",
+          "description": "Failed: why, as a code the web words; while it waits: why the last\npasted code was not taken."
+        }
+      },
+      "required": [
+        "request_id",
+        "device_id",
+        "agent",
+        "state"
+      ],
+      "description": "A new account of an agent, signed in by the agent itself in the browser\n(`runtime/account_sign_in.rs`)."
+    },
+    "AccountSignInState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "failed"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "waiting",
+          "description": "The operator signs in in the browser."
+        },
+        {
+          "type": "string",
+          "const": "checking",
+          "description": "The pasted code is with the agent."
+        },
+        {
+          "type": "string",
+          "const": "signed_in",
+          "description": "It waits for its name."
+        },
+        {
+          "type": "string",
+          "const": "same_account",
+          "description": "The machine has the account already; nothing was kept."
+        }
+      ]
+    },
     "AddedAgent": {
       "type": "object",
       "properties": {
@@ -153,6 +240,26 @@
         "cause"
       ],
       "description": "How an added agent's test went: the same answer `hide agent catalog`\ngives in its row's `acp`."
+    },
+    "AgentAccountMove": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "The other agent that takes the work over; `None` for a move to another\naccount of its own."
+        },
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The profile's name; `None` for the agent's built-in default."
+        }
+      },
+      "required": [
+        "to"
+      ],
+      "description": "Where a conversation, or the work in it, moves to."
     },
     "AgentActionRefusal": {
       "oneOf": [
@@ -647,6 +754,65 @@
         "focused"
       ]
     },
+    "AgentLimitStop": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The first profile of the account it runs in now, by id: whose usage\nsays when it opens again. None in an account no profile lists."
+        },
+        "elsewhere": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The profiles of its agent on its machine in another account, by id,\n`default` being the built-in one, in the machine's order."
+        },
+        "known": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The profiles a conversation went to by the operator's word before, by\nid: going there again asks nothing."
+        },
+        "known_agents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The other agents' profiles work went to by the operator's word before,\n`<agent kind>/<profile id>` each: going there again asks nothing."
+        },
+        "failed": {
+          "description": "The last move from here that did not happen.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/AgentSwitchFailed"
+            }
+          ]
+        },
+        "moving": {
+          "description": "Its conversation moves to another account now, the operator's pick or\nthe next one by itself (`auto_switch.rs`), or its work to another agent\nby the operator's pick. The row reads as at work meanwhile.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/AgentAccountMove"
+            }
+          ]
+        },
+        "spent": {
+          "type": "boolean",
+          "description": "Every account it may go on in by itself was at its limit too."
+        }
+      },
+      "required": [
+        "current",
+        "elsewhere",
+        "known"
+      ],
+      "description": "What `이어하기` on an agent its usage limit stopped has to know."
+    },
     "AgentLogoMode": {
       "type": "string",
       "enum": [
@@ -975,6 +1141,10 @@
         "startable": {
           "type": "boolean",
           "description": "A new start may take it now: it is not being removed (D-30). The one\njudgment every start, the account a hook reported and the screen's\npreselection read (`ProfilesSnapshot::startable`); laid by the list\nand the kit's judgment of it ([`ProfilesSnapshot::judged`])."
+        },
+        "shares": {
+          "type": "boolean",
+          "description": "Its account shares the default one's rules, skills and commands."
         }
       },
       "required": [
@@ -1742,6 +1912,14 @@
         },
         "lineage_collapsed": {
           "type": "boolean"
+        },
+        "limit_stop": {
+          "description": "Present while its account's used-up usage limit holds this agent and\nHide can carry its conversation to another account, which `이어하기`\ndoes (`Runtime::lay_profiles`).",
+          "allOf": [
+            {
+              "$ref": "#/$defs/AgentLimitStop"
+            }
+          ]
         },
         "sleep": {
           "description": "Present while Hide has ended this agent's process and holds its\nconversation to resume (`agent_sleep.rs`). It rides beside `group`,\nnever as a group or transport value, and is absent from the wire when\nthe agent is awake, so an awake row keeps exactly its keys (PRD D-16).",
@@ -2553,6 +2731,30 @@
         }
       ],
       "description": "The status of one agent as a code, never as a sentence: the screen chooses\nthe word in the operator's language, and `english` is the word for output\nthat is not a screen (the project context an agent reads)."
+    },
+    "AgentSwitchFailed": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "description": "The other agent that was to take the work over."
+        },
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The profile's name; `None` for the agent's built-in default."
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "to",
+        "code"
+      ],
+      "description": "A move to another account that did not happen: where it was to go, and why\nnot, as the code `hide agent switch` answers, which the web words."
     },
     "AgentTreeRow": {
       "type": "object",
@@ -3727,6 +3929,33 @@
         "retryable"
       ],
       "description": "A core-owned asynchronous mutation. The shell renders this record in the\nexisting request-scoped affordance for the subject and never infers a\nserver confirmation from the transport response alone."
+    },
+    "AutoSwitchSettings": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "skipped": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "`<adapter id>/<profile id>` each: a profile's id is one machine's\nalone, and the built-in default's is every machine's.",
+          "default": []
+        }
+      },
+      "required": [
+        "agents",
+        "skipped"
+      ],
+      "description": "Settings › Agents' `자동 계정 전환`: the agents it is on for, by adapter id,\non every machine, and the profiles the operator kept out of it. Off for\nevery agent at first."
     },
     "Automation": {
       "type": "object",
@@ -5257,6 +5486,18 @@
           "minimum": 0,
           "maximum": 255,
           "description": "The Usage limit: the share of an agent's week Hide AI may use before a\nbackground request moves to the next agent of the order. `None` is\nNo limit (PRD hide-ai-usage-limit D-01)."
+        },
+        "memory": {
+          "type": "boolean",
+          "description": "Memory for every project (Settings › Hide AI › Memory)."
+        },
+        "memory_notice": {
+          "type": "boolean",
+          "description": "The operator has yet to be told that Memory is on for every project;\nuntil they answer, none is turned on by itself."
+        },
+        "model_picked": {
+          "type": "boolean",
+          "description": "The operator picked `model`; not picked, Hide picks by the work and\n`model` is what the rest of Hide AI is asked for."
         }
       },
       "required": [
@@ -5272,7 +5513,10 @@
         "fallback",
         "refusal",
         "unavailable_reason",
-        "usage_limit"
+        "usage_limit",
+        "memory",
+        "memory_notice",
+        "model_picked"
       ],
       "description": "Which agent and model Hide AI uses, and what each agent can do about it\nright now (Settings › Hide AI).\n\nThe choice is the operator's, stored by `hide-ai` in its own file; the\navailability and the model lists come from asking the providers, on the\ncoordinator's reader, never under the runtime mutex. Every reason is a\nshort machine code: the shell writes the words, and nothing here carries\nan account, a path or a conversation (B68)."
     },
@@ -9998,9 +10242,9 @@
               "type": "string",
               "description": "The bot that wrote it when it is not its thread's seat bot: a\nguest's reply placed in the thread it takes part in (PRD\nbot-to-bot-talk 3). None for the thread's own; a reader from\nbefore it reads past it."
             },
-            "mission_wake": {
+            "wake": {
               "type": "boolean",
-              "description": "An event, letter or answer opened this turn while the thread\nconducted active work. It leaves the operator's read mark alone."
+              "description": "It answers no message of the operator's: a session's letter, an\nevent or an answer Hide handed the agent, another bot, a\nconnection or the agent itself began its turn. The operator has no\nsuch reply to read while the thread's work goes on, as a\nsession's turn a child's letter woke. Saved as `mission_wake`\nwhile only a mission's wakes were told apart."
             },
             "thought_ms": {
               "type": [
@@ -10998,6 +11242,10 @@
             "type": "string"
           },
           "description": "The panes of a Conductor's workers, each its thread's key."
+        },
+        "no_retry": {
+          "type": "boolean",
+          "description": "A failed start that cannot go on, since the pane it made is gone:\n`다시 시도` is not offered. Absent for every other card."
         },
         "thread": {
           "type": [
@@ -13955,7 +14203,7 @@
         },
         "unread": {
           "type": "boolean",
-          "description": "Hide Bot replied since the operator last read its replies."
+          "description": "It holds something for the operator to read, by the rule its mark\nfollows: over work of its own that goes on, only a finished answer to\nthem, a mission's end or a reply they marked unread."
         },
         "mark": {
           "description": "Its state as the sidebar's status mark draws a task row's (D-30), read\nas a session whose parent is its bot: `turn` while it asks, `going`\nwhile its bot thinks, `waiting` while it waits for its bot to take a\nmessage or a session it started works, `done` (green) or `unread` at\nrest with a reply not read, as a session's finished turn to read,\n`quiet` otherwise (stopped is a word on its last line); it is the\nthread's one dot (operator decision 2026-12-06).",
@@ -14226,7 +14474,7 @@
         {
           "type": "string",
           "const": "working",
-          "description": "A session it started waits, starts, works, or is open on a device\nthat is not connected."
+          "description": "A session it started waits, starts, works, or is open on a device\nthat is not connected, or work its bot left running after its turn\ngoes on."
         }
       ],
       "description": "A Hide Bot thread's one state, decided once by the core (PRD\nhide-bot-threads D-11), in the order the first that holds wins."
@@ -15833,11 +16081,17 @@
       ]
     },
     "DocumentAuthority": {
-      "type": "string",
-      "enum": [
-        "outdated",
-        "card_newer",
-        "ask"
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "outdated",
+          "description": "The document holds: the card is kept, dimmed, and given to no agent.\nA contradiction whose words settle nothing is this one too, since the\nrepository's own text was reviewed and Hide asks the operator nothing\n(operator decision 2026-12-29); `ask` is how a store of before then\nwrote it."
+        },
+        {
+          "type": "string",
+          "const": "card_newer",
+          "description": "The operator clearly corrected the document: the card is given, and\ngoes into the document with the Project's next bundle."
+        }
       ]
     },
     "DocumentKind": {
@@ -17927,6 +18181,11 @@
           "type": "string",
           "const": "refused",
           "description": "The pane refused the input."
+        },
+        {
+          "type": "string",
+          "const": "asks_settled",
+          "description": "A question it answers waits no more, or its session left the pane\n([`Line::answers`])."
         }
       ],
       "description": "Why a line did not go, drawn under it while the line is paused (B23,\nB24)."
@@ -18905,6 +19164,10 @@
             "string",
             "null"
           ]
+        },
+        "settings": {
+          "type": "string",
+          "description": "The agent's own settings file the piece adds a line to as well."
         },
         "repairs": {
           "type": "boolean",
@@ -20452,9 +20715,7 @@
             "disable",
             "delete",
             "forget",
-            "undo",
-            "card_right",
-            "doc_right"
+            "undo"
           ]
         },
         {
@@ -20466,6 +20727,11 @@
           "type": "string",
           "const": "dismiss",
           "description": "\"안 올림\": not until the card changes (B29)."
+        },
+        {
+          "type": "string",
+          "const": "card_right",
+          "description": "The card holds over the document Hide went by."
         },
         {
           "type": "string",
@@ -20600,13 +20866,22 @@
       "description": "One card in full, as a row expanded in place shows it (B19, B21)."
     },
     "MemoryCardKind": {
-      "type": "string",
-      "enum": [
-        "rule",
-        "decision",
-        "lesson",
-        "fact",
-        "preference"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "rule",
+            "decision",
+            "lesson",
+            "fact",
+            "preference"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "habit",
+          "description": "What agents here keep getting wrong; its row carries `habit`."
+        }
       ],
       "description": "What a card is; the same words the extraction and `hide memory show`\nuse."
     },
@@ -20886,6 +21161,38 @@
         "replacement"
       ]
     },
+    "MemoryHabit": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The sessions it was seen in."
+        },
+        "given": {
+          "type": "boolean",
+          "description": "Every new session starts with it now; only so many do."
+        },
+        "repeated": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Sessions that began with it and made it all the same."
+        },
+        "quiet": {
+          "type": "boolean",
+          "description": "Told, and not seen again for longer than it used to take."
+        }
+      },
+      "required": [
+        "sessions",
+        "given",
+        "repeated",
+        "quiet"
+      ],
+      "description": "How a mistake agents kept making went since sessions are told of it."
+    },
     "MemoryPreviousSnapshot": {
       "type": "object",
       "properties": {
@@ -21033,146 +21340,10 @@
         },
         {
           "type": "string",
-          "const": "unbuilt",
-          "description": "The card's decision is not built and no branch builds it; the card is\nasked about once."
-        },
-        {
-          "type": "string",
           "const": "ready",
           "description": "The card is committed on its batch's branch, which waits for the\noperator's decision (PRD hide-ai-branch-first-apply D-13)."
         }
       ]
-    },
-    "MemoryQuestion": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "docs_disagree"
-            },
-            "number": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "title": {
-              "type": "string"
-            },
-            "document": {
-              "$ref": "#/$defs/MemoryDocument"
-            }
-          },
-          "required": [
-            "kind",
-            "number",
-            "title",
-            "document"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "promote"
-            },
-            "number": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "title": {
-              "type": "string"
-            },
-            "human_session_count": {
-              "type": "integer",
-              "format": "uint",
-              "minimum": 0,
-              "description": "Distinct sessions that carried the operator's own words."
-            },
-            "pulled_session_count": {
-              "type": "integer",
-              "format": "uint",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "kind",
-            "number",
-            "title",
-            "human_session_count",
-            "pulled_session_count"
-          ],
-          "description": "\"저장소 문서로 올릴까요?\" with the counts that crossed the bar."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "failed"
-            },
-            "number": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "title": {
-              "type": "string"
-            },
-            "start_failure": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/MemoryStartFailure"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "number",
-            "title",
-            "start_failure"
-          ],
-          "description": "The attempt ended with no pull request, try again: \"PR 없이 끝남\", or,\nwhen its agent never started, why."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "unbuilt"
-            },
-            "number": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "title": {
-              "type": "string"
-            },
-            "reason": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "kind",
-            "number",
-            "title",
-            "reason"
-          ],
-          "description": "The card's decision is not built and no branch builds it: \"아직 안\n만든 결정\", with what the agent saw, until the operator leaves it."
-        }
-      ],
-      "description": "One thing the Memory tab asks the operator (B28-B32)."
     },
     "MemoryRow": {
       "type": "object",
@@ -21216,6 +21387,12 @@
           "format": "uint64",
           "minimum": 0
         },
+        "learned_at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When Memory made the card, which its text's corrections do not move."
+        },
         "verifying": {
           "type": "boolean",
           "description": "The card waits to be checked against the repository again and is not\ngiven to agents meanwhile (`확인 중`)."
@@ -21241,6 +21418,20 @@
               "$ref": "#/$defs/MemoryDocument"
             }
           ]
+        },
+        "asked_sessions": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "In how many sessions the operator asked for what the card says, once\nthose are enough that every session starts with it."
+        },
+        "habit": {
+          "description": "Present for a [`MemoryCardKind::Habit`] card alone.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/MemoryHabit"
+            }
+          ]
         }
       },
       "required": [
@@ -21251,6 +21442,7 @@
         "provided_session_count",
         "pull_count",
         "updated_at_unix_ms",
+        "learned_at_unix_ms",
         "verifying",
         "stale",
         "promotion"
@@ -21316,6 +21508,10 @@
         "human": {
           "type": "boolean",
           "description": "The operator's own words."
+        },
+        "note": {
+          "type": "string",
+          "description": "Where an agent lost time, as the end of its turn named it: a habit's\nsource alone has one."
         }
       },
       "required": [
@@ -21324,56 +21520,6 @@
         "human"
       ],
       "description": "Where a card came from: one event of one session."
-    },
-    "MemoryStartFailure": {
-      "type": "object",
-      "properties": {
-        "code": {
-          "$ref": "#/$defs/MemoryStartFailureCode"
-        },
-        "detail": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The last line the new pane's shell showed for `shell_starting`, at\nmost [`MemoryStartFailure::DETAIL_CHARS`] characters, or the reason\na worker could not process a card; the other\nanswers' words are the diagnostic log's (`promotion.start_failed`)."
-        }
-      },
-      "required": [
-        "code",
-        "detail"
-      ],
-      "description": "Why a failed promotion's agent never started, as its spawn answered."
-    },
-    "MemoryStartFailureCode": {
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "card_not_processed"
-          ]
-        },
-        {
-          "type": "string",
-          "const": "shell_starting",
-          "description": "The new pane's shell stopped in its startup files (a question)."
-        },
-        {
-          "type": "string",
-          "const": "agent_not_started",
-          "description": "The agent's start ended at the shell without the agent, twice."
-        },
-        {
-          "type": "string",
-          "const": "agent_hook_not_ready",
-          "description": "Hide's hook for the agent is not in place where it would run; that\nmachine's row in Settings says why."
-        },
-        {
-          "type": "string",
-          "const": "other",
-          "description": "Any other answer: the device, the lock, the engine's refusal."
-        }
-      ]
     },
     "MemoryUnavailableSnapshot": {
       "oneOf": [
@@ -25872,6 +26018,10 @@
           "type": "string",
           "description": "The record's id for it, which 무시하기 names."
         },
+        "first_id": {
+          "type": "string",
+          "description": "The id it was first asked under, for one a plain message closed and\nthe turn it began listed again: what is written for it stays with it."
+        },
         "text": {
           "type": "string"
         },
@@ -25883,6 +26033,16 @@
         "quote": {
           "type": "string",
           "description": "The sentence of the agent's answer that asks it, which the thread's\nquestion line shows and lights in the message it was asked in; none\non one recorded before Hide kept it, whose line shows `text`."
+        },
+        "quoted_at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the later answer that asks it again in `quote` was written, which\nis where the thread goes for it; absent while that is the answer it\nwas first asked in, at `at_unix_ms`."
+        },
+        "operator_only": {
+          "type": "boolean",
+          "description": "Whether only a person can settle it (a sign-in, an approval, a\npermission, information to type in), so no surface offers to leave it\nto the agent; absent on one recorded before Hide kept it."
         }
       },
       "required": [
@@ -25903,6 +26063,13 @@
           "items": {
             "$ref": "#/$defs/OpenAsk"
           }
+        },
+        "waiting": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WaitingAnswers"
+          },
+          "description": "The operator's answers to them that wait for the agent's rest, first\nto go first; absent while none does."
         }
       },
       "required": [
@@ -30023,13 +30190,6 @@
           },
           "description": "Live cards, the most recently changed first."
         },
-        "questions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/MemoryQuestion"
-          },
-          "description": "What the operator is asked about (B28): cards suggested for a\nrepository file, then promotions that ended without a pull request."
-        },
         "analysis": {
           "$ref": "#/$defs/MemoryAnalysisState"
         },
@@ -30125,7 +30285,6 @@
         "evicted_cards",
         "evicted_through_unix_ms",
         "rows",
-        "questions",
         "analysis",
         "checking_card",
         "check_resume_at_unix_ms",
@@ -30906,7 +31065,7 @@
           "items": {
             "$ref": "#/$defs/PrFailedCheck"
           },
-          "description": "The checks of an open pull request that failed, by name, and how many\nare still running: the second line's `✗ <name>` and `CI · N`."
+          "description": "The checks of an open pull request that failed, by name, and how many\nare still running: the second line's failed check and `CI · N`."
         },
         "pending_checks": {
           "type": "integer",
@@ -33793,9 +33952,10 @@
         "omp",
         "cursor",
         "antigravity",
-        "hermes"
+        "hermes",
+        "opencode"
       ],
-      "description": "The local agent session formats Hide reads, each a file per session but\nHermes's, one database of every session."
+      "description": "The local agent session formats Hide reads, each a file per session but\nHermes's and OpenCode's, one database of every session."
     },
     "SessionGroup": {
       "type": "string",
@@ -35562,6 +35722,21 @@
       ],
       "description": "What a tab's sidebar line names itself by."
     },
+    "SignInElsewhere": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "paste_code",
+          "description": "The page shows it, and the operator pastes it in Hide."
+        },
+        {
+          "type": "string",
+          "const": "type_code",
+          "description": "Hide shows it, and the operator types it in the page."
+        }
+      ],
+      "description": "Which way the code of a sign-in elsewhere goes."
+    },
     "Skip": {
       "type": "object",
       "properties": {
@@ -35925,6 +36100,7 @@
         "project_adds",
         "agent_definitions",
         "agent_profile_answer",
+        "account_sign_in",
         "settings_copy",
         "store_answers",
         "store_asks"
@@ -36086,6 +36262,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/AgentProfileAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "account_sign_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccountSignIn"
             },
             {
               "type": "null"
@@ -37993,7 +38179,7 @@
         "confirm",
         "auto_pr"
       ],
-      "description": "How a raised suggestion is applied (D-28): the operator confirms each,\nor Hide opens its pull request or issue by itself. Hide never merges."
+      "description": "How a raised suggestion is applied (D-28): Hide fixes it ahead on its own\nbranch, or asks the operator before each. Hide never merges."
     },
     "SuggestionAttemptPhase": {
       "oneOf": [
@@ -38301,19 +38487,12 @@
           "format": "uint",
           "minimum": 0,
           "description": "What the operator has to do in the 제안 tab: new suggestions and\nrows that are the operator's turn."
-        },
-        "rail": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0,
-          "description": "The 제안 tab's number plus the Memory tab's own; none while the head\nswitch is off."
         }
       },
       "required": [
-        "suggestions",
-        "rail"
+        "suggestions"
       ],
-      "description": "The tab's number and the rail's (D-01)."
+      "description": "The tab's number, which the rail shows too (D-01)."
     },
     "SuggestionDismissedSnapshot": {
       "type": "object",
@@ -38696,35 +38875,23 @@
       ],
       "description": "Why a press on a global instruction line wrote nothing (B5, B8-B10,\nB29), as the row says it."
     },
-    "SuggestionMemory": {
+    "SuggestionMemoryCard": {
       "type": "object",
       "properties": {
-        "body": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The card's text, cut as the Memory list cuts it."
-        },
-        "human_sessions": {
+        "number": {
           "type": "integer",
-          "format": "uint",
-          "minimum": 0,
-          "description": "Sessions that carried the operator's own words for it."
+          "format": "uint64",
+          "minimum": 0
         },
-        "pulled_sessions": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0,
-          "description": "Sessions whose agent read it in full."
+        "title": {
+          "type": "string"
         }
       },
       "required": [
-        "body",
-        "human_sessions",
-        "pulled_sessions"
+        "number",
+        "title"
       ],
-      "description": "A Memory card offered for the documents, as its row opens: the card's\ntext and its evidence. The document it goes into is the agent's choice,\nshown as a branch before it merges."
+      "description": "One Memory card of a bundle, as its row lists it. The document it goes\ninto is the agent's choice, shown as a branch before it merges."
     },
     "SuggestionOutcome": {
       "oneOf": [
@@ -38882,6 +39049,12 @@
             "$ref": "#/$defs/SuggestionEvidence"
           }
         },
+        "sessions": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The sessions the problem was seen in, each once: all of them, where\n`evidence` holds the newest records alone."
+        },
         "attempt": {
           "anyOf": [
             {
@@ -38917,25 +39090,12 @@
           "type": "boolean",
           "description": "The row's evidence was opened and none of its words could be read,\nso it cannot be applied (B7)."
         },
-        "memory_cards": {
+        "cards": {
           "type": "array",
           "items": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0
+            "$ref": "#/$defs/SuggestionMemoryCard"
           },
-          "description": "The Memory cards a promotion batch's row carries, which the row\nnames `정정 N개 문서에 반영` (PRD hide-ai-branch-first-apply B20);\nempty for a notebook line."
-        },
-        "memory": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SuggestionMemory"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "A Memory card offered for the documents: what it says and how much\nthe operator leaned on it; none for other rows."
+          "description": "The Memory cards a bundle's row puts into the documents, which the\nrow counts in its title and lists; empty for a notebook line."
         }
       },
       "required": [
@@ -38954,12 +39114,12 @@
         "returned_after_skip",
         "escalated",
         "evidence",
+        "sessions",
         "attempt",
         "watch",
         "local",
         "evidence_unconfirmed",
-        "memory_cards",
-        "memory"
+        "cards"
       ]
     },
     "SuggestionSettings": {
@@ -40188,6 +40348,11 @@
         },
         {
           "type": "string",
+          "const": "taken_back",
+          "description": "The answers a pane's sheet left waiting are out of the pane's line\nand will never be typed."
+        },
+        {
+          "type": "string",
           "const": "refused",
           "description": "Nothing was typed into the pane; `reason` says why."
         }
@@ -40585,7 +40750,11 @@
           ],
           "format": "uint64",
           "minimum": 0,
-          "description": "The offset of the request whose turn it answers."
+          "description": "The offset of the request whose turn it answers, for a turn card."
+        },
+        "ask": {
+          "type": "string",
+          "description": "The question it asks, by its id on the row, for a pane's sheet."
         },
         "phase": {
           "anyOf": [
@@ -40603,6 +40772,10 @@
             "string",
             "null"
           ]
+        },
+        "quote": {
+          "type": "string",
+          "description": "The question's sentence in `text`, when the record kept one."
         }
       },
       "required": [
@@ -40611,7 +40784,7 @@
         "phase",
         "text"
       ],
-      "description": "The answer the operator opened, for one card at a time."
+      "description": "The answer the operator opened, for one card or one question at a time."
     },
     "TurnAsk": {
       "oneOf": [
@@ -41256,6 +41429,18 @@
           "description": "How long an agent may go untouched before Hide ends its process and\nkeeps its conversation to resume: 1, 2, 4, 12 (the default) or 24\nhours, or `None` for Off.",
           "default": 12
         },
+        "auto_switch": {
+          "default": {
+            "agents": [],
+            "skipped": []
+          },
+          "description": "Which agents go on in another account by themselves at a usage limit.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/AutoSwitchSettings"
+            }
+          ]
+        },
         "project_issue_sources": {
           "type": "object",
           "additionalProperties": {
@@ -41404,6 +41589,7 @@
         "editor_text_scale",
         "conversation_pane_ids",
         "agent_sleep_after_hours",
+        "auto_switch",
         "project_issue_sources",
         "issue_settings",
         "conductor_settings",
@@ -42278,6 +42464,54 @@
         "first",
         "second"
       ]
+    },
+    "WaitingAnswers": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The line's id, which `session_asks_take_back` names."
+        },
+        "text": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "The session it was written for, when a pane's sheet sent it."
+        },
+        "paused": {
+          "type": "boolean",
+          "description": "The line stopped and goes only once the operator sends it on."
+        },
+        "resumes": {
+          "type": "boolean",
+          "description": "`이어 보내기` here sends on answers alone. It sends on all that waits\nin the pane, so a message among them, or one that may have landed, is\nseen first where it was written."
+        },
+        "typing": {
+          "type": "boolean",
+          "description": "It is on its way into the terminal, where nothing takes it back."
+        },
+        "over_words": {
+          "type": "boolean",
+          "description": "It stopped at words left in the terminal's input, which it is not typed over."
+        },
+        "failure": {
+          "description": "Why it did not go, for one that stopped so.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputQueueFailure"
+            }
+          ]
+        }
+      },
+      "required": [
+        "line",
+        "text",
+        "paused"
+      ],
+      "description": "Answers to a session's questions in the pane's waiting line, one message\nthat names each question it answers (`crate::session_answer`)."
     },
     "WindowKind": {
       "type": "string",

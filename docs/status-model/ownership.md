@@ -61,7 +61,10 @@ A letter is handed to one turn and is the thread's intake once that turn ended d
 While the thread's own question about a session waits for the operator, that session's prompt wakes the thread no more.
 
 A shortcut, a thread the bot opens or a request the conversation sends to an existing thread owes one result ([delegation commands](../delivery/identities-and-views.md#delegating-from-the-conversation)).
-The core waits for the thread and its children to finish, and for no question to the operator: the reply goes back while one stands, and then the thread's next finished reply is owed as well ([확인할 것](../ui-behavior/hide-bot/waiting.md)).
+The core waits for the thread and its children to finish, and for no question to the operator: the reply goes back while one stands ([확인할 것](../ui-behavior/hide-bot/waiting.md)).
+What follows is told where the operator said it (`Runtime::desk_result_follows`, operator 2026-12-28): an answer given in the main conversation, over its box or in its words, owes that conversation the thread's next finished reply, and once a result went back, anything they say in the thread, an answer to its question too, stays there.
+An answer to a guest's question counts for the thread the guest takes part in.
+A thread an automation runs in owes the conversation only what its run did, so an answer to it owes nothing new, wherever it was given, and one set to keep its runs in their thread stays quiet ([ADR 0070](../adr/0070-one-thread-per-bot-automation.md)).
 An idle conversation allows one second from the change to Done to gather nearby ends.
 The conversation saves the letter and a receipt keyed by thread and finished reply together, so an older sending index cannot repeat the letter.
 The thread counts as read, unless it still asks, and the next conversation turn takes pending results together, including those received during an earlier answer.
@@ -106,11 +109,11 @@ A quiet pass checks a single flag.
 It builds only cells addressed to live thread Conductors, up to 32 standing Conductor subjects per mission and 1,024 posted notices across the core, with at most 3 KiB of cell text per recipient.
 The book has a 7 MiB write budget.
 A report follows its current owner and cancelled missions contribute no input.
-A successful reply to a wake during planning or running leaves the read mark alone.
-A wake the operator stops stays quiet too.
-An explicit mark-unread still brings back the last reply or resting question.
-That mark survives a later quiet wake and a restart on both desktop and phone until the operator reads it.
-An operator message still produces an ordinary reply.
+A reply to a wake during planning or running waits with the mission, as one a session's report woke waits with that session: it is no line to read until that work ends ([A quiet row that waits](quiet-row-and-sources.md#a-quiet-row-that-waits)).
+A wake the operator stops waits with it too.
+A finished answer to an operator's message is a line to read at once, and stays one through the wakes after it until the operator reads it (`ThreadLine::finished_answer`).
+An explicit mark-unread still brings back the last reply or resting question whatever its turn says.
+That mark (`ThreadLine::marked`) survives a later wake and a restart on both desktop and phone until the operator reads it.
 The transition out of active work marks the thread unread once, including a close into merge wait without a reply.
 Regression owners include `only_the_threads_delegated_work_stays_off_the_desktop_and_phone_lists`, `binding_a_worker_does_not_reparent_it_or_grant_the_thread_input` and `thread_conductor_gets_the_latest_own_cell_and_only_confirms_the_revision_it_read`.
 

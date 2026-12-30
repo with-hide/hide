@@ -39,8 +39,9 @@ BANNED = [
      "reads the file system; ask a node"),
     (r"\bcap_std\b", "opens a directory capability; ask a node"),
     (r"\bhide_host::", "calls node code in process; go through `NodeLink`"),
-    # Checking the type of an already returned folder error does no I/O.
-    (r"\bhide_platform::(?:(?:process|watch|ipc)\b|fs\b(?!::below::is_refusal\b))",
+    # Checking the type of an already returned error does no I/O.
+    (r"\bhide_platform::(?:(?:process|watch|ipc)\b"
+     r"|fs\b(?!::(?:below::is_refusal|in_use::held_by_another)\b))",
      "uses the platform layer's machine access; that is a node's"),
     (r"\bhide_project::(resolve|facts|git)\b",
      "reads a folder; ask a node for `Call::Project`"),
@@ -87,9 +88,10 @@ STORES = {
     "hide-core/src/labels/import.rs": (1, "reads the core's own earlier label store once"),
     "hide-core/src/links/store.rs": (6, "the core's link graph store"),
     "hide-core/src/suggestions/store.rs": (
-        4,
+        5,
         "the core's suggestion store (records, notebooks, settings), set aside "
-        "and rebuilt when it cannot be read",
+        "and rebuilt when it cannot be read, and read beside its worker for the "
+        "Projects whose Hide AI is off, a store not made yet holding none",
     ),
     "hide-core/src/usage_ledger/store.rs": (1, "the core's usage ledger and retained daily totals"),
     "hide-core/src/local_issues.rs": (5, "the core's local issue store"),

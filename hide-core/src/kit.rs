@@ -41,7 +41,9 @@ pub(crate) const KIT_TIMEOUT: Duration = Duration::from_secs(180);
 /// Where the core's own machine links `hide`, under its node's home.
 pub(crate) const LOCAL_CLI_DIR: &str = "~/.local/bin";
 
-/// The hook diagnosis is two small file reads.
+/// The hook diagnosis is a few file reads and, once per version of a program's
+/// file, each agent's `--version`, asked side by side for 3 s at most
+/// (`hide_agent_hooks::program_version`).
 const HOOK_DIAGNOSIS_TIMEOUT: Duration = Duration::from_secs(10);
 const HOOK_DIAGNOSIS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 

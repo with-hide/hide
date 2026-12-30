@@ -3,7 +3,7 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, sendBot, stopBot, talkBot, type BotBox } from "./botThreads";
+import { answerBot, bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, sendBot, stopBot, talkBot, type BotBox } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { readList } from "./keptStore";
 import type { PhoneMessage } from "./protocol";
@@ -247,7 +247,7 @@ it("leaves out a file past what every box together may hold, and keeps each box'
   for (let box = 0; box < 2; box += 1) for (let file = 0; file < BATCH_BYTES / FILE_BYTES; file += 1) addFile(reserveFile(`thread:${box}`, `${file}`, "file")!, { name: `${file}`, bytes: new Uint8Array(FILE_BYTES), kind: "file", thumb: null });
   addFile(reserveFile(start, "more.txt", "file")!, { name: "more.txt", bytes: new Uint8Array(1), kind: "file", thumb: null });
   expect([filesOf("thread:0").length, filesOf("thread:1").length, filesOf(start)]).toEqual([4, 4, []]);
-  expect(usePhone.getState().fileNotices).toEqual({ [start]: { kind: "too_much" } });
+  expect(usePhone.getState().fileNotices).toEqual({ [start]: [{ kind: "too_held", files: [{ name: "more.txt", size: 0 }] }] });
 });
 
 it("sends a room message that names a bot picked with @ as a new thread that bot leads, while the words go on after the pick", () => {
@@ -278,6 +278,27 @@ it("sends an answer written in the conversation's box to the thread that asked, 
   answer({ ok: true, value: { thread: 43 } });
   expect(draftOf(boxKey(TALK))).toBeUndefined();
   expect(usePhone.getState().answeredHere.at(-1)).toMatchObject({ box: boxKey(TALK), thread: 43 });
+});
+
+// Where the operator answers decides who is told what comes of it (2026-12-28); an older computer refuses a send field it does not know.
+it("says whether a thread's question was answered in the main conversation, only to a computer that takes the word", () => {
+  const quote = { item: 24, who: null, at_ms: 5, line: "이슈로 남길까요?", asks: "desk:43:24", card: 24 };
+  const inMain = () => {
+    setBotDraft(boxKey(TALK), { text: "응", quote: { ...quote, thread: 43 } });
+    press(TALK);
+    answer({ ok: true, value: { thread: 43 } });
+    const written = last();
+    void answerBot(43, 24, "남기기", "choice", true);
+    answer({ ok: true, value: { thread: 43 } });
+    return [written.from_conversation, last().from_conversation];
+  };
+  expect(inMain()).toEqual([undefined, undefined]);
+  patch({ answersFromConversation: true });
+  expect(inMain()).toEqual([true, true]);
+  void answerBot(43, 24, "남기기", "choice");
+  answer({ ok: true, value: { thread: 43 } });
+  expect(last(), "its card in the thread").toEqual({ thread: 43, text: "남기기", ask: 24, way: "choice", from_conversation: false });
+  patch({ answersFromConversation: false });
 });
 
 // ■ (operator, 2026-12-22): what it gives back is on this phone and in its box before the computer is told so, which until then keeps

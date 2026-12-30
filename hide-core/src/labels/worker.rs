@@ -411,7 +411,7 @@ enum WorkerResult {
 struct AnalysisMeta {
     ledger_session: Option<SessionIdentity>,
     work_author: bool,
-    asks_answered: Option<crate::links::ledger::AsksAnswered>,
+    answers: Vec<crate::links::ledger::AsksAnswer>,
     /// The ledger names the pane's parent, so its header shows its newest
     /// request, whoever sent it, rather than the operator's.
     delegated: bool,
@@ -2151,10 +2151,9 @@ impl LabelWorker {
             verdicts_forgotten = true;
             changed = true;
         } else if transcript.rescanned.is_some()
-            || record
-                .incarnation
-                .as_ref()
-                .is_some_and(|incarnation| *incarnation != transcript.confirmed.incarnation)
+            || record.incarnation.as_ref().is_some_and(|incarnation| {
+                !hide_session::incarnation_continues(incarnation, &transcript.confirmed.incarnation)
+            })
         {
             crate::diagnostic!(json!({
                 "component": "labels",
@@ -3152,8 +3151,9 @@ impl LabelWorker {
         // parent is matched by the name the lineage gives it, its wire name,
         // never by the name a bell line shows, which is its pane's title.
         // The operator's own answer, a person's turn they marked done
-        // included, settles every question; the parent's settles all but the
-        // operator's own steps.
+        // included, settles every question, or the ones it names
+        // (`session_answer`); the parent's settles all but the operator's own
+        // steps.
         let parent = ledger.parent_name.as_deref();
         let answered_by = |event: &LabelEvent| {
             use crate::links::ledger::AsksAnswered;
@@ -3174,12 +3174,23 @@ impl LabelWorker {
                 || letter.is_some_and(|letter| letter.from == parent && letter.answers()))
             .then_some(AsksAnswered::Parent)
         };
-        let answers: Vec<_> = turn_events.iter().filter_map(answered_by).collect();
-        let asks_answered = answers
+        // The record takes the ones since the turn it holds last.
+        let answers: Vec<_> = events
             .iter()
-            .copied()
-            .find(|by| *by == crate::links::ledger::AsksAnswered::Operator)
-            .or(answers.first().copied());
+            .filter_map(|event| {
+                let by = answered_by(event)?;
+                Some(crate::links::ledger::AsksAnswer {
+                    offset: event.offset,
+                    by,
+                    named: match by {
+                        crate::links::ledger::AsksAnswered::Operator => {
+                            crate::session_answer::named_questions(&event.text)
+                        }
+                        crate::links::ledger::AsksAnswered::Parent => Vec::new(),
+                    },
+                })
+            })
+            .collect();
         let turn_witness = events
             .iter()
             .rfind(|event| event.kind == LabelEventKind::Human)
@@ -3275,11 +3286,23 @@ impl LabelWorker {
         if !relay.is_empty() {
             context_label::relay_children(&mut request, relay.len());
         }
+        // The turn's own answers alone: the prompt speaks of this turn.
+        let mut said = answers.iter().filter(|answer| {
+            turn_events
+                .first()
+                .is_some_and(|first| first.offset <= answer.offset)
+        });
+        if phase == AnalysisPhase::TurnEnd
+            && said.clone().next().is_some()
+            && said.all(|answer| !answer.named.is_empty())
+        {
+            context_label::named_answers(&mut request);
+        }
         let meta = AnalysisMeta {
             state_change_seq: record.state_change_seq,
             ledger_session,
             work_author,
-            asks_answered,
+            answers,
             delegated: ledger.parent_name.is_some(),
             turn_witness,
             owed: owed
@@ -3581,7 +3604,7 @@ impl LabelWorker {
                             end: analysis.end,
                             line: analysis.line.clone(),
                             work_author: outcome.work_author,
-                            asks_answered: outcome.asks_answered,
+                            answers: outcome.answers.clone(),
                             turn_witness: outcome.turn_witness.clone(),
                             judgment,
                         })
@@ -3719,7 +3742,7 @@ impl LabelWorker {
                             number,
                             self.record(&unit).expect("checked above"),
                             outcome.phase,
-                            outcome.reply,
+                            (outcome.reply, analysis.end),
                             relayed,
                             false,
                         ));
@@ -3795,7 +3818,7 @@ impl LabelWorker {
                         number,
                         record,
                         outcome.phase,
-                        outcome.reply,
+                        (outcome.reply, analysis.end),
                         relayed,
                         true,
                     ));

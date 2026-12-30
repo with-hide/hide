@@ -175,6 +175,10 @@ export function startFailure(reason: string | null): Notice {
     case "unknown_model":
     case "agent_start.unknown_model":
       return { key: "mobile.start.unknownModel" };
+    case "agent_start.model_characters":
+      return { key: "mobile.start.modelCharacters" };
+    case "agent_start.model_too_long":
+      return { key: "mobile.start.modelTooLong" };
     case "unknown_effort":
     case "agent_start.unknown_effort":
       return { key: "mobile.start.unknownEffort" };

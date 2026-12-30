@@ -83,7 +83,7 @@ async function connectedPhone() {
   socket.open();
   socket.receive(HELLO);
   expect(usePhone.getState().connected).toBe(true);
-  return { socket, usePhone };
+  return { connection, socket, usePhone };
 }
 
 it("asks a quiet hided after 20 s, gives the socket up 10 s later and retries", async () => {
@@ -194,9 +194,14 @@ it("stays connected while hided answers, whether with a pong or any other frame"
   for (let second = 0; second < 150; second += 1) {
     await vi.advanceTimersByTimeAsync(1_000);
     const pings = socket.pings();
+    // Every other time the pong stands behind a list, longer than the phone waits for a computer that says nothing.
+    if (pings.length > answered && answered % 2 === 1) {
+      socket.receive({ type: "meta", push_mode: "app_closed", other_phones: 0 });
+      await vi.advanceTimersByTimeAsync(11_000);
+    }
     if (pings.length > answered) {
       answered = pings.length;
-      socket.receive(second % 2 === 0 ? { type: "pong", id: pings[pings.length - 1] } : { type: "meta", push_mode: "app_closed", other_phones: 0 });
+      socket.receive({ type: "pong", id: pings.at(-1) });
     }
   }
   expect(usePhone.getState().connected).toBe(true);
@@ -204,6 +209,22 @@ it("stays connected while hided answers, whether with a pong or any other frame"
   // 150 s of silence between answers costs one ping per 20 s of quiet, no more.
   expect(answered).toBeGreaterThanOrEqual(5);
   expect(answered).toBeLessThanOrEqual(8);
+});
+
+// What the phone sends asks for room by pings of its own; none of them gives a computer that says nothing longer to answer.
+it("gives up a computer that says nothing ten seconds after the first ping it left unanswered, whatever is pressed meanwhile", async () => {
+  const { connection, socket, usePhone } = await connectedPhone();
+  const press = (thread: number) => connection.send({ type: "bot_seen", thread, rev: 1 } as never);
+  await vi.advanceTimersByTimeAsync(1);
+  for (let id = 0; id < 3; id += 1) press(id);
+  expect(socket.pings()).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(9_000);
+  for (let id = 3; id < 20; id += 1) expect(press(id)).toBe(true);
+  expect(usePhone.getState().connected).toBe(true);
+  // No more is on its way than has a place, and none of what waits goes to the next connection.
+  expect(socket.sent.length).toBeLessThanOrEqual(7);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(usePhone.getState().connected).toBe(false);
 });
 
 // A computer whose hello offers no silence limit (an older one, or a direct socket) keeps the ping however long the page was away.
@@ -244,6 +265,28 @@ it("replaces at once a socket left silent as long as hided keeps one, without as
   expect(FakeSocket.all).toHaveLength(2);
   expect(next.closed).toBe(false);
   expect(usePhone.getState().connected).toBe(true);
+});
+
+it.each([["before", false], ["after", false], ["before", true], ["after", true]] as const)("uploads a photo picked %s the page is seen again, when the picker hid it past hided's silence limit (the relay closed the socket meanwhile: %s)", async (order, closed) => {
+  const { socket, usePhone } = await connectedPhone();
+  const uploads = await import("./uploads");
+  socket.receive({ ...RELAY_HELLO, attachments: true });
+  setVisibility("hidden");
+  await vi.advanceTimersByTimeAsync(60_000);
+  if (closed) { socket.readyState = FakeSocket.CLOSED; socket.onclose?.(); }
+  const pick = () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, "a.jpg", "photo")!, { name: "a.jpg", bytes: new Uint8Array(3), kind: "photo", thumb: null });
+  if (order === "before") pick();
+  setVisibility("visible");
+  if (order === "after") pick();
+  const next = FakeSocket.all[1]!;
+  next.open();
+  next.receive({ ...RELAY_HELLO, attachments: true });
+  const [begun] = next.sent.filter((message) => message.type === "attach_begin") as unknown as { stage: string }[];
+  next.receive({ type: "attach_ack", stage: begun!.stage, begun: true });
+  next.receive({ type: "attach_ack", stage: begun!.stage, seq: 0 });
+  next.receive({ type: "attach_ack", stage: begun!.stage, done: true });
+  expect(usePhone.getState().files.map((file) => [file.name, file.state])).toEqual([["a.jpg", "ready"]]);
+  expect(usePhone.getState().fileNotices).toEqual({});
 });
 
 it("keeps a phone that only listens to a busy list heard: it sends within hided's silence limit and is never replaced", async () => {
@@ -443,8 +486,8 @@ it("leaves the app's notifications alone when a computer refuses some other requ
   expect(useAppPush.getState().outdated).toBe(false);
 });
 
-// A computer that paces its sends by what the phone read (docs/relay-protocol/routing.md, Who paces what) is told every
-// message, counted from the session's first; one whose hello does not ask is told nothing (an older computer).
+// A computer that paces its sends by what the phone read (docs/relay-protocol/routing.md, Who paces what) is told the count of its
+// messages from the session's first, at every third envelope; one whose hello does not ask is told nothing (an older computer).
 it("confirms every message, one it cannot read too, to a computer whose hello paces by them", async () => {
   await freshPage();
   const connection = await import("./connection");
@@ -456,8 +499,48 @@ it("confirms every message, one it cannot read too, to a computer whose hello pa
   socket.receive({ ...HELLO, acks: true });
   socket.receive({ type: "meta", push_mode: "app_closed", other_phones: 0 });
   socket.onmessage?.({ data: "not json" });
-  socket.receive({ type: "pong", id: 1 });
-  expect(socket.sent.filter((message) => message.type === "ack")).toEqual([1, 2, 3, 4].map((received) => ({ type: "ack", received })));
+  expect(socket.sent.filter((message) => message.type === "ack")).toEqual([{ type: "ack", received: 3 }]);
+  // Two more leave the computer room for its largest message, so nothing says so, however long they are the last.
+  for (const id of [1, 2]) socket.receive({ type: "pong", id });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(socket.sent.filter((message) => message.type === "ack")).toHaveLength(1);
+  socket.receive({ type: "pong", id: 3 });
+  expect(socket.sent.filter((message) => message.type === "ack").at(-1)).toEqual({ type: "ack", received: 6 });
+});
+
+// The relay and hided each hold eight envelopes of a phone and end its connection at the next (docs/relay-protocol/routing.md, Who
+// paces what). A mobile link hands over what waited in one burst: the answers of a whole upload window and what else a busy
+// computer said. The stand-in computer reads nothing while the phone answers that burst, and lets the phone go at a ninth envelope.
+it("keeps its connection and its upload when a computer's answers and lists arrive in one burst", async () => {
+  await freshPage();
+  const connection = await import("./connection");
+  const { usePhone } = await import("./store");
+  const uploads = await import("./uploads");
+  current = connection;
+  await pairOn(connection);
+  const socket = FakeSocket.all[0]!;
+  socket.open();
+  socket.receive({ ...HELLO, acks: true, attachments: true });
+  const id = uploads.reserveFile(uploads.REPLY_BAR, "a.bin", "file")!;
+  uploads.addFile(id, { name: "a.bin", bytes: new Uint8Array(uploads.CHUNK * 20), kind: "file", thumb: null });
+  const begin = socket.sent.find((message) => message.type === "attach_begin") as unknown as { stage: string };
+  await vi.advanceTimersByTimeAsync(1_000);
+  let unread = 0;
+  const send = socket.send.bind(socket);
+  socket.send = (data) => {
+    send(data);
+    unread += 1;
+    if (unread > 8) socket.onclose?.();
+  };
+  socket.receive({ type: "attach_ack", stage: begin.stage, begun: true });
+  for (let seq = 0; seq < 3; seq += 1) socket.receive({ type: "attach_ack", stage: begin.stage, seq });
+  for (let list = 0; list < 3; list += 1) socket.receive({ type: "meta", push_mode: "app_closed", other_phones: list });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(usePhone.getState().connected).toBe(true);
+  expect(usePhone.getState().files[0]).toMatchObject({ state: "uploading", sent: uploads.CHUNK * 3 });
+  // Room is left for a ping and a request, and less than three envelopes it read are unconfirmed.
+  expect(unread).toBeLessThanOrEqual(6);
+  expect(socket.sent.filter((message) => message.type === "ack").at(-1)).toEqual({ type: "ack", received: 6 });
 });
 
 // Operator 2026-12-22: a computer that let the phone go waits to hear that its refusal was read, and only then stops waiting for it.

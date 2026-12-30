@@ -85,7 +85,7 @@ test("a profile added in the Agents settings page is offered by the start panel 
     for (const theme of ["dark", "light"] as const) {
       await setTheme(page, theme);
       await openAgents(page);
-      await expect(page.locator('[data-inline-profiles="claude-code"] [data-profile-add]')).toBeVisible({ timeout: 60_000 });
+      await expect(page.locator('[data-profile-add="claude-code"]')).toBeVisible({ timeout: 60_000 });
       await expect(page.locator("[data-profile-row]")).toHaveCount(0);
       await capture(app, page, `01-settings-agents-none-${theme}`);
       await closeAll(page);
@@ -102,7 +102,8 @@ test("a profile added in the Agents settings page is offered by the start panel 
     // B3: add one through the dialog; the node keeps it and installs its hooks.
     const account = path.join(run.env.HOME!, "accounts", "claude-work");
     await openAgents(page);
-    await page.locator('[data-inline-profiles="claude-code"] [data-profile-add]').click();
+    await page.locator('[data-profile-add="claude-code"]').click();
+    await page.locator("[data-account-add-way='form']").click();
     await page.locator("#profile-add-name").fill("work");
     await page.locator("#profile-add-account").fill(account);
     await capture(app, page, "04-add-profile-dialog-light");
@@ -155,7 +156,8 @@ test("a profile added in the Agents settings page is offered by the start panel 
     // B4, B27: the machine's refusal is worded by the screen, and the delete
     // names the project that goes back to the agent's default.
     await openAgents(page);
-    await page.locator('[data-inline-profiles="claude-code"] [data-profile-add]').click();
+    await page.locator('[data-profile-add="claude-code"]').click();
+    await page.locator("[data-account-add-way='form']").click();
     await page.locator("#profile-add-name").fill("work");
     await page.locator("#profile-add-account").fill(path.join(run.env.HOME!, "accounts", "claude-other"));
     await page.locator("[data-profile-submit]").click();

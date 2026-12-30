@@ -133,15 +133,16 @@ export function checkFailedReason(code: string): "agents.checkReason.unreachable
 }
 
 /**
- * An agent's piece by name; the hook piece is named by what the contract says it is: Pi's and omp's is an
- * extension. The page shows no piece's name: it names one only in a problem's hover detail.
+ * An agent's piece by name; the hook piece is named by the word the contract gives it, an extension or a plugin for a
+ * script file. The page shows no piece's name: it names one only in a problem's hover detail.
  */
-export type AgentPart = "skill" | "hook" | "extension";
+export type AgentPart = "skill" | "hook" | "extension" | "plugin";
 
 export type AgentProblem = { part: AgentPart; piece: KitPiece };
 
-export function hookPart(agent: KitAgent): "hook" | "extension" {
-  return agentAdapter(agent.id)?.hook_kind === "extension" ? "extension" : "hook";
+export function hookPart(agent: KitAgent): AgentPart {
+  const kind: string | null | undefined = agentAdapter(agent.id)?.hook_kind;
+  return kind === "extension" || kind === "plugin" ? kind : "hook";
 }
 
 /** The pieces of one agent that a Reinstall would repair, the failed ones first (B13, B20). */

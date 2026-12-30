@@ -265,7 +265,7 @@ export function withoutHideAi(scene: { rest: SnapshotRest; agents: AgentRow[] })
     const ask = question && row.group === "needs_you" ? { verb: "answer" as const, what: question, more: 0 } : null;
     return { ...row, identity_label: title, mark, request: row.request ? { ...row.request, request: null } : row.request, state: { ...row.state, line, ask, session: { ...row.state.session, line: null } } };
   });
-  const rest: SnapshotRest = { ...scene.rest, status: { ...scene.rest.status, background_ai: { provider: null, providers: [], unavailable_reason: null, enabled: false, chosen: false, agent_summary: false, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null } } as SnapshotRest["status"] };
+  const rest: SnapshotRest = { ...scene.rest, status: { ...scene.rest.status, background_ai: { provider: null, providers: [], unavailable_reason: null, enabled: false, chosen: false, agent_summary: false, profile: null, profile_missing: false, device: null, model: "", fallback: [], refusal: null, usage_limit: null, memory: true, memory_notice: false, model_picked: true } } as SnapshotRest["status"] };
   return { rest, agents };
 }
 
@@ -606,19 +606,19 @@ export function landingMap(nowMs: number): OverviewWorld {
 
 /**
  * The memory shot's cards (the Memory tool): what the story's sessions decided about the
- * billing-app, in the kinds and states the core gives them. One rule is asked
- * about for the docs, an agent is writing another into them, and one already
- * lives in the repository's CONTRIBUTING.md.
+ * billing-app, in the kinds and states the core gives them. An agent is
+ * writing one rule into the docs, and one already lives in the repository's
+ * CONTRIBUTING.md.
  */
 export function landingMemory(nowMs: number, workspaceId: string): ProjectMemory {
   const card = (number: number, title: string, kind: MemoryRow["kind"], given: number, pulled: number, human: number, ago: number, promotion: MemoryRow["promotion"] = null): MemoryRow => ({
-    number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: nowMs - ago, verifying: false, promotion, stale: false,
+    number, title, kind, provided_session_count: given, pull_count: pulled, human_source_count: human, updated_at_unix_ms: nowMs - ago, learned_at_unix_ms: nowMs - ago, verifying: false, promotion, stale: false,
   });
   const rows = [
-    card(13, "Use pnpm, never npm", "rule", 6, 4, 2, 40 * MINUTE),
+    { ...card(13, "Use pnpm, never npm", "rule", 6, 4, 5, 40 * MINUTE), asked_sessions: 5 },
     card(14, "Exports stay in UTC; the invoice PDF shows local time", "decision", 4, 2, 1, 2 * 60 * MINUTE),
     card(16, "An empty invoice list exports a header row, not an empty file", "decision", 2, 1, 1, 25 * MINUTE),
-    card(11, "Above 10,000 rows the export times out; page it", "lesson", 3, 2, 1, DAY),
+    { ...card(11, "Page an export above 10,000 rows, or it times out", "habit", 0, 0, 0, DAY), habit: { sessions: 4, given: true, repeated: 0, quiet: true } },
     card(10, "Release notes wait for a person to read them", "rule", 5, 3, 2, 2 * DAY, { state: "running", agent: { name: "memory-promote-m10", pane_id: "w1:p9" }, pr_number: null, target_path: null, github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
     card(9, "Run the export tests before opening a pull request", "rule", 8, 6, 2, 3 * DAY, { state: "merged", agent: null, pr_number: 474, target_path: "CONTRIBUTING.md", github_failure: null, started_at_unix_ms: 0, pr_url: null, pr_reference: null }),
     card(7, "Invoices live in the billing schema, not public", "fact", 7, 5, 0, 4 * DAY),
@@ -626,7 +626,6 @@ export function landingMemory(nowMs: number, workspaceId: string): ProjectMemory
   return {
     workspace_id: workspaceId, unavailable: null, loading: false, enabled: true, capacity_reached: false, evicted_cards: 0, evicted_through_unix_ms: null,
     rows,
-    questions: [{ kind: "promote", number: 13, title: rows[0]!.title, human_session_count: 2, pulled_session_count: 4 }],
     analysis: "idle", consent_required: false, usable_cards: rows.length, checking_card: null, check_resume_at_unix_ms: null, forgotten: null, pending_action: null,
     expanded: null,
     search: null, preparing_hooks: false, action_failure: null, archived: [],

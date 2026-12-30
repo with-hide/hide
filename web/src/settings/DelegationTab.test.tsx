@@ -141,6 +141,28 @@ it("lists this machine's agent items in a candidate's agent cell, offers the pic
   } finally { await tab.unmount(); }
 });
 
+it("keeps a model typed for an agent that has no list once its line closes, not at each letter", async () => {
+  forgetCatalogs();
+  const rest = { status: { background_ai: { provider: "claude", chosen: false, unavailable_reason: null, providers: [] } } };
+  const tab = await mount({ ...DEFAULT_CONDUCTOR, candidates: [{ agent: "hermes", purpose: "changes", model: null, effort: null }] }, rest);
+  try {
+    const cell = document.querySelector<HTMLElement>("[data-candidate-model]")!;
+    expect(cell.textContent).toBe("Default model");
+    await act(async () => cell.click());
+    const line = document.querySelector<HTMLInputElement>("[data-agent-model-name]")!;
+    for (const typed of ["g", "glm-5 "]) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(line, typed);
+        line.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    expect(tab.sent).toEqual([]);
+    await act(async () => { line.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(tab.sent).toHaveLength(1);
+    expect(tab.sent[0]).toMatchObject({ candidates: [{ agent: "hermes", model: "glm-5" }] });
+  } finally { await tab.unmount(); }
+});
+
 it("sends a picked item as its agent and profile, and the built-in item with no profile, as a row before profiles was kept", async () => {
   forgetCatalogs();
   const rest = { navigator: { devices: [{ id: "mac", kind: "local", kit: { agents: [], profiles: { state: "listed", version: 1, profiles: [{ id: "p-work", kind: "claude-code", name: "work", account: "/a", program: null, env_keys: [], version: 1, install: "own", startable: true }], defaults: {} } } }] } };

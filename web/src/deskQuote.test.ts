@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { QUOTE_LINE_MAX, quoteOf, quotedText, sessionAnswer, splitQuote, splitSessionAnswer, threadQuote } from "./deskQuote";
+import fixture from "../../contracts/fixtures/session-answer.json";
+import { sentWords } from "./deskComposer";
+import { QUOTE_LINE_MAX, answeringWords, quoteOf, quotedText, sessionAnswers, splitQuote, splitSessionAnswers, threadQuote } from "./deskQuote";
 import type { DeskItem } from "./snapshot";
 
 describe("a quoted reply (PRD Hide Bot 2 D-29, B14)", () => {
@@ -37,11 +39,20 @@ describe("a new post quoting a thread (인용해 말하기, mission-135)", () =>
   });
 });
 
-describe("an answer to a session's question", () => {
-  it("is typed as the question on one line, then the words, and read back as the two", () => {
-    const typed = sessionAnswer("다시 돌릴까요?\n(12분 걸려요)", "질문에 답함", "응, 돌려 줘\n끝나면 알려 줘");
-    expect(typed).toBe("> [질문에 답함] 다시 돌릴까요? (12분 걸려요)\n\n응, 돌려 줘\n끝나면 알려 줘");
-    expect(splitSessionAnswer(typed)).toEqual({ answers: { head: "질문에 답함", line: "다시 돌릴까요? (12분 걸려요)" }, words: "응, 돌려 줘\n끝나면 알려 줘" });
-    expect(splitSessionAnswer("> 그냥 인용\n\n말")).toEqual({ answers: null, words: "> 그냥 인용\n\n말" });
+describe("the answers to a session's questions", () => {
+  // The core reads the same cases (`hide-core/src/session_answer.rs`), so neither side moves the form alone.
+  it.each(fixture.written)("are typed as each question on one line, then its words, and read back as they were: $case", ({ head, answers, text }) => {
+    expect(sessionAnswers(answers, head)).toBe(text);
+    expect(splitSessionAnswers(text).map(({ line, words }) => ({ line, words }))).toEqual(answers.map(({ line, words }) => ({ line, words })));
+  });
+
+  it.each(fixture.read)("are read from a message however it came, and none from any other: $case", ({ text, answers }) => {
+    expect(splitSessionAnswers(sentWords(text).words).map(({ line, words }) => ({ line, words }))).toEqual(answers);
+  });
+
+  it("gives their words alone to copy and to call back, and a plain message as it is", () => {
+    const asked = [{ question: "합칠까요?", words: "응" }, { question: "지울까요?", words: "아니\n두 줄" }];
+    expect(answeringWords(sessionAnswers(asked, "질문에 답함"))).toBe("응\n\n아니\n두 줄");
+    expect(answeringWords("> 그냥 인용\n\n말")).toBe("> 그냥 인용\n\n말");
   });
 });

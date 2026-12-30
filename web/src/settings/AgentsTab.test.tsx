@@ -107,8 +107,8 @@ it("lists the installed agents in the supported order with a switch each, and fo
     "local:codex:on",
     "local:grok:off",
     "local:pi:off",
-    "omp:not-installed",
     "antigravity:not-installed",
+    "omp:not-installed",
   ]);
   expect(text()).toContain("Built-in agents 4");
   expect(text()).toContain("Not installed 2");
@@ -116,20 +116,19 @@ it("lists the installed agents in the supported order with a switch each, and fo
   expect(q("[data-agents-not-installed]")?.hasAttribute("open")).toBe(false);
   expect(text()).not.toMatch(/Skill and session hook|Skill only/);
   expect(all("[data-agent-install]").map((link) => link.getAttribute("href"))).toEqual([
-    "https://omp.sh/docs/quickstart",
     "https://antigravity.google/docs/install?tab=cli",
+    "https://omp.sh/docs/quickstart",
   ]);
   // Docs is on each installed row (shown on hover or focus) and points at this build's page for the agent, never the kit's `doc_url`.
   expect(q('[data-agent-docs="codex"]')?.getAttribute("href")).toBe("https://learn.chatgpt.com/docs/build-skills");
   // One machine: no switch at the top.
   expect(q("[data-agents-machines]")).toBeNull();
-  // Gemini CLI, Cursor and OpenCode are not supported: a row an older helper still reports is not drawn (B1, B9).
+  // Gemini CLI and Cursor are not supported: a row an older helper still reports is not drawn (B1, B9).
   await unmount();
-  const older = await mount(state([device("local", { kit: kit([...SIX, partial("gemini-cli", { label: "Gemini CLI" }), partial("cursor", { label: "Cursor" }), agent("opencode", { label: "OpenCode" })]) })]));
+  const older = await mount(state([device("local", { kit: kit([...SIX, partial("gemini-cli", { label: "Gemini CLI" }), partial("cursor", { label: "Cursor" })]) })]));
   expect(older.all("[data-agent-row]")).toHaveLength(6);
   expect(older.text()).not.toContain("Gemini");
   expect(older.text()).not.toContain("Cursor");
-  expect(older.text()).not.toContain("OpenCode");
   await older.unmount();
 });
 
@@ -163,14 +162,14 @@ it("shows any broken piece as one plain line on its own row with Reinstall, nami
   ];
   const { q, all, click, events, unmount } = await mount(state([device("local", { kit: kit(set) })]));
   const line = q('[data-agent-problem="local:claude-code"]')!;
-  expect(visible(line)).toBe("✕Disconnected from HideReinstall");
+  expect(visible(line)).toBe("Disconnected from HideReinstall");
   const detail = line.getAttribute("title");
   expect(detail).toContain("Skill: Failed: Hide could not install or change it.");
   expect(detail).toContain("Hook: Removed · /Users/me/.claude/settings.json");
   const button = q('[data-hook-reinstall="local:claude-code"]')!;
   expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(detail);
   // A skill or an extension breaking reads the same.
-  expect(visible(q('[data-agent-problem="local:pi"]')!)).toBe("!Disconnected from HideReinstall");
+  expect(visible(q('[data-agent-problem="local:pi"]')!)).toBe("Disconnected from HideReinstall");
   expect(all("[data-agent-problem]")).toHaveLength(2);
   // No piece is named anywhere on the page.
   expect(visible(q("[data-agents-machine-list]")!)).not.toMatch(/Hook|Extension|Skill:/);

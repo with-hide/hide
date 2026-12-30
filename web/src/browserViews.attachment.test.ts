@@ -4,11 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { BrowserHost } from "./BrowserDisplay";
-import { hostKey, registerBrowserSlot, syncBrowserFront, useBrowserStore } from "./browserViews";
+import { hostKey, noteShellLayer, overlayRects, registerBrowserSlot, syncBrowserFront, useBrowserStore } from "./browserViews";
 import type { BrowserHostEvent, BrowserSync, HostBridge } from "./host";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { SnapshotRest, ViewDisplaySnapshot, ViewLayoutSnapshot } from "./snapshot";
 import { useShellStore } from "./store";
+import { useUiStore } from "./ui";
 import { workspaceKey } from "./viewLayout";
 import { DisplayTab } from "./ViewAreas";
 
@@ -414,6 +415,66 @@ describe("native browser attachment facts", () => {
 function box(left: number, top: number, width: number, height: number): DOMRect {
   return { x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON: () => ({}) };
 }
+
+// A page is a native view drawn over the shell, so a corner notice under it showed only its close button
+// (docs/browser-displays/page-behavior.md, Overlays).
+describe("the window's corner notices beside a page", () => {
+  const WIDTH = 1280;
+  /** The notice stack 360 wide in the corner of a 1280 by 800 window, moved by the shift the shell gave it, and `height` tall. */
+  function stackOf(height: () => number) {
+    const stack = document.createElement("div");
+    stack.setAttribute("data-toast-stack", "true");
+    // What the window waits on is one of the notices, and steps aside as they do.
+    const waiting = document.createElement("div");
+    waiting.setAttribute("data-connection-notice", "waiting");
+    stack.append(waiting);
+    const at = () => box(WIDTH - 16 - 360 - useUiStore.getState().noticeShift, 784 - height(), 360, height());
+    vi.spyOn(stack, "getBoundingClientRect").mockImplementation(at);
+    vi.spyOn(waiting, "getBoundingClientRect").mockImplementation(at);
+    return stack;
+  }
+
+  it.each([
+    ["steps left of a page that covers the corner, which stays live", [650, 614], { shift: 630, live: true }],
+    ["keeps the corner beside a page that ends before it", [400, 480], { shift: 0, live: true }],
+    ["keeps the corner over a page that leaves no room, which gives way", [240, 1024], { shift: 0, live: false }],
+  ] as const)("%s", (_what, [left, width], expected) => {
+    const before = window.innerWidth;
+    window.innerWidth = WIDTH;
+    let height = 80;
+    const slot = document.createElement("div");
+    const stack = stackOf(() => height);
+    container.append(slot, stack);
+    vi.spyOn(slot, "getBoundingClientRect").mockReturnValue(box(left, 60, width, 740));
+    const unregister = registerBrowserSlot("d1", slot);
+    try {
+      flush();
+      flush();
+      expect(useUiStore.getState().noticeShift).toBe(expected.shift);
+      expect(sent.at(-1)?.displays[0]?.visible).toBe(expected.live);
+
+      height = 0;
+      noteShellLayer();
+      flush();
+      expect(useUiStore.getState().noticeShift).toBe(0);
+      expect(sent.at(-1)?.displays[0]?.visible).toBe(true);
+    } finally {
+      stack.remove();
+      unregister();
+      flush();
+      slot.remove();
+      window.innerWidth = before;
+    }
+  });
+
+  it("still makes another computer's screen stand aside for what the window waits on", () => {
+    const stack = stackOf(() => 80);
+    container.append(stack);
+    expect(overlayRects().rects).toHaveLength(1);
+    expect(overlayRects(false).rects).toEqual([]);
+    stack.remove();
+  });
+});
 
 describe("inline shell layers over a page", () => {
   it("hides an overlapping page when an inline dialog opens inside the app root and shows it again when it closes", async () => {

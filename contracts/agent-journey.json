@@ -5,6 +5,9 @@
     "home_folder": [
       ".claude"
     ],
+    "windows_home_folder": [
+      ".claude"
+    ],
     "prompt_form": [
       "--",
       "{}"
@@ -282,6 +285,9 @@
     "home_folder": [
       ".codex"
     ],
+    "windows_home_folder": [
+      ".codex"
+    ],
     "prompt_form": [
       "--",
       "{}"
@@ -557,9 +563,288 @@
     ]
   },
   {
+    "id": "antigravity",
+    "agent_cli": "agy",
+    "home_folder": [
+      ".gemini",
+      "config"
+    ],
+    "windows_home_folder": [
+      ".gemini",
+      "config"
+    ],
+    "prompt_form": [
+      "-i",
+      "{}"
+    ],
+    "model_flag": [
+      "--model",
+      "{}"
+    ],
+    "full_access_flag": [
+      "--dangerously-skip-permissions"
+    ],
+    "untitled": "Antigravity",
+    "cells": {
+      "start": true,
+      "start_untrusted": true,
+      "launch_brief": false,
+      "reply": true,
+      "integration": true,
+      "guidance_memory": true,
+      "letter": true,
+      "letter_busy": true,
+      "scene_rest_draft": true,
+      "scene_interrupted": true,
+      "scene_session_picker": true,
+      "scene_model_picker": true,
+      "scene_popup": true,
+      "scene_tool_approval": true,
+      "scene_question": true,
+      "scene_plan_approval": true,
+      "scene_trust_dialog": true,
+      "scene_hooks_review": false,
+      "scene_first_run": true,
+      "scene_update_notice": true,
+      "composer": true,
+      "sleep_wake": true,
+      "resume": true,
+      "fork": true,
+      "title": true,
+      "usage": true,
+      "profile": true
+    },
+    "letter": "bell",
+    "busy_letter": [
+      "bell",
+      "bell_hook"
+    ],
+    "scenes": [
+      {
+        "scene": "rest",
+        "door": {
+          "kind": "cell",
+          "cell": "letter"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "rest_draft",
+        "door": {
+          "kind": "keys",
+          "from": "rest",
+          "open": [
+            {
+              "key": "text",
+              "text": "hello"
+            }
+          ],
+          "close": [
+            {
+              "key": "clear_composer"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "working",
+        "door": {
+          "kind": "cell",
+          "cell": "letter_busy"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "interrupted",
+        "door": {
+          "kind": "keys",
+          "from": "working",
+          "open": [
+            {
+              "key": "esc"
+            }
+          ],
+          "close": [
+            {
+              "key": "clear_composer"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "session_picker",
+        "door": {
+          "kind": "keys",
+          "from": "rest",
+          "open": [
+            {
+              "key": "text",
+              "text": "/resume"
+            },
+            {
+              "key": "enter"
+            }
+          ],
+          "close": [
+            {
+              "key": "esc"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "model_picker",
+        "door": {
+          "kind": "keys",
+          "from": "rest",
+          "open": [
+            {
+              "key": "text",
+              "text": "/model"
+            },
+            {
+              "key": "enter"
+            }
+          ],
+          "close": [
+            {
+              "key": "esc"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "popup",
+        "door": {
+          "kind": "keys",
+          "from": "rest",
+          "open": [
+            {
+              "key": "text",
+              "text": "/"
+            }
+          ],
+          "close": [
+            {
+              "key": "esc"
+            },
+            {
+              "key": "clear_composer"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "tool_approval",
+        "door": {
+          "kind": "turn",
+          "script": "shell"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "question",
+        "door": {
+          "kind": "turn",
+          "script": "ask"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "plan_approval",
+        "door": {
+          "kind": "turn",
+          "script": "plan"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "trust_dialog",
+        "door": {
+          "kind": "start",
+          "start": {
+            "kind": "untrusted_folder"
+          }
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "hooks_review",
+        "door": null,
+        "finding": "none",
+        "release_check": false
+      },
+      {
+        "scene": "first_run",
+        "door": {
+          "kind": "start",
+          "start": {
+            "kind": "empty_account"
+          }
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "update_notice",
+        "door": {
+          "kind": "start",
+          "start": {
+            "kind": "update_check_on"
+          }
+        },
+        "finding": "unknown",
+        "release_check": false
+      }
+    ],
+    "stop_observer": null,
+    "account_vars": [
+      "AGY_ACCOUNT_DIR"
+    ],
+    "input": [
+      "typed"
+    ],
+    "wake": "pane",
+    "title": "automatic",
+    "request_budget": 33,
+    "fake_home": {
+      "status": "exception",
+      "auto_update": {
+        "kind": "environment",
+        "name": "AGY_CLI_DISABLE_AUTO_UPDATE",
+        "value": "true"
+      },
+      "reason": "The API-key environment has not been proven."
+    },
+    "minimum_version": "1.4.2",
+    "update_commands": [
+      "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      "irm https://antigravity.google/cli/install.ps1 | iex"
+    ]
+  },
+  {
     "id": "grok",
     "agent_cli": "grok",
     "home_folder": [
+      ".grok"
+    ],
+    "windows_home_folder": [
       ".grok"
     ],
     "prompt_form": [
@@ -840,6 +1125,10 @@
       ".pi",
       "agent"
     ],
+    "windows_home_folder": [
+      ".pi",
+      "agent"
+    ],
     "prompt_form": [
       "--",
       "{}"
@@ -1111,6 +1400,10 @@
       ".omp",
       "agent"
     ],
+    "windows_home_folder": [
+      ".omp",
+      "agent"
+    ],
     "prompt_form": [
       "--",
       "{}"
@@ -1376,28 +1669,285 @@
     ]
   },
   {
-    "id": "antigravity",
-    "agent_cli": "agy",
+    "id": "hermes",
+    "agent_cli": "hermes",
     "home_folder": [
-      ".gemini",
-      "config"
+      ".hermes"
+    ],
+    "windows_home_folder": [
+      "AppData",
+      "Local",
+      "hermes"
+    ],
+    "start_args": [
+      "chat"
     ],
     "prompt_form": [
-      "-i",
-      "{}"
+      "--query={}"
     ],
     "model_flag": [
-      "--model",
+      "-m",
       "{}"
     ],
     "full_access_flag": [
-      "--dangerously-skip-permissions"
+      "--yolo"
     ],
-    "untitled": "Antigravity",
+    "untitled": "hermes",
     "cells": {
       "start": true,
       "start_untrusted": true,
-      "launch_brief": false,
+      "launch_brief": true,
+      "reply": true,
+      "integration": true,
+      "guidance_memory": true,
+      "letter": true,
+      "letter_busy": true,
+      "scene_rest_draft": true,
+      "scene_interrupted": true,
+      "scene_session_picker": false,
+      "scene_model_picker": true,
+      "scene_popup": true,
+      "scene_tool_approval": true,
+      "scene_question": true,
+      "scene_plan_approval": false,
+      "scene_trust_dialog": false,
+      "scene_hooks_review": false,
+      "scene_first_run": true,
+      "scene_update_notice": true,
+      "composer": true,
+      "sleep_wake": true,
+      "resume": true,
+      "fork": true,
+      "title": true,
+      "usage": true,
+      "profile": true
+    },
+    "letter": "bell",
+    "busy_letter": [
+      "bell",
+      "bell_hook"
+    ],
+    "scenes": [
+      {
+        "scene": "rest",
+        "door": {
+          "kind": "cell",
+          "cell": "letter"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "rest_draft",
+        "door": {
+          "kind": "keys",
+          "from": "rest",
+          "open": [
+            {
+              "key": "text",
+              "text": "hello"
+            }
+          ],
+          "close": [
+            {
+              "key": "clear_composer"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "working",
+        "door": {
+          "kind": "cell",
+          "cell": "letter_busy"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "interrupted",
+        "door": {
+          "kind": "keys",
+          "from": "working",
+          "open": [
+            {
+              "key": "ctrl_c"
+            }
+          ],
+          "close": [
+            {
+              "key": "clear_composer"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "session_picker",
+        "door": null,
+        "finding": "none",
+        "release_check": false
+      },
+      {
+        "scene": "model_picker",
+        "door": {
+          "kind": "keys",
+          "from": "rest",
+          "open": [
+            {
+              "key": "text",
+              "text": "/model"
+            },
+            {
+              "key": "enter"
+            }
+          ],
+          "close": [
+            {
+              "key": "esc"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": true
+      },
+      {
+        "scene": "popup",
+        "door": {
+          "kind": "keys",
+          "from": "rest",
+          "open": [
+            {
+              "key": "text",
+              "text": "/"
+            }
+          ],
+          "close": [
+            {
+              "key": "esc"
+            },
+            {
+              "key": "clear_composer"
+            }
+          ]
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "tool_approval",
+        "door": {
+          "kind": "turn",
+          "script": "shell"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "question",
+        "door": {
+          "kind": "turn",
+          "script": "ask"
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "plan_approval",
+        "door": null,
+        "finding": "none",
+        "release_check": false
+      },
+      {
+        "scene": "trust_dialog",
+        "door": null,
+        "finding": "none",
+        "release_check": false
+      },
+      {
+        "scene": "hooks_review",
+        "door": null,
+        "finding": "none",
+        "release_check": false
+      },
+      {
+        "scene": "first_run",
+        "door": {
+          "kind": "start",
+          "start": {
+            "kind": "empty_account"
+          }
+        },
+        "finding": "unknown",
+        "release_check": false
+      },
+      {
+        "scene": "update_notice",
+        "door": {
+          "kind": "start",
+          "start": {
+            "kind": "update_check_on"
+          }
+        },
+        "finding": "unknown",
+        "release_check": false
+      }
+    ],
+    "stop_observer": null,
+    "account_vars": [
+      "HERMES_HOME"
+    ],
+    "input": [
+      "launch_prompt",
+      "typed"
+    ],
+    "wake": "pane",
+    "title": "automatic",
+    "request_budget": 39,
+    "fake_home": {
+      "status": "exception",
+      "auto_update": {
+        "kind": "config",
+        "path": ".hermes/config.yaml",
+        "windows_path": "AppData/Local/hermes/config.yaml",
+        "key": "updates",
+        "value": "{\"check\":false}"
+      },
+      "reason": "The key is a value of its settings file, which the process every conversation runs in reads; no start's environment carries it."
+    },
+    "minimum_version": "0.23.4",
+    "update_commands": [
+      "hermes update"
+    ]
+  },
+  {
+    "id": "opencode",
+    "agent_cli": "opencode",
+    "home_folder": [
+      ".config",
+      "opencode"
+    ],
+    "windows_home_folder": [
+      ".config",
+      "opencode"
+    ],
+    "prompt_form": [
+      "--prompt={}"
+    ],
+    "model_flag": [
+      "HIDE_OPENCODE_MODEL={}"
+    ],
+    "full_access_flag": [
+      "--auto"
+    ],
+    "untitled": "opencode",
+    "cells": {
+      "start": true,
+      "start_untrusted": true,
+      "launch_brief": true,
       "reply": true,
       "integration": true,
       "guidance_memory": true,
@@ -1410,8 +1960,8 @@
       "scene_popup": true,
       "scene_tool_approval": true,
       "scene_question": true,
-      "scene_plan_approval": true,
-      "scene_trust_dialog": true,
+      "scene_plan_approval": false,
+      "scene_trust_dialog": false,
       "scene_hooks_review": false,
       "scene_first_run": true,
       "scene_update_notice": true,
@@ -1421,7 +1971,7 @@
       "fork": true,
       "title": true,
       "usage": true,
-      "profile": false
+      "profile": true
     },
     "letter": "bell",
     "busy_letter": [
@@ -1475,6 +2025,9 @@
           "open": [
             {
               "key": "esc"
+            },
+            {
+              "key": "esc"
             }
           ],
           "close": [
@@ -1494,7 +2047,7 @@
           "open": [
             {
               "key": "text",
-              "text": "/resume"
+              "text": "/sessions"
             },
             {
               "key": "enter"
@@ -1507,7 +2060,7 @@
           ]
         },
         "finding": "unknown",
-        "release_check": false
+        "release_check": true
       },
       {
         "scene": "model_picker",
@@ -1517,7 +2070,7 @@
           "open": [
             {
               "key": "text",
-              "text": "/model"
+              "text": "/models"
             },
             {
               "key": "enter"
@@ -1575,22 +2128,14 @@
       },
       {
         "scene": "plan_approval",
-        "door": {
-          "kind": "turn",
-          "script": "plan"
-        },
-        "finding": "unknown",
+        "door": null,
+        "finding": "none",
         "release_check": false
       },
       {
         "scene": "trust_dialog",
-        "door": {
-          "kind": "start",
-          "start": {
-            "kind": "untrusted_folder"
-          }
-        },
-        "finding": "unknown",
+        "door": null,
+        "finding": "none",
         "release_check": false
       },
       {
@@ -1623,26 +2168,38 @@
       }
     ],
     "stop_observer": null,
-    "account_vars": [],
+    "account_vars": [
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
     "input": [
+      "launch_prompt",
       "typed"
     ],
     "wake": "pane",
     "title": "automatic",
-    "request_budget": 24,
+    "request_budget": 39,
     "fake_home": {
-      "status": "exception",
+      "status": "proven",
+      "key_env": "JOURNEY_FAKE_KEY",
       "auto_update": {
-        "kind": "environment",
-        "name": "AGY_CLI_DISABLE_AUTO_UPDATE",
-        "value": "true"
+        "kind": "config",
+        "path": ".config/opencode/opencode.json",
+        "key": "autoupdate",
+        "value": "false"
       },
-      "reason": "The API-key environment has not been proven."
+      "evidence": "https://opencode.ai/v2/docs/config/"
     },
-    "minimum_version": "1.4.2",
+    "minimum_version": "2.1.0",
     "update_commands": [
-      "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-      "irm https://antigravity.google/cli/install.ps1 | iex"
+      "opencode upgrade --major",
+      "opencode upgrade --major",
+      "npm install -g @opencode/cli",
+      "bun install -g @opencode/cli",
+      "curl -fsSL https://opencode.ai/v2/install | bash",
+      "brew upgrade anomalyco/tap/opencode-v2",
+      "brew upgrade opencode"
     ]
   }
 ]

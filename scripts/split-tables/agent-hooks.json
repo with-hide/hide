@@ -134,6 +134,19 @@
       "sections": []
     },
     {
+      "name": "opencode",
+      "title": "OpenCode: Hide's plugin",
+      "code": [
+        "hide-agent-hooks/src/opencode_plugin.rs",
+        "hide-agent-hooks/src/opencode_plugin/server.js",
+        "hide-agent-hooks/src/opencode_plugin/tui.js",
+        "hide-agent-hooks/src/plugin/guard_look.js",
+        "hide-agent-hooks/src/plugin/helper_call.js",
+        "scripts/agent_journey/opencode_words.py"
+      ],
+      "sections": []
+    },
+    {
       "name": "other-agents",
       "title": "Other agents: skill and guidance hook, adding an agent",
       "code": [

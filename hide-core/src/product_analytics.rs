@@ -356,10 +356,13 @@ pub enum Feature {
     /// A question sent from Hide & Peek's small window, the hotkey
     /// conversation's own box, taken by the core (Labs).
     HidePeek,
+    /// Answers to an agent's questions sent from the pane's own sheet, as
+    /// one message, typed or taken into the pane's waiting line.
+    PaneAnswer,
 }
 
 impl Feature {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::PaneConversation,
         Self::Focus,
         Self::SkillsMcp,
@@ -371,6 +374,7 @@ impl Feature {
         Self::LocalHide,
         Self::Voice,
         Self::HidePeek,
+        Self::PaneAnswer,
     ];
 
     fn name(self) -> &'static str {
@@ -386,6 +390,7 @@ impl Feature {
             Self::LocalHide => "local_hide",
             Self::Voice => "voice",
             Self::HidePeek => "hide_peek",
+            Self::PaneAnswer => "pane_answer",
         }
     }
 }
@@ -471,6 +476,8 @@ pub struct ActiveDays {
     voice: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hide_peek: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pane_answer: Option<u64>,
 }
 
 impl ActiveDays {
@@ -493,6 +500,7 @@ impl ActiveDays {
             Daily::Feature(Feature::LocalHide) => &mut self.local_hide,
             Daily::Feature(Feature::Voice) => &mut self.voice,
             Daily::Feature(Feature::HidePeek) => &mut self.hide_peek,
+            Daily::Feature(Feature::PaneAnswer) => &mut self.pane_answer,
         };
         if *recorded == Some(day) {
             return false;

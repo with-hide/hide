@@ -61,6 +61,10 @@
     "logo_id": "claude-code",
     "can_start": true,
     "can_resume": true,
+    "can_carry": true,
+    "can_sign_in": true,
+    "new_account": null,
+    "can_share": true,
     "efforts": [
       "low",
       "medium",
@@ -172,6 +176,10 @@
     "logo_id": "codex",
     "can_start": true,
     "can_resume": true,
+    "can_carry": true,
+    "can_sign_in": true,
+    "new_account": null,
+    "can_share": true,
     "efforts": [
       "minimal",
       "low",
@@ -222,6 +230,121 @@
     },
     "interrupt": true,
     "sign_in": "codex login",
+    "sign_in_checked": true
+  },
+  {
+    "usage": {
+      "limits": {
+        "five_hour": {
+          "support": "supported",
+          "detail": "antigravity_usage"
+        },
+        "weekly": {
+          "support": "supported",
+          "detail": "antigravity_usage"
+        },
+        "scoped": {
+          "support": "supported",
+          "detail": "antigravity_usage"
+        },
+        "monthly": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no independent subscription window.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        }
+      },
+      "tokens": {
+        "support": "supported",
+        "detail": "antigravity_transcript"
+      },
+      "cost": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "Google publishes no price table for the agent's models.",
+          "would_change": "A public price table for the agent's models."
+        }
+      },
+      "models": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The transcript does not name the model of a call.",
+          "would_change": "The agent records the model beside each call's tokens."
+        }
+      },
+      "attribution": {
+        "session": {
+          "support": "supported",
+          "detail": "usage_record"
+        },
+        "project": {
+          "support": "supported",
+          "detail": "usage_record"
+        }
+      }
+    },
+    "id": "antigravity",
+    "aliases": [
+      "agy",
+      "antigravity-cli",
+      "antigravity_cli"
+    ],
+    "label": "Antigravity",
+    "picker_label": "Antigravity",
+    "agent_cli": "agy",
+    "doc_url": "https://antigravity.google/docs/skills/",
+    "install_url": "https://antigravity.google/docs/install?tab=cli",
+    "logo_id": "antigravity",
+    "can_start": true,
+    "can_resume": true,
+    "can_carry": false,
+    "can_sign_in": true,
+    "new_account": null,
+    "can_share": false,
+    "efforts": [],
+    "can_pick_model": true,
+    "program": "agy",
+    "full_access": [
+      [
+        "--dangerously-skip-permissions"
+      ]
+    ],
+    "hook_kind": "hook",
+    "account_by": "folder",
+    "bell_echo": {
+      "prompt": [
+        ">"
+      ],
+      "chrome": [
+        "●",
+        "⎿",
+        "┃"
+      ]
+    },
+    "switch": {
+      "model": "/model {model}",
+      "effort": "/effort {effort}",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "model_resets_effort": false
+    },
+    "interrupt": true,
+    "sign_in": "agy",
     "sign_in_checked": true
   },
   {
@@ -302,6 +425,10 @@
     "logo_id": "grok",
     "can_start": true,
     "can_resume": true,
+    "can_carry": true,
+    "can_sign_in": true,
+    "new_account": null,
+    "can_share": false,
     "efforts": [],
     "can_pick_model": true,
     "program": "grok",
@@ -415,6 +542,12 @@
     "logo_id": "pi",
     "can_start": true,
     "can_resume": true,
+    "can_carry": true,
+    "can_sign_in": false,
+    "new_account": {
+      "types": "/login"
+    },
+    "can_share": false,
     "efforts": [],
     "can_pick_model": true,
     "program": "pi",
@@ -519,6 +652,12 @@
     "logo_id": "omp",
     "can_start": true,
     "can_resume": true,
+    "can_carry": true,
+    "can_sign_in": false,
+    "new_account": {
+      "types": null
+    },
+    "can_share": false,
     "efforts": [],
     "can_pick_model": true,
     "program": "omp",
@@ -555,16 +694,34 @@
     "usage": {
       "limits": {
         "five_hour": {
-          "support": "supported",
-          "detail": "antigravity_usage"
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
         },
         "weekly": {
-          "support": "supported",
-          "detail": "antigravity_usage"
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
         },
         "scoped": {
-          "support": "supported",
-          "detail": "antigravity_usage"
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
         },
         "monthly": {
           "support": "unsupported",
@@ -572,14 +729,14 @@
             "kind": {
               "kind": "no_such_data"
             },
-            "reason": "The agent has no independent subscription window.",
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
             "would_change": "The agent exposes its own subscription limits."
           }
         }
       },
       "tokens": {
         "support": "supported",
-        "detail": "antigravity_transcript"
+        "detail": "hermes_hook"
       },
       "cost": {
         "support": "unsupported",
@@ -587,19 +744,13 @@
           "kind": {
             "kind": "no_such_data"
           },
-          "reason": "Google publishes no price table for the agent's models.",
-          "would_change": "A public price table for the agent's models."
+          "reason": "Hermes's hook gives no cost, and the price table lists models by one provider an agent, while Hermes goes through any, most often a router.",
+          "would_change": "Hermes gives a call's price with its hook, or the price table knows the routers and a call is priced by the provider it names."
         }
       },
       "models": {
-        "support": "unsupported",
-        "detail": {
-          "kind": {
-            "kind": "no_such_data"
-          },
-          "reason": "The transcript does not name the model of a call.",
-          "would_change": "The agent records the model beside each call's tokens."
-        }
+        "support": "supported",
+        "detail": "usage_record"
       },
       "attribution": {
         "session": {
@@ -612,54 +763,178 @@
         }
       }
     },
-    "id": "antigravity",
-    "aliases": [
-      "agy",
-      "antigravity-cli",
-      "antigravity_cli"
-    ],
-    "label": "Antigravity",
-    "picker_label": "Antigravity",
-    "agent_cli": "agy",
-    "doc_url": "https://antigravity.google/docs/skills/",
-    "install_url": "https://antigravity.google/docs/install?tab=cli",
-    "logo_id": "antigravity",
+    "id": "hermes",
+    "aliases": [],
+    "label": "Hermes",
+    "picker_label": "Hermes",
+    "agent_cli": "hermes",
+    "doc_url": "https://hermes-agent.nousresearch.com/docs/user-guide/features/skills",
+    "install_url": "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
+    "logo_id": "hermes",
     "can_start": true,
     "can_resume": true,
-    "efforts": [],
+    "can_carry": false,
+    "can_sign_in": false,
+    "new_account": {
+      "types": null
+    },
+    "can_share": false,
+    "efforts": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
     "can_pick_model": true,
-    "program": "agy",
+    "program": "hermes",
     "full_access": [
       [
-        "--dangerously-skip-permissions"
+        "--yolo"
       ]
     ],
-    "hook_kind": "hook",
-    "account_by": "none",
+    "hook_kind": "plugin",
+    "account_by": "folder",
     "bell_echo": {
       "prompt": [
-        ">"
+        "❯"
       ],
       "chrome": [
-        "●",
-        "⎿",
-        "┃"
+        "─"
       ]
     },
     "switch": {
-      "model": "/model {model}",
-      "effort": "/effort {effort}",
+      "model": "/model {model} --session",
+      "effort": "/reasoning {effort}",
       "efforts": [
+        "none",
+        "minimal",
         "low",
         "medium",
         "high",
         "xhigh",
-        "max"
+        "max",
+        "ultra"
       ],
       "model_resets_effort": false
     },
     "interrupt": true,
-    "sign_in": "agy",
-    "sign_in_checked": true
+    "sign_in": "hermes setup",
+    "sign_in_checked": false
+  },
+  {
+    "usage": {
+      "limits": {
+        "five_hour": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        },
+        "weekly": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        },
+        "scoped": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        },
+        "monthly": {
+          "support": "unsupported",
+          "detail": {
+            "kind": {
+              "kind": "no_such_data"
+            },
+            "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+            "would_change": "The agent exposes its own subscription limits."
+          }
+        }
+      },
+      "tokens": {
+        "support": "supported",
+        "detail": "opencode_messages"
+      },
+      "cost": {
+        "support": "supported",
+        "detail": "recorded"
+      },
+      "models": {
+        "support": "supported",
+        "detail": "usage_record"
+      },
+      "attribution": {
+        "session": {
+          "support": "supported",
+          "detail": "usage_record"
+        },
+        "project": {
+          "support": "supported",
+          "detail": "usage_record"
+        }
+      }
+    },
+    "id": "opencode",
+    "aliases": [],
+    "label": "OpenCode",
+    "picker_label": "OpenCode",
+    "agent_cli": "opencode",
+    "doc_url": "https://opencode.ai/v2/docs/skills/",
+    "install_url": "https://opencode.ai/v2/docs/",
+    "logo_id": "opencode",
+    "can_start": true,
+    "can_resume": true,
+    "can_carry": false,
+    "can_sign_in": false,
+    "new_account": {
+      "types": "/connect"
+    },
+    "can_share": false,
+    "efforts": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "can_pick_model": true,
+    "program": "opencode",
+    "full_access": [
+      [
+        "--auto"
+      ]
+    ],
+    "hook_kind": "plugin",
+    "account_by": "folder",
+    "bell_echo": {
+      "prompt": [],
+      "chrome": [
+        "┃"
+      ]
+    },
+    "switch": null,
+    "interrupt": true,
+    "sign_in": "opencode auth login",
+    "sign_in_checked": false
   }
 ]

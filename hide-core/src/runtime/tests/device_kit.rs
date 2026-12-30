@@ -386,6 +386,7 @@ fn agent_report(
         reason: None,
         why: None,
         location: None,
+        settings: None,
     };
     hide_kit::AgentReport {
         id: id.to_owned(),
@@ -1241,6 +1242,7 @@ fn check_again_after_codex_trusts_the_hook_clears_its_failure() {
             reason: None,
             why,
             location: None,
+            settings: None,
         });
         report.agents = vec![codex];
         report
@@ -3414,6 +3416,7 @@ fn a_devices_profiles_reach_its_row_and_a_judgment_of_an_older_version_is_droppe
                     reason: None,
                     why: None,
                     location: None,
+                    settings: None,
                 }),
                 skill: None,
             },

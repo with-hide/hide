@@ -28,9 +28,12 @@ export function AttachButton({ onPick, disabled }: { onPick: () => void; disable
   );
 }
 
+/** A file that was in stays drawn so while the computer is asked whether it still has it. */
+const drawn = (file: DrawnFile): DrawnFile["state"] => (file.lost === "kept" ? "ready" : file.state);
+
 /** The band under a file's mark while its bytes go up. */
 function Band({ file }: { file: DrawnFile }) {
-  if (file.state !== "uploading" && file.state !== "preparing") return null;
+  if (drawn(file) !== "uploading" && file.state !== "preparing") return null;
   const share = file.size > 0 ? Math.round((file.sent / file.size) * 100) : 0;
   return (
     <span className="absolute inset-x-xs bottom-xs h-xxs overflow-hidden rounded-full bg-border" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={share}>
@@ -65,7 +68,7 @@ function ComposerItem({ file, onRemove, onRetry }: { file: DrawnFile; onRemove: 
   const face =
     file.kind === "photo" && file.thumb && !failed ? (
       <span className="relative block size-(--size-mobile-attach-thumb) overflow-hidden rounded-md border border-border bg-secondary">
-        <img src={file.thumb} alt="" className={cn("size-full object-cover", file.state !== "ready" && "opacity-(--opacity-dimmed)")} />
+        <img src={file.thumb} alt="" className={cn("size-full object-cover", drawn(file) !== "ready" && "opacity-(--opacity-dimmed)")} />
         <Band file={file} />
       </span>
     ) : (
@@ -81,7 +84,7 @@ function ComposerItem({ file, onRemove, onRetry }: { file: DrawnFile; onRemove: 
       </span>
     );
   return (
-    <li className="relative shrink-0 pt-xs pr-xs" data-phone-attached={file.state}>
+    <li className="relative shrink-0 pt-xs pr-xs" data-phone-attached={drawn(file)}>
       {failed ? (
         <Button type="button" variant="ghost" className="h-auto rounded-lg p-none hover:bg-transparent" aria-label={t("mobile.attach.retryNamed", { name: file.name })} onClick={onRetry}>
           {face}
@@ -107,22 +110,26 @@ export function ComposerFiles({ files, onRemove, onRetry }: { files: readonly Dr
   );
 }
 
-/** The one line under the files: what was left out and why, or why an upload stopped. */
-export function FileNoticeLine({ notice }: { notice: FileNotice | null }) {
+/** The line's words for a file the computer refused, by its code (`hided/src/attachments.rs`): it has no room, or could not write it; for one the phone stopped, since the link kept dropping under it (`cut`); any other is an upload that went wrong on the way. */
+const REFUSED = { staging_full: "mobile.attach.failedFull", stage_failed: "mobile.attach.failedSave", cut: "mobile.attach.cut" } as const;
+const LEFT_OUT = {
+  too_large: "mobile.attach.tooLarge", too_many: "mobile.attach.tooMany", too_much: "mobile.attach.tooMuch", too_held: "mobile.attach.tooHeld",
+  unreadable: "mobile.attach.unreadable", photo_failed: "mobile.attach.photoFailed", photo_kind: "mobile.attach.photoKind",
+} as const;
+
+/** The lines under the files: why one is red, how many are in while the others go up again, and what was left out and why. */
+export function FileNoticeLines({ notices }: { notices: readonly FileNotice[] }) {
   const { t } = useInterfaceTranslation();
   const size = useSize();
-  if (!notice) return null;
-  const text =
-    notice.kind === "too_large"
-      ? t("mobile.attach.tooLarge", { name: notice.name, size: size(notice.size) })
-      : notice.kind === "unreadable"
-        ? t("mobile.attach.unreadable", { name: notice.name })
-        : notice.kind === "photo_failed"
-          ? t("mobile.attach.photoFailed", { name: notice.name })
-        : t(`mobile.attach.${notice.kind === "too_many" ? "tooMany" : notice.kind === "too_much" ? "tooMuch" : notice.kind === "daily_limit" ? "dailyLimit" : "failed"}`);
-  return (
-    <p className={cn("pb-xs break-keep text-body", notice.kind === "daily_limit" || notice.kind === "failed" ? "text-destructive" : "text-muted-foreground")} role="status" data-phone-attach-notice={notice.kind}>
-      {text}
+  const text = (notice: FileNotice): string => {
+    if (notice.kind === "daily_limit") return t("mobile.attach.dailyLimit");
+    if (notice.kind === "again") return t("mobile.attach.again", { in: notice.in, of: notice.of });
+    if (notice.kind === "failed") return t(notice.reason !== null && notice.reason in REFUSED ? REFUSED[notice.reason as keyof typeof REFUSED] : "mobile.attach.failed", { name: notice.name });
+    return t(LEFT_OUT[notice.kind], { name: notice.files.map((file) => (notice.kind === "too_large" ? `${file.name} (${size(file.size)})` : file.name)).join(", "), left: notice.files.length });
+  };
+  return notices.map((notice) => (
+    <p key={notice.kind} className={cn("pb-xs break-keep text-body", notice.kind === "daily_limit" || notice.kind === "failed" ? "text-destructive" : "text-muted-foreground")} role="status" data-phone-attach-notice={notice.kind}>
+      {text(notice)}
     </p>
-  );
+  ));
 }

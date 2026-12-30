@@ -654,8 +654,11 @@ impl Runtime {
                     .line(thread)
                     .and_then(|line| line.ask.as_ref())
                     .is_some_and(|ask| ask.by.is_some() || ask.lost.is_some());
+                let follows = person
+                    .then(|| self.desk_result_follows(thread, send.from_conversation))
+                    .flatten();
                 let item = if self.desk_away_leads(thread) && send.to.is_empty() {
-                    self.desk_away_led_reply(thread, &text, (send.mentions, files), answering)?
+                    self.desk_away_led_reply(thread, &text, (send.mentions, files), answering)
                 } else if send.to.is_empty() {
                     self.desk_thread_reply(
                         thread,
@@ -664,7 +667,7 @@ impl Runtime {
                         files,
                         send.again,
                         answering,
-                    )?
+                    )
                 } else {
                     let words = super::talk::PersonWords {
                         text: &text,
@@ -672,8 +675,16 @@ impl Runtime {
                         files,
                         again: send.again,
                     };
-                    self.desk_talk_person(thread, words, answering, &send.to)?
+                    self.desk_talk_person(thread, words, answering, &send.to)
                 };
+                // Words that were refused said nothing.
+                if item.is_err()
+                    && let Some((told, was)) = follows
+                    && let Some(line) = self.desk.threads.line_mut(told)
+                {
+                    line.reporting = was;
+                }
+                let item = item?;
                 // A person's word starts the thread's talk anew (PRD 4), but
                 // for the answer to a bot's question, which goes on in it.
                 let answered_bot = asked_by_bot
@@ -3915,7 +3926,7 @@ pub(super) mod tests {
             .unwrap()["id"]
             .as_u64();
         assert_eq!(
-            runtime.desk.threads.line(1).unwrap().last_reply_to_read,
+            Some(runtime.desk.threads.line(1).unwrap().marked),
             notice_item
         );
         assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
@@ -4007,6 +4018,7 @@ pub(super) mod tests {
         let line = runtime.desk.threads.line_mut(first.thread).unwrap();
         line.verdict = Some(crate::desk::thread_store::ThreadVerdict {
             question: true,
+            end: None,
             reply: 2,
             line: "more?".into(),
         });
@@ -4614,8 +4626,8 @@ pub(super) mod tests {
         assert!(
             runtime.desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
                 number: 1,
-                reply: Some(reply),
-                verdict: Some(("A와 B 중 고르기".into(), true)),
+                reply: Some((reply, crate::labels::analysis::LabelEnd::Question)),
+                line: Some("A와 B 중 고르기".into()),
                 ..Default::default()
             }])
         );
@@ -5463,7 +5475,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),

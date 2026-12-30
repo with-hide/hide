@@ -12,11 +12,13 @@ use crate::evidence::{EVIDENCE_ROW_LIMIT, Evidence, EvidenceKind};
 use crate::matcher::{self, CardTerms, MINIMUM_SCORE, Query, normalize};
 use crate::{
     ACTIVE_MEMORY_LIMIT, ALIAS_LIMIT, ALIAS_LIMIT_CHARS, CITED_PATH_LIMIT, CITED_PATH_LIMIT_BYTES,
-    HOOK_CANDIDATE_LIMIT, INDEX_ASKED_LIMIT, INDEX_LINE_LIMIT, INJECTION_TOKEN_LIMIT,
-    PROMOTION_HUMAN_SESSIONS, PROMOTION_PULLED_SESSIONS, PROMOTION_WINDOW_MS, PROMPT_ITEM_LIMIT,
-    RECEIPT_LIMIT, RECEIPT_STALE_AFTER_MS, TITLE_LIMIT_CHARS, redact,
+    HOOK_CANDIDATE_LIMIT, INDEX_ASKED_LIMIT, INDEX_HABIT_LIMIT, INDEX_LINE_LIMIT,
+    INJECTION_TOKEN_LIMIT, PROMOTION_HUMAN_SESSIONS, PROMOTION_PULLED_SESSIONS,
+    PROMOTION_WINDOW_MS, PROMPT_ITEM_LIMIT, RECEIPT_LIMIT, RECEIPT_STALE_AFTER_MS,
+    TITLE_LIMIT_CHARS, redact,
 };
 
+mod habits;
 pub(crate) mod hold;
 mod merges;
 mod misses;
@@ -27,6 +29,10 @@ mod recheck;
 mod reinforcement;
 mod repeats;
 pub(crate) mod upkeep;
+pub use habits::{
+    FoundHabits, HABIT_SESSIONS, HABIT_WINDOW_MS, HabitNote, HabitSearch, HabitState, HabitSummary,
+    KnownHabit, NewHabit, ToldRepeat,
+};
 pub use merges::Merge;
 pub(crate) mod merges_limits {
     pub use super::merges::{ABSORBED_PER_MERGE, MERGES_PER_ANSWER};
@@ -39,14 +45,15 @@ pub use progress::{CorrectionCheck, InputFailure};
 pub use quotes::{QUOTE_LIMIT_CHARS, SourceWords, UnquotedSession, UnquotedSource, quote};
 pub use recheck::{RECHECK_LIMIT, Requester, SourceRef, SourceVerdicts, SourcesOutcome};
 pub use reinforcement::words_digest;
+pub(crate) use repeats::plain_line;
 pub use repeats::{RepeatRequest, RepeatScope, RepeatSource, instruction_line};
 pub use upkeep::{Aging, AgingReport, CHANGE_LIMIT, CardChange, ChangeKind};
 
-const SCHEMA_VERSION: i64 = 27;
+const SCHEMA_VERSION: i64 = 28;
 /// Version 2 names where analysis can go: the agent Hide AI runs on and any
 /// agent the operator added under its fallback list (PRD settings-cleanup
 /// D-26), which now includes vendors other than the two it was limited to.
-const MEMORY_DISCLOSURE_VERSION: i64 = 3;
+pub const MEMORY_DISCLOSURE_VERSION: i64 = 3;
 /// One UTC day, the window the machine-wide analysis call count is kept in.
 pub(crate) const DAY_MS: u64 = 86_400_000;
 
@@ -91,6 +98,8 @@ pub enum CandidateKind {
     Rule,
     Lesson,
     Preference,
+    /// What agents here keep getting wrong ([`habits`]).
+    Habit,
 }
 
 impl CandidateKind {
@@ -101,6 +110,7 @@ impl CandidateKind {
             Self::Rule => "rule",
             Self::Lesson => "lesson",
             Self::Preference => "preference",
+            Self::Habit => "habit",
         }
     }
 
@@ -110,6 +120,7 @@ impl CandidateKind {
             "rule" => Self::Rule,
             "lesson" => Self::Lesson,
             "preference" => Self::Preference,
+            "habit" => Self::Habit,
             _ => Self::Fact,
         }
     }
@@ -528,6 +539,35 @@ pub struct Promotion {
     pub building_branch: Option<String>,
 }
 
+/// The code a card's failure begins with when its agent said the card belongs
+/// in no document, its reason after a unit separator.
+const CARD_SKIPPED: &str = "card_not_processed";
+
+impl Promotion {
+    /// Whether the agent that read the card and the documents said it belongs
+    /// in none of them: that is its answer, and nobody is asked about it.
+    pub fn skipped(&self) -> bool {
+        self.state == PromotionState::Failed
+            && self
+                .failure
+                .as_deref()
+                .is_some_and(|failure| failure.split('\u{1f}').next() == Some(CARD_SKIPPED))
+    }
+
+    /// Whether Hide may start this failed attempt again by itself: a recent
+    /// one that left nothing behind, until it was started
+    /// [`crate::PROMOTION_ATTEMPTS`] times. A card already on its branch
+    /// failed on the way to a pull request the operator pressed for, who sees
+    /// that at once.
+    pub fn retries_itself(&self, now_unix_ms: u64) -> bool {
+        self.state == PromotionState::Failed
+            && !self.skipped()
+            && self.target_path.is_none()
+            && self.attempt < crate::PROMOTION_ATTEMPTS
+            && now_unix_ms < self.started_at_unix_ms + crate::PROMOTION_REST_MS
+    }
+}
+
 /// What a promotion batch's agent is asked to do on its branch (PRD
 /// hide-ai-branch-first-apply D-01, D-06, B12).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -776,6 +816,10 @@ pub struct InjectedItem {
     /// which then stands as that request's line instead of its title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<u64>,
+    /// In how many sessions agents made the mistake an index card is about,
+    /// which then says what to do instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habit: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -891,6 +935,11 @@ impl Injection {
                         " A card marked `asked for in <n> sessions` says how the operator asked, in that many separate sessions, for work to be done.",
                     );
                 }
+                if self.items.iter().any(|item| item.habit.is_some()) {
+                    output.push_str(
+                        " A card marked `a mistake in <n> sessions` says what agents here got wrong in that many separate sessions, and what works instead.",
+                    );
+                }
                 output.push('\n');
                 for item in &self.items {
                     output.push_str(&owned_card_name(owner, item.number));
@@ -898,6 +947,9 @@ impl Injection {
                     output.push_str(&escape_markup(&item.text));
                     if let Some(sessions) = item.asked {
                         output.push_str(&format!(" (asked for in {sessions} sessions)"));
+                    }
+                    if let Some(sessions) = item.habit {
+                        output.push_str(&format!(" (a mistake in {sessions} sessions)"));
                     }
                     if let Some(placed) = &item.placed {
                         output.push_str(" (");
@@ -1670,6 +1722,55 @@ impl MemoryStore {
         Ok(())
     }
 
+    /// Turns Memory on for a Project nobody chose for yet, and answers
+    /// whether it did. A Project with a row was turned on or off by hand (or
+    /// waits for its re-consent) and stays as it is.
+    pub fn turn_on_by_default(
+        &self,
+        project_id: &str,
+        root: &Path,
+        device_id: &str,
+    ) -> Result<bool, MemoryError> {
+        self.require_writer()?;
+        let transaction = self.connection.unchecked_transaction()?;
+        let made = transaction.execute(
+            "INSERT OR IGNORE INTO projects(id, root, device_id, enabled, disclosure_accepted_at_ms, disclosure_version, created_at_ms, updated_at_ms) VALUES(?1, ?2, ?3, 1, ?4, ?5, ?4, ?4)",
+            params![project_id, root.to_string_lossy(), device_id, now_ms(), MEMORY_DISCLOSURE_VERSION],
+        )?;
+        if made > 0 {
+            transaction.execute(
+                "INSERT OR IGNORE INTO project_receipt_keys(project_id,auth_key) VALUES(?1,randomblob(32))",
+                [project_id],
+            )?;
+        }
+        transaction.commit()?;
+        certify_projection(&self.connection)?;
+        Ok(made > 0)
+    }
+
+    /// Takes a row [`Self::turn_on_by_default`] just made back, as if nobody
+    /// had chosen for the Project yet.
+    pub fn take_back_default(&self, project_id: &str) -> Result<(), MemoryError> {
+        self.require_writer()?;
+        self.connection
+            .execute("DELETE FROM projects WHERE id=?1", [project_id])?;
+        certify_projection(&self.connection)?;
+        Ok(())
+    }
+
+    /// When the Project's Memory began: a conversation that ended before it
+    /// is not read, so a Project's first Memory never sends its past.
+    pub fn project_began(&self, project_id: &str) -> Result<u64, MemoryError> {
+        self.connection
+            .query_row(
+                "SELECT created_at_ms FROM projects WHERE id=?1",
+                [project_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(MemoryError::ProjectMissing)
+    }
+
     pub fn receipt_auth_tag(
         &self,
         project_id: &str,
@@ -2305,10 +2406,17 @@ impl MemoryStore {
                             summary.misses_full.push(number);
                         }
                     }
+                    // A habit counts the sessions that made its mistake, which
+                    // an agent's word in a conversation is not: only the
+                    // operator's is kept.
+                    let said = habits::is_habit(&transaction, target_id)?.then(|| Candidate {
+                        source_offsets: candidate.human_offsets.clone(),
+                        ..candidate.clone()
+                    });
                     if attach_sources(
                         &transaction,
                         batch,
-                        candidate,
+                        said.as_ref().unwrap_or(candidate),
                         target_id,
                         current_revision(&transaction, target_id)?,
                     )? {
@@ -2332,19 +2440,23 @@ impl MemoryStore {
                         require_active_target(&transaction, &batch.project_id, target_id)?;
                     let revision = next_revision(&transaction, target_id)?;
                     let candidate_human = candidate.direct_human_source();
-                    let outranked = if candidate_human
-                        != revision_has_human_source(&transaction, target_id, previous.1)?
-                    {
-                        !candidate_human
-                    } else {
-                        let said_at = candidate
-                            .source_times
-                            .values()
-                            .max()
-                            .copied()
-                            .unwrap_or(batch.created_at_unix_ms);
-                        said_at < revision_said_at(&transaction, target_id, previous.1)?
-                    };
+                    let outranked =
+                        if !candidate_human && habits::is_habit(&transaction, target_id)? {
+                            // What agents kept doing is no agent's to take back.
+                            true
+                        } else if candidate_human
+                            != revision_has_human_source(&transaction, target_id, previous.1)?
+                        {
+                            !candidate_human
+                        } else {
+                            let said_at = candidate
+                                .source_times
+                                .values()
+                                .max()
+                                .copied()
+                                .unwrap_or(batch.created_at_unix_ms);
+                            said_at < revision_said_at(&transaction, target_id, previous.1)?
+                        };
                     if outranked {
                         transaction.execute("INSERT INTO memory_revisions(id,item_id,revision,body,title,aliases,cited_paths,kind,lifecycle,created_at_ms,batch_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'superseded',?9,?10)", params![revision_id(target_id,revision),target_id,revision,card.body,card.title,card.aliases_json(),card.cited_json(),candidate.kind.as_str(),batch.created_at_unix_ms,batch.id])?;
                         summary.kept += 1;
@@ -2584,8 +2696,20 @@ impl MemoryStore {
         limit: usize,
     ) -> Result<Vec<MemoryItem>, MemoryError> {
         let query = Query::new(text);
-        let mut items = Vec::new();
+        // A card's own name, as agents and the CLI write it, finds the card.
+        let named = text.trim();
+        let mut items = match parse_card_name(named).filter(|_| named.starts_with('m')) {
+            Some(number) => self
+                .item_by_number(project_id, number)?
+                .filter(|item| item.lifecycle == MemoryLifecycle::Active)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            None => Vec::new(),
+        };
         for candidate in self.matching_active(project_id, &query, HOOK_CANDIDATE_LIMIT)? {
+            if items.iter().any(|item| item.id == candidate.id) {
+                continue;
+            }
             if let Some(item) = self.item(project_id, &candidate.id)? {
                 items.push(item);
             }
@@ -3304,7 +3428,11 @@ impl MemoryStore {
         )? == 1)
     }
 
-    /// A skipped card returns to To ask while its peers retain their shared PR.
+    /// A card its agent says belongs in no document, or left without a word
+    /// while it finished the others, leaves the attempt while its peers keep
+    /// their shared branch; it stays an ordinary card and is asked about no
+    /// more until its text changes. An attempt that ended as a whole is
+    /// `failed` alone ([`Self::move_promotion`]).
     pub fn skip_promotion(
         &mut self,
         project_id: &str,
@@ -3316,7 +3444,7 @@ impl MemoryStore {
     ) -> Result<bool, MemoryError> {
         self.require_writer()?;
         let failure = format!(
-            "card_not_processed\u{1f}{}",
+            "{CARD_SKIPPED}\u{1f}{}",
             reason
                 .chars()
                 .take(crate::OUTDATED_REASON_LIMIT_CHARS)
@@ -3404,6 +3532,100 @@ impl MemoryStore {
         limit: usize,
     ) -> Result<Vec<PromotionSuggestion>, MemoryError> {
         self.promotion_candidates(project_id, now_unix_ms, limit, true)
+    }
+
+    /// The cards the Project's documents should take next, as one bundle of
+    /// at most [`crate::PROMOTION_BATCH_LIMIT`]: first the documents the
+    /// operator corrected, the latest first, then the strongest suggestions.
+    /// None while an earlier bundle is under way or waits for its branch or
+    /// pull request, nor for [`crate::PROMOTION_REST_MS`] after one started or
+    /// was passed over, so what a press takes away uncovers nothing new.
+    pub fn promotion_bundle(
+        &self,
+        project_id: &str,
+        now_unix_ms: u64,
+    ) -> Result<Vec<u64>, MemoryError> {
+        // A pointer the background check wrote (`merged` with no attempt) is
+        // no bundle of the operator's.
+        let resting: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM card_promotions p JOIN memory_items i ON i.id=p.item_id WHERE i.project_id=?1 \
+             AND ((p.attempt>0 AND p.state IN ('running','pr_open','ready')) \
+             OR ((p.attempt>0 OR p.state='dismissed') AND p.started_at_ms>?2)))",
+            params![
+                project_id,
+                now_unix_ms.saturating_sub(crate::PROMOTION_REST_MS)
+            ],
+            |row| row.get(0),
+        )?;
+        if resting {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT i.number FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
+             JOIN card_comparisons c ON c.item_id=i.id AND c.revision=i.current_revision \
+             LEFT JOIN card_promotions p ON p.item_id=i.id AND (p.revision=i.current_revision OR p.state IN ('running','pr_open','building','ready')) \
+             WHERE i.project_id=?1 AND i.lifecycle='active' AND i.planned=0 AND r.kind IN ('rule','lesson','decision') AND NOT {} \
+             AND json_extract(c.data,'$.authority')='card_newer' AND (p.item_id IS NULL OR p.state='outdated') \
+             ORDER BY COALESCE(json_extract(c.data,'$.operator_at_unix_ms'),0) DESC,i.number DESC LIMIT ?2",
+            hold::held(3)
+        ))?;
+        let mut bundle = statement
+            .query_map(
+                params![project_id, crate::PROMOTION_BATCH_LIMIT as u64, now_unix_ms],
+                |row| row.get::<_, u64>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        bundle.extend(
+            self.promotion_suggestions(
+                project_id,
+                now_unix_ms,
+                crate::PROMOTION_BATCH_LIMIT - bundle.len(),
+            )?
+            .into_iter()
+            .map(|suggestion| suggestion.number),
+        );
+        Ok(bundle)
+    }
+
+    /// When an agent last started to put cards into any Project's documents,
+    /// whatever came of it; 0 for never. An attempt none started for has no
+    /// agent.
+    pub fn last_promotion_start(&self) -> Result<u64, MemoryError> {
+        Ok(self.connection.query_row(
+            "SELECT COALESCE(MAX(started_at_ms),0) FROM card_promotions WHERE agent_id IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The bundle Hide starts again by itself: the cards of one failed
+    /// attempt a day after it failed, up to [`crate::PROMOTION_ATTEMPTS`]
+    /// starts. A card its agent said belongs in no document is not one.
+    pub fn promotion_retry(
+        &self,
+        project_id: &str,
+        now_unix_ms: u64,
+    ) -> Result<Vec<u64>, MemoryError> {
+        let failed = self
+            .promotions(project_id)?
+            .into_iter()
+            .filter(|(_, promotion)| {
+                promotion.retries_itself(now_unix_ms)
+                    && promotion.updated_at_unix_ms + crate::PROMOTION_RETRY_MS <= now_unix_ms
+            })
+            .collect::<Vec<_>>();
+        let Some(branch) = failed
+            .first()
+            .and_then(|(_, promotion)| promotion.branch.clone())
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(failed
+            .into_iter()
+            .filter(|(_, promotion)| promotion.branch.as_ref() == Some(&branch))
+            .map(|(number, _)| number)
+            .take(crate::PROMOTION_BATCH_LIMIT)
+            .collect())
     }
 
     /// The cards that cross the bar but whose text the check before a
@@ -3506,23 +3728,16 @@ impl MemoryStore {
         Ok(changed == 1)
     }
 
-    pub fn resolve_document_comparison(
-        &mut self,
-        project_id: &str,
-        number: u64,
-        card_right: bool,
-    ) -> Result<bool, MemoryError> {
+    /// The operator says the card holds over the document Hide went by: it is
+    /// given again and goes into the document with the next bundle.
+    pub fn uphold_card(&mut self, project_id: &str, number: u64) -> Result<bool, MemoryError> {
         let item = self
             .item_by_number(project_id, number)?
             .ok_or(MemoryError::ProjectMissing)?;
         let mut comparison = self
             .document_comparison(project_id, number)?
             .ok_or_else(|| MemoryError::InvalidState("card_has_no_document_comparison".into()))?;
-        comparison.authority = if card_right {
-            crate::DocumentAuthority::CardNewer
-        } else {
-            crate::DocumentAuthority::Outdated
-        };
+        comparison.authority = crate::DocumentAuthority::CardNewer;
         self.set_document_comparison(project_id, number, item.revision, &comparison)
     }
 
@@ -3973,10 +4188,12 @@ impl MemoryStore {
 
     /// The index lines: first at most [`INDEX_ASKED_LIMIT`] cards of what the
     /// operator keeps asking for ([`reinforcement::asked`]), each as the line
-    /// that says it; then rule, decision, lesson and preference cards by
-    /// salience. Both are weighed by how many sessions the operator said each
-    /// in and how recently ([`reinforcement::weight`]). A card in the
-    /// repository's own files is a line that points at the file (B10, D-04).
+    /// that says it; then at most [`INDEX_HABIT_LIMIT`] mistakes agents keep
+    /// making ([`habits`]), each as what to do instead; then rule, decision,
+    /// lesson and preference cards by salience. All are weighed by how many
+    /// sessions each was said or seen in and how recently
+    /// ([`reinforcement::weight`]). A card in the repository's own files is a
+    /// line that points at the file (B10, D-04).
     /// `None` once `expired` says the caller's deadline passed.
     fn index(
         &self,
@@ -4040,6 +4257,7 @@ impl MemoryStore {
                             (None, None) => None,
                         },
                         asked: None,
+                        habit: None,
                     },
                 ))
             })?
@@ -4073,6 +4291,12 @@ impl MemoryStore {
                 Some(item)
             })
             .collect::<Vec<_>>();
+        if wants_asked {
+            match self.habit_lines(project_id, now, expired)? {
+                Some(habits) => index.extend(habits),
+                None => return Ok(None),
+            }
+        }
         index.extend(
             lines
                 .into_iter()
@@ -4081,6 +4305,49 @@ impl MemoryStore {
         );
         index.truncate(limit);
         Ok(Some(index))
+    }
+
+    /// The habits a session starts with, those seen in the most sessions and
+    /// the most lately first, or `None` once `expired`.
+    fn habit_lines(
+        &self,
+        project_id: &str,
+        now: u64,
+        expired: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<InjectedItem>>, MemoryError> {
+        let Some(seen) = habits::support(&self.connection, project_id, expired)? else {
+            return Ok(None);
+        };
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT i.id,i.number,r.revision,r.body,i.created_at_ms FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision \
+             WHERE i.project_id=?1 AND i.lifecycle='active' AND i.aging!='archived' AND i.outdated_reason IS NULL AND r.kind='habit' AND NOT {}",
+            hold::held(2)
+        ))?;
+        let mut lines = statement
+            .query_map(params![project_id, now], |row| {
+                let id: String = row.get(0)?;
+                let support = seen.get(&id).copied().unwrap_or_default();
+                Ok((
+                    reinforcement::weight(support, row.get(4)?, now),
+                    InjectedItem {
+                        id,
+                        number: row.get(1)?,
+                        revision: row.get(2)?,
+                        text: row.get(3)?,
+                        placed: None,
+                        asked: None,
+                        habit: Some(support.sessions),
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        lines.sort_by(|(left, left_item), (right, right_item)| {
+            right
+                .total_cmp(left)
+                .then_with(|| left_item.number.cmp(&right_item.number))
+        });
+        lines.truncate(INDEX_HABIT_LIMIT);
+        Ok(Some(lines.into_iter().map(|(_, item)| item).collect()))
     }
 
     /// Records a receipt a session carried for the cards it was given in
@@ -4602,6 +4869,7 @@ fn select_bodies(candidates: Vec<RetrievalCandidate>, query: &RetrievalQuery) ->
             text: candidate.body,
             placed: None,
             asked: None,
+            habit: None,
         });
         if selected.len() >= query.maximum_items {
             break;
@@ -4629,6 +4897,7 @@ fn migrate(
             .and_then(|_| connection.execute_batch(recheck::TRIGGERS))
             .and_then(|_| connection.execute_batch(pace::TABLES))
             .and_then(|_| connection.execute_batch(quotes::INDEX))
+            .and_then(|_| connection.execute_batch(habits::TABLES))
             .and_then(|_| enable_fts_secure_delete(connection))
             .and_then(|_| connection.pragma_update(None, "user_version", SCHEMA_VERSION))
         {
@@ -4818,6 +5087,12 @@ COMMIT;"#,
     // would restore.
     if version == 26 {
         quotes::migrate_version_twenty_six(connection)?;
+        version = 27;
+    }
+    // Version 28 looks for what agents keep getting wrong (`habits`): two new
+    // tables, empty, so there is nothing a backup would restore.
+    if version == 27 {
+        habits::migrate_version_twenty_seven(connection)?;
         version = SCHEMA_VERSION;
     }
     if version != SCHEMA_VERSION {
@@ -7074,7 +7349,7 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(item_id UNINDEXED,project_id UNINDEXE
             assert!(store.retrieve(&query).unwrap().items.is_empty());
         }
         let comparison = crate::DocumentComparison {
-            authority: crate::DocumentAuthority::Ask,
+            authority: crate::DocumentAuthority::Outdated,
             document: "AGENTS.md".into(),
             document_text: "Run tests before lint".into(),
             document_at_unix_ms: None,
@@ -7143,7 +7418,7 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(item_id UNINDEXED,project_id UNINDEXE
             1
         );
         let mut comparison = crate::DocumentComparison {
-            authority: crate::DocumentAuthority::Ask,
+            authority: crate::DocumentAuthority::Outdated,
             document: "AGENTS.md".into(),
             document_text: "Run tests before lint".into(),
             document_at_unix_ms: None,
@@ -7154,7 +7429,6 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(item_id UNINDEXED,project_id UNINDEXE
             replacement: None,
         };
         for authority in [
-            crate::DocumentAuthority::Ask,
             crate::DocumentAuthority::CardNewer,
             crate::DocumentAuthority::Outdated,
         ] {
@@ -8069,6 +8343,158 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(item_id UNINDEXED,project_id UNINDEXE
             .map(|item| item.text)
             .collect::<Vec<_>>();
         assert_eq!(given, ["Use blue buttons"]);
+    }
+
+    #[test]
+    fn a_projects_documents_take_one_bundle_a_week_corrections_first() {
+        // Operator decision 2026-12-29: a press or a pass over uncovers no
+        // other card, and a document the operator corrected goes in first.
+        let (_temp, mut store, project) = store();
+        let now = 30 * 86_400_000;
+        let day = 86_400_000;
+        for (index, text) in [
+            "Lint before tests",
+            "Bound worker queues",
+            "Keep one owner for every process",
+            "Name every port",
+            "Close every file",
+            "Log every refusal",
+            "Reply in the language typed",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let number = index as u64 + 1;
+            for session in ["s1", "s2"] {
+                let relation = match store.item_by_number(&project, number).unwrap() {
+                    Some(card) => CandidateRelation::Same { target_id: card.id },
+                    None => CandidateRelation::New,
+                };
+                store
+                    .apply_candidates(
+                        &sourced_batch(&project, &format!("{number}-{session}"), session),
+                        &[candidate(text, relation)],
+                    )
+                    .unwrap();
+            }
+            assert!(store.mark_promotion_checked(&project, number, 1).unwrap());
+        }
+        let bundle = |store: &MemoryStore, at| store.promotion_bundle(&project, at).unwrap();
+        assert_eq!(bundle(&store, now), [1, 2, 3, 4, 5]);
+        let comparison = |authority| crate::DocumentComparison {
+            authority,
+            document: "AGENTS.md".into(),
+            document_text: "Reply in English".into(),
+            document_at_unix_ms: None,
+            operator_text: "Reply in the language typed".into(),
+            operator_at_unix_ms: Some(90),
+            source_session: None,
+            document_sentence: None,
+            replacement: None,
+        };
+        for (number, authority) in [
+            (6, crate::DocumentAuthority::Outdated),
+            (7, crate::DocumentAuthority::CardNewer),
+        ] {
+            assert!(
+                store
+                    .set_document_comparison(&project, number, 1, &comparison(authority))
+                    .unwrap()
+            );
+        }
+        assert_eq!(bundle(&store, now), [7, 1, 2, 3, 4]);
+
+        let attempt = |state, attempt, failure: Option<&str>| Promotion {
+            state,
+            revision: 1,
+            attempt,
+            agent_id: None,
+            branch: Some("bundle".into()),
+            pr_number: None,
+            repository: None,
+            target_path: None,
+            started_at_unix_ms: now,
+            updated_at_unix_ms: now,
+            failure: failure.map(str::to_owned),
+            building_branch: None,
+        };
+        // A pointer the background check wrote holds nothing.
+        store
+            .set_promotion(&project, 5, &attempt(PromotionState::Merged, 0, None))
+            .unwrap();
+        assert_eq!(bundle(&store, now), [7, 1, 2, 3, 4]);
+        // Started, and still waiting for its branch past the week.
+        store
+            .set_promotion(&project, 1, &attempt(PromotionState::Ready, 1, None))
+            .unwrap();
+        for at in [now, now + 8 * day] {
+            assert_eq!(bundle(&store, at), Vec::<u64>::new());
+        }
+        // Settled, the next one waits out the week.
+        for settled in [
+            attempt(PromotionState::Merged, 1, None),
+            attempt(PromotionState::Dismissed, 0, None),
+        ] {
+            store.set_promotion(&project, 1, &settled).unwrap();
+            assert_eq!(bundle(&store, now + 6 * day), Vec::<u64>::new());
+            assert_eq!(bundle(&store, now + 8 * day), [7, 2, 3, 4]);
+        }
+
+        // One attempt's cards start again together a day after it failed,
+        // three starts at most; what an agent left out starts never.
+        let retry = |store: &MemoryStore, at| store.promotion_retry(&project, at).unwrap();
+        for (number, failed) in [
+            (
+                1,
+                attempt(PromotionState::Failed, 2, Some("agent_not_started")),
+            ),
+            (2, attempt(PromotionState::Failed, 2, None)),
+            (
+                3,
+                attempt(
+                    PromotionState::Failed,
+                    2,
+                    Some("card_not_processed\u{1f}The operator's own choice"),
+                ),
+            ),
+        ] {
+            store.set_promotion(&project, number, &failed).unwrap();
+        }
+        assert_eq!(retry(&store, now + day - 1), Vec::<u64>::new());
+        assert_eq!(retry(&store, now + day), [1, 2]);
+        assert_eq!(retry(&store, now + 8 * day), Vec::<u64>::new());
+        // A card already on its branch failed on the way to a pull request
+        // the operator pressed for: that is theirs to see.
+        store
+            .set_promotion(
+                &project,
+                2,
+                &Promotion {
+                    target_path: Some("AGENTS.md".into()),
+                    ..attempt(PromotionState::Failed, 2, None)
+                },
+            )
+            .unwrap();
+        assert_eq!(retry(&store, now + day), [1]);
+        // Only an attempt an agent started for takes the day.
+        assert_eq!(store.last_promotion_start().unwrap(), 0);
+        store
+            .set_promotion(
+                &project,
+                4,
+                &Promotion {
+                    agent_id: Some("agent-1".into()),
+                    ..attempt(PromotionState::Merged, 1, None)
+                },
+            )
+            .unwrap();
+        assert_eq!(store.last_promotion_start().unwrap(), now);
+        for number in [1, 2] {
+            store
+                .set_promotion(&project, number, &attempt(PromotionState::Failed, 3, None))
+                .unwrap();
+        }
+        assert_eq!(retry(&store, now + day), Vec::<u64>::new());
     }
 
     #[test]
@@ -10293,6 +10719,7 @@ PRAGMA user_version=14;"#,
                         .to_owned(),
                     placed: Some("in <system>docs</system>".to_owned()),
                     asked: Some(3),
+                    habit: Some(3),
                 }],
                 token_count: 7,
             }
@@ -12317,6 +12744,22 @@ PRAGMA user_version=14;"#,
                 .unwrap(),
             MEMORY_DISCLOSURE_VERSION
         );
+    }
+
+    #[test]
+    fn a_project_turns_on_by_default_once_and_one_turned_off_stays_off() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = MemoryStore::open(&temp.path().join("memory.sqlite3")).unwrap();
+        assert!(store.turn_on_by_default("p", temp.path(), "local").unwrap());
+        assert!(store.project_enabled("p").unwrap());
+        assert_eq!(
+            store.enabled_projects("local").unwrap().len(),
+            1,
+            "it counts as told of the current disclosure"
+        );
+        store.set_enabled("p", false, false).unwrap();
+        assert!(!store.turn_on_by_default("p", temp.path(), "local").unwrap());
+        assert!(!store.project_enabled("p").unwrap());
     }
 
     #[test]

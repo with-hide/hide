@@ -12,7 +12,10 @@ use super::super::tests::{event, opened, send, sent};
 use super::super::thread_call::tests::{call, started};
 use crate::agent_state::RowMark;
 use crate::desk::AdapterId;
-use crate::model::{AgentSleepSnapshot, DeskThreadAskKind, DeskThreadState};
+use crate::labels::analysis::LabelEnd;
+use crate::model::{
+    AgentSleepSnapshot, DeskItem, DeskThreadAskKind, DeskThreadOpener, DeskThreadState,
+};
 use crate::runtime::Runtime;
 use crate::workspace_control::desk_caller_id;
 
@@ -128,69 +131,260 @@ fn thread_kinds(runtime: &mut Runtime) -> Vec<crate::agent_state::notice_table::
         .collect()
 }
 
-/// Hide Bot on, the bot's turn under way in the thread's seat, as tag 1,
-/// says a word and ends as `outcome` says while the session it started works.
-fn turn_ends(outcome: TurnOutcome) -> (tempfile::TempDir, Runtime, u64) {
-    let root = tempfile::tempdir().unwrap();
-    let (mut runtime, thread) = with_session(root.path(), session_row("p0", "s-b0", false, true));
-    runtime.test_desk_stored().settings.enabled = true;
+/// What began a turn of the bot.
+#[derive(Clone, Copy, Debug)]
+enum Began {
+    /// The operator's message.
+    Operator,
+    /// Another bot's.
+    Bot,
+    /// The agent woke itself, as a session's report wakes it.
+    Woken,
+    /// Hide told it of a card the operator refused, so it goes on with what
+    /// it was asked.
+    Refused,
+}
+
+/// The bot's turn in the thread's seat, as tag 1, says a word and ends as
+/// `outcome` says.
+fn turn(runtime: &mut Runtime, began: Began, outcome: TurnOutcome) {
+    let thread = runtime.test_thread();
+    let author = match began {
+        Began::Operator => Some(DeskThreadOpener::default()),
+        Began::Bot => Some(DeskThreadOpener::Bot {
+            id: "b1".into(),
+            name: "b1".into(),
+        }),
+        Began::Woken | Began::Refused => None,
+    };
+    let message = author.map(|author| {
+        let conversation = runtime.test_conversation();
+        let id = conversation.next_id();
+        conversation.push(DeskItem::User {
+            id,
+            text: "고쳐줘".into(),
+            at_ms: 0,
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+            author,
+            intent: None,
+            spoken: false,
+            call: None,
+        });
+        id
+    });
     runtime.test_turn_start();
+    let under_way = runtime.desk.test_seat_mut().turn.as_mut().unwrap();
+    under_way.message = message;
+    under_way.own = matches!(began, Began::Woken);
     assert!(runtime.test_seat_report(SeatReport::Text {
         tag: 1,
         text: "세션을 띄웠어요".into(),
     }));
     if matches!(outcome, TurnOutcome::Cancelled) {
-        call(&mut runtime, json!({"stop": {"thread": thread}})).unwrap();
+        call(runtime, json!({"stop": {"thread": thread}})).unwrap();
     }
     runtime.test_seat_report(SeatReport::TurnEnded { tag: 1, outcome });
+}
+
+/// Hide Bot on, a thread whose bot ended a turn ([`turn`]) while the session
+/// it started works.
+fn turn_ends(began: Began, outcome: TurnOutcome) -> (tempfile::TempDir, Runtime, u64) {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, thread) = with_session(root.path(), session_row("p0", "s-b0", false, true));
+    runtime.test_desk_stored().settings.enabled = true;
+    turn(&mut runtime, began, outcome);
     (root, runtime, thread)
 }
 
-/// Row 3 with its reply not read (with-hide/hide#3821): the bot's turn ends
-/// while the session it started works, its reply not read. A reply it
-/// finished stands green over that work, as a session's finished turn stands
-/// over its children, and the thread is a line to read rather than one at
-/// work, as the bot's tile says; read, it waits on its session again. A reply
-/// the operator stopped (■) is no finished turn: it waits on the session, as
-/// a session's stop does.
+/// Row 3 with its reply not read, by the rule of a session whose children
+/// work (operator decision 2026-12-30): a finished answer to the operator is
+/// a line to read over the session at work until read, one that goes on
+/// after a card they refused included; a reply that says the work goes on,
+/// one Hide AI has not judged, one a report woke or another bot asked for
+/// and one the operator stopped (■) wait with that session. Once it rests,
+/// each is to read, green only as a finished turn.
 #[test]
-fn row_3_a_finished_reply_not_read_stands_over_its_session_at_work_until_read() {
+fn row_3_only_a_finished_answer_to_the_operator_stands_over_its_session_at_work() {
     use crate::agent_state::notice_table::NoticeKind;
-    let (_root, mut runtime, thread) = turn_ends(TurnOutcome::Done);
-    let row = thread_row(&runtime, thread);
-    assert_eq!(
-        (row.state, row.mark, row.unread),
-        (DeskThreadState::Working, RowMark::Done, true)
-    );
-    assert_eq!(
-        thread_kinds(&mut runtime),
-        vec![NoticeKind::BotThreadUnreadReply]
-    );
-    assert!(event(
-        &mut runtime,
-        "desk_thread_seen",
-        json!({"thread": thread})
-    ));
-    assert_eq!(
-        dot(&runtime, thread),
-        (DeskThreadState::Working, RowMark::Waiting)
-    );
-    assert_eq!(
-        thread_kinds(&mut runtime),
-        vec![NoticeKind::BotThreadWorking]
-    );
-    assert!(needs_you(&runtime).is_empty());
+    let to_read = NoticeKind::BotThreadUnreadReply;
+    let working = NoticeKind::BotThreadWorking;
+    let done = Some(LabelEnd::Done);
+    let (green, plain, still) = (RowMark::Done, RowMark::Unread, RowMark::Waiting);
+    // (what began the turn, whether ■ ended it, its judgment, its mark over
+    // the session at work, at rest)
+    for (began, cut, end, over_work, at_rest) in [
+        (Began::Operator, false, done, green, green),
+        (Began::Refused, false, done, green, green),
+        (
+            Began::Operator,
+            false,
+            Some(LabelEnd::Waiting),
+            still,
+            plain,
+        ),
+        (Began::Operator, false, None, still, plain),
+        (Began::Woken, false, done, still, green),
+        (Began::Bot, false, done, still, green),
+        (Began::Operator, true, None, still, plain),
+    ] {
+        let case = format!("{began:?}, cut {cut}, {end:?}");
+        let outcome = if cut {
+            TurnOutcome::Cancelled
+        } else {
+            TurnOutcome::Done
+        };
+        let (_root, mut runtime, thread) = turn_ends(began, outcome);
+        if let Some(end) = end {
+            runtime.test_thread_judged(thread, end);
+        }
+        let row = thread_row(&runtime, thread);
+        let stands = over_work == green;
+        assert_eq!(
+            (row.state, row.mark, row.unread),
+            (DeskThreadState::Working, over_work, stands),
+            "{case}"
+        );
+        let kind = if stands { to_read } else { working };
+        assert_eq!(thread_kinds(&mut runtime), vec![kind], "{case}");
+        assert!(needs_you(&runtime).is_empty());
 
-    let (_root, mut runtime, thread) = turn_ends(TurnOutcome::Cancelled);
-    let row = thread_row(&runtime, thread);
-    assert_eq!(
-        (row.state, row.mark, row.unread),
-        (DeskThreadState::Working, RowMark::Waiting, true)
-    );
-    assert_eq!(
-        thread_kinds(&mut runtime),
-        vec![NoticeKind::BotThreadWorking]
-    );
+        runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", false, false)];
+        runtime.refresh_desk_jobs();
+        let row = thread_row(&runtime, thread);
+        assert_eq!((row.mark, row.unread), (at_rest, true), "{case}");
+        assert_eq!(thread_kinds(&mut runtime), vec![to_read], "{case}");
+    }
+}
+
+/// An answer the operator has not read stays to read through the turns its
+/// sessions' reports wake after it, whatever they say (operator decision
+/// 2026-12-13), though a report woke the bot before Hide AI had read how the
+/// answer ended. Read, the thread waits on its session again and the next
+/// report's reply leaves it so.
+#[test]
+fn an_answer_not_read_stays_to_read_through_the_turns_a_report_woke() {
+    for late in [false, true] {
+        let (_root, mut runtime, thread) = turn_ends(Began::Operator, TurnOutcome::Done);
+        let answer = runtime.desk.threads.line(thread).unwrap().last_reply;
+        if !late {
+            runtime.test_thread_judged(thread, LabelEnd::Done);
+        }
+        turn(&mut runtime, Began::Woken, TurnOutcome::Done);
+        if late {
+            // The worker keeps the line of a turn a newer one followed.
+            assert_eq!(dot(&runtime, thread).1, RowMark::Waiting);
+            runtime.desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+                number: thread,
+                reply: answer.map(|reply| (reply, LabelEnd::Done)),
+                ..Default::default()
+            }]);
+        }
+        assert_eq!(dot(&runtime, thread).1, RowMark::Done, "late: {late}");
+        runtime.test_thread_judged(thread, LabelEnd::Waiting);
+        assert_eq!(dot(&runtime, thread).1, RowMark::Done, "late: {late}");
+
+        assert!(event(
+            &mut runtime,
+            "desk_thread_seen",
+            json!({"thread": thread})
+        ));
+        assert_eq!(dot(&runtime, thread).1, RowMark::Waiting);
+        turn(&mut runtime, Began::Woken, TurnOutcome::Done);
+        runtime.test_thread_judged(thread, LabelEnd::Done);
+        assert_eq!(dot(&runtime, thread).1, RowMark::Waiting);
+    }
+}
+
+/// A reply that waits with the thread's work is put to read by hand, whether
+/// the operator opened it before or not (`안 읽음으로 표시`).
+#[test]
+fn a_reply_that_waits_is_to_read_once_marked_unread() {
+    for opened in [false, true] {
+        let (_root, mut runtime, thread) = turn_ends(Began::Operator, TurnOutcome::Done);
+        runtime.test_thread_judged(thread, LabelEnd::Waiting);
+        let mut seen = |payload| event(&mut runtime, "desk_thread_seen", payload);
+        if opened {
+            assert!(seen(json!({"thread": thread})));
+        }
+        assert!(seen(json!({"thread": thread, "unread": true})));
+        let row = thread_row(&runtime, thread);
+        assert_eq!((row.mark, row.unread), (RowMark::Unread, true), "{opened}");
+    }
+}
+
+/// What the bot itself left running keeps its thread at work as a session's
+/// own does (operator decision 2026-12-30): a subagent until it ends, over
+/// which a finished answer stands until read, and a background command only
+/// while Hide AI has not read the turn as finished, since that may be a
+/// server left up.
+#[test]
+fn what_its_bot_left_running_keeps_a_thread_at_work_as_a_sessions_own_does() {
+    use crate::model::{DeskRunningWork, SubagentRowSnapshot};
+    let job = SubagentRowSnapshot {
+        id: "bg:b1".into(),
+        kind: None,
+        task: Some("npm test".into()),
+        started_unix_ms: Some(1),
+    };
+    let command = DeskRunningWork {
+        background: 1,
+        background_rows: vec![job.clone()],
+        ..Default::default()
+    };
+    let subagent = DeskRunningWork {
+        subagents: 1,
+        subagent_rows: vec![job],
+        ..Default::default()
+    };
+    let waits = (DeskThreadState::Working, RowMark::Waiting);
+    for (work, end, unread, read) in [
+        (&command, LabelEnd::Waiting, waits, waits),
+        (
+            &command,
+            LabelEnd::Done,
+            (DeskThreadState::Done, RowMark::Done),
+            (DeskThreadState::Done, RowMark::Quiet),
+        ),
+        (&subagent, LabelEnd::Waiting, waits, waits),
+        (
+            &subagent,
+            LabelEnd::Done,
+            (DeskThreadState::Working, RowMark::Done),
+            waits,
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), &[]);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        turn(&mut runtime, Began::Operator, TurnOutcome::Done);
+        runtime.desk.test_seat_mut().running = work.clone();
+        runtime.test_thread_judged(thread, end);
+        assert_eq!(dot(&runtime, thread), unread, "{work:?} {end:?}");
+        event(&mut runtime, "desk_thread_seen", json!({"thread": thread}));
+        assert_eq!(dot(&runtime, thread), read, "{work:?} {end:?}, read");
+
+        if read == waits {
+            // Past the newest rows it still has its row among the live ones.
+            for _ in 0..crate::model::DESK_THREAD_ROWS {
+                runtime.test_new_thread();
+            }
+            runtime.compose_desk_threads();
+            let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+            assert_eq!(section.active, [thread]);
+            assert!(section.live_rows.iter().any(|row| row.number == thread));
+            continue;
+        }
+
+        // It ended, and the thread is at rest.
+        runtime.desk.test_seat_mut().running = DeskRunningWork::default();
+        runtime.compose_desk_threads();
+        assert_eq!(
+            dot(&runtime, thread),
+            (DeskThreadState::Done, RowMark::Quiet)
+        );
+    }
 }
 
 /// A thread whose session works is the one item at work that stands in the
@@ -200,7 +394,7 @@ fn row_3_a_finished_reply_not_read_stands_over_its_session_at_work_until_read() 
 #[test]
 fn a_thread_at_work_stands_for_its_sessions_only_while_hide_bot_is_on() {
     use crate::agent_state::notice_table::NoticeKind;
-    let (_root, mut runtime, _thread) = turn_ends(TurnOutcome::Cancelled);
+    let (_root, mut runtime, _thread) = turn_ends(Began::Operator, TurnOutcome::Cancelled);
     assert_eq!(
         thread_kinds(&mut runtime),
         vec![NoticeKind::BotThreadWorking]
@@ -241,7 +435,13 @@ fn row_5_a_result_left_rests_unread() {
     let row = thread_row(&runtime, thread);
     assert_eq!(
         (row.state, row.mark, row.unread),
-        (DeskThreadState::Done, RowMark::Done, true)
+        (DeskThreadState::Done, RowMark::Unread, true),
+        "Hide AI has not judged it"
+    );
+    runtime.test_thread_judged(thread, LabelEnd::Done);
+    assert_eq!(
+        dot(&runtime, thread),
+        (DeskThreadState::Done, RowMark::Done)
     );
     assert!(needs_you(&runtime).is_empty());
 }

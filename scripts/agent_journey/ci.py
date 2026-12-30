@@ -17,10 +17,11 @@ from pathlib import Path
 import shutil
 
 from agent_live_check.protection import ProtectionError, private_directory, write_private
+from agent_live_check.runtime import XDG_FOLDERS
 from agent_live_check.system import WINDOWS, home_env, launcher, temp_env
 
 from . import cells
-from .local import PROFILE_ROOT, QUIET, agy_used
+from .local import OPENCODE_FOLDERS, QUIET, agy_used_in, profile_root
 
 # The folders each agent is named in the disposable HOME, relative to it.
 AGENT_ENV = {
@@ -30,6 +31,10 @@ AGENT_ENV = {
     "grok": {},
     "pi": {},
     "omp": {},
+    "hermes": {},
+    # The daemon's own XDG folders are the probe's, and a pane has them: these
+    # are where the kit and Hide's reader have OpenCode's account.
+    "opencode": OPENCODE_FOLDERS,
 }
 
 # A stand-in asks no folder question, so its start anywhere says nothing of one.
@@ -105,14 +110,14 @@ def wrapper(runtime, program, kind, path, journey_config=None, fake_env=None, sa
     `kind`. Its PATH and temporary folder are set here as well as on the
     daemon, since a Windows pane takes what the daemon lacks from the
     account's registry. The contract's `account_vars`, which a start with a
-    profile sets to an account under the run's PROFILE_ROOT, keep the
+    profile sets to an account under the run's `profile_root`, keep the
     start's value (the `profile` cell); a default start keeps none."""
     folder = folder or runtime.bin
     private_directory(folder)
     environment = agent_environment(runtime, kind, path, journey_config, fake_env)
     command = sandbox.command([str(program)]) if sandbox else [program]
     return launcher(folder / kind, command, environment=environment, unset=["CLAUDE_CONFIG_DIR"],
-                    keep=account_vars, within=runtime.home / PROFILE_ROOT)
+                    keep=account_vars, within=runtime.home / profile_root(kind))
 
 
 def runs_as_installed(row, fixture_bin):
@@ -129,12 +134,13 @@ def runs_as_installed(row, fixture_bin):
 
 def share_with_daemon(runtime, environment):
     """Puts an agent's environment on the daemon, whose panes inherit it.
-    The daemon's own controlled PATH gives way to the agents' one PATH; any
-    other name the daemon or an earlier agent holds with another value is
-    refused rather than overwritten."""
+    The daemon's own controlled PATH gives way to the agents' one PATH, and
+    its XDG folders, which Hide itself reads nothing from, to the ones an
+    agent keeps its account in; any other name the daemon or an earlier agent
+    holds with another value is refused rather than overwritten."""
     for name, value in environment.items():
         current = runtime.daemon_env.get(name)
-        replaceable = name == "PATH" and current == runtime.env.get("PATH")
+        replaceable = (name == "PATH" or name in XDG_FOLDERS) and current == runtime.env.get(name)
         if current is not None and current != value and not replaceable:
             raise ProtectionError(f"agent_environment_conflict_{name}")
         runtime.daemon_env[name] = value
@@ -143,9 +149,14 @@ def share_with_daemon(runtime, environment):
 
 def agy_set_up(home):
     """What a set-up agy 1.4.2 keeps in its HOME: Gemini as its provider,
-    and what a used agy keeps (agy_used)."""
-    agy_used(home)
-    write_private(home / ".gemini/antigravity-cli/settings.json", json.dumps({"modelProvider": "gemini"}).encode())
+    and what a used agy keeps (local.agy_used)."""
+    agy_files(home / ".gemini")
+
+
+def agy_files(folder):
+    """The same in the account `folder` (`--gemini_dir`)."""
+    agy_used_in(folder)
+    write_private(folder / "antigravity-cli/settings.json", json.dumps({"modelProvider": "gemini"}).encode())
 
 
 def claude_project(folder):

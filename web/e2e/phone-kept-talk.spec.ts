@@ -2,7 +2,7 @@
 // component test cannot see is that the words come in with the page, over a link slower than the page's own move and with none, that
 // the place being read stays while what came since joins, and what the phone's disk holds.
 import { expect, type Page } from "@playwright/test";
-import { atRest, keptOnDisk, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { atRest, keptOnDisk, pairRelay, relayTest as test, saying } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
 
 test.use({ viewport: { width: 393, height: 852 }, locale: "ko-KR", hasTouch: true, isMobile: true });
@@ -108,7 +108,7 @@ test("a bot's conversation opens on its last words the same way", async ({ page,
   await pairRelay(page, relay);
   const row = '[data-phone-bot="hide"] button';
   await page.locator(row).tap();
-  await expect(page.getByText("29번째 답이에요", { exact: false }).last()).toBeVisible();
+  await expect(saying(page, "29번째 답이에요").last()).toBeVisible();
   await back(page);
   await relay.say({ kind: "user", id: 30, text: "내가 데스크톱에서 한 말", at_ms: Date.now(), mentions: [], files: [] });
   await relay.say({ kind: "reply", id: 31, agent: "claude", text: "자리를 비운 사이에 한 답", at_ms: Date.now(), state: "done", sessions: [], missions: [] });

@@ -1,10 +1,10 @@
 // A Conductor's worker on either engine and an isolated hided (PRD
 // mission-worker-sleep B1-B3, B5, B8, B14): `hide agent sleep` ends the
-// worker in its pane, a report letter to it waits while a request letter
-// wakes it into the same conversation and then rings, the operator's pane
-// keeps the focus throughout, the worker's node finishing puts it to sleep
-// again without the hours, and the request still pending does not wake it a
-// second time. B12 (no sleep again after a wake) is the runtime test's. The
+// worker in its pane, a progress letter to it waits while a report letter
+// wakes it into the same conversation and then rings (with-hide/hide#4635),
+// the operator's pane keeps the focus throughout, the worker's node finishing
+// puts it to sleep again without the hours, and the report still pending does
+// not wake it a second time. B12 (no sleep again after a wake) is the runtime test's. The
 // core keeps a short minute (`shortMinute`).
 
 import { expect, test } from "@playwright/test";
@@ -60,7 +60,7 @@ async function ok(hide: Hide, args: string[]): Promise<Answer> {
   return got;
 }
 
-test("a finished worker sleeps, a request letter wakes it into the same conversation, and its node's finish sleeps it again", async ({ page }) => {
+test("a finished worker sleeps, a report letter wakes it into the same conversation, and its node's finish sleeps it again", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const fixture = await startFixture({ family: true });
   let daemon: Daemon | null = null;
@@ -115,18 +115,17 @@ test("a finished worker sleeps, a request letter wakes it into the same conversa
     await expect.poll(async () => JSON.stringify(await answer(conductor, ["agent", "sleep", worker.id])), { timeout: 20_000 }).toContain('"state":"asleep"');
     await screenshot(page, "mission-worker-sleep-cli-slept");
 
-    // B1, B3: a report to the sleeper is accepted, waits, and wakes no one.
-    const report = await ok(conductor, ["request", "send", worker.id, "--intent", "status-report", "--kind", "report", "--body", "참고: 리뷰가 시작됐어요"]);
-    expect(JSON.stringify(report)).toContain('"state":"pending"');
-    const reportId = (report.value as { id: string }).id;
+    // B1, B3: a progress letter to the sleeper is accepted, waits, and wakes no one.
+    const progress = await ok(conductor, ["request", "send", worker.id, "--intent", "status-progress", "--kind", "progress", "--body", "참고: 리뷰가 시작됐어요"]);
+    expect(JSON.stringify(progress)).toContain('"state":"pending"');
     const sleepRecords = () => JSON.stringify(diagnostics(live, "agent_sleep.").slice(-12));
-    await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a report letter starts no wake in a tick nor at two minute passes; a request starts one within a tick");
-    expect(await asleep(), `a report wakes no one; ${sleepRecords()}`).toBe(true);
+    await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a progress letter starts no wake in a tick nor at two minute passes; a report starts one within a tick");
+    expect(await asleep(), `a progress letter wakes no one; ${sleepRecords()}`).toBe(true);
 
-    // B2, B5: a request wakes it into the same conversation; the operator's pane keeps the focus.
-    const request = await ok(conductor, ["request", "send", worker.id, "--intent", "review-fix", "--kind", "request", "--body", "리뷰 지적 하나를 고쳐 주세요"]);
-    const requestId = (request.value as { id: string }).id;
-    await expect.poll(asleep, { message: "the request wakes the worker", timeout: 60_000 }).toBe(false);
+    // B2, B5: a report wakes it into the same conversation; the operator's pane keeps the focus.
+    const report = await ok(conductor, ["request", "send", worker.id, "--intent", "review-done", "--kind", "report", "--body", "리뷰가 끝났어요"]);
+    const reportId = (report.value as { id: string }).id;
+    await expect.poll(asleep, { message: "the report wakes the worker", timeout: 60_000 }).toBe(false);
     // The wake was the letter's, resuming the conversation rather than starting a new one.
     const wakes = () => diagnostics(live, '"agent_sleep.waking"').filter((record) => record.pane_id === worker.pane);
     const letterWakes = () => wakes().filter((record) => record.trigger === "letter").length;
@@ -135,11 +134,8 @@ test("a finished worker sleeps, a request letter wakes it into the same conversa
     expect(await sessionNow(), "the worker resumed its own conversation").toBe(session);
     await expect(leadView).toHaveAttribute("data-focused", "true");
     await withControl(live, (control) => control.until((rest) => corePaneFocus(rest) === lead || undefined, "the Conductor's pane holding the focus", 20_000));
-    // One bell rings for the worker's turn: the oldest letter's, which counts the request with it.
-    await expect.poll(async () => {
-      const [reportShown, requestShown] = [await show(reportId), await show(requestId)];
-      return /"bell_sent":true/.test(requestShown) || (/"bell_sent":true/.test(reportShown) && /and 1 more/.test(reportShown));
-    }, { message: `the woken worker's bell carries the request; holds ${holds(requestId)}`, timeout: 70_000 }).toBe(true);
+    await expect.poll(() => show(reportId), { message: `the woken worker's bell rings for the report; holds ${holds(reportId)}`, timeout: 70_000 })
+      .toContain('"bell_sent":true');
     await screenshot(page, "mission-worker-sleep-woken");
 
     // B8, B12: with sleep turned on, the worker's node finishing sleeps it without the hours.
@@ -160,8 +156,8 @@ test("a finished worker sleeps, a request letter wakes it into the same conversa
     await expect.poll(asleep, { message: `the finished node's worker sleeps within the minute pass; ${sleepRecords()}`, timeout: 60_000, intervals: [500] }).toBe(true);
     const missionSleeps = diagnostics(live, '"agent_sleep.ending"').filter((record) => record.pane_id === worker.pane && record.trigger === "mission");
     expect(missionSleeps.length, `the node's finish put it to sleep; ${sleepRecords()}`).toBeGreaterThan(0);
-    // The request still pending woke it once already, so it does not wake it again.
-    expect(await show(requestId), "the request is still pending, so only the once rule keeps the worker asleep").toContain('"state":"pending"');
+    // The report still pending woke it once already, so it does not wake it again.
+    expect(await show(reportId), "the report is still pending, so only the once rule keeps the worker asleep").toContain('"state":"pending"');
     await quietFor(page, 2 * FIXTURE_MINUTE_MS, "a pending letter's wake starts within a tick of the sleep landing, and each minute pass queues the wakes again");
     expect(await asleep(), `a letter wakes its recipient once; ${sleepRecords()}`).toBe(true);
     expect(letterWakes()).toBe(1);

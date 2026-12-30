@@ -63,7 +63,7 @@ jobs:
     runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-15","windows":"windows-latest"}')[matrix.system] }}
     # The steps' caps summed: seven agents at up to about 9 minutes each on
     # Windows behind the installs and the build.
-    timeout-minutes: 125
+    timeout-minutes: 130
     strategy:
       fail-fast: false
       matrix:
@@ -118,7 +118,8 @@ jobs:
           printf '%s\n' "$TABLE" > "$RUNNER_TEMP/agent-clis.json"
           echo "HIDE_AGENT_CLIS_TABLE=$RUNNER_TEMP/agent-clis.json" >> "$GITHUB_ENV"
       - name: Install the pinned agent CLIs
-        timeout-minutes: 10
+        # Hermes's own installer takes 2 to 6 minutes (Windows, 2026-12-27).
+        timeout-minutes: 15
         run: '"$PYTHON" scripts/install-agent-clis.py --all'
       - name: Build the holder and the node the lane drives
         # The node is an example of hide-node that `cargo test` does not

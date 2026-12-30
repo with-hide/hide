@@ -16,6 +16,10 @@ export const CONVERSATION_NAVIGATE = "conversation-navigate";
 /** The conversation laid its messages out at a new height, before it is painted: the end or the held place is kept in that same frame. */
 export const CONVERSATION_RESIZED = "conversation-resized";
 
+/** Asks a phone's conversation to stand at its end (`EndScroller`). */
+export const CONVERSATION_TO_END = "conversation-to-end";
+export const goToEnd = (box: HTMLElement | null): boolean | undefined => box?.dispatchEvent(new Event(CONVERSATION_TO_END));
+
 export function scrollToItem(item: HTMLElement, options: ScrollIntoViewOptions): void {
   item.dispatchEvent(new Event(CONVERSATION_NAVIGATE, { bubbles: true }));
   item.scrollIntoView(options);
@@ -37,6 +41,21 @@ export function keptScroll(key: string): ScrollPlace | null {
 /** Forgets every place, for tests. */
 export function forgetScrolls(): void {
   kept.clear();
+}
+
+/** Marks a box that lays its conversation out from the end up, whose `scrollTop` is 0 at the end and below it above (`EndScroller`). */
+export const END_FIRST = { "data-end-first": "" };
+const endFirst = (box: HTMLElement): boolean => box.dataset.endFirst !== undefined;
+
+/** How far `box` stands from its conversation's end; below 0 while iOS lets a finger pull it past that. */
+export const fromEnd = (box: HTMLElement): number => (endFirst(box) ? -box.scrollTop : box.scrollHeight - box.clientHeight - box.scrollTop);
+
+/** How far `box` stands from the top of what it holds. */
+export const fromTop = (box: HTMLElement): number => (endFirst(box) ? box.scrollHeight - box.clientHeight + box.scrollTop : box.scrollTop);
+
+/** Takes `box` to the top of what it holds, from where the page before is read. */
+export function goToTop(box: HTMLElement): void {
+  box.scrollTop = endFirst(box) ? box.clientHeight - box.scrollHeight : 0;
 }
 
 function anchors(box: HTMLElement): HTMLElement[] {

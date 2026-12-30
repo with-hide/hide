@@ -6,7 +6,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, openOverBox, pageRoot, pairOn, phoneScreen, readable } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, openOverBox, pageRoot, pairOn, phoneScreen, readable } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -28,7 +28,7 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close() {}
 }
@@ -434,17 +434,29 @@ it("forgets why files came back once they are in again, or taken off a bar with 
   const { container, socket, serve, send, inputs, unmount } = await openDetail({ answer: true, attachments: true });
   const uploads = await import("./uploads");
   await serve(talks(ASKED));
-  const stages = () => socket.sent.filter((one) => one.type === "attach_begin").map((one) => String(one.stage));
+  let answered = 0;
+  /** The computer answers every upload frame it was sent, as it does, until each file is in. */
+  const up = async () => {
+    for (let frames = socket.sent.filter((one) => String(one.type).startsWith("attach_")); answered < frames.length; frames = socket.sent.filter((one) => String(one.type).startsWith("attach_"))) {
+      const { type, stage, seq } = frames[answered++]!;
+      await serve({ type: "attach_ack", stage: String(stage), ...(type === "attach_begin" ? { begun: true } : type === "attach_chunk" ? { seq: Number(seq) } : type === "attach_end" ? { done: true } : { cancelled: true }) });
+    }
+  };
   const line = () => container.querySelector("[data-phone-input-error]")?.textContent ?? null;
   await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, "shot.txt", "file")!, { name: "shot.txt", bytes: new Uint8Array(3), kind: "file", thumb: null }));
   const refused = async (reason: string) => {
-    await serve({ type: "attach_ack", stage: stages().at(-1)!, done: true });
+    await up();
     await act(async () => send().click());
     await serve({ type: "input_result", request_id: inputs().at(-1)!.request_id as string, ok: false, reason });
   };
+  // The first time the message waits for its file itself. This computer does not name where the conversation stands, so the person sends it.
   await refused("attachment_lost");
+  expect(line()).toBeNull();
+  await up();
+  await act(async () => container.querySelector<HTMLElement>("[data-sent-send]")!.click());
+  await serve({ type: "input_result", request_id: inputs().at(-1)!.request_id as string, ok: false, reason: "attachment_lost" });
   expect(line()).toContain("uploading");
-  await serve({ type: "attach_ack", stage: stages().at(-1)!, done: true });
+  await up();
   expect(line()).toBeNull();
   await refused("asleep");
   expect(line()).not.toBeNull();
@@ -464,7 +476,9 @@ it("lets the files that came back for an agent go with its pane, or with the rep
     await act(async () => connection.openDetail({ device_id: "local", pane_id: "w1:p1" }));
     await serve(talks(ASKED));
     await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, "shot.txt", "file")!, { name: "shot.txt", bytes: new Uint8Array(3), kind: "file", thumb: null }));
-    await serve({ type: "attach_ack", stage: String(socket.sent.findLast((one) => one.type === "attach_begin")!.stage), done: true });
+    for (const { stage } of socket.sent.filter((one) => one.type === "attach_cancel")) await serve({ type: "attach_ack", stage: String(stage), cancelled: true });
+    const stage = String(socket.sent.findLast((one) => one.type === "attach_begin")!.stage);
+    for (const part of [{ begun: true }, { seq: 0 }, { done: true }]) await serve({ type: "attach_ack", stage, ...part });
     await type("이거");
     await act(async () => send().click());
     await act(async () => connection.closeDetail());

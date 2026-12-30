@@ -3,7 +3,7 @@
 
 use std::fmt::{self, Display, Formatter};
 
-use crate::SessionError;
+use crate::{Agent, SessionError};
 
 /// Why a read produced nothing; its reason is a stable code, never a path or
 /// record text.
@@ -24,6 +24,16 @@ impl ReadRefusal {
             Self::InMotion(reason) => reason,
             Self::Refused(reason) => reason,
         }
+    }
+
+    /// Whether the records are of a form Hide does not read, as their agent's
+    /// store names it.
+    pub fn is_unread_form(&self) -> bool {
+        Agent::ALL.into_iter().any(|agent| {
+            crate::store::of(agent)
+                .unread_forms
+                .contains(&self.reason())
+        })
     }
 
     /// The refusal `error` carries, or a refusal with its message as reason.

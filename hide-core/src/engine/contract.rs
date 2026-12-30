@@ -507,6 +507,7 @@ impl BuiltHolders {
                 Vec::new(),
             )),
             launches: std::sync::Arc::default(),
+            carried: Default::default(),
             switched: false,
         };
         // Asked as every own engine asks its machine's holders: through the
@@ -848,6 +849,7 @@ fn an_unattached_pane_whose_program_exits_leaves_the_engine_and_an_attached_one_
         windows: cfg!(windows),
         definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
         launches: Arc::default(),
+        carried: Default::default(),
         switched: false,
     };
     let linked = super::own::link_panes(node);
@@ -969,6 +971,7 @@ fn a_restart_after_the_machine_went_down_brings_each_pane_back_under_its_id_and_
             windows: cfg!(windows),
             definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
             launches: Arc::default(),
+            carried: Default::default(),
             switched: false,
         };
         let panes = super::own::link_panes(node);
@@ -1129,6 +1132,7 @@ fn a_restored_tab_whose_pane_is_in_a_subfolder_stays_in_the_folder_its_workspace
             windows: cfg!(windows),
             definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
             launches: Arc::default(),
+            carried: Default::default(),
             switched: false,
         };
         let panes = super::own::link_panes(node);
@@ -1355,11 +1359,13 @@ fn launched_input_reaches_npms_program(shell: &str) {
     ));
 
     // A local npm install of Codex whose script writes the words it was
-    // given to the file its pane names.
+    // given to the file its pane names, and leaves a program of its own
+    // running after it, as Hermes leaves its account's gateway.
     let install = tempfile::tempdir().unwrap();
     let form = npm_install(
         install.path(),
-        "require('fs').writeFileSync(process.env.HIDE_TEST_ARGV, JSON.stringify(process.argv.slice(2)));",
+        "require('fs').writeFileSync(process.env.HIDE_TEST_ARGV, JSON.stringify(process.argv.slice(2)));\n\
+         require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 90000)'], {detached: true, stdio: 'ignore'}).unref();",
     );
 
     let short = "100% of %PATH% & a ^ b \"quoted\" a\\\"b c:\\dir\\\nnext line";
@@ -1416,6 +1422,15 @@ fn launched_input_reaches_npms_program(shell: &str) {
             Some(input),
             "{shell} did not hand the input over as its last word"
         );
+        // The shell waits for the program alone, never for what it left.
+        engine
+            .submit_text(WAIT, &pane, &computed_echo("back"))
+            .unwrap();
+        until("the shell reads the next line", || {
+            engine
+                .read_pane(WAIT, &pane, "visible", 40)
+                .is_ok_and(|read| read.text.contains("back-42"))
+        });
     }
 }
 
@@ -1842,6 +1857,7 @@ fn resumes_through_the_nodes_file(shell: &str) {
             windows: cfg!(windows),
             definitions: Arc::clone(&definitions),
             launches: Arc::default(),
+            carried: Default::default(),
             switched: false,
         };
         let panes = super::own::link_panes(node);
@@ -1997,6 +2013,7 @@ fn a_restart_after_every_holder_is_gone_resumes_claude_and_codex_in_their_own_co
             windows: false,
             definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
             launches: Arc::default(),
+            carried: Default::default(),
             switched: false,
         };
         let panes = super::own::link_panes(node);
@@ -2207,6 +2224,8 @@ fn an_own_engine_claude_slept_with_its_hooked_conversation_wakes_resuming_it() {
         engine,
         &node,
         &WakeRequest {
+            carry_from: None,
+            takes_over: false,
             pane_id: pane.clone(),
             kind: "claude".into(),
             name: "sleeper".into(),

@@ -24,7 +24,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0016. Explicit terminal attachments](adr/0016-explicit-terminal-attachments.md) | `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`, `hided/src/attachments.rs`, `hide-node-link/src/attachments.rs`, `web/src/attachments.ts` |
 | [0017. Agent adapters](adr/0017-agent-adapters.md) | `hide-agent-adapter/`, `contracts/agent-adapters.json`, `hide-session/src/thread/`, `web/src/agentAdapters.ts` |
 | [0018. Agent definition files](adr/0018-agent-definition-files.md) | `hide-agent-adapter/agents/`, `hide-agent-adapter/src/definition/`, `hide-agent-adapter/build.rs`, `hide-screen-rules/`, `scripts/check-agent-screen-rules.py` |
-| [0019. Agent profiles and accounts](adr/0019-agent-profiles-and-accounts.md) | `hide-agent-adapter/src/account.rs`, `hide-core/src/agent_profiles.rs`, `hide-core/src/agent_profiles/`, `hide-node-link/src/profiles.rs`, `hide-host/src/profiles.rs`, `hide-core/src/launch.rs`, `scripts/check-agent-folders.sh` |
+| [0019. Agent profiles and accounts](adr/0019-agent-profiles-and-accounts.md) | `hide-agent-adapter/src/account.rs`, `hide-core/src/agent_profiles.rs`, `hide-core/src/agent_profiles/`, `hide-core/src/runtime/account_sign_in.rs`, `hide-node-link/src/profiles.rs`, `hide-host/src/profiles.rs`, `hide-host/src/account_sign_in.rs`, `hide-host/src/shared_setup.rs`, `hide-core/src/launch.rs`, `scripts/check-agent-folders.sh` |
 | [0020. Agent sleep](adr/0020-agent-sleep.md) | `hide-core/src/agent_sleep.rs`, `hide-core/src/agent_sleep/`, `hide-core/src/agent_sleep_engine.rs`, `hide-core/src/runtime/agent_sleep.rs`, `hide-core/src/memory_pressure.rs` |
 | [0021. Agent labels in the core](adr/0021-agent-labels.md) | `hide-core/src/labels/`, `hide-core/src/agent_state/agent_turn.rs`, `hide-core/src/session_names.rs`, `hide-session/src/label_transcript.rs` |
 | [0022. Local agent delivery and inactivity watches](adr/0022-local-agent-delivery.md) | `hide-core/src/delivery/`, `hide-core/src/runtime/delivery.rs` |
@@ -81,6 +81,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0073. A bot's room](adr/0073-bot-room.md) | `hide-holder/src/room.rs`, `hide-holder/src/kept.rs`, `hide-holder/src/opening.rs`, `hide-holder-protocol/src/room.rs`, `hide-kit/src/panes/rooms.rs`, `hide-desk/src/host.rs`, `hide-desk/src/rpc.rs`, `hide-core/src/desk/left_rooms.rs`, `hide-core/src/runtime/desk/take_over.rs`, `hide-core/src/runtime/desk/seat.rs` |
 | [0074. Work an end of Hide cut](adr/0074-cut-turns.md) | `hide-core/src/desk/thread_store/turn.rs`, `hide-core/src/runtime/desk/cut.rs` |
 | [0075. Whose certificates Hide's own connections accept](adr/0075-outbound-tls-trust.md) | `hide-tls/`, `hided/src/wss.rs` |
+| [0076. Hide supports OpenCode 2 alone](adr/0076-opencode-2-alone.md) | `hide-session/src/opencode.rs`, `hide-session/src/rows.rs`, `hide-session/src/thread/opencode.rs`, `hide-session/src/usage/opencode.rs`, `hide-agent-hooks/src/opencode_plugin.rs`, `hide-agent-adapter/agents/opencode.toml`, `hide-agent-adapter/src/declarations.rs` |
 
 ## Product usage statistics
 

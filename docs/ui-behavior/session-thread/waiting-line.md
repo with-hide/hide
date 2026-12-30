@@ -17,6 +17,7 @@ The core holds one waiting line per pane, the same in every window, Desk's side 
 A send while the agent works empties the box at once, as a typed send does, and the words stand over the box under `대기 중 · n ⌃`, each line its words up to two lines then `…`, its files' names under them and a `✕`; the newest goes last.
 The group stands about three lines tall and scrolls inside, so it never pushes the box up, and its head folds it to that one line (`⌄`) and back.
 Each time the agent's turn ends, the first line goes as the operator's words, a turn's own message in the conversation, and the next waits for the turn it opened to end; the last one gone, the group goes too.
+Answers sent from a pane's sheet while the agent works stand in the same line as one message, and the turn's row counts them with `취소` ([Sending the answers](../pane-asks.md#sending-the-answers)).
 A line goes at the doorbell's rest, without a letter's 30-second quiet: no question or permission on screen, the turn ended, the session's record read, and no words the operator left unsent in the agent's own prompt; a letter waiting for the same rest rings after the lines, at the rest after the turn they opened ([delivery.md](../../delivery.md)).
 A task's first prompt that met a question past the start's 30-second wait, such as a folder trust question no one answered yet, stands in the line too, with its `✕`, and goes once, when the engine says the agent takes input, as the start types it within its wait: not at the doorbell's rest, so no session read or composer guess holds it, and its `보내기` while paused sends it on that same state ([The input ladder](../../delivery/input-ladder.md)).
 A first message the operator types by hand meanwhile begins the agent's turn, which its prompt hook reports, and the prompt then waits as any line does; a start screen the engine reads as working is no turn.
@@ -73,7 +74,8 @@ A press puts the question over the words, `질문에 답하기` with its line in
 The desktop's band stands inside the box, at its top; the phone's stands over its field, where a quote does.
 The next message answers that question, so an agent that asked several reads which one is meant:
 
-- In a session the question is typed first, `> [질문에 답함] <question>` and a blank line, then the words; the message is drawn as the question over the words, and copying it or calling it back with ↑ takes the words alone (`sessionAnswer`, `splitSessionAnswer`).
+- In a session the question is typed first, `> [질문에 답함] <question>` and a blank line, then the words, so it takes that question alone out of `확인할 것` and the others stay ([A question still waiting](../../status-model/questions.md#a-question-still-waiting)).
+  The message is drawn as the question over the words, one that answers several as each question over its own answer in their order, on the desktop and the phone alike, and copying it or calling it back with ↑ takes the words alone, a blank line between two answers (`splitSessionAnswers`, `answeringWords`).
   The question is kept with the pane's words, goes with the send, and comes back with them when the pane refuses it.
 - In a Hide Bot thread it goes as a message's `답하기` does, headed `질문에 답함`; the bot's own question card is answered by it and keeps the words alone.
 - From a bot's conversation it goes to the thread that asked, not to the conversation: the band says `#n 질문에 답하기`, the line under the box says where it goes, and ⌘↵ sends it there too.

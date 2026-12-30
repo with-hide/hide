@@ -163,11 +163,10 @@ fn answer_call(started: Instant) -> ExitCode {
             ExitCode::SUCCESS
         }
         // What Hide's script in an agent's own folder asks
-        // (`hide_agent_hooks::plugin`): Pi's and omp's extension and
-        // Hermes's plugin.
-        Some(agent @ ("pi" | "omp" | "hermes")) => {
+        // (`hide_agent_hooks::plugin`).
+        Some(first) if let Some(agent) = plugin_helper::Agent::parse(first) => {
             let _ = std::panic::catch_unwind(|| {
-                plugin_helper::run(agent, arguments.get(1).map(String::as_str), started)
+                plugin_helper::run(&agent, arguments.get(1).map(String::as_str), started)
             });
             ExitCode::SUCCESS
         }
@@ -202,10 +201,9 @@ fn answer_call(started: Instant) -> ExitCode {
 /// Whether `arguments` are an agent's call: a hook entry's, or a script of
 /// Hide's in an agent's own folder.
 fn agent_call(arguments: &[String]) -> bool {
-    matches!(
-        arguments.first().map(String::as_str),
-        Some("hook" | "pi" | "omp" | "hermes")
-    )
+    arguments
+        .first()
+        .is_some_and(|first| first == "hook" || plugin_helper::Agent::parse(first).is_some())
 }
 
 /// The answer of an agent's call that has nothing to say: none, which every
@@ -236,7 +234,11 @@ fn read_tool_result() -> Option<(Vec<u8>, bool)> {
 }
 
 fn usage() -> String {
-    "usage: hide-agent-hooks hook --runtime <claude-code|codex> \
+    let scripts: Vec<&str> = plugin_helper::Agent::all()
+        .map(|agent| agent.runtime())
+        .collect();
+    format!(
+        "usage: hide-agent-hooks hook --runtime <claude-code|codex> \
      --event <SessionStart|UserPromptSubmit|SubagentStart|SubagentStop|Stop|PreToolUse|PostToolUse|PostToolUseFailure> \
      [--memory-injection] [--source <install marker>]\n       \
      hide-agent-hooks hook --runtime grok \
@@ -244,9 +246,10 @@ fn usage() -> String {
      [--source <install marker>]\n       \
      hide-agent-hooks hook --runtime antigravity \
      --event <SessionStart|UserPromptSubmit|PreToolUse|Stop> [--source <install marker>]\n       \
-     hide-agent-hooks <pi|omp|hermes> <start|session|prompt|confirm|tool|letters|subagents|turn>\n       \
-     hide-agent-hooks doctor [--json]"
-        .to_owned()
+     hide-agent-hooks <{}> <start|session|prompt|confirm|tool|letters|subagents|turn>\n       \
+     hide-agent-hooks doctor [--json]",
+        scripts.join("|")
+    )
 }
 
 /// Whether this is a Cursor permission hook (`preToolUse`, `subagentStart`)
@@ -502,7 +505,10 @@ fn antigravity_event(event: HookEvent, started: Instant) {
     } else {
         Duration::ZERO
     };
-    let parent = antigravity::root_of(&home, &conversation, Instant::now() + parent_wait);
+    let Some(sessions) = antigravity::sessions(&home) else {
+        return;
+    };
+    let parent = antigravity::root_of(&sessions, &conversation, Instant::now() + parent_wait);
     if parent.is_none() && read.prompted == Some(false) {
         // A subagent whose parent's message agy has not written yet, as at
         // its start and first model call: nothing of the pane's is its, and
@@ -538,7 +544,7 @@ fn antigravity_event(event: HookEvent, started: Instant) {
         // pane's own conversation, the session recorded for the pane, with
         // the task its parent's message gave it.
         (HookEvent::SessionStart | HookEvent::UserPromptSubmit, Some(parent)) => {
-            let task = antigravity::subagent_task(&home, &conversation);
+            let task = antigravity::subagent_task(&sessions, &conversation);
             let told = Told {
                 task: task.as_deref(),
                 ..Told::default()
@@ -600,7 +606,11 @@ fn antigravity_event(event: HookEvent, started: Instant) {
         // letters-to-busy-agents D-02).
         (HookEvent::UserPromptSubmit, None) => {
             if read.invocation == Some(0) {
-                antigravity_prompt(&home, &conversation, read.prompt.clone(), started);
+                let prompt = read
+                    .prompt
+                    .clone()
+                    .or_else(|| antigravity::last_prompt(&sessions, &conversation));
+                antigravity_prompt(&home, &conversation, prompt, started);
             } else {
                 antigravity_later(&home, &conversation, PullPoint::Tool, started);
             }
@@ -650,7 +660,7 @@ fn antigravity_event(event: HookEvent, started: Instant) {
 /// prompt hook's does, so the core hands a bell's turn its letters and the
 /// operator's own prompt only their count (`docs/delivery.md`, Recognizing
 /// the bell): the event's `lastUserInput`, else the transcript's last
-/// prompt for an agy that sends none.
+/// prompt for an agy that sends none, which the caller read.
 fn antigravity_prompt(
     home: &std::path::Path,
     conversation: &str,
@@ -659,7 +669,6 @@ fn antigravity_prompt(
 ) {
     let memory_deadline = started + hide_agent_hooks::memory::MEMORY_BUDGET;
     let delivery_deadline = started + INTAKE_BUDGET;
-    let prompt = prompt.or_else(|| antigravity::last_prompt(home, conversation));
     // What the conversation's start did not give it, asked again here.
     let who = Reporter {
         agent: Some(GuidanceAgent::Antigravity.id()),
@@ -1681,7 +1690,11 @@ fn report_pane(
             account: starts
                 .then(|| {
                     hide_agent_hooks::account::reported_variables(agent, |name| {
-                        std::env::var_os(name)
+                        if agent == GuidanceAgent::Antigravity.id() {
+                            antigravity::variable(name)
+                        } else {
+                            std::env::var_os(name)
+                        }
                     })
                 })
                 .flatten(),

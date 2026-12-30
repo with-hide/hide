@@ -150,7 +150,9 @@ impl Runtime {
         &mut self,
         followed: Vec<FollowedAttempt>,
         watched: Vec<WatchedLine>,
+        last_fix_unix_ms: u64,
     ) -> bool {
+        self.note_fix(last_fix_unix_ms);
         let work = &mut self.suggestions_work.apply;
         let keys = followed.iter().map(key_of).collect::<HashSet<_>>();
         work.gone.retain(|key, _| keys.contains(key));
@@ -226,7 +228,10 @@ impl Runtime {
             return false;
         };
         match order.outcome {
-            Outcome::Pr => self.start_suggestion_agent(key, &node, order),
+            Outcome::Pr => {
+                self.note_fix(order.started_at_unix_ms);
+                self.start_suggestion_agent(key, &node, order);
+            }
             Outcome::Issue => self.start_suggestion_issue(key, &node, order),
             // The worker writes a global instruction line itself and never
             // orders an agent for one (`applying::begin` refuses it).

@@ -1,5 +1,5 @@
 // The phone's shared parts alone, over invented words (`scene=mobile&state=phone-parts`, mission-184): a list's head at rest and with
-// the list under it, a page's two-line head, and the reply field empty, with words, past its four lines and out of reach. What a finger
+// the list under it, a page's two-line head, and the reply field empty, with words, past its six lines and out of reach. What a finger
 // does to a button, a row and a sheet is in the System gallery's Button, Row Button and Sheet.
 
 import { MicIcon, PlusIcon } from "lucide-react";

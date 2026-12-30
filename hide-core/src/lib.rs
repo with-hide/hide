@@ -107,6 +107,7 @@ pub mod remote;
 mod request_view;
 mod runtime;
 pub mod schema;
+mod session_answer;
 mod session_archive;
 mod session_excerpt;
 pub mod session_names;

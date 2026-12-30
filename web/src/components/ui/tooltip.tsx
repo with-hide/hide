@@ -1,4 +1,4 @@
-import { Tooltip as TooltipPrimitive } from "radix-ui";
+import { Slot, Tooltip as TooltipPrimitive } from "radix-ui";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type FocusEvent, type ReactNode, type RefObject } from "react";
 import { visiblePageRects } from "../../browserViews";
 import { cn } from "../../lib/utils";
@@ -60,7 +60,17 @@ function Tooltip({ onOpenChange, ...props }: ComponentProps<typeof TooltipPrimit
   );
 }
 
-function TooltipTrigger({ ref, ...props }: ComponentProps<typeof TooltipPrimitive.Trigger>) {
+/**
+ * The control a hint stands on, given all of the trigger but its `data-state`:
+ * the hint's open and closed would replace the control's own, and a switch, a
+ * picked colour or an open menu's button would lose the look of its state.
+ */
+function HintedControl({ ...props }: ComponentProps<typeof Slot.Root> & { "data-state"?: string }) {
+  delete props["data-state"];
+  return <Slot.Root {...props} />;
+}
+
+function TooltipTrigger({ ref, children, ...props }: ComponentProps<typeof TooltipPrimitive.Trigger>) {
   const trigger = useContext(TriggerContext);
   const attach = useCallback(
     (node: HTMLButtonElement | null) => {
@@ -70,7 +80,11 @@ function TooltipTrigger({ ref, ...props }: ComponentProps<typeof TooltipPrimitiv
     },
     [trigger, ref],
   );
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" ref={attach} {...props} />;
+  return (
+    <TooltipPrimitive.Trigger data-slot="tooltip-trigger" ref={attach} {...props}>
+      {props.asChild ? <HintedControl>{children}</HintedControl> : children}
+    </TooltipPrimitive.Trigger>
+  );
 }
 
 /**

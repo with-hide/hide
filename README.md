@@ -5,7 +5,7 @@
 <h1 align="center">hide</h1>
 
 <p align="center">
-  <strong>The ADE for humans.</strong><br>
+  <strong>The agent IDE for humans.</strong><br>
   Your agents run the work. hide reads every session and brings you only what needs a person.
 </p>
 
@@ -36,7 +36,7 @@ Close the laptop and the work keeps going.
 It works with the agent CLIs you already signed in to: no new API key, no hosted service.
 
 <p align="center">
-  <kbd>Claude Code</kbd> <kbd>Codex</kbd> <kbd>Antigravity</kbd> <kbd>Grok</kbd> <kbd>Pi</kbd> <kbd>omp</kbd>
+  <kbd>Claude Code</kbd> <kbd>Codex</kbd> <kbd>Antigravity</kbd> <kbd>Grok</kbd> <kbd>Pi</kbd> <kbd>omp</kbd> <kbd>Hermes</kbd> <kbd>OpenCode</kbd>
 </p>
 
 ## Features

@@ -12,6 +12,11 @@ import { animationsFinished } from "./wait";
 /** What the English shell names the core's own machine on the system the fixture runs on (`systemMachineKey` in `web/src/screenMachine.ts`). */
 export const THIS_MACHINE = process.platform === "darwin" ? "This Mac" : process.platform === "win32" ? "This PC" : "This computer";
 
+/** Where the page's connection to its daemon stands, which the screen says only once a loss lasted (`web/src/connection.ts`); null without the probe. */
+export function connection(page: Page): Promise<string | null> {
+  return page.evaluate(() => (window as Window & { __hideProbe?: { connection: () => string } }).__hideProbe?.connection() ?? null);
+}
+
 /**
  * Counts client events by kind as the page sends them; one action must be
  * one event. `last` keeps the newest payload per kind for shape assertions.
@@ -422,4 +427,10 @@ export async function chooseTheme(page: Page, theme: "light" | "dark"): Promise<
 export async function otherCheckoutRow(page: Page, project: Locator, branch: string): Promise<Locator> {
   await openOtherCheckouts(project);
   return page.locator(`[data-checkout][aria-label^="${branch}"]`).first();
+}
+
+/** Opens 자세히 of Settings › Hide AI, which is folded each time the tab is drawn. */
+export async function openHideAiDetails(page: Page): Promise<void> {
+  const details = page.locator("[data-hide-ai-details]");
+  if (!(await details.evaluate((element) => (element as HTMLDetailsElement).open))) await details.locator("summary").click();
 }

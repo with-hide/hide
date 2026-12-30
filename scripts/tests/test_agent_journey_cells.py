@@ -262,6 +262,7 @@ class Verdicts(unittest.TestCase):
         rows = {row["id"]: row for row in contract()}
         self.assertEqual({key: (rows[key]["letter"], rows[key]["wake"]) for key in rows if key != "cursor"}, {
             "claude-code": ("bell", "pane"), "codex": ("bell", "pane"), "antigravity": ("bell", "pane"),
+            "hermes": ("bell", "pane"), "opencode": ("bell", "pane"),
             "grok": ("bell", "sleeping_session"), "pi": ("bell", "sleeping_session"),
             "omp": ("bell", "sleeping_session")})
 
@@ -658,6 +659,42 @@ class BusyAndMenuLetters(unittest.TestCase):
         self.assertEqual(cells.menu_letter_verdict(shown, read, "s", "JOURNEY-00000003", 0)[0], cells.PASS)
         self.assertEqual(cells.menu_letter_verdict({**shown, "state": "pending"}, read, "s", "JOURNEY-00000003", 0)[0],
                          cells.FAIL)
+
+
+class FirstGuidance(unittest.TestCase):
+    """A start's first prompt, beside another open pane of the agent, carries Hide's guidance (hermes, 2026-12-28)."""
+
+    ROW = {"cells": {"guidance_memory": True}}
+
+    def asked(self, *carried):
+        title = {"answered": "JOURNEY-1", "tools": False, "guidance": False}
+        return [{"kind": "models"}, title, *({**title, "tools": True, "guidance": each} for each in carried)]
+
+    def test_the_request_that_asked_first_has_it(self):
+        self.assertEqual(cells.guidance_verdict(self.ROW, self.asked(True), "JOURNEY-1")[0], cells.PASS)
+        # A later request of the turn that has it does not make up for the prompt.
+        self.assertEqual(cells.guidance_verdict(self.ROW, self.asked(False, True), "JOURNEY-1")[0], cells.FAIL)
+        self.assertEqual(cells.guidance_verdict(self.ROW, self.asked(True), "JOURNEY-2")[0], cells.FAIL)
+
+    def test_nothing_is_looked_at_where_nobody_can_or_none_is_given(self):
+        self.assertEqual(cells.guidance_verdict(self.ROW, None, "JOURNEY-1")[0], cells.PASS)
+        without = {"cells": {"guidance_memory": False}}
+        self.assertEqual(cells.guidance_verdict(without, self.asked(False), "JOURNEY-1")[0], cells.PASS)
+
+    def test_a_first_prompt_that_reached_another_model_than_the_start_named_fails(self):
+        def asked(*models):
+            return [{"answered": "JOURNEY-1", "tools": True, "model": model} for model in models]
+        named = "journey/journey-model-picked"
+        self.assertEqual(cells.model_verdict(named, asked("journey-model-picked"), "JOURNEY-1")[0], cells.PASS)
+        # The right model of a later request does not make up for the prompt.
+        status, reason = cells.model_verdict(named, asked("journey-model", "journey-model-picked"), "JOURNEY-1")
+        self.assertEqual(status, cells.FAIL)
+        self.assertIn("went to journey-model and not to journey/journey-model-picked", reason)
+        self.assertEqual(cells.model_verdict(named, asked("journey-model-picked"), "JOURNEY-2")[0], cells.FAIL)
+        self.assertEqual(cells.once_verdict(asked("journey-model-picked"), "JOURNEY-1")[0], cells.PASS)
+        self.assertEqual(cells.once_verdict(asked("journey-model-picked", "journey-model"), "JOURNEY-1")[0], cells.FAIL)
+        for model, log in ((None, asked("journey-model")), (named, None)):
+            self.assertEqual(cells.model_verdict(model, log, "JOURNEY-1")[0], cells.PASS)
 
 
 if __name__ == "__main__":

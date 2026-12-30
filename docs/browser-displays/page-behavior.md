@@ -1,6 +1,6 @@
 # The page, its keyboard, popups, size, overlays and states
 
-- Code: `desktop/src/main/browserSync.ts`, `desktop/src/main/pageKeys.ts`, `web/src/browserViews.ts`, `web/src/browserDevice.ts`, `web/src/shellDrag.ts`, `web/src/tooltipSide.ts`, `web/src/loopbackHost.ts`, `desktop/src/main/externalLink.ts`
+- Code: `desktop/src/main/browserSync.ts`, `desktop/src/main/pageIdentity.ts`, `desktop/src/main/pageKeys.ts`, `web/src/browserViews.ts`, `web/src/browserDevice.ts`, `web/src/shellDrag.ts`, `web/src/tooltipSide.ts`, `web/src/loopbackHost.ts`, `desktop/src/main/externalLink.ts`
 - Index: [BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md)
 
 ## The page and its limits
@@ -9,6 +9,9 @@ This computer's web pages share one persistent session across Workspaces for log
 A connected device's web pages, including loopback and LAN pages, use its existing persistent session per device, and HTML file previews keep a separate session per Workspace; a paired machine's screen keeps one per machine and key for its own web pages and separate in-memory sessions for its files and each device's web pages ([A page in another computer's screen](other-computer.md#a-page-in-another-computers-screen)); none uses the shell's session.
 This keeps localhost cookies of this Mac, each device, and remote HTML previews apart even when their host names are equal.
 Pages run in a sandboxed renderer with context isolation, no Node and no preload, so nothing in a page reaches the `hideHost` bridge or the daemon's token.
+A page, its popups and workers included, says Electron's own user agent without its `Electron/<version>` token, keeping `hide/<version>` and `Chrome/<version>` (`desktop/src/main/pageIdentity.ts`, the app's default user agent set in `index.ts`).
+Google sends a browser whose user agent carries that token down its embedded-browser sign-in, which ends at its unsupported-browser page, and turns away one that claims to be plain Chrome at the email step, so a page neither names Electron nor pretends to be Chrome; it sends no client hints, as Electron sends none (electron/electron#34762).
+Hide's own pages, the shell's window and another computer's screen, name Electron's whole user agent on their sessions.
 Existing Workspace-specific web sessions are not copied into the shared session, so an upgrade may require one new login per site.
 A page gets no permission but writing the clipboard, because a prompt it would raise has nowhere to show; a download follows Chromium's default and is logged as `browser.download`.
 A page may navigate to `http`, `https`, `file` and `about:blank`; a local file page hands an `http` or `https` address to a display beside it instead ([Opening a page](ownership-and-opening.md#opening-a-page)).
@@ -153,7 +156,7 @@ Electron turns pinch off by default, and the limit lives in the page's renderer,
 ## Overlays
 
 A native view is drawn above the page's HTML, so the shell cannot draw over it.
-When the palette, a menu, a dialog, a popover, a focused-area, Global Recent Panels or Recent Projects list meets a page's rectangle, the shell hides the page in the same sync that first sees the overlay, so no frame shows the page over it, and draws the page's idle still in its place (below); with no still of the page's address and slot size yet, the place stays blank until one arrives.
+When the palette, a menu, a dialog, a popover, or a focused-area, Global Recent Panels or Recent Projects list meets a page's rectangle, the shell hides the page in the same sync that first sees the overlay, so no frame shows the page over it, and draws the page's idle still in its place (below); with no still of the page's address and slot size yet, the place stays blank until one arrives.
 In that same flush, ahead of the sync that hides the page, the shell asks the host for a fresh capture; the host answers only for a page it still shows (`browser.capture_refused` otherwise), and IPC from one renderer is handled in order, so the capture is taken of the page as it is now and replaces the still and the cached one when it arrives.
 A capture that fails or comes back empty leaves the place blank or the older still, draws no message, and is logged (`browser.capture_failed`, `browser.capture_empty`).
 The page comes back live when the overlay is gone, and its still goes a frame later, so nothing flashes between the two.
@@ -168,6 +171,9 @@ The idle still is one capture per shown page of the front Workspace, kept with t
 It is taken once a page has been quiet for half a second (`STILL_QUIET_MS`) after its load finished, its address changed, its slot changed size, or it came into view, and only while the page is shown, uncovered, loaded and not failed; nothing else asks, so an idle page is not captured again, and there is no timer per frame or per tick.
 At most one capture is in flight per page, the stills are dropped with their display, when their page leaves the screen, and when the front Workspace changes, so the cache never holds more stills than pages on screen.
 Each capture is one `capturePage` and PNG encode in the main process.
+
+The window's corner notices ([Notices](../ui-behavior/workspace.md#notices)) do not freeze a page they can stand beside, since one stays for ten seconds or until it is answered: the sync that places the pages moves the notices left of every page that would cover them, by the corner's own margin (`noticeShift` in `web/src/browserViews.ts`), and back when the page goes.
+A page that leaves them no room in the window, such as one over the whole of it, gives way to them as to a dialog until they are gone.
 
 Tooltips never freeze a page, since they open and close too often.
 A tooltip measures itself as it mounts, before Radix places it, and opens on the first side that fits the window and meets no shown page, trying its own side, the opposite one, then the two across (`web/src/tooltipSide.ts`), the shell's rectangles of the pages the last sync showed being the ones it avoids (`visiblePageRects`).

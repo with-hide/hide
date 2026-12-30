@@ -21,8 +21,8 @@ use crate::node_access::{LinkAnswer, LinkError, NodeLink};
 use hide_node_link::protocol::Call;
 use serde_json::{Value, json};
 
-const DEVICE: &str = "mini";
-const CHECKOUT: &str = "/srv/repo.worktrees/topic";
+pub(super) const DEVICE: &str = "mini";
+pub(super) const CHECKOUT: &str = "/srv/repo.worktrees/topic";
 const CALLER: &str = "w2:p0";
 
 /// The device's node: its panes start the engine's own shell. It reads
@@ -269,6 +269,9 @@ fn device_engine(device: Arc<Mutex<Device>>) -> Fake {
                 device.panes.retain(|(pane, _)| *pane != params["pane"]);
                 reply(())
             }
+            // The pane a checkout the operator chose brings forward: the
+            // core keeps its own choice when the engine has no answer.
+            "pane_layout" => refused("pane_not_found", "no such pane"),
             other => panic!("unexpected {other}"),
         }
     })
@@ -300,7 +303,7 @@ pub(super) struct Spawner {
 
 /// A registered caller agent in pane `w2:p0` of the connected device `mini`,
 /// working in `CHECKOUT`.
-fn spawner() -> Spawner {
+pub(super) fn spawner() -> Spawner {
     let turn = crate::coordination::SPAWN_TURN
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -547,9 +550,16 @@ impl Spawner {
                 task: None,
                 brief: ask.brief.map(str::to_owned),
                 beside: ask.beside,
+                group: None,
                 profile: None,
             },
         )
+    }
+
+    /// Whether the branch the next spawn asks for has no worktree yet, so
+    /// the spawn makes it.
+    pub(super) fn unmade(&self, unmade: bool) {
+        self.device.lock().unwrap().unmade = unmade;
     }
 
     pub(super) fn ledger(&self) -> ledger::Ledger {
@@ -1092,6 +1102,7 @@ impl Spawner {
                         task,
                         brief: None,
                         beside,
+                        group: None,
                         profile: None,
                     },
                 },
@@ -1142,6 +1153,7 @@ impl Spawner {
                 }),
                 brief: Some("the run's prompt".into()),
                 beside: false,
+                group: None,
                 profile: None,
             },
         )
@@ -1228,7 +1240,7 @@ fn a_spawn_without_repo_or_branch_starts_the_child_in_the_callers_folder() {
 }
 
 /// `CHECKOUT` as a device's helper reads it: a Project of `kind`.
-fn project(kind: hide_project::ProjectKind) -> hide_project::ProjectFacts {
+pub(super) fn project(kind: hide_project::ProjectKind) -> hide_project::ProjectFacts {
     hide_project::ProjectFacts {
         root: CHECKOUT.into(),
         checkout_root: CHECKOUT.into(),
@@ -1240,7 +1252,7 @@ fn project(kind: hide_project::ProjectKind) -> hide_project::ProjectFacts {
 
 /// The device's helper answers `fact` for `CHECKOUT`, and its catalog
 /// follows.
-fn device_read(spawner: &Spawner, fact: Fact) {
+pub(super) fn device_read(spawner: &Spawner, fact: Fact) {
     let mut runtime = spawner.runtime.lock().unwrap();
     let facts = runtime.device_facts.entry(DEVICE.into()).or_default();
     facts.facts.insert(CHECKOUT.into(), fact);
@@ -1401,6 +1413,7 @@ impl Spawner {
                 task: None,
                 brief: None,
                 beside: false,
+                group: None,
                 profile: None,
             },
         )
@@ -1428,7 +1441,7 @@ fn a_folder_of_a_device_whose_projects_have_not_arrived_is_loading() {
     assert_temporary(&spawner.runtime, DEVICE, FOLDER);
 }
 
-fn owner(spawner: &Spawner, device: &str, path: &str) {
+pub(super) fn owner(spawner: &Spawner, device: &str, path: &str) {
     let mark = crate::checkout_owner::owner_mark(device, path);
     spawner.device.lock().unwrap().owners = vec![("w2".into(), Some(mark))];
 }

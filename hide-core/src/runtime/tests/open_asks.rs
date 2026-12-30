@@ -22,7 +22,7 @@ fn session() -> SessionIdentity {
     }
 }
 
-fn ask(id: &str, text: &str, at: u64) -> MissedWork {
+pub(super) fn ask(id: &str, text: &str, at: u64) -> MissedWork {
     MissedWork {
         id: id.into(),
         kind: MissedKind::Ask,
@@ -37,12 +37,17 @@ fn ask(id: &str, text: &str, at: u64) -> MissedWork {
         creating: false,
         reason: None,
         reopened: false,
+        operator_only: None,
         given: false,
         quote: None,
+        quoted_at_unix_ms: None,
+        first: None,
     }
 }
 
-fn summaries(asks: Vec<MissedWork>) -> std::collections::BTreeMap<String, ProjectLinkSummary> {
+pub(super) fn summaries(
+    asks: Vec<MissedWork>,
+) -> std::collections::BTreeMap<String, ProjectLinkSummary> {
     let work = SessionWorkSummary {
         session: session(),
         title: "모바일 출시".into(),
@@ -73,7 +78,7 @@ fn summaries(asks: Vec<MissedWork>) -> std::collections::BTreeMap<String, Projec
 
 /// A runtime whose Hide AI reads the sessions' turns, holding `asks` for the
 /// lead's session.
-fn asking(asks: Vec<MissedWork>) -> Runtime {
+pub(super) fn asking(asks: Vec<MissedWork>) -> Runtime {
     let mut runtime = runtime();
     runtime.ai_settings = Some(hide_ai::settings::AiSettings {
         enabled: true,
@@ -89,7 +94,7 @@ fn asking(asks: Vec<MissedWork>) -> Runtime {
 }
 
 /// The lead's row as the engine sends it, at rest or working.
-fn row(status: &str) -> SidebarAgentSnapshot {
+pub(super) fn row(status: &str) -> SidebarAgentSnapshot {
     let payload: crate::sidebar::SessionSnapshotPayload =
         serde_json::from_value(json!({"agents": [
             {"pane_id": "lead", "workspace_id": "w1", "tab_id": "w1:t1", "terminal_id": "t-lead",
@@ -109,9 +114,20 @@ fn laid(runtime: &mut Runtime, row: SidebarAgentSnapshot) -> SidebarAgentSnapsho
 }
 
 fn operator_request(at: u64) -> crate::request_view::RowFacts {
+    operator_said(&[("응 스테이징 먼저", at)])
+}
+
+/// The facts of a row whose operator sent `messages`, oldest first.
+fn operator_said(messages: &[(&str, u64)]) -> crate::request_view::RowFacts {
+    let mut answered = crate::session_answer::Answered::default();
+    for (text, at) in messages {
+        answered.note(text, *at);
+    }
+    let (text, at) = *messages.last().unwrap();
     crate::request_view::RowFacts {
+        answered,
         operator_request: Some(Request {
-            text: "응 스테이징 먼저".into(),
+            text: text.into(),
             offset: None,
             cut: false,
             images: 0,
@@ -123,7 +139,7 @@ fn operator_request(at: u64) -> crate::request_view::RowFacts {
     }
 }
 
-fn ids(row: &SidebarAgentSnapshot) -> Vec<String> {
+pub(super) fn ids(row: &SidebarAgentSnapshot) -> Vec<String> {
     row.open_asks
         .iter()
         .flat_map(|asks| asks.items.iter().map(|item| item.id.clone()))
@@ -136,6 +152,8 @@ fn a_question_still_waiting_holds_a_resting_root_row_in_needs_you_and_counts_the
         ask("m2", "영문 사업자명 알려주기", ASKED + 10),
         MissedWork {
             quote: Some("로그를 볼 Google 계정을 알려 주세요.".into()),
+            quoted_at_unix_ms: Some(ASKED + 20),
+            operator_only: Some(true),
             ..ask("m1", "중계 서버 로그 Google 계정 알려주기", ASKED)
         },
     ]);
@@ -164,10 +182,17 @@ fn a_question_still_waiting_holds_a_resting_root_row_in_needs_you_and_counts_the
         "lead-session"
     );
     // Each carries the sentence its answer asks it in, for the thread's
-    // question line; one recorded without it carries none.
+    // question line, and when a later answer asked it again in it, apart from
+    // when it was first asked; one recorded without them carries none.
     let items = &serde_json::to_value(&row).unwrap()["open_asks"]["items"];
     assert_eq!(items[0]["quote"], "로그를 볼 Google 계정을 알려 주세요.");
+    assert_eq!(items[0]["at_unix_ms"], ASKED);
+    assert_eq!(items[0]["quoted_at_unix_ms"], ASKED + 20);
     assert!(items[1].get("quote").is_none());
+    assert!(items[1].get("quoted_at_unix_ms").is_none());
+    // And whether only a person can settle it, where the record says so.
+    assert_eq!(items[0]["operator_only"], true);
+    assert!(items[1].get("operator_only").is_none());
 }
 
 #[test]
@@ -196,6 +221,47 @@ fn what_the_operator_sends_after_a_question_takes_it_off_the_row_until_hide_ai_r
     let mut earlier = row("idle");
     earlier.row_facts = Some(operator_request(ASKED - 1));
     assert_eq!(ids(&laid(&mut runtime, earlier)), ["m1"]);
+}
+
+/// A message that names the questions it answers takes those alone off the
+/// row at once; one sent after it, before Hide AI read either, leaves them
+/// answered, and a message that names none takes the rest.
+#[test]
+fn an_answer_that_names_its_questions_leaves_the_others_on_the_row() {
+    let mut runtime = asking(vec![
+        ask("m1", "합칠까요?", ASKED),
+        ask("m2", "옛 가지를 지울까요?", ASKED),
+        ask("m3", "이름은 무엇으로 할까요?", ASKED),
+    ]);
+    let mut stands = |messages: &[(&str, u64)]| {
+        let mut answered = row("idle");
+        answered.row_facts = Some(operator_said(messages));
+        let shown = laid(&mut runtime, answered);
+        (ids(&shown), shown.group)
+    };
+    let two = "> [질문에 답함] 합칠까요?\n\n응\n\n> [질문에 답함] 이름은 무엇으로 할까요?\n\n> [x] 처럼\n\n짧게";
+    let last = "> [Replied to a question] 옛 가지를 지울까요?\n\n아니";
+    assert_eq!(
+        stands(&[(two, ASKED + 1)]),
+        (vec!["m2".to_owned()], "needs_you".to_owned())
+    );
+    assert_eq!(
+        stands(&[("먼저 볼게", ASKED - 1), (two, ASKED + 1)]).0,
+        ["m2"]
+    );
+    assert!(stands(&[(two, ASKED + 1), (last, ASKED + 2)]).0.is_empty());
+    assert!(
+        stands(&[(two, ASKED + 1), ("다 알아서 해", ASKED + 2)])
+            .0
+            .is_empty()
+    );
+    assert!(
+        stands(&[("다 알아서 해", ASKED + 1), (last, ASKED + 2)])
+            .0
+            .is_empty()
+    );
+    // An answer from before the question was asked again does not answer it.
+    assert_eq!(stands(&[(last, ASKED - 1)]).0.len(), 3);
 }
 
 #[test]

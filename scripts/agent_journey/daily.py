@@ -45,7 +45,7 @@ from agent_live_check.runtime import runnable
 
 from . import account, provider_limit
 from .cells import EXCLUDED_AGENTS, FAIL, NOT_MEASURED, PASS
-from .local import agy_login_refusal
+from .local import UNSTARTED, agy_login_refusal
 from .runner_python import LABEL
 
 CHECKOUT = Path(__file__).resolve().parents[2]
@@ -582,7 +582,7 @@ def run(settings):
                     (CHECKOUT / "contracts/agent-journey.json").read_text())}
                 # Whether each agent is signed in is its own answer, asked first.
                 before = {key: check_outside(owner, kind, stream, env)
-                          for key, kind in kinds.items() if key not in EXCLUDED_AGENTS}
+                          for key, kind in kinds.items() if key not in EXCLUDED_AGENTS and kind not in UNSTARTED}
                 answering = [key for key, state in before.items() if state == "answers"]
                 measured = {}
                 if answering:
@@ -601,7 +601,7 @@ def run(settings):
                     recheck(measured.values(), kinds, lambda kind: check_outside(owner, kind, stream, env))
                 record["agents"] = [
                     {"id": key, "cli": None, "cells": {}, "failed": [], "result": "excluded"}
-                    if key in EXCLUDED_AGENTS else measured.get(key) or unmeasured(key, before[key])
+                    if key in EXCLUDED_AGENTS or kinds[key] in UNSTARTED else measured.get(key) or unmeasured(key, before[key])
                     for key in kinds]
             record["run"] = "setup or cleanup failure" if record["exit"] == 2 else "ok"
         except Stage as stage:

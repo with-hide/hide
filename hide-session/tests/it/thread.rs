@@ -149,7 +149,10 @@ const SAMPLES: &[Sample] = &[
         task: "antigravity-1.4.11",
         place: |home, cwd, folder| {
             let id = "c776c564-b0a3-4856-a0cf-85b005a64314";
-            let transcript = hide_session::antigravity::transcript(home, id);
+            let transcript = hide_session::antigravity::transcript(
+                &home.join(".gemini/antigravity-cli/brain"),
+                id,
+            );
             install(&folder.join("transcript_full.jsonl"), &transcript, cwd);
             // agy's index row is what proves the conversation's checkout.
             let folder = home.join(".gemini/antigravity-cli");
@@ -186,6 +189,15 @@ const SAMPLES: &[Sample] = &[
         place: |home, cwd, folder| {
             let database = crate::hermes::store(home, cwd, &folder.join("state.sql"));
             let id = crate::hermes::newest_session(&database);
+            (database.join(&id), scope(&id, cwd))
+        },
+    },
+    Sample {
+        format: SessionFormat::OpenCode,
+        task: "opencode-2.6.7",
+        place: |home, cwd, folder| {
+            let database = crate::opencode::store(home, cwd, &folder.join("opencode.sql"));
+            let id = crate::opencode::only_session(&database);
             (database.join(&id), scope(&id, cwd))
         },
     },
@@ -359,13 +371,12 @@ impl Placed {
         pages.into_iter().rev().flatten().collect()
     }
 
-    /// The file the session is kept in: its own, or Hermes's database, which
-    /// the session's path lies below.
+    /// The file the session is kept in: its own, or the database of every
+    /// session, which the session's path lies below.
     fn file(&self) -> &Path {
-        if self.agent == Agent::Hermes {
-            self.path.parent().unwrap()
-        } else {
-            &self.path
+        match self.path.parent() {
+            Some(database) if database.is_file() => database,
+            _ => &self.path,
         }
     }
 
@@ -579,12 +590,14 @@ fn every_agents_sample_reads_to_the_task_it_recorded() {
 /// every call says when it started and every finished result when it ended,
 /// and it finds the answer a question Hide found was asked in, so every
 /// answer says when it was written, from the record's own time: the samples
-/// were recorded on 2026-10-30, and Hermes's on 2026-12-26.
+/// were recorded on 2026-10-30, Hermes's on 2026-12-26 and OpenCode's on
+/// 2026-12-28.
 #[test]
 fn every_call_finished_result_and_answer_carries_when_it_was_written() {
     const DAY: u64 = 24 * 60 * 60 * 1000;
     let recorded = |format| match format {
         SessionFormat::Hermes => 1_798_243_200_000_u64, // 2026-12-26T00:00:00Z
+        SessionFormat::OpenCode => 1_798_416_000_000,   // 2026-12-28T00:00:00Z
         _ => 1_793_318_400_000,                         // 2026-10-30T00:00:00Z
     };
     // Cursor's record keeps a tool step's kind and no call, time or answer
@@ -675,6 +688,7 @@ fn every_command_call_names_the_folder_it_ran_in_where_its_record_says_it() {
                 | SessionFormat::Pi
                 | SessionFormat::Omp
                 | SessionFormat::Hermes
+                | SessionFormat::OpenCode
         );
         let folders = Placed::new(sample)
             .read_all()
@@ -749,7 +763,7 @@ fn every_declaration_matches_its_converter_and_has_a_sample() {
         .iter()
         .map(|sample| sample.format)
         .collect::<Vec<_>>();
-    for row in ADAPTERS.iter().chain([SessionFormat::Hermes.adapter()]) {
+    for row in ADAPTERS {
         let Some(format) = row.session else {
             assert!(
                 matches!(row.thread, Support::Unsupported(_)),
@@ -1913,7 +1927,10 @@ fn a_forward_page_leaves_an_unfinished_last_record_to_the_next_read() {
         |cursor: &ThreadCursor| serde_json::to_value(cursor).unwrap()["position"].clone();
     for sample in SAMPLES {
         // Stores, not files of lines.
-        if matches!(sample.format, SessionFormat::Cursor | SessionFormat::Hermes) {
+        if matches!(
+            sample.format,
+            SessionFormat::Cursor | SessionFormat::Hermes | SessionFormat::OpenCode
+        ) {
             continue;
         }
         let placed = Placed::new(sample);

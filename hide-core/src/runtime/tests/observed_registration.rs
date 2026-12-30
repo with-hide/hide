@@ -647,6 +647,7 @@ fn observed_registration_yields_to_spawn_fork_rebind_and_succession() {
                 to: to_actor,
                 pane: "w1:p3-new".into(),
                 terminal_id: Some("terminal-w1:p3-new".into()),
+                session: None,
             },
         );
         // Mark `w1:p5-fork` as an in-flight fork whose `link_fork` has not run yet.

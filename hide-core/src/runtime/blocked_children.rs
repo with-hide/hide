@@ -90,7 +90,7 @@ impl BlockedChildren {
                 self.starts.remove(&row.pane_id);
                 self.ended.push(row.pane_id.clone());
             }
-            if row.blocked {
+            if row.blocked || crate::agent_state::stopped_at_limit(row) {
                 // A child whose lineage a restore has not given back yet
                 // keeps its block and lays nothing until it has.
                 let child = row.delegated && row.lineage_parent_pane_id.is_some();
@@ -125,6 +125,9 @@ impl BlockedChildren {
             .iter()
             // A person's turn skips the parent, which cannot sign in for it.
             .filter(|row| row.declared_human_turn.is_none())
+            // A child at its usage limit is told by its turn's end, which says
+            // so (`runtime::child_ends`).
+            .filter(|row| row.blocked)
             .filter_map(|row| {
                 let since = row.blocked_since_unix_ms?;
                 let key = format!("{}:{since}", row.pane_id);

@@ -40,6 +40,8 @@ pub const GONE: &str = crate::launch::PROFILE_GONE;
 pub const BUILT_IN: &str = "profile_builtin";
 /// The machine's node predates profiles (D-04).
 pub const UNSUPPORTED: &str = crate::launch::PROFILES_UNSUPPORTED;
+/// The profile's account holds no sign-in, so nothing can go on in it.
+pub const SIGNED_OUT: &str = "profile_signed_out";
 /// The machine's profiles have not been read yet.
 pub const UNREAD: &str = "profiles_unread";
 /// The machine did not answer.
@@ -233,6 +235,17 @@ pub(crate) enum ScreenChange {
         env: Vec<(String, String)>,
         #[serde(default)]
         default: bool,
+        #[serde(default)]
+        shares: bool,
+        /// In a new account, whose place its machine makes.
+        #[serde(default)]
+        new_account: bool,
+    },
+    /// Whether its account shares the default one's rules, skills and
+    /// commands.
+    Share {
+        id: String,
+        on: bool,
     },
     /// The edit form's whole state: its name, program and variables.
     Edit {
@@ -291,6 +304,12 @@ pub(crate) enum Change {
         program: Option<String>,
         env: Vec<(String, String)>,
         default: bool,
+        shares: bool,
+        new_account: bool,
+    },
+    Share {
+        id: ProfileId,
+        on: bool,
     },
     Edit {
         id: ProfileId,
@@ -663,6 +682,8 @@ impl Prepared {
                 program,
                 env,
                 default,
+                shares,
+                new_account,
             } => self.apply(
                 ProfileOp::Add {
                     kind: kind.clone(),
@@ -671,6 +692,15 @@ impl Prepared {
                     program: program.clone(),
                     env: env.clone(),
                     default: *default,
+                    shares: *shares,
+                    new_account: *new_account,
+                },
+                self.version,
+            ),
+            Change::Share { id, on } => self.apply(
+                ProfileOp::Share {
+                    id: id.clone(),
+                    on: *on,
                 },
                 self.version,
             ),
@@ -807,7 +837,10 @@ impl Prepared {
             Change::Add { .. } => {
                 json!({"machine": self.machine, "profile": done.added.as_ref().and_then(listed)})
             }
-            Change::Edit { id, .. } | Change::Default { id, .. } | Change::Reinstall { id } => {
+            Change::Edit { id, .. }
+            | Change::Share { id, .. }
+            | Change::Default { id, .. }
+            | Change::Reinstall { id } => {
                 json!({"machine": self.machine, "profile": listed(id)})
             }
             Change::Remove { id, projects } => json!({

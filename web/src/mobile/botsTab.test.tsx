@@ -11,7 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { pr, project } from "./prFixture";
 import type { PhoneAgent, PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import type { DeskAgent } from "../snapshot";
-import { freshPage, importPhoneApp, openHead, openPairing, pageRoot, phoneScreen, readable, onView } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, openHead, openPairing, pageRoot, phoneScreen, readable, onView } from "./testPage";
 import { notice } from "../../test/notices";
 
 // Talk mode is hidden in the product for now (`TALK_OFFERED`, operator 2026-12-20); the phone's talk tests keep it offered.
@@ -39,7 +39,7 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close() {}
 }
@@ -396,7 +396,7 @@ async function connect(fakeTimers = false, hello: { find?: boolean; thread_look?
 
 importPhoneApp();
 
-/** Where a scroller of the page was put, read from the `scrollTop` it was given over content `scrollHeight` 900 px tall. */
+/** Where a scroller of the page was put, read from the `scrollTop` it was given over content `scrollHeight` 900 px tall: a conversation that opens at its end is put nowhere, since its box counts from there (`EndScroller`). */
 function scrollPlaces(): number[] {
   const places: number[] = [];
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(900);
@@ -497,9 +497,9 @@ it("wears the chip of each mission a thread at work stands for, edged while the 
     const chips = [...q('[data-phone-bot-work="12"]')!.querySelectorAll<HTMLElement>("[data-phone-row-mission]")];
     // A mission the phone was not sent draws nothing, as a Conductor row's does not.
     expect(chips.map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["m8", "m7"]);
-    expect(chips[0]!.textContent).toContain("!");
+    expect(chips[0]!.dataset.phoneRowMissionTurn).toBe("true");
     expect(chips[0]!.className).toContain("border-warning");
-    expect(chips[1]!.textContent).not.toContain("!");
+    expect(chips[1]!.dataset.phoneRowMissionTurn).toBeUndefined();
     expect(chips[1]!.className).not.toContain("border-warning");
     const sent = calls().length;
     await click('[data-phone-row-mission-open="m8"]');
@@ -650,10 +650,9 @@ it("draws an older computer's posts as messages, each with its thread's line, op
   try {
     await serve({ ...BOTS, rows: [row(11, { text: "Ship the notes", state: "done", mark: "done", at_unix_ms: NOW - 120_000 }), row(12, { files: 2 })] });
     await click('[data-phone-tab="agents"]');
-    // jsdom lays nothing out: the room's scroller reads as 900 px tall inside, and each place it is scrolled to is kept.
     const placed = scrollPlaces();
     await click('[data-phone-bot="deploy"] button');
-    expect(placed.at(-1)).toBe(900);
+    expect([q("[data-end-first] [data-desk-chat]") !== null, placed]).toEqual([true, []]);
     expect(all("[data-desk-user-words]").map((one) => one.textContent)).toEqual(["Ship the notes", "Check the 1.3.1 signing"]);
     expect(all("[data-desk-line]").map((one) => one.getAttribute("data-desk-line"))).toEqual(["11", "12"]);
     expect(all("[data-desk-thread-day]")).toHaveLength(1);
@@ -744,8 +743,8 @@ it("draws a thread's question as one line of 내 차례 that opens the thread at
     expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
     const placed = scrollPlaces();
     await answer({ ok: true, value: page() });
-    // It opens at its newest line, where the waiting card stands, as the desktop's thread does (useConversationFoot).
-    expect(placed.at(-1)).toBe(900);
+    // It opens at its newest line, where the waiting card stands, as the desktop's thread does.
+    expect([q("[data-end-first] [data-desk-chat]") !== null, placed]).toEqual([true, []]);
     // The desktop's thread at the phone's size: its head names the thread, and the card is the desktop's, headed by the asking bot.
     expect(q("[data-phone-thread-title]")!.textContent).toBe("#12 Check the 1.3.1 signing");
     expect(q("[data-desk-ask-card=waiting]")!.getAttribute("aria-label")).toBe("Bot deploy asks you");

@@ -669,6 +669,9 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
   // Where background work started, by its `bg:` id, until the first end after it takes it: the one join of an end to
   // its start, over every page this thread holds, so what a line says never depends on where a page begins.
   const starts = new Map<string, { start: BackgroundStart; atMs: number | null }>();
+  // Each stop drawn from the result of the call that stopped the work, which names no starting call, by its `bg:` id: a
+  // notice of the same stop may follow and does name it (a subagent Claude Code stopped at work), wherever a page begins.
+  const stops = new Map<string, Extract<ThreadLine, { kind: "background" }>>();
   const questions = new Map<string, Extract<ThreadLine, { kind: "question" }>>();
   // Each question call's questions' ids as its record gave them, to find the one an answer names by id.
   const askedIds = new Map<string, (string | null)[]>();
@@ -761,7 +764,17 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           const blocks = (update.content ?? []).flatMap((item) => (item.type === "content" ? [item.content] : []));
           const output = blocks.map(textOf).join("\n");
           const cut = blocks.some((block) => block.type === "text" && block._meta?.hide?.truncated === true);
-          lines.push({ kind: "background", id: update.toolCallId, at: id, end, command: call?.input ?? null, durationMs, output: output || null, cut });
+          const told = stops.get(update.toolCallId);
+          stops.delete(update.toolCallId);
+          // The notice names the call that started the run it ends: another one is work continued since, stopped again.
+          if (told && recorded.result === "stopped" && recorded.call !== undefined && recorded.call === (told.end.call ?? recorded.call)) {
+            // The same stop told again keeps its one line and place, and adds what only this telling says.
+            Object.assign(told, { end: { ...told.end, ...recorded }, durationMs: recorded.duration_ms ?? told.durationMs, output: output || null, cut });
+            return;
+          }
+          const line: Extract<ThreadLine, { kind: "background" }> = { kind: "background", id: update.toolCallId, at: id, end, command: call?.input ?? null, durationMs, output: output || null, cut };
+          if (recorded.result === "stopped" && recorded.call === undefined) stops.set(update.toolCallId, line);
+          lines.push(line);
           return;
         }
         const part = parts[update.toolCallId];
@@ -1068,8 +1081,9 @@ export type AskSentence = { from: number; to: number };
  * press does nothing on.
  *
  * Time decides whether the message is there: the agent's words written no
- * later than the question was found (`_meta.hide.at_ms`), every piece of
- * them, since none is folded away. The agent's own
+ * later than the question was found (`_meta.hide.at_ms`), or than a later
+ * answer asked it again in the sentence it keeps now (`quoted_at_unix_ms`),
+ * every piece of them, since none is folded away. The agent's own
  * sentence only decides what of it to light: the newest of them that holds
  * the sentence, lit at the sentence, since the core checked it against the
  * turn's answer messages together; when none holds it as the core read it (a
@@ -1078,10 +1092,10 @@ export type AskSentence = { from: number; to: number };
  * them with no sentence lit. What is lit is measured in the words as drawn
  * (`unquotedMentions`), so a quoted mention before it moves nothing.
  */
-export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: number; quote?: string }, { olderLeft, settled }: { olderLeft: boolean; settled: boolean }):
+export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: number; quote?: string; quoted_at_unix_ms?: number }, { olderLeft, settled }: { olderLeft: boolean; settled: boolean }):
   | { state: "found"; line: Extract<ThreadLine, { kind: "agent" }>; sentence: AskSentence | null }
   | { state: "unknown" | "gone" } {
-  const answers = answersBy(turns, ask.at_unix_ms);
+  const answers = answersBy(turns, ask.quoted_at_unix_ms ?? ask.at_unix_ms);
   const newest = answers[0];
   if (newest) {
     if (!ask.quote) return { state: "found", line: newest, sentence: null };

@@ -121,11 +121,7 @@ impl RowMark {
             return Self::Waiting;
         }
         if agent.group == "done" {
-            return if finished_verdict(agent) {
-                Self::Done
-            } else {
-                Self::Unread
-            };
+            return Self::to_read(stop_verdict(agent));
         }
         if demand == AgentDemand::None && activity == AgentActivity::Unknown {
             return Self::Unknown;
@@ -715,7 +711,8 @@ pub mod phone {
     /// One question a session put to the operator that still waits, as the
     /// row carries it (`OpenAskSnapshot`): the record's id, Hide AI's one
     /// sentence for it, when it was asked and the agent's own sentence that
-    /// asks it, which the conversation lights when the tray's row is pressed.
+    /// asks it, which the conversation lights when the tray's row is pressed,
+    /// with when a later answer asked it again in that sentence.
     #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
     pub struct PhoneOpenAsk {
         pub id: String,
@@ -723,6 +720,8 @@ pub mod phone {
         pub at_unix_ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub quote: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub quoted_at_unix_ms: Option<u64>,
     }
 
     /// What a parent's descendants are doing, counted as its pills draw them.

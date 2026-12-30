@@ -10,6 +10,7 @@ import { DemoBar } from "./Demo";
 import { StillReaderContext } from "../pageStills";
 import { SentFileOpenerContext, SentPictureReaderContext } from "../sentPictures";
 import { LinkOpenContext, type LinkOpener } from "../linkOpen";
+import { DrawnPlain } from "../MarkdownText";
 import { PicturePreview } from "../components/conversation/image-preview";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { openSentFile, phoneSentPictures, phoneStillSource } from "./stills";
@@ -43,7 +44,8 @@ export function App() {
  * What the desktop's parts the phone draws with need around them: the hints of a part's buttons (`ImagePreview`'s ‹ ›, which
  * a press never opens), the readers of a mission step's kept pictures and of the pictures the operator sent, over the phone
  * link (`pageStills.ts`, `sentPictures.ts`, `stills.ts`), the second only from a computer that sends them, and the one picture
- * a conversation has open large (`PicturePreview`), which a session's and a bot thread's messages open theirs in.
+ * a conversation has open large (`PicturePreview`), which a session's and a bot thread's messages open theirs in. Every message is
+ * drawn without an editor (`DrawnPlain`).
  */
 function Shared({ children }: { children: ReactNode }) {
   // A picture is read only over a live link, so a short loss spends none of its tries; what is drawn stays, and a file stays a press.
@@ -58,7 +60,7 @@ function Shared({ children }: { children: ReactNode }) {
             <LinkOpenContext.Provider value={PHONE_LINKS}>
               <ThreadAutos.Provider value={PHONE_THREAD_AUTOS}>
                 <TalkBots.Provider value={PHONE_TALK_BOTS}>
-                  <PicturePreview>{children}</PicturePreview>
+                  <DrawnPlain.Provider value><PicturePreview>{children}</PicturePreview></DrawnPlain.Provider>
                 </TalkBots.Provider>
               </ThreadAutos.Provider>
               <SentFileViewer />

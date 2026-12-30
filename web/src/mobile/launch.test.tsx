@@ -8,6 +8,8 @@ import { patch, usePhone } from "./store";
 import { ON_VIEW } from "./testPage";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+// jsdom has none, and a conversation watches what it holds.
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
 const initial = usePhone.getState();
 afterEach(() => { usePhone.setState(initial, true); vi.unstubAllGlobals(); });
 

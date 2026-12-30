@@ -191,6 +191,7 @@ mod tests {
             state,
             why: None,
             location: None,
+            settings: None,
             repairs: crate::model::reinstall_repairs(state, None, true),
         };
         let kit = |id: &str, hook| crate::model::KitSnapshot {

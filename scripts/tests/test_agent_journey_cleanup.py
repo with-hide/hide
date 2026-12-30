@@ -180,9 +180,7 @@ class LocalStarts(unittest.TestCase):
         for row in active_rows(load_contract(Path(__file__).resolve().parents[2])):
             kind, update = row["agent_cli"], row["fake_home"]["auto_update"]
             with self.subTest(kind=kind):
-                # What the route makes before it: the agent's private folder.
-                if ROUTES[kind]["config"]:
-                    private_directory(home / ROUTES[kind]["config"])
+                # The route makes no folder of its own before it for an agent whose login it copies none of.
                 variables, reason = update_check(kind, home, update)
                 if reason:
                     left_on[kind] = reason
@@ -197,6 +195,9 @@ class LocalStarts(unittest.TestCase):
                     if kind == "codex":
                         # The trust the run records after it keeps the file one Codex reads.
                         trust_codex(path, self.base / "repository")
+                    if path.suffix == ".yaml":
+                        self.assertIn(f"{update['key']}: {update['value']}", path.read_text().splitlines())
+                        continue
                     held = (tomllib.loads if path.suffix == ".toml" else json.loads)(path.read_text())
                     self.assertEqual(held[update["key"]], json.loads(update["value"]))
         # Every other agent's check is off; these two only print a notice, and say why theirs stays.

@@ -2256,6 +2256,31 @@ fn a_turn_refused_for_the_usage_limit_skips_the_run_without_a_retry() {
     assert_eq!(harness.closed(), [pane]);
 }
 
+/// An agent that shows its used-up limit on its screen alone (Codex CLI)
+/// reports no refusal and its turn reads finished: the run is skipped for the
+/// limit all the same, never told as a success.
+#[test]
+fn a_run_whose_agent_only_shows_the_usage_limit_is_skipped_too() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    harness.tick(1);
+    let pane = pane_of(&intent(&id, 1, 1));
+    harness.show(&pane, working);
+    harness.tick(1);
+    harness.show(&pane, |row| {
+        row.set_activity("stopped");
+        row.demand = "error".into();
+        row.at_limit = true;
+        row.completed = true;
+    });
+    harness.tick(1);
+    let records = harness.records(&id);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["reason"]["kind"], "usage_limit");
+    assert_eq!(harness.closed(), [pane]);
+}
+
 /// B31, docs/TESTING.md (Upgrading a released state folder): the old Home a
 /// released build registered, on a machine whose `~/hide` now holds the
 /// automations' folder beside the marker and nothing of the operator's, is

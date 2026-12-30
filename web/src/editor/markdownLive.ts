@@ -465,7 +465,7 @@ function normalLabel(label: string): string {
 }
 
 /** The label a reference link looks up: its own `[label]`, or its text when it has none (`[text]`, `[text][]`). */
-function referenceLabel(node: SyntaxNode, doc: Text): string {
+function referenceLabel(node: SyntaxNode, doc: Read): string {
   const label = node.getChild("LinkLabel");
   const own = label ? normalLabel(doc.sliceString(label.from, label.to)) : "";
   if (own) return own;
@@ -515,28 +515,34 @@ export function bareAddress(raw: string): string {
   return raw;
 }
 
-/**
- * What a link (`enclosingLink`) opens: a link's target, or its definition's
- * when it names a label; an autolink's or a bare address as the web reads it
- * (`bareAddress`); null when it has none.
- */
-export function linkHref(link: SyntaxNode, doc: Text, tree: Tree): string | null {
-  const target = linkAddress(link);
-  if (link.name !== "Link") return target ? bareAddress(doc.sliceString(target.from, target.to)) : null;
-  if (target) return doc.sliceString(target.from, target.to);
-  const label = referenceLabel(link, doc);
-  let href: string | null = null;
+/** What reads a stretch of the text, a document or a plain string. */
+type Read = Pick<Text, "sliceString">;
+
+/** The address each label is defined with (`[label]: address`), the first where one is defined twice. */
+export function linkDefinitions(tree: Tree, doc: Read): ReadonlyMap<string, string> {
+  const found = new Map<string, string>();
   tree.iterate({
-    enter: (ref) => {
-      if (href !== null) return false;
-      if (ref.name !== "LinkReference") return;
-      const own = ref.node.getChild("LinkLabel");
-      const url = ref.node.getChild("URL");
-      if (own && url && normalLabel(doc.sliceString(own.from, own.to)) === label) href = doc.sliceString(url.from, url.to);
+    enter: ({ name, node }) => {
+      if (name !== "LinkReference") return;
+      const own = node.getChild("LinkLabel");
+      const url = node.getChild("URL");
+      const label = own && normalLabel(doc.sliceString(own.from, own.to));
+      if (label && url && !found.has(label)) found.set(label, doc.sliceString(url.from, url.to));
       return false;
     },
   });
-  return href;
+  return found;
+}
+
+/**
+ * What a link (`enclosingLink`) opens: a link's target, or its definition's
+ * (`linkDefinitions`) when it names a label; an autolink's or a bare address as the web reads it
+ * (`bareAddress`); null when it has none.
+ */
+export function linkHref(link: SyntaxNode, doc: Read, definitions: ReadonlyMap<string, string>): string | null {
+  const target = linkAddress(link);
+  if (link.name !== "Link") return target ? bareAddress(doc.sliceString(target.from, target.to)) : null;
+  return target ? doc.sliceString(target.from, target.to) : (definitions.get(referenceLabel(link, doc)) ?? null);
 }
 
 /** The link's visible text: the range between `[` and `]`, the first two of

@@ -27,6 +27,7 @@ fn work_listed(runtime: &mut Runtime) {
         state: hide_kit::ComponentState::Installed,
         why: None,
         location: None,
+        settings: None,
         repairs: false,
     };
     kit.agents = vec![crate::model::KitAgentSnapshot {
@@ -56,6 +57,7 @@ fn work_listed(runtime: &mut Runtime) {
             empty_env_keys: Vec::new(),
             version: 1,
             program_words: false,
+            shares: false,
             install: None,
             folder: None,
             hook: Some(installed),
@@ -147,6 +149,7 @@ fn reviewer(profile: Option<&str>) -> Command {
             plan_node: None,
             plan: None,
             beside: true,
+            group: None,
             profile: profile.map(str::to_owned),
         },
     }
@@ -1040,6 +1043,7 @@ fn a_node_worker_starts_at_its_local_only_destination_in_any_spelling_of_the_pro
             plan_node: None,
             plan: None,
             beside: false,
+            group: None,
             profile: None,
         },
     };

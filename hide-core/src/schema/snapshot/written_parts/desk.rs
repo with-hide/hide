@@ -260,7 +260,7 @@ pub(super) fn written() -> Vec<Written> {
                 at_ms: 1,
                 state: DeskReplyState::Done,
                 bot: Some(text("bot")),
-                mission_wake: true,
+                wake: true,
                 thought_ms: Some(1),
                 end: Some(desk_reply_end()),
                 lines: vec![DeskTurnLine::Tool {
@@ -799,6 +799,7 @@ fn desk_job_snapshot() -> DeskJobSnapshot {
         read: true,
         mission: Some(desk_job_mission()),
         workers: vec![text("workers")],
+        no_retry: true,
         thread: Some(1),
         bot: Some(text("bot")),
     }

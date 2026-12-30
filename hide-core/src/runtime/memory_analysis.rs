@@ -26,6 +26,7 @@ use super::memory::{
     session_conversation, session_stat, trusted_memory_receipts,
 };
 use super::memory_evidence::{CheckoutFacts, check_evidence};
+use super::memory_habits::HabitWaits;
 use super::memory_verify::{CheckProgress, check_before_suggestion, reverify_pending};
 use super::*;
 use crate::labels::worker::{MemoryHandoff, MemorySession, SightedMemoryReceipt};
@@ -82,6 +83,12 @@ const FAILED_READS_LIMIT: usize = 4096;
 /// size and modification time).
 type FailedReads = HashMap<(&'static str, MemorySession), (u64, Option<u64>)>;
 
+/// How long what the catalog's folders resolved to is kept.
+const FOLDERS_FOR_MS: u64 = 60 * 60_000;
+
+/// A registered project's folder on its machine.
+pub(super) type ProjectFolder = (crate::node::NodeId, String);
+
 /// Memory's background state on the runtime, owned by this module.
 #[derive(Default)]
 pub(super) struct MemoryWork {
@@ -95,6 +102,18 @@ pub(super) struct MemoryWork {
     /// change moved the provider it asks.
     pass_cancel: Option<CancelToken>,
     pass_settings: Option<hide_ai::AiSettings>,
+    /// The registered folders whose Project the store knows, so a pass asks
+    /// about each once while this core runs; one no longer registered leaves.
+    settled_folders: BTreeSet<ProjectFolder>,
+    /// What the last pass resolved the catalog's folders to, and those it
+    /// could not read; both hold only folders the catalog showed then.
+    folder_projects: BTreeMap<ProjectFolder, String>,
+    unread_folders: BTreeSet<ProjectFolder>,
+    /// When the folders are resolved again.
+    folders_due_unix_ms: u64,
+    /// The last pass could not read which Projects have their whole Hide AI
+    /// off, which is logged once.
+    switches_unread: bool,
     /// The version of each profile item those settings ask, as its machine
     /// listed it when the pass started (`crate::ai::ItemProfiles::versions`).
     pass_profiles: Vec<Option<u64>>,
@@ -120,6 +139,8 @@ pub(super) struct MemoryWork {
     /// What the last pass left of [`FailedReads`]; a pass that panicked
     /// leaves none, and its failures are logged again once.
     failed_reads: FailedReads,
+    /// The Projects whose search for habits waits after a failure.
+    habit_waits: HabitWaits,
     /// Each Project's analysis state and last change, by Memory's Project id.
     pub(super) projects: HashMap<String, ProjectMemoryWork>,
     /// What the last pass's walk of each Project decided from, for the walks
@@ -133,6 +154,15 @@ pub(super) struct MemoryWork {
     cut_stores: HashMap<String, BTreeSet<&'static str>>,
     /// What the last pass left of [`super::memory_verify::UnreadSessions`].
     unread_words: super::memory_verify::UnreadSessions,
+    /// When Hide last started, or was refused, a bundle nobody pressed for,
+    /// by Project ([`Runtime::start_bundle`]).
+    bundles_tried: HashMap<String, u64>,
+}
+
+impl MemoryWork {
+    pub(super) fn note_bundle(&mut self, project_id: &str) {
+        self.bundles_tried.insert(project_id.to_owned(), now_ms());
+    }
 }
 
 /// A Project's walk that found nothing to read, record or analyze: what its
@@ -159,6 +189,14 @@ pub(super) struct ProjectMemoryWork {
 
 /// What a pass tells the runtime about one Project while it runs.
 enum PassReport {
+    /// A Project was turned on by default: a tool open on it shows so now,
+    /// not when the pass and its provider calls have ended.
+    TurnedOn,
+    /// A Project's own switch was turned off because its whole Hide AI is,
+    /// by one of its folders.
+    TurnedOff {
+        folder: ProjectFolder,
+    },
     CheckState {
         project_id: String,
         state: MemoryAnalysisState,
@@ -204,12 +242,27 @@ struct PassOutcome {
     /// judges by a fresh weekly figure.
     wants_usage: bool,
     failed_reads: FailedReads,
+    /// The Projects whose search for habits waits after a failure.
+    habit_waits: HabitWaits,
     /// The memos of the walks this pass skipped or made with nothing left to
     /// do; every other Project is walked by the next pass.
     walks: HashMap<String, WalkMemo>,
     /// The agents each walked Project's session read was cut for.
     cut_stores: HashMap<String, BTreeSet<&'static str>>,
     unread_words: super::memory_verify::UnreadSessions,
+    /// The registered folders whose Project the store knows now.
+    settled_folders: Vec<ProjectFolder>,
+    folder_projects: BTreeMap<ProjectFolder, String>,
+    unread_folders: BTreeSet<ProjectFolder>,
+    switches_unread: bool,
+    /// The Project whose documents Hide fixes next by itself, with the cards.
+    bundle: Option<(String, Vec<u64>)>,
+}
+
+/// Whether the operator was told of Memory at the disclosure this build
+/// sends under.
+fn memory_told(settings: &hide_ai::AiSettings) -> bool {
+    i64::from(settings.memory_told) >= hide_memory::MEMORY_DISCLOSURE_VERSION
 }
 
 impl PassOutcome {
@@ -530,8 +583,26 @@ impl Runtime {
         // With every agent of the order past the usage limit nothing is asked
         // either, and the Memory tab says Hide AI is paused (D-06).
         let settings = (self.ai_active() && !self.usage_paused())
-            .then(|| self.ai_settings.clone())
+            .then(|| {
+                self.ai_settings
+                    .as_ref()
+                    .map(hide_ai::AiSettings::for_memory)
+            })
             .flatten();
+        // A folder can come to be another Project's, as when its parent
+        // becomes a repository: what was resolved is asked again hourly.
+        if now_unix_ms >= self.memory_work.folders_due_unix_ms {
+            self.memory_work.folders_due_unix_ms = now_unix_ms.saturating_add(FOLDERS_FOR_MS);
+            self.memory_work.folder_projects.clear();
+            self.memory_work.settled_folders.clear();
+        }
+        let unchosen = self.memory_unchosen_folders();
+        let catalog = self.memory_catalog(|_, _| true);
+        let on = self.memory_on();
+        let since_unix_ms = self
+            .ai_settings
+            .as_ref()
+            .map_or(0, |settings| settings.memory_since_unix_ms);
         let held = self
             .memory_work
             .projects
@@ -545,6 +616,13 @@ impl Runtime {
         let usage = self.ai_usage();
         let router = settings
             .as_ref()
+            .map(|settings| crate::ai::memory_router(&machines, settings, &gate, &usage));
+        // The day's search for habits is a call or a few, and what it writes
+        // every session starts with, so it is asked of the model the rest of
+        // Hide AI is.
+        let habits_router = settings
+            .as_ref()
+            .and(self.ai_settings.as_ref())
             .map(|settings| crate::ai::memory_router(&machines, settings, &gate, &usage));
         let (nodes, unreached) = self.memory_nodes();
         let delegated = self.delegated_sessions();
@@ -560,7 +638,11 @@ impl Runtime {
             .as_ref()
             .map(|settings| self.ai_profiles.versions(settings))
             .unwrap_or_default();
+        let may_fix = self.may_fix_ahead();
         let work = &mut self.memory_work;
+        work.bundles_tried
+            .retain(|_, tried| now_unix_ms < tried.saturating_add(hide_memory::PROMOTION_RETRY_MS));
+        let bundles_tried = may_fix.then(|| work.bundles_tried.keys().cloned().collect());
         work.pass_in_flight = true;
         work.pass_cancel = Some(cancel.clone());
         work.pass_settings = settings.clone();
@@ -568,10 +650,18 @@ impl Runtime {
         // A pane closed or a wake while the pass runs sets this back to now.
         work.next_pass_unix_ms = now_unix_ms.saturating_add(MEMORY_PASS_INTERVAL_MS);
         let input = PassInput {
+            on,
+            since_unix_ms,
+            catalog,
+            folder_projects: work.folder_projects.clone(),
+            unread_folders: work.unread_folders.clone(),
+            switches_unread: work.switches_unread,
+            unchosen,
             nodes,
             unreached,
             database,
             router,
+            habits_router,
             live: work.live_sessions.values().flatten().cloned().collect(),
             closed: work.closed_sessions.clone(),
             held,
@@ -580,10 +670,12 @@ impl Runtime {
             language,
             cancel,
             failed_reads: work.failed_reads.clone(),
+            habit_waits: work.habit_waits.clone(),
             walks: work.walks.clone(),
             cut_stores: work.cut_stores.clone(),
             unread_words: work.unread_words.clone(),
             suggestions: self.suggestions_work.client.clone(),
+            bundles_tried,
         };
         let report_context = context.clone();
         let spawn = thread::Builder::new()
@@ -631,9 +723,17 @@ impl Runtime {
         work.closed_sessions
             .retain(|session| !outcome.settled.contains(session));
         work.failed_reads = outcome.failed_reads;
+        work.habit_waits = outcome.habit_waits;
         work.walks = outcome.walks;
         work.cut_stores = outcome.cut_stores;
         work.unread_words = outcome.unread_words;
+        work.switches_unread = outcome.switches_unread;
+        work.settled_folders.extend(outcome.settled_folders);
+        // A pass that ended before it read the catalog learned nothing of it.
+        if !outcome.folder_projects.is_empty() || !outcome.unread_folders.is_empty() {
+            work.folder_projects = outcome.folder_projects;
+            work.unread_folders = outcome.unread_folders;
+        }
         if outcome.wants_usage {
             work.usage_wanted_until_unix_ms = now_ms().saturating_add(USAGE_WANTED_MS);
         }
@@ -654,7 +754,109 @@ impl Runtime {
         if changed {
             self.sync_project_memory();
         }
+        if let Some((project_id, cards)) = outcome.bundle {
+            self.start_bundle(&project_id, cards);
+        }
         changed
+    }
+
+    /// A catalog Project of the operator's whose folder is Memory's Project
+    /// `project_id`, as the last pass resolved it.
+    pub(super) fn workspace_of_memory(&self, project_id: &str) -> Option<String> {
+        self.catalog_workspaces()
+            .filter(|workspace| self.memory_is_theirs(workspace))
+            .find(|workspace| {
+                self.memory_folder_node(&workspace.device_id)
+                    .is_some_and(|node| {
+                        self.memory_work
+                            .folder_projects
+                            .get(&(node, workspace.path.clone()))
+                            .is_some_and(|project| project == project_id)
+                    })
+            })
+            .map(|workspace| workspace.id.clone())
+    }
+
+    /// Whether Memory is on for every project (Settings › Hide AI ›
+    /// Memory); a project's own switch is the store's.
+    pub(crate) fn memory_on(&self) -> bool {
+        self.ai_settings
+            .as_ref()
+            .is_none_or(|settings| settings.memory)
+    }
+
+    /// Whether the operator still has to be told that Memory is on for every
+    /// project, before which none is turned on by itself.
+    pub(super) fn memory_notice_due(&self) -> bool {
+        self.ai_active()
+            && self
+                .ai_settings
+                .as_ref()
+                .is_some_and(|settings| settings.memory && !memory_told(settings))
+    }
+
+    /// A Project whose Memory is opened before a pass settled it does not
+    /// wait for the next minute's pass to turn on.
+    pub(super) fn settle_opened_memory(&mut self, folder: &ProjectFolder) {
+        if self.memory_unchosen_folders().contains(folder) {
+            self.memory_work.next_pass_unix_ms = 0;
+        }
+    }
+
+    /// The catalog's folders that pass `shown`, each with its machine.
+    fn memory_catalog(
+        &self,
+        shown: impl Fn(&Self, &crate::model::WorkspaceSnapshot) -> bool,
+    ) -> BTreeSet<ProjectFolder> {
+        self.catalog_workspaces()
+            .filter(|workspace| shown(self, workspace))
+            .filter_map(|workspace| {
+                let node = self.memory_folder_node(&workspace.device_id)?;
+                Some((node, workspace.path.clone()))
+            })
+            .collect()
+    }
+
+    /// Whether `workspace_id`'s Memory is on for the operator by default: a
+    /// Project of theirs here, once they were told and while Memory is on.
+    pub(super) fn memory_defaults_on(&self, workspace_id: &str) -> bool {
+        self.ai_settings
+            .as_ref()
+            .is_some_and(|settings| settings.memory && memory_told(settings))
+            && self
+                .catalog_workspaces()
+                .any(|workspace| workspace.id == workspace_id && self.memory_is_theirs(workspace))
+    }
+
+    /// Whether a catalog row is a project of the operator's that this core
+    /// reads: not one a pane's folder made, one an agent added for itself
+    /// (`temporary`), or an automation's own folder (`unlisted`); and not a
+    /// paired machine's, whose own Hide reads its projects.
+    fn memory_is_theirs(&self, workspace: &crate::model::WorkspaceSnapshot) -> bool {
+        workspace.registered
+            && !self.is_temporary_project(&workspace.id)
+            && !workspace.unlisted
+            && !self.keeps_own_settings(&workspace.device_id)
+    }
+
+    /// The registered folders whose Project Memory may still be turned on by
+    /// default: none before the operator was told, or while it is off.
+    pub(super) fn memory_unchosen_folders(&mut self) -> Vec<ProjectFolder> {
+        let registered = self.memory_catalog(Self::memory_is_theirs);
+        self.memory_work
+            .settled_folders
+            .retain(|folder| registered.contains(folder));
+        let told = self
+            .ai_settings
+            .as_ref()
+            .is_some_and(|settings| settings.memory && memory_told(settings));
+        if !told {
+            return Vec::new();
+        }
+        registered
+            .into_iter()
+            .filter(|folder| !self.memory_work.settled_folders.contains(folder))
+            .collect()
     }
 
     /// Whether the usage reader reads with no window attached: a pass had
@@ -669,7 +871,10 @@ impl Runtime {
     pub(super) fn pretend_memory_pass(&mut self) -> CancelToken {
         let cancel = CancelToken::new();
         self.memory_work.pass_cancel = Some(cancel.clone());
-        self.memory_work.pass_settings = self.ai_settings.clone();
+        self.memory_work.pass_settings = self
+            .ai_settings
+            .as_ref()
+            .map(hide_ai::AiSettings::for_memory);
         self.memory_work.pass_profiles = self
             .ai_settings
             .as_ref()
@@ -692,6 +897,11 @@ impl Runtime {
         }
     }
 
+    /// The next pass starts as soon as none runs.
+    pub(super) fn wake_memory_pass(&mut self) {
+        self.memory_work.next_pass_unix_ms = 0;
+    }
+
     /// Stops the running pass; the next one starts on the usual interval.
     pub(super) fn cancel_memory_pass(&mut self) {
         if let Some(cancel) = &self.memory_work.pass_cancel {
@@ -708,17 +918,25 @@ impl Runtime {
         if self.memory_work.seen_settings.as_ref() == Some(settings) {
             return;
         }
-        let first = self.memory_work.seen_settings.is_none();
-        self.memory_work.seen_settings = Some(settings.clone());
-        if first {
+        let seen = self.memory_work.seen_settings.replace(settings.clone());
+        let Some(seen) = seen else {
             return;
+        };
+        if settings.memory != seen.memory {
+            self.refresh_project_memory();
+        }
+        // Memory turned on for every project is not made to wait a minute.
+        if settings.memory && (!seen.memory || !memory_told(&seen)) {
+            self.memory_work.next_pass_unix_ms = 0;
         }
         let active = settings.enabled && settings.chosen;
         let moved = self
             .memory_work
             .pass_settings
             .as_ref()
-            .is_some_and(|started| !active || !started.routes_like(settings));
+            .is_some_and(|started| {
+                !active || !settings.memory || !started.routes_like(&settings.for_memory())
+            });
         if moved {
             self.cancel_memory_pass();
         }
@@ -795,6 +1013,25 @@ impl Runtime {
     fn apply_memory_report(&mut self, report: PassReport) -> bool {
         let now = now_ms();
         let project_id = match &report {
+            PassReport::TurnedOn => {
+                self.refresh_project_memory();
+                return false;
+            }
+            PassReport::TurnedOff { folder } => {
+                let workspace = self
+                    .catalog_workspaces()
+                    .find(|workspace| {
+                        workspace.path == folder.1
+                            && self.memory_folder_node(&workspace.device_id).as_ref()
+                                == Some(&folder.0)
+                    })
+                    .map(|workspace| workspace.id.clone());
+                if let Some(workspace) = workspace {
+                    self.memory_turned_off_with_hide_ai(workspace, Some(true));
+                }
+                self.refresh_project_memory();
+                return false;
+            }
             PassReport::Analyzing { project_id }
             | PassReport::CheckState { project_id, .. }
             | PassReport::Analyzed { project_id, .. }
@@ -858,7 +1095,9 @@ impl Runtime {
                     == MemoryAnalysisState::CheckBudgetExhausted)
                     .then(|| hide_memory::memory_call_reset_at(now));
             }
-            PassReport::Checked { .. } => return false,
+            PassReport::TurnedOn | PassReport::TurnedOff { .. } | PassReport::Checked { .. } => {
+                return false;
+            }
             PassReport::Unusable { project_id } => {
                 let project = self.memory_work.projects.entry(project_id).or_default();
                 if project.analysis == MemoryAnalysisState::Analyzing {
@@ -991,6 +1230,22 @@ pub(crate) fn report_memory_change(
 
 /// What one pass needs, taken under the lock when it starts.
 struct PassInput {
+    /// Memory is on for every project (Settings › Hide AI › Memory). Off,
+    /// the pass reads and asks nothing and lets go of the closed sessions.
+    on: bool,
+    /// When Memory was last turned back on for every project.
+    since_unix_ms: u64,
+    /// Every folder the catalog shows, a pane's as well as a registered
+    /// project's, with the Projects earlier passes resolved them to and the
+    /// folders the last one could not read.
+    catalog: BTreeSet<ProjectFolder>,
+    folder_projects: BTreeMap<ProjectFolder, String>,
+    unread_folders: BTreeSet<ProjectFolder>,
+    /// The last pass could not read the Projects' Hide AI switches.
+    switches_unread: bool,
+    /// Registered folders no pass settled yet: a Project of theirs nobody
+    /// chose for is turned on.
+    unchosen: Vec<ProjectFolder>,
     /// The machines whose Projects have Memory, each with the link that
     /// reads its files: this machine's and each linked device's.
     nodes: Vec<super::hosts::LinkedNode>,
@@ -999,6 +1254,8 @@ struct PassInput {
     database: PathBuf,
     /// `None` while Hide AI is off: the pass only records receipts.
     router: Option<AiRouter>,
+    /// What the day's search for habits asks, with `router`.
+    habits_router: Option<AiRouter>,
     live: BTreeSet<MemorySession>,
     closed: BTreeSet<MemorySession>,
     /// Projects whose analysis waits for a retry time.
@@ -1015,6 +1272,7 @@ struct PassInput {
     language: hide_ai::OutputLanguage,
     cancel: CancelToken,
     failed_reads: FailedReads,
+    habit_waits: HabitWaits,
     /// What the last pass's walks left nothing to do in, by Project.
     walks: HashMap<String, WalkMemo>,
     /// The agents each Project's session read was cut for in the last pass.
@@ -1024,6 +1282,9 @@ struct PassInput {
     /// (PRD hide-ai-suggestions B4, D-23: only a Project with Memory on has
     /// them).
     suggestions: Option<crate::suggestions::worker::SuggestionClient>,
+    /// The Projects whose bundle Hide started or was refused today; `None`
+    /// while it may start none ([`Runtime::may_fix_ahead`]).
+    bundles_tried: Option<HashSet<String>>,
 }
 
 // At most eight maintenance admissions and one four-group extraction quantum
@@ -1056,11 +1317,12 @@ fn bounded_event_text(text: &str) -> std::borrow::Cow<'_, str> {
 fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcome {
     let mut outcome = PassOutcome {
         failed_reads: input.failed_reads.clone(),
+        habit_waits: input.habit_waits.clone(),
         unread_words: input.unread_words.clone(),
         ..PassOutcome::default()
     };
     // No store yet: Memory was never turned on on this machine.
-    if !MemoryStore::exists(&input.database) {
+    if !input.on || (input.unchosen.is_empty() && !MemoryStore::exists(&input.database)) {
         outcome.settled = input.closed.clone();
         return outcome;
     }
@@ -1075,6 +1337,41 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
             return outcome;
         }
     };
+    // Which Projects have their whole Hide AI off, read before any of them:
+    // none of theirs is read, and a Memory switch that could not be turned
+    // off with it then is turned off here. A Project whose record cannot be
+    // read is passed over; a store that cannot be read stops the pass.
+    let switches = input
+        .database
+        .parent()
+        .ok_or_else(|| "state_folder_missing".to_owned())
+        .and_then(|state| {
+            crate::suggestions::store::hide_ai_switches(&crate::suggestions::store::path(state))
+        });
+    let switches = match switches {
+        Ok(switches) => switches,
+        Err(message) => {
+            if !input.switches_unread {
+                crate::diagnostic!(json!({
+                    "component": "memory", "kind": "pass.hide_ai_switches_unread",
+                    "message": message,
+                }));
+            }
+            outcome.switches_unread = true;
+            return outcome;
+        }
+    };
+    if !switches.unread.is_empty() {
+        if !input.switches_unread {
+            crate::diagnostic!(json!({
+                "component": "memory", "kind": "pass.hide_ai_switches_unread",
+                "projects": switches.unread,
+            }));
+        }
+        outcome.switches_unread = true;
+    }
+    let shown = resolve_catalog(input, &mut outcome);
+    turn_on_by_default(input, &store, &shown, &switches, &mut outcome, report);
     let mut projects = Vec::new();
     for (node, link) in &input.nodes {
         match store.enabled_projects(node.as_str()) {
@@ -1108,10 +1405,20 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
     });
     let mut pending = Vec::new();
     let mut maintenance_calls = 0;
+    let mut walked_projects = Vec::new();
     for (node, link, project_id, root) in projects {
         if input.cancel.is_cancelled() {
             walked_all = false;
             break;
+        }
+        let own = hide_memory::own_folder(&input.database, std::path::Path::new(&root));
+        if switches.off.contains(&project_id) {
+            turn_off_with_hide_ai(&store, &shown, &project_id, report);
+            continue;
+        }
+        if switches.unread.contains(&project_id) || !(own || shown.holds(node, &project_id, &root))
+        {
+            continue;
         }
         let mut tally = ProjectTally::default();
         let walked = walk_project(
@@ -1128,15 +1435,21 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
             &mut maintenance_calls,
             report,
         );
-        if let Err(message) = walked {
-            walked_all = false;
-            crate::diagnostic!(json!({
-                "component": "memory",
-                "kind": "pass.project_failed",
-                "project_id": project_id,
-                "device": node.as_str(),
-                "message": message,
-            }));
+        match walked {
+            // Hide's own folders have no agent of the operator's Project in
+            // them to teach.
+            Ok(()) if !own => walked_projects.push(project_id.clone()),
+            Ok(()) => {}
+            Err(message) => {
+                walked_all = false;
+                crate::diagnostic!(json!({
+                    "component": "memory",
+                    "kind": "pass.project_failed",
+                    "project_id": project_id,
+                    "device": node.as_str(),
+                    "message": message,
+                }));
+            }
         }
         // Reported whatever ended the walk, so a Project that turned
         // "analyzing" always ends it and keeps what it learned.
@@ -1195,6 +1508,15 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
         &mut outcome,
         report,
     );
+    if deferred != Some("provider_failed") {
+        seek_habits(input, &mut store, &walked_projects, &mut outcome, report);
+    }
+    if let Some(tried) = &input.bundles_tried
+        && input.router.is_some()
+        && !input.cancel.is_cancelled()
+    {
+        outcome.bundle = due_bundle(&store, &walked_projects, tried, &switches, now_ms());
+    }
     if walked_all {
         outcome
             .settled
@@ -1208,6 +1530,182 @@ fn run_pass(input: &PassInput, report: &mut dyn FnMut(PassReport)) -> PassOutcom
         }));
     }
     outcome
+}
+
+/// The Projects of the folders the catalog shows, and the folders whose
+/// Project could not be read now.
+#[derive(Default)]
+struct Shown {
+    projects: BTreeMap<ProjectFolder, String>,
+    unread: Vec<ProjectFolder>,
+}
+
+impl Shown {
+    /// Whether the catalog still shows the Project at `root` on `node`: a
+    /// Project taken out of Hide keeps its cards and its switch, and none of
+    /// its conversations is read. A folder that cannot be read now stands for
+    /// the Project it is in.
+    fn holds(&self, node: &NodeId, project_id: &str, root: &str) -> bool {
+        self.projects.values().any(|shown| shown == project_id)
+            || self.unread.iter().any(|(on, path)| {
+                on == node
+                    && path
+                        .strip_prefix(root)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
+            })
+    }
+}
+
+/// Resolves the catalog's folders to their Projects, each once while this
+/// core runs; one that cannot be read is tried again by the next pass and
+/// logged the first time.
+fn resolve_catalog(input: &PassInput, outcome: &mut PassOutcome) -> Shown {
+    let mut shown = Shown::default();
+    for folder in &input.catalog {
+        if let Some(project) = input.folder_projects.get(folder) {
+            shown.projects.insert(folder.clone(), project.clone());
+            continue;
+        }
+        let (node, path) = folder;
+        let link = input
+            .nodes
+            .iter()
+            .find(|(linked, _)| linked == node && !input.cancel.is_cancelled());
+        let Some((_, link)) = link else {
+            shown.unread.push(folder.clone());
+            continue;
+        };
+        match project_identity(link.as_ref(), node, path) {
+            Ok(identity) => {
+                shown.projects.insert(folder.clone(), identity.id);
+            }
+            Err(message) => {
+                if !input.unread_folders.contains(folder) {
+                    crate::diagnostic!(json!({
+                        "component": "memory", "kind": "project.folder_unread",
+                        "device": node.as_str(), "message": message,
+                    }));
+                }
+                outcome.unread_folders.insert(folder.clone());
+                shown.unread.push(folder.clone());
+            }
+        }
+    }
+    outcome.folder_projects = shown.projects.clone();
+    shown
+}
+
+/// Turns Memory on for the registered Projects nobody chose for (operator
+/// decision 2026-12-29). A Project the store knows keeps its switch, and one
+/// whose whole Hide AI is off stays off and is asked about again once that is
+/// back on. Never one of Hide's own folders, whose Memory is their bot's.
+fn turn_on_by_default(
+    input: &PassInput,
+    store: &MemoryStore,
+    shown: &Shown,
+    switches: &crate::suggestions::store::HideAiSwitches,
+    outcome: &mut PassOutcome,
+    report: &mut dyn FnMut(PassReport),
+) {
+    for folder in &input.unchosen {
+        if input.cancel.is_cancelled() {
+            return;
+        }
+        let Some(project_id) = shown.projects.get(folder) else {
+            continue;
+        };
+        let linked = input.nodes.iter().any(|(node, _)| *node == folder.0);
+        if !linked || switches.off.contains(project_id) || switches.unread.contains(project_id) {
+            continue;
+        }
+        match turn_on(input, store, folder, project_id) {
+            Ok(turned) => {
+                outcome.settled_folders.push(folder.clone());
+                if turned {
+                    crate::diagnostic!(json!({
+                        "component": "memory", "kind": "project.on_by_default",
+                        "project_id": project_id, "device": folder.0.as_str(),
+                    }));
+                    report(PassReport::TurnedOn);
+                }
+            }
+            Err(message) => crate::diagnostic!(json!({
+                "component": "memory", "kind": "project.on_by_default_failed",
+                "project_id": project_id, "device": folder.0.as_str(), "message": message,
+            })),
+        }
+    }
+}
+
+/// Turns off the Memory of a Project whose whole Hide AI is off and whose own
+/// switch still says on, since it could not be written when that was pressed
+/// (another change ran, its machine was away, the core ended): its cards are
+/// given to no session either. It comes back with the Project's Hide AI, as
+/// the switch written at the press does.
+fn turn_off_with_hide_ai(
+    store: &MemoryStore,
+    shown: &Shown,
+    project_id: &str,
+    report: &mut dyn FnMut(PassReport),
+) {
+    let folder = shown
+        .projects
+        .iter()
+        .find_map(|(folder, project)| (project == project_id).then_some(folder));
+    // With no folder in the catalog no session of it asks for Memory, and
+    // nothing could give its switch back.
+    let Some(folder) = folder else {
+        return;
+    };
+    match store.set_enabled(project_id, false, false) {
+        Ok(()) => report(PassReport::TurnedOff {
+            folder: folder.clone(),
+        }),
+        Err(error) => crate::diagnostic!(json!({
+            "component": "memory", "kind": "project.off_with_hide_ai_failed",
+            "project_id": project_id, "message": error.to_string(),
+        })),
+    }
+}
+
+/// Turns one Project on unless the store knows it, and answers whether it
+/// did. The operator turning the Project's Hide AI off cancels the pass
+/// before Memory's switch is written, so a row made after that is taken back
+/// here, and one made before it is turned off by that write.
+fn turn_on(
+    input: &PassInput,
+    store: &MemoryStore,
+    (node, path): &ProjectFolder,
+    project_id: &str,
+) -> Result<bool, String> {
+    match store.project_enabled(project_id) {
+        Ok(_) => return Ok(false),
+        Err(hide_memory::MemoryError::ProjectMissing) => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let link = input
+        .nodes
+        .iter()
+        .find(|(linked, _)| linked == node)
+        .map(|(_, link)| link)
+        .ok_or("link_down")?;
+    let identity = project_identity(link.as_ref(), node, path)?;
+    if identity.id != project_id {
+        return Err("project_moved".to_owned());
+    }
+    if hide_memory::own_folder(&input.database, &identity.root) {
+        return Ok(false);
+    }
+    let made = store
+        .turn_on_by_default(project_id, &identity.root, node.as_str())
+        .map_err(|error| error.to_string())?;
+    if made && input.cancel.is_cancelled() {
+        store
+            .take_back_default(project_id)
+            .map_err(|error| error.to_string())?;
+        return Err("cancelled".to_owned());
+    }
+    Ok(made)
 }
 
 /// The log kinds of a session whose receipts, or whose analysis, failed.
@@ -1603,6 +2101,10 @@ fn walk_project(
         );
         return Ok(());
     }
+    let began = store
+        .project_began(project_id)
+        .map_err(|error| error.to_string())?
+        .max(input.since_unix_ms);
     // Whether this walk leaves nothing for the next to do, and when its first
     // session would come due by the clock.
     let mut settled_walk = key.is_some();
@@ -1664,7 +2166,10 @@ fn walk_project(
                 }
             }
         }
-        let pending = analysis_pending(store, project_id, &session, &stat)?;
+        // A conversation that ended before the Project's Memory began, or
+        // while Memory was off for every project, is not sent.
+        let last = stat.modified_unix_ms.unwrap_or(session.updated_at_unix_ms);
+        let pending = last >= began && analysis_pending(store, project_id, &session, &stat)?;
         if closed && !pending {
             outcome.settled.insert(key.clone());
         }
@@ -2014,6 +2519,102 @@ fn maintain_cards(
             "project_id": project_id,
             "message": message,
         })),
+    }
+}
+
+/// The first Project whose documents Hide fixes by itself now, with the
+/// cards: a failed bundle again, or the next one. Only where Hide fixes ahead
+/// (`알아서 고쳐 두기`); a Project in `tried` had its turn today.
+fn due_bundle(
+    store: &MemoryStore,
+    projects: &[String],
+    tried: &HashSet<String>,
+    switches: &crate::suggestions::store::HideAiSwitches,
+    now_unix_ms: u64,
+) -> Option<(String, Vec<u64>)> {
+    projects
+        .iter()
+        .filter(|id| !tried.contains(*id) && !switches.asks.contains(*id))
+        .find_map(|project_id| {
+            let cards = store
+                .promotion_retry(project_id, now_unix_ms)
+                .and_then(|failed| {
+                    if failed.is_empty() {
+                        store.promotion_bundle(project_id, now_unix_ms)
+                    } else {
+                        Ok(failed)
+                    }
+                });
+            match cards {
+                Ok(cards) if cards.is_empty() => None,
+                Ok(cards) => Some((project_id.clone(), cards)),
+                Err(error) => {
+                    crate::diagnostic!(json!({
+                        "component": "memory",
+                        "kind": "promotion.bundle_unreadable",
+                        "project_id": project_id,
+                        "message": error.to_string(),
+                    }));
+                    None
+                }
+            }
+        })
+}
+
+/// The day's search for habits ([`super::memory_habits`]), of the first
+/// Project due one: a pass asks for one Project, so the conversations of the
+/// next pass do not wait for them all.
+fn seek_habits(
+    input: &PassInput,
+    store: &mut MemoryStore,
+    projects: &[String],
+    outcome: &mut PassOutcome,
+    report: &mut dyn FnMut(PassReport),
+) {
+    let (Some(router), Some(state)) = (input.habits_router.as_ref(), input.database.parent())
+    else {
+        return;
+    };
+    let asker = super::memory_habits::Asker {
+        router,
+        language: input.language,
+        cancel: &input.cancel,
+    };
+    let suggestions = crate::suggestions::store::path(state);
+    for project_id in projects {
+        if input.cancel.is_cancelled() {
+            return;
+        }
+        if input.held.contains(project_id) {
+            continue;
+        }
+        let sought = super::memory_habits::seek(
+            &asker,
+            store,
+            &suggestions,
+            project_id,
+            input.since_unix_ms,
+            now_ms(),
+            &mut outcome.habit_waits,
+        );
+        if sought.changed {
+            report(PassReport::Checked {
+                project_id: project_id.clone(),
+                answered: false,
+            });
+        }
+        if let Some(client) = input.suggestions.as_ref()
+            && !sought.repeated.is_empty()
+        {
+            client.send(crate::suggestions::worker::Command::ObserveProject {
+                project_id: project_id.clone(),
+                facts: sought.repeated,
+            });
+        }
+        if sought.asked {
+            outcome.wants_usage = true;
+            return;
+        }
     }
 }
 
@@ -3808,6 +4409,16 @@ mod tests {
         /// The Projects whose analysis waits for the operator's Retry.
         held: std::cell::RefCell<HashSet<String>>,
         check_states: std::cell::RefCell<Vec<(MemoryAnalysisState, Option<u64>)>>,
+        /// Memory is off for every project.
+        off: std::cell::Cell<bool>,
+        /// Registered folders no pass settled yet.
+        unchosen: std::cell::RefCell<Vec<ProjectFolder>>,
+        /// The Project was taken out of Hide: no catalog row shows it.
+        gone: std::cell::Cell<bool>,
+        /// When Memory was last turned back on for every project.
+        since: std::cell::Cell<u64>,
+        /// The pass is cancelled before it starts.
+        cancelled: std::cell::Cell<bool>,
     }
 
     const SESSION: &str = "claude-memory-pass";
@@ -3817,6 +4428,32 @@ mod tests {
         jiff::Timestamp::from_millisecond(at as i64)
             .unwrap()
             .to_string()
+    }
+
+    /// The fixtures' sessions are written days old, so their Projects began
+    /// before them, as a Project's Memory that has been on does.
+    fn began_long_ago(database: &Path) {
+        rusqlite::Connection::open(database)
+            .unwrap()
+            .execute("UPDATE projects SET created_at_ms=0", [])
+            .unwrap();
+    }
+
+    /// A catalog that shows every Project the store holds.
+    fn whole_catalog(database: &Path) -> BTreeSet<ProjectFolder> {
+        let store = rusqlite::Connection::open(database).unwrap();
+        let mut rows = store
+            .prepare("SELECT device_id,root FROM projects")
+            .unwrap();
+        rows.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+        .map(|row| {
+            let (device, root) = row.unwrap();
+            (NodeId::parse(&device).unwrap(), root)
+        })
+        .collect()
     }
 
     impl Fixture {
@@ -3854,6 +4491,7 @@ mod tests {
                 .ensure_project(&identity.id, &identity.root, crate::node::TEST_NODE)
                 .unwrap();
             store.set_enabled(&identity.id, true, true).unwrap();
+            began_long_ago(&database);
             store
                 .apply_candidates(
                     &AnalysisBatch {
@@ -3935,6 +4573,11 @@ mod tests {
                 walks: Default::default(),
                 held: Default::default(),
                 check_states: Default::default(),
+                off: Default::default(),
+                unchosen: Default::default(),
+                gone: Default::default(),
+                since: Default::default(),
+                cancelled: Default::default(),
             };
             fixture.write(&fixture.lines);
             fixture
@@ -4024,23 +4667,37 @@ mod tests {
             delegated: &[&str],
             ai: bool,
         ) -> (Vec<&'static str>, PassOutcome) {
-            let backend: Arc<dyn AiBackend> = self.backend.clone();
+            let router = || {
+                AiRouter::new(
+                    vec![self.backend.clone() as Arc<dyn AiBackend>],
+                    RouterConfig {
+                        priority: vec![ProviderId::CLAUDE.into()],
+                        max_transient_attempts: 1,
+                        backoff_base: std::time::Duration::ZERO,
+                        ..RouterConfig::default()
+                    },
+                    Arc::new(NoopLogSink),
+                )
+            };
             let input = PassInput {
+                on: !self.off.get(),
+                since_unix_ms: self.since.get(),
+                catalog: if self.gone.get() {
+                    BTreeSet::new()
+                } else {
+                    let mut catalog = whole_catalog(&self.database);
+                    catalog.extend(self.unchosen.borrow().iter().cloned());
+                    catalog
+                },
+                folder_projects: Default::default(),
+                unread_folders: Default::default(),
+                switches_unread: false,
+                unchosen: self.unchosen.borrow().clone(),
                 nodes,
                 unreached,
                 database: self.database.clone(),
-                router: ai.then(|| {
-                    AiRouter::new(
-                        vec![backend],
-                        RouterConfig {
-                            priority: vec![ProviderId::CLAUDE.into()],
-                            max_transient_attempts: 1,
-                            backoff_base: std::time::Duration::ZERO,
-                            ..RouterConfig::default()
-                        },
-                        Arc::new(NoopLogSink),
-                    )
-                }),
+                router: ai.then(router),
+                habits_router: ai.then(router),
                 live: live.then(|| key.clone()).into_iter().collect(),
                 closed: closed.then_some(key).into_iter().collect(),
                 held: self.held.borrow().clone(),
@@ -4053,12 +4710,20 @@ mod tests {
                 )),
                 delegated: delegated.iter().map(|id| (*id).to_owned()).collect(),
                 language: hide_ai::OutputLanguage::English,
-                cancel: CancelToken::new(),
+                cancel: {
+                    let cancel = CancelToken::new();
+                    if self.cancelled.get() {
+                        cancel.cancel();
+                    }
+                    cancel
+                },
                 failed_reads: self.failed_reads.borrow().clone(),
+                habit_waits: Default::default(),
                 walks: self.walks.borrow().clone(),
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
                 suggestions: None,
+                bundles_tried: None,
             };
             let mut reports = Vec::new();
             let outcome = run_pass(&input, &mut |report| {
@@ -4069,6 +4734,8 @@ mod tests {
                     return;
                 }
                 let result = match report {
+                    PassReport::TurnedOn => "turned on",
+                    PassReport::TurnedOff { .. } => "turned off",
                     PassReport::CheckState { .. } => unreachable!(),
                     PassReport::Analyzing { .. } => "analyzing",
                     PassReport::Checked { .. } => "checked",
@@ -4086,6 +4753,18 @@ mod tests {
             (reports, outcome)
         }
 
+        /// The session's file was last written `days` ago.
+        fn age_session(&self, days: u64) {
+            std::fs::File::options()
+                .write(true)
+                .open(&self.locator)
+                .unwrap()
+                .set_modified(
+                    std::time::SystemTime::now() - std::time::Duration::from_millis(days * DAY_MS),
+                )
+                .unwrap();
+        }
+
         fn store(&self) -> MemoryStore {
             MemoryStore::open(&self.database).unwrap()
         }
@@ -4095,9 +4774,17 @@ mod tests {
         fn maintain(&self, calls: &mut usize) -> (ProjectTally, PassOutcome) {
             let backend: Arc<dyn AiBackend> = self.backend.clone();
             let input = PassInput {
+                on: true,
+                since_unix_ms: 0,
+                catalog: whole_catalog(&self.database),
+                folder_projects: Default::default(),
+                unread_folders: Default::default(),
+                switches_unread: false,
+                unchosen: Vec::new(),
                 nodes: vec![],
                 unreached: vec![],
                 database: self.database.clone(),
+                habits_router: None,
                 router: Some(AiRouter::new(
                     vec![backend],
                     RouterConfig {
@@ -4116,10 +4803,12 @@ mod tests {
                 language: hide_ai::OutputLanguage::English,
                 cancel: CancelToken::new(),
                 failed_reads: Default::default(),
+                habit_waits: Default::default(),
                 walks: HashMap::new(),
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
                 suggestions: None,
+                bundles_tried: None,
             };
             let mut store = self.store();
             let root = self.root.to_string_lossy();
@@ -4254,7 +4943,7 @@ mod tests {
     #[test]
     fn creation_classifies_new_decision_conflicts_with_no_initial_reverification() {
         for (day_offset, verdict, authority) in [
-            (None, "differs", hide_memory::DocumentAuthority::Ask),
+            (None, "differs", hide_memory::DocumentAuthority::Outdated),
             (
                 Some(-1),
                 "correction",
@@ -5087,6 +5776,310 @@ mod tests {
         assert!(!detail.events[3].text.contains("hide-memory-receipt"));
     }
 
+    /// Operator decision 2026-12-29: a registered project nobody chose for is
+    /// turned on, one turned off by hand stays off, and turning on by itself
+    /// never sends a conversation that ended before it.
+    #[test]
+    fn a_project_nobody_chose_for_turns_on_and_reads_only_what_is_said_from_then_on() {
+        let fixture = Fixture::with_state_in("state");
+        let folder = (
+            crate::node::test_node(),
+            fixture.root.to_string_lossy().into_owned(),
+        );
+        let on = || fixture.store().project_enabled(&fixture.project_id);
+        fixture
+            .store()
+            .set_enabled(&fixture.project_id, false, false)
+            .unwrap();
+
+        fixture.unchosen.borrow_mut().push(folder.clone());
+        let (reports, outcome) = fixture.pass_for(("claude", SESSION.to_owned()), false, true);
+        assert_eq!(outcome.settled_folders, std::slice::from_ref(&folder));
+        assert!(!on().unwrap(), "turned off by hand, it stays off");
+        assert!(reports.is_empty());
+
+        fixture
+            .store()
+            .delete_project_data(&fixture.project_id)
+            .unwrap();
+        fixture.age_session(1);
+        let (reports, _) = fixture.pass_for(("claude", SESSION.to_owned()), false, true);
+        assert!(on().unwrap(), "nobody chose for it");
+        assert_eq!(reports, ["turned on"], "its past is not read");
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+
+        fixture.write(&fixture.lines);
+        fixture.answer(&[]);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+    }
+
+    /// A project whose Hide AI the operator turned off as a whole never had a
+    /// Memory switch of its own to say so; it is not turned on behind that.
+    /// The day's search runs at the end of a pass, for a Project outside
+    /// Hide's own folders alone, and what fails in it is no failure of the
+    /// conversations' analysis.
+    #[test]
+    fn a_pass_looks_for_habits_after_the_conversations_and_its_failure_is_its_own() {
+        let slipped = |fixture: &Fixture| {
+            let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
+            let (mut store, _) = crate::suggestions::store::SuggestionStore::open(&path).unwrap();
+            for session in ["a", "b", "c"] {
+                let fact = crate::suggestions::ledger::Observation {
+                    signal: crate::suggestions::ledger::Signal::Improvement,
+                    tag: "ssh waited for input".to_owned(),
+                    session: Some(crate::suggestions::ledger::SessionRef {
+                        agent: "claude".to_owned(),
+                        id: session.to_owned(),
+                    }),
+                    pr: None,
+                    checkout: None,
+                    at_unix_ms: now_ms() - DAY_MS,
+                    always: false,
+                    head: None,
+                    improvement: Some(crate::suggestions::ledger::ImprovementKind::ToolFriction),
+                    said: None,
+                    item: None,
+                };
+                store
+                    .record(&fixture.project_id, vec![fact], now_ms())
+                    .unwrap();
+            }
+        };
+        let key = || ("claude", "gone".to_owned());
+        let nodes = |fixture: &Fixture| vec![(crate::node::test_node(), fixture.node.clone())];
+        let fixture = Fixture::with_state_in("state");
+        slipped(&fixture);
+        std::fs::remove_file(&fixture.locator).unwrap();
+        let (reports, outcome) =
+            fixture.pass_inner(key(), false, false, nodes(&fixture), vec![], &[], true);
+        assert!(!reports.contains(&"failed"), "{reports:?}");
+        assert!(outcome.habit_waits.contains_key(&fixture.project_id));
+        // The answers are taken from the last.
+        fixture.push(
+            json!({"keep": true, "notes": [1, 2, 3], "title": "Close stdin",
+            "rule": "Give ssh /dev/null as its input", "why_not": null}),
+        );
+        fixture.push(json!({"known": [], "new": [{"rule": "x", "notes": [1, 2, 3]}]}));
+        let (reports, _) =
+            fixture.pass_inner(key(), false, false, nodes(&fixture), vec![], &[], true);
+        assert_eq!(reports.last(), Some(&"checked"), "{reports:?}");
+        let lines = fixture
+            .store()
+            .retrieve(&hide_memory::RetrievalQuery::session_start(
+                &fixture.project_id,
+            ))
+            .unwrap();
+        assert!(lines.items.iter().any(|item| item.habit == Some(3)));
+
+        // The state folder holds the Project: one of Hide's own.
+        let own = Fixture::new();
+        slipped(&own);
+        std::fs::remove_file(&own.locator).unwrap();
+        let before = own.calls();
+        own.pass_inner(key(), false, false, nodes(&own), vec![], &[], true);
+        assert_eq!(own.calls(), before);
+    }
+
+    #[test]
+    fn a_project_whose_hide_ai_is_off_is_not_turned_on_until_it_is_back_on() {
+        let fixture = Fixture::with_state_in("state");
+        let folder = (
+            crate::node::test_node(),
+            fixture.root.to_string_lossy().into_owned(),
+        );
+        fixture
+            .store()
+            .delete_project_data(&fixture.project_id)
+            .unwrap();
+        fixture.unchosen.borrow_mut().push(folder.clone());
+        let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
+        let hide_ai = |on: bool| {
+            let (mut store, _) = crate::suggestions::store::SuggestionStore::open(&path).unwrap();
+            let mut state = store.state(&fixture.project_id).unwrap();
+            state.settings.hide_ai_enabled = on;
+            store.save_state(&fixture.project_id, &state).unwrap();
+        };
+        hide_ai(false);
+
+        let key = ("claude", SESSION.to_owned());
+        let (_, outcome) = fixture.pass_for(key.clone(), false, true);
+        assert!(outcome.settled_folders.is_empty());
+        assert!(matches!(
+            fixture.store().project_enabled(&fixture.project_id),
+            Err(hide_memory::MemoryError::ProjectMissing)
+        ));
+
+        hide_ai(true);
+        let (_, outcome) = fixture.pass_for(key, false, true);
+        assert_eq!(outcome.settled_folders, std::slice::from_ref(&folder));
+        assert!(
+            fixture
+                .store()
+                .project_enabled(&fixture.project_id)
+                .unwrap()
+        );
+    }
+
+    /// A bot's folder is Hide's own, below the state folder: its Memory is the
+    /// bot's to turn on.
+    #[test]
+    fn one_of_hides_own_folders_is_never_turned_on() {
+        let fixture = Fixture::with_state_in("");
+        fixture
+            .store()
+            .delete_project_data(&fixture.project_id)
+            .unwrap();
+        fixture.unchosen.borrow_mut().push((
+            crate::node::test_node(),
+            fixture.root.to_string_lossy().into_owned(),
+        ));
+        fixture.pass(false, true);
+        assert!(matches!(
+            fixture.store().project_enabled(&fixture.project_id),
+            Err(hide_memory::MemoryError::ProjectMissing)
+        ));
+    }
+
+    /// The operator turned the Project's Hide AI off while a pass was turning
+    /// its Memory on: that press cancelled the pass, which leaves no row.
+    #[test]
+    fn a_pass_cancelled_while_it_turns_a_project_on_leaves_it_as_it_was() {
+        let fixture = Fixture::with_state_in("state");
+        fixture
+            .store()
+            .delete_project_data(&fixture.project_id)
+            .unwrap();
+        fixture.unchosen.borrow_mut().push((
+            crate::node::test_node(),
+            fixture.root.to_string_lossy().into_owned(),
+        ));
+        fixture.cancelled.set(true);
+        let (_, outcome) = fixture.pass_for(("claude", SESSION.to_owned()), false, true);
+        assert!(outcome.settled_folders.is_empty());
+        assert!(matches!(
+            fixture.store().project_enabled(&fixture.project_id),
+            Err(hide_memory::MemoryError::ProjectMissing)
+        ));
+    }
+
+    /// The head switch was turned off while Memory's own switch could not be
+    /// written: the Project's row still says on, and nothing of it is read.
+    #[test]
+    fn a_project_whose_hide_ai_is_off_is_not_read_though_its_row_is_on() {
+        let fixture = Fixture::with_state_in("state");
+        let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
+        let hide_ai = |on: bool| {
+            let (mut store, _) = crate::suggestions::store::SuggestionStore::open(&path).unwrap();
+            let mut state = store.state(&fixture.project_id).unwrap();
+            state.settings.hide_ai_enabled = on;
+            store.save_state(&fixture.project_id, &state).unwrap();
+        };
+        hide_ai(false);
+        assert_eq!(fixture.pass(false, true), ["turned off"]);
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+        let enabled = || fixture.store().project_enabled(&fixture.project_id);
+        assert!(!enabled().unwrap(), "no session is given its cards either");
+        assert!(fixture.pass(false, true).is_empty(), "said once");
+
+        hide_ai(true);
+        fixture
+            .store()
+            .set_enabled(&fixture.project_id, true, true)
+            .unwrap();
+        fixture.answer(&[]);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+    }
+
+    /// One Project's record cannot be read: that one is passed over with its
+    /// switch as it is, and the others are read.
+    #[test]
+    fn an_unreadable_hide_ai_record_holds_back_its_own_project_alone() {
+        let spoil = |fixture: &Fixture, project: &str| {
+            let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
+            let (mut store, _) = crate::suggestions::store::SuggestionStore::open(&path).unwrap();
+            let state = store.state(project).unwrap();
+            store.save_state(project, &state).unwrap();
+            drop(store);
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute("UPDATE projects SET state='{' WHERE id=?1", [project])
+                .unwrap();
+        };
+        let fixture = Fixture::with_state_in("state");
+        spoil(&fixture, "another");
+        fixture.answer(&[]);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+
+        let fixture = Fixture::with_state_in("state");
+        spoil(&fixture, &fixture.project_id);
+        assert!(fixture.pass(false, true).is_empty());
+        assert!(
+            fixture
+                .store()
+                .project_enabled(&fixture.project_id)
+                .unwrap()
+        );
+    }
+
+    /// Which Projects are off cannot be read: none is taken to be on.
+    #[test]
+    fn a_pass_that_cannot_read_the_hide_ai_switches_reads_nothing() {
+        let fixture = Fixture::with_state_in("state");
+        let path = crate::suggestions::store::path(fixture.database.parent().unwrap());
+        std::fs::write(&path, "not a store").unwrap();
+        let (reports, outcome) = fixture.pass_for(("claude", SESSION.to_owned()), false, true);
+        assert!(reports.is_empty());
+        assert!(outcome.switches_unread);
+        assert!(
+            outcome.settled.is_empty(),
+            "the closed session waits for a pass that can read them"
+        );
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_project_taken_out_of_hide_is_not_read_and_keeps_its_switch() {
+        let fixture = Fixture::with_state_in("state");
+        fixture.gone.set(true);
+        assert!(fixture.pass(false, true).is_empty());
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+        assert!(
+            fixture
+                .store()
+                .project_enabled(&fixture.project_id)
+                .unwrap()
+        );
+
+        fixture.gone.set(false);
+        fixture.answer(&[]);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+    }
+
+    #[test]
+    fn a_conversation_that_ended_while_memory_was_off_for_every_project_is_not_read() {
+        let fixture = Fixture::with_state_in("state");
+        fixture.age_session(1);
+        fixture.since.set(now_ms() - 1_000);
+        assert!(fixture.pass(false, true).is_empty());
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+
+        // It goes on after that, and is read.
+        fixture.write(&fixture.lines);
+        fixture.answer(&[]);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+    }
+
+    #[test]
+    fn memory_off_for_every_project_asks_nothing_and_lets_go_of_the_closed_session() {
+        let fixture = Fixture::new();
+        fixture.off.set(true);
+        let key = ("claude", SESSION.to_owned());
+        let (reports, outcome) = fixture.pass_for(key.clone(), false, true);
+        assert!(reports.is_empty());
+        assert_eq!(fixture.backend.calls.load(Ordering::SeqCst), 0);
+        assert!(outcome.settled.contains(&key));
+    }
+
     #[test]
     fn a_session_quiet_for_thirty_minutes_is_analyzed_and_one_quiet_a_moment_less_waits() {
         // B1, D-07.
@@ -5210,6 +6203,94 @@ mod tests {
             .expect("the analysis wrote a card");
         assert_eq!(learned.title, "Tests run with nextest");
         assert_eq!(learned.human_source_count, 1);
+    }
+
+    #[test]
+    fn a_codex_session_compressed_after_its_analysis_is_not_analyzed_again() {
+        // `Codex` compresses a rollout a week old and writes the plain file
+        // back to append again: neither is new words for Memory, and only
+        // what is appended is sent.
+        const CODEX: &str = "0199a000-0000-7000-8000-00000000c0de";
+        let fixture = Fixture::new();
+        let message = |text: &str, second: u32| {
+            format!(
+                "{}\n",
+                json!({"timestamp": format!("2026-10-11T00:00:0{second}Z"),
+                    "type": "response_item", "payload": {"type": "message", "role": "user",
+                    "content": [{"type": "input_text", "text": text}]}})
+            )
+        };
+        let meta = json!({"timestamp": "2026-10-11T00:00:00Z", "type": "session_meta", "payload": {
+            "id": CODEX, "timestamp": "2026-10-11T00:00:00Z", "cwd": fixture.root,
+            "originator": "codex_cli_rs", "cli_version": "0.180.0", "source": "cli"}});
+        let plain = format!(
+            "{meta}\n{}",
+            message("Always run tests with nextest before a merge", 1)
+        );
+        let folder = fixture.home.join(".codex/sessions/2026/10/11");
+        std::fs::create_dir_all(&folder).unwrap();
+        let rollout = folder.join(format!("rollout-2026-10-11T00-00-00-{CODEX}.jsonl"));
+        std::fs::write(&rollout, &plain).unwrap();
+        let compressed = PathBuf::from(format!("{}.zst", rollout.display()));
+        let nothing = json!({"candidates": [], "alias_backfill": [], "repeats": [], "merges": []});
+        let key = ("codex", CODEX.to_owned());
+        let pass = || {
+            fixture.walks.borrow_mut().clear();
+            fixture.pass_for(key.clone(), false, true).0
+        };
+        fixture.push(nothing.clone());
+        pass();
+        assert_eq!(fixture.calls(), 1);
+        // Kept as a release that read the plain file alone kept it: under the
+        // identity of that file on disk.
+        let database = rusqlite::Connection::open(&fixture.database).unwrap();
+        for table in ["session_cursors", "receipt_cursors"] {
+            let changed = database
+                .execute(
+                    &format!(
+                        "UPDATE {table} SET pending_bytes=CAST(json_set(CAST(pending_bytes AS TEXT),\
+                         '$.cursor.identity',json('{{\"first\":1,\"second\":2,\"high\":0}}')) AS BLOB)\
+                         WHERE provider='codex'"
+                    ),
+                    [],
+                )
+                .unwrap();
+            assert_eq!(changed, 1, "{table}");
+        }
+        drop(database);
+
+        let modified = std::fs::metadata(&rollout).unwrap().modified().unwrap();
+        let mut file = std::fs::File::create(&compressed).unwrap();
+        std::io::Write::write_all(
+            &mut file,
+            &zstd::bulk::compress(plain.as_bytes(), 3).unwrap(),
+        )
+        .unwrap();
+        file.set_modified(modified).unwrap();
+        drop(file);
+        std::fs::remove_file(&rollout).unwrap();
+        pass();
+        assert_eq!(fixture.calls(), 1, "compressing sends nothing");
+
+        std::fs::write(
+            &rollout,
+            format!("{plain}{}", message("Never force-push main", 2)),
+        )
+        .unwrap();
+        std::fs::remove_file(&compressed).unwrap();
+        fixture.push(nothing);
+        pass();
+        assert_eq!(fixture.calls(), 2);
+        let sent = fixture
+            .backend
+            .inputs
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
+        assert!(sent.contains("Never force-push main"), "{sent}");
+        assert!(!sent.contains("Always run tests with nextest"), "{sent}");
     }
 
     #[test]
@@ -5856,9 +6937,17 @@ mod tests {
             json!({"results":[{"candidate":0,"verdict":"same","quote":"","document_sentence":"","replacement":""}]}),
         ]);
         let input = PassInput {
+            on: true,
+            since_unix_ms: 0,
+            catalog: whole_catalog(&fixture.database),
+            folder_projects: Default::default(),
+            unread_folders: Default::default(),
+            switches_unread: false,
+            unchosen: Vec::new(),
             nodes: vec![(crate::node::test_node(), fixture.node.clone())],
             unreached: vec![],
             database: fixture.database.clone(),
+            habits_router: None,
             router: Some(AiRouter::new(
                 vec![fixture.backend.clone()],
                 RouterConfig {
@@ -5876,10 +6965,12 @@ mod tests {
             language: hide_ai::OutputLanguage::English,
             cancel: CancelToken::new(),
             failed_reads: Default::default(),
+            habit_waits: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
             unread_words: Default::default(),
             suggestions: None,
+            bundles_tried: None,
         };
         let outcome = run_pass(&input, &mut |report| {
             runtime.lock().unwrap().apply_memory_report(report);
@@ -6174,12 +7265,20 @@ mod tests {
         store.set_enabled(&peer.project_id, true, true).unwrap();
         let peer_node = NodeId::parse("node-peer").unwrap();
         let input = PassInput {
+            on: true,
+            since_unix_ms: 0,
+            catalog: whole_catalog(&full.database),
+            folder_projects: Default::default(),
+            unread_folders: Default::default(),
+            switches_unread: false,
+            unchosen: Vec::new(),
             nodes: vec![
                 (crate::node::test_node(), full.node.clone()),
                 (peer_node.clone(), peer.node.clone()),
             ],
             unreached: vec![],
             database: full.database.clone(),
+            habits_router: None,
             router: Some(AiRouter::new(
                 vec![full.backend.clone()],
                 RouterConfig {
@@ -6198,10 +7297,12 @@ mod tests {
             language: hide_ai::OutputLanguage::English,
             cancel: CancelToken::new(),
             failed_reads: Default::default(),
+            habit_waits: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
             unread_words: Default::default(),
             suggestions: None,
+            bundles_tried: None,
         };
         let tasks = || {
             [&full, &peer]
@@ -6294,12 +7395,20 @@ mod tests {
                 )]),
             );
             let input = PassInput {
+                on: true,
+                since_unix_ms: 0,
+                catalog: whole_catalog(&full.database),
+                folder_projects: Default::default(),
+                unread_folders: Default::default(),
+                switches_unread: false,
+                unchosen: Vec::new(),
                 nodes: vec![
                     (crate::node::test_node(), full.node.clone()),
                     (peer_node.clone(), peer.node.clone()),
                 ],
                 unreached: vec![],
                 database: full.database.clone(),
+                habits_router: None,
                 router: Some(AiRouter::new(
                     if pause == 1 {
                         vec![]
@@ -6324,10 +7433,12 @@ mod tests {
                 language: hide_ai::OutputLanguage::English,
                 cancel: CancelToken::new(),
                 failed_reads: Default::default(),
+                habit_waits: Default::default(),
                 walks: HashMap::new(),
                 cut_stores: HashMap::new(),
                 unread_words: Default::default(),
                 suggestions: None,
+                bundles_tried: None,
             };
             let tasks = || {
                 [&full, &peer]
@@ -6448,12 +7559,20 @@ mod tests {
         store.set_enabled(&peer.project_id, true, true).unwrap();
         let peer_node = NodeId::parse("node-peer").unwrap();
         let input = PassInput {
+            on: true,
+            since_unix_ms: 0,
+            catalog: whole_catalog(&full.database),
+            folder_projects: Default::default(),
+            unread_folders: Default::default(),
+            switches_unread: false,
+            unchosen: Vec::new(),
             nodes: vec![
                 (crate::node::test_node(), full.node.clone()),
                 (peer_node.clone(), peer.node.clone()),
             ],
             unreached: vec![],
             database: full.database.clone(),
+            habits_router: None,
             router: Some(AiRouter::new(
                 vec![full.backend.clone()],
                 RouterConfig {
@@ -6471,10 +7590,12 @@ mod tests {
             language: hide_ai::OutputLanguage::English,
             cancel: CancelToken::new(),
             failed_reads: Default::default(),
+            habit_waits: Default::default(),
             walks: HashMap::new(),
             cut_stores: HashMap::new(),
             unread_words: Default::default(),
             suggestions: None,
+            bundles_tried: None,
         };
         let tasks = || {
             [&full, &peer]
@@ -7925,6 +9046,82 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(gone.lifecycle, MemoryLifecycle::Tombstoned);
+    }
+
+    #[test]
+    fn a_pass_names_one_project_whose_documents_hide_fixes_by_itself() {
+        // Operator decision 2026-12-29: without a press where Hide fixes
+        // ahead, a failed bundle again included; never where it asks first.
+        let fixture = Fixture::new();
+        let mut store = fixture.store();
+        let project = fixture.project_id.clone();
+        store
+            .set_document_comparison(
+                &project,
+                1,
+                1,
+                &hide_memory::DocumentComparison {
+                    authority: hide_memory::DocumentAuthority::CardNewer,
+                    document: "AGENTS.md".into(),
+                    document_text: "Reply in English".into(),
+                    document_at_unix_ms: None,
+                    operator_text: "Reply in the language typed".into(),
+                    operator_at_unix_ms: Some(1),
+                    source_session: None,
+                    document_sentence: None,
+                    replacement: None,
+                },
+            )
+            .unwrap();
+        let ahead = crate::suggestions::store::HideAiSwitches::default();
+        let asks = crate::suggestions::store::HideAiSwitches {
+            asks: [project.clone()].into(),
+            ..Default::default()
+        };
+        let projects = ["unknown".to_owned(), project.clone()];
+        let now = now_ms();
+        let due = |store: &MemoryStore, switches, tried: &[&str], at| {
+            let tried = tried.iter().map(|id| (*id).to_owned()).collect();
+            due_bundle(store, &projects, &tried, switches, at)
+        };
+        assert_eq!(
+            due(&store, &ahead, &[], now),
+            Some((project.clone(), vec![1]))
+        );
+        assert_eq!(due(&store, &ahead, &[&project], now), None, "tried today");
+        assert_eq!(due(&store, &asks, &[], now), None);
+
+        store
+            .set_promotion(
+                &project,
+                1,
+                &hide_memory::Promotion {
+                    state: hide_memory::PromotionState::Failed,
+                    revision: 1,
+                    attempt: 1,
+                    agent_id: None,
+                    branch: Some("hide-memory-m1".into()),
+                    pr_number: None,
+                    repository: None,
+                    target_path: None,
+                    started_at_unix_ms: now,
+                    updated_at_unix_ms: now,
+                    failure: Some("agent_not_started".into()),
+                    building_branch: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(due(&store, &ahead, &[], now), None);
+        assert_eq!(
+            due(&store, &ahead, &[], now + DAY_MS),
+            Some((project.clone(), vec![1])),
+            "started again a day later"
+        );
+        assert_eq!(
+            due(&store, &asks, &[], now + DAY_MS),
+            None,
+            "the operator's to press"
+        );
     }
 
     #[test]

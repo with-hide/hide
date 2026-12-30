@@ -16,7 +16,7 @@ The iPhone's keyboard and what stands over it move as one, up and down, with no 
 
 In the iOS app every screen keeps clear of the notch, the home indicator and the keyboard, and the page itself does not rubber-band or zoom.
 In a browser and a Home Screen app the page is as tall as what the keyboard leaves of the screen, so the reply bar stays above it there too, and a detail read at its bottom keeps its newest line in view above the reply bar when the keyboard comes up; one scrolled up to older lines stays where it was.
-That holds however the conversation was opened, the first time, on its kept copy, at a place come back to that shows the end as well, or with words that came meanwhile, and through every step of the iPhone's keyboard: a scroll the browser made as the box changed is not the reader leaving the end, which only their own scroll or a jump to a message does (`endShown` in `web/src/components/desk/thread-view.tsx` for an agent's conversation, `useConversationFoot` for a bot's).
+That holds however the conversation was opened, the first time, on its kept copy, at a place come back to that shows the end as well, or with words that came meanwhile, and through every step of the iPhone's keyboard, since the box counts from its end ([Scrolling a conversation](conversation.md#scrolling-a-conversation)).
 In the apps the page is as tall as its web view, which the app itself makes shorter for the keyboard, and takes no height from the visual viewport: Chromium takes the keyboard off that once more until the two agree, and the iPhone tells it a frame late, which lifted a sheet twice (`followVisualViewport`, `web/src/mobile/viewport.ts`).
 While a field being written in has the keyboard, the page stays at its top whenever the browser moves it, before, with or after the keyboard's resize (Safari often pans a few hundred milliseconds after it), so every raise of the keyboard, the first or a later one, after a list scroll or on another agent, shows the header, the newest line and the reply bar above the keyboard, and the page is back in place when it goes down.
 Every screen scrolls in a box of its own rather than as the page (`data-phone-scroller`, `PageStack.tsx`), in the apps, a Home Screen app and a browser alike (operator decision 2026-12-24): a list bounces at its ends in the iOS app and keeps its place under another screen, and in return a browser's toolbar no longer folds away for a list, as it never did for a conversation.
@@ -39,14 +39,15 @@ A page's head (`PageHead`) is two lines beside the back button, the title over o
 On a page that scrolls as one, a mission's, it is `large`: a low bar with back and the action that stays, blurred over a line once something passes under it, and under it the title in large with its line, which go up with the page; the bar then says the title small, with a turn mark that goes back up while the page asks something there.
 
 A reply field (`Composer`) lights its send in lime while there is something to send, and a press on send, ■, 🎤 or anything else in its frame leaves the cursor in the words and the phone's keyboard up.
-It grows to four lines and then scrolls by whole lines, its buttons staying beside the last one.
+Its words run the whole width of the frame, at the size a conversation reads, and grow to six lines, or to a quarter of what the keyboard leaves of the screen where that is less, before they scroll by whole lines; its controls stand in one row under them: `+`, a bot's agent chip, whose effort leaves where the row has no room for it beside the model's whole name, then 🎤, ■ and send at the right (operator 2026-12-28).
+While it listens, the words heard and their bar take that same shape.
 
 With the phone's reduced-motion setting none of this moves: a press lights and goes out, a sheet and a screen open and close, and a head changes at once; what a finger holds still follows it.
 
 The apps answer four things with one light tap under the finger (operator decision 2026-12-24): words sent (a reply, a post, a start, a hand-over), an answer or an approval, a merge, and a sheet as a pull closes it.
 Nothing else taps, words that could not go out do not, and a browser or an app from before it stays still.
 
-Every chip on the phone, a row's children chip and its mission chip, has the desktop chip's shape, a fill with small corners and a border only while a child asks the operator, and draws the desktop's face inside it: the mission's mark (✓ once done), `!` for the operator's turn and `k/n`, and the missions tab wears the same mission mark.
+Every chip on the phone, a row's children chip and its mission chip, has the desktop chip's shape, a fill with small corners and a border only while a child asks the operator, and draws the desktop's face inside it: the mission's mark (✓ once done) and `k/n`, in 내 차례's colour for the operator's turn, and the missions tab wears the same mission mark.
 
 ## Moving between screens
 
@@ -58,10 +59,11 @@ The screens going back passes stay as they were left, up to three of them (`KEPT
 What was said meanwhile joins it at its end and nothing moves, the older pages read back to included (`rejoined` in `protocol.ts`); only where more was said than one page holds does it start again from its newest page.
 An agent opened from a conversation goes back to that conversation, and one a notification opened goes back to the page under it.
 A reply being written to an agent stays until the computer takes it, under another screen and after the agent is left alike, and leaves its field then whatever stands over it.
+It passes with every word it showed, since the phone draws a message as the page's own elements and never in an editor (`DrawnPlain` in `web/src/MarkdownText.tsx`), which React would end with the screen it hides.
 Until it is on view again such a screen draws nothing, holds no timer, takes no keyboard and asks the computer for nothing, and no screen reader finds it; a sheet or a find left open on it is closed.
 The phone's store alone says where the person is; `PageStack.tsx` follows it, and a screen whose mission, bot, pull request or automation left gives way to its tab's list.
 
-In the apps a finger that moves across from the left edge takes the screen with it and shows the one under it, as it was left; let go past the middle, or flung, it goes back, and let go earlier it settles and nothing has changed.
+In the apps a finger that moves across from the left edge takes the screen with it and shows the one under it, as it was left; let go past the middle, or flung, it goes back, off at once while the page draws the screen under it anew, and let go earlier it settles and nothing has changed.
 Over an open menu or sheet that swipe closes it instead, and from a View, the start settings and the add-computer page it goes back as the finger is let go, with nothing following it; a swipe starting inside the page, and a finger from the edge that goes up or down or has nothing to go back from, keeps the page's own scrolling or panning.
 Android's system back goes one step in the same order, an open menu, an open sheet, the screen, and on a list with nothing open it is Android's own, which shows what is behind the app and leaves it.
 A phone browser keeps its own back swipe, and nothing on the page follows a finger there.

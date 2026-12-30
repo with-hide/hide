@@ -3,9 +3,9 @@
 //! which of Hide's hook dialects reads it, and the rules its state is read
 //! from on the screen.
 //!
-//! The built-in files are `agents/*.toml` in this crate: the seven agents
+//! The built-in files are `agents/*.toml` in this crate: the eight agents
 //! with Hide's own features, whose identity `AgentAdapter` reads from the
-//! constants `build.rs` generates out of these files, and sixteen agents
+//! constants `build.rs` generates out of these files, and fifteen agents
 //! with screen rules taken from Herdr's manifests, which have the definition
 //! only. The operator's own files (`~/.hide/agents/*.toml`, read by
 //! `hide_kit::agent_definitions`) come after them in name order: a file with
@@ -31,11 +31,12 @@ pub use hide_screen_rules::{Asks, Rules, State};
 mod file;
 use crate::{Find, Launch};
 pub use file::{
-    ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, CommandSlot, Desk, Hooks,
-    Input, Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS, LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES,
-    MAX_INTERRUPT_KEYS, McpFormat, PathRule, PermissionKeys, PlanKeys, ProofReference,
-    QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session, Shared, SignIn, Switch, Systems,
-    Template, TrustFormat, id_is_valid, is_plain_command, is_typable_word, reserved_variable,
+    ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, Carried, Carries,
+    CommandSlot, Desk, ElsewhereRule, Hooks, Input, Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS,
+    LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES, MAX_INTERRUPT_KEYS, McpFormat, NewAccountRule,
+    PathRule, PermissionKeys, PlanKeys, PortRule, ProofReference, QuestionKeys, ROW_LABEL,
+    ROW_NUMBER, SCHEMA, Session, SharedRule, SignIn, SignInRule, Switch, Systems, Template,
+    TrustFormat, WhoRule, id_is_valid, is_plain_command, is_typable_word, reserved_variable,
     switch_effort_is_valid, valid_variable,
 };
 use file::{Fields, Origin, required};
@@ -60,11 +61,21 @@ pub struct Builtin {
     pub find: Option<Find>,
     pub input: Input,
     pub session: Option<Session>,
+    /// That one background process runs the agent's conversations
+    /// (`[shared]`).
+    pub shared: Option<Shared>,
     pub start_args: &'static [&'static str],
     pub resume_session: Option<&'static [&'static str]>,
     pub resume_last: Option<&'static [&'static str]>,
     /// The file itself, for the screen rules.
     pub text: &'static str,
+}
+
+/// How the programs of an agent whose conversations share one process are known
+/// (`[shared]`; `file::SharedFile` says what each field means).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Shared {
+    pub module: Option<&'static str>,
 }
 
 impl Builtin {
@@ -90,7 +101,7 @@ impl Builtin {
 }
 
 pub(crate) mod builtin {
-    use super::{Builtin, Hooks, Input, ProofReference, Session, Systems};
+    use super::{Builtin, Carries, Hooks, Input, ProofReference, Session, Shared, Systems};
     use crate::{AlreadyOpen, Find, FullAccess, Launch, Quit};
     include!(concat!(env!("OUT_DIR"), "/builtin.rs"));
 }
@@ -134,6 +145,9 @@ pub struct Definition {
     pub start_ready: Option<String>,
     pub resume_session: Option<Vec<String>>,
     pub resume_last: Option<Vec<String>>,
+    /// What a resume adds for a conversation Hide carried here from another
+    /// account (`[resume.carried]`).
+    pub resume_carried: Option<file::Carried>,
     /// The program that speaks ACP and the words after it (`[acp] run`),
     /// which makes the agent one Hide Bot talks to; a copy names none.
     pub acp_run: Option<Vec<String>>,
@@ -153,9 +167,6 @@ pub struct Definition {
     /// The keys that interrupt a turn under way (`[interrupt]`); built-in
     /// agents alone, and their copies.
     pub interrupt: Option<Interrupt>,
-    /// That one background process runs the agent's conversations
-    /// (`[shared]`); built-in agents alone, and their copies.
-    pub shared: Option<Shared>,
     /// The line the operator runs in a terminal to sign the agent in, and
     /// whether Hide reads that sign-in (`[sign_in]`); built-in agents alone,
     /// and their copies.
@@ -185,7 +196,8 @@ impl Definition {
             && base
                 .account
                 .as_ref()
-                .is_some_and(|rule| rule.by == By::Folder);
+                // A copy's program may not take its base's own argument.
+                .is_some_and(|rule| rule.by == By::Folder && rule.arguments.is_empty());
         Some(if !moves {
             CopyStart::BaseUnsupported
         } else if self.home.as_deref().is_none_or(|own| {
@@ -306,7 +318,8 @@ pub struct Catalog {
     pub set_aside_total: usize,
 }
 
-/// The built-in definitions, read and checked once. A built-in file that
+/// The built-in definitions of the agents Hide knows, read and checked once.
+/// A built-in file that
 /// fails a check is a bug this crate's tests catch, never an operator's
 /// problem, so it stops the process with the reason.
 pub fn builtins() -> &'static [Definition] {
@@ -388,6 +401,12 @@ pub enum SwitchTo<'a> {
     Effort(&'a str),
 }
 
+/// Whether a model name may stand in a line typed into a running session: one
+/// a start takes, less `@`, which opens a list of files in some composers.
+fn typed_model(model: &str) -> bool {
+    crate::model_refusal(model).is_none() && !model.contains('@')
+}
+
 impl Switch {
     /// The line that makes `to` in a session that runs with `now`, as
     /// `[switch]` writes it: refused as `switch_unsupported` for a slot the
@@ -403,7 +422,7 @@ impl Switch {
         match to {
             SwitchTo::Model(model) => {
                 let line = self.model.as_deref().ok_or("switch_unsupported")?;
-                if !crate::valid_model(model) {
+                if !typed_model(model) {
                     return Err("invalid_model");
                 }
                 Ok(line.replace("{model}", model))
@@ -418,7 +437,7 @@ impl Switch {
                     return Ok(line);
                 }
                 let model = now.model.as_deref().ok_or("needs_model")?;
-                if !crate::valid_model(model) {
+                if !typed_model(model) {
                     return Err("invalid_model");
                 }
                 Ok(line.replace("{model}", model))
@@ -609,6 +628,7 @@ fn new_definition(
         start_ready: file.start_ready,
         resume_session: file.resume_session,
         resume_last: file.resume_last,
+        resume_carried: file.resume_carried,
         acp_run: file.acp_run,
         screen,
         account: file.account,
@@ -616,7 +636,6 @@ fn new_definition(
         desk: file.desk.unwrap_or_default(),
         switch: file.switch.unwrap_or_default(),
         interrupt: file.interrupt,
-        shared: file.shared,
         sign_in: file.sign_in,
         source,
         based_on: None,
@@ -703,6 +722,9 @@ fn based_on(
             .resume_session
             .or_else(|| builtin.resume_session.clone()),
         resume_last: file.resume_last.or_else(|| builtin.resume_last.clone()),
+        resume_carried: file
+            .resume_carried
+            .or_else(|| builtin.resume_carried.clone()),
         acp_run: None,
         screen,
         account: builtin.account.clone(),
@@ -711,7 +733,6 @@ fn based_on(
         desk: builtin.desk.clone(),
         switch: builtin.switch.clone(),
         interrupt: builtin.interrupt.clone(),
-        shared: builtin.shared.clone(),
         sign_in: builtin.sign_in.clone(),
         source,
         based_on: Some(base.to_owned()),

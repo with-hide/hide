@@ -40,7 +40,9 @@ export const coreErrorsEnglish = {
   "coreError.clone.stage.updating": "Writing files",
 
   "coreError.start.busy": "Another task is still running. Try again once it finishes.",
-  "coreError.start.unknownModel": "This model is not available. Choose another model.",
+  "coreError.start.unknownModel": "The agent can't be started with this model.",
+  "coreError.start.modelCharacters": "A model's name has a space or a sign it can't hold. Type it exactly as the agent knows it.",
+  "coreError.start.modelTooLong": "This model's name is too long. Check that only the name was typed.",
   "coreError.start.unknownEffort": "This agent does not take this effort. Choose another one.",
   "coreError.start.invalidPrompt": "The first request has characters that cannot be sent, or it is too long. Change it and start again.",
   "coreError.start.invalidResume": "This conversation cannot be resumed. Refresh its session record and try again.",
@@ -194,7 +196,9 @@ const ko = {
   "coreError.clone.stage.updating": "파일 쓰는 중",
 
   "coreError.start.busy": "다른 작업이 아직 진행 중이에요. 끝난 뒤 다시 시도하세요.",
-  "coreError.start.unknownModel": "이 모델은 쓸 수 없어요. 다른 모델을 고르세요.",
+  "coreError.start.unknownModel": "이 모델로는 에이전트를 시작할 수 없어요.",
+  "coreError.start.modelCharacters": "모델 이름에 쓸 수 없는 빈칸이나 기호가 있어요. 에이전트가 아는 이름 그대로 적어 주세요.",
+  "coreError.start.modelTooLong": "모델 이름이 너무 길어요. 이름만 적었는지 확인해 주세요.",
   "coreError.start.unknownEffort": "이 에이전트는 이 생각 깊이를 쓸 수 없어요. 다른 것을 고르세요.",
   "coreError.start.invalidPrompt": "첫 요청에 보낼 수 없는 문자가 있거나 너무 길어요. 고친 뒤 다시 시작하세요.",
   "coreError.start.invalidResume": "이 대화는 이어 시작할 수 없어요. 세션 기록을 새로 고친 뒤 다시 시도하세요.",
@@ -348,7 +352,9 @@ const ja = {
   "coreError.clone.stage.updating": "ファイルを書き込み中",
 
   "coreError.start.busy": "別の処理がまだ実行中です。終わってからもう一度お試しください。",
-  "coreError.start.unknownModel": "このモデルは使用できません。別のモデルを選んでください。",
+  "coreError.start.unknownModel": "このモデルではエージェントを開始できません。",
+  "coreError.start.modelCharacters": "モデル名に使えない空白や記号があります。エージェントが認識する名前のまま入力してください。",
+  "coreError.start.modelTooLong": "モデル名が長すぎます。名前だけを入力したか確認してください。",
   "coreError.start.unknownEffort": "このエージェントではこの思考の深さを使えません。別のものを選んでください。",
   "coreError.start.invalidPrompt": "最初の依頼に送れない文字が含まれているか、長すぎます。直してからもう一度開始してください。",
   "coreError.start.invalidResume": "この会話は再開できません。セッション記録を更新してからもう一度お試しください。",
@@ -502,7 +508,9 @@ const zhCN = {
   "coreError.clone.stage.updating": "正在写入文件",
 
   "coreError.start.busy": "另一项操作仍在进行。完成后请重试。",
-  "coreError.start.unknownModel": "此模型不可用。请选择其他模型。",
+  "coreError.start.unknownModel": "无法使用此模型启动智能体。",
+  "coreError.start.modelCharacters": "模型名称包含不能使用的空格或符号。请按智能体识别的名称原样输入。",
+  "coreError.start.modelTooLong": "模型名称过长。请确认只输入了名称。",
   "coreError.start.unknownEffort": "此智能体不支持这个思考深度。请选择其他思考深度。",
   "coreError.start.invalidPrompt": "第一条请求包含无法发送的字符，或者过长。请修改后重新开始。",
   "coreError.start.invalidResume": "无法恢复此对话。请刷新会话记录后重试。",

@@ -62,7 +62,9 @@ full_access = [
 prompt = ["--"]
 fork = ["--resume", "{session}", "--fork-session"]
 # 2.1.312 shows this for 800 ms (measured 2026-10-29).
-quit = { key = "ctrl+c", again = "Press Ctrl-C again to exit" }
+# 2.1.358 writes `ctrl+c again to exit` where 2.1.312 wrote `Press Ctrl-C
+# again to exit` (2026-12-29), so the hint is the words both share.
+quit = { key = "ctrl+c", again = "again to exit" }
 sleeps_without_session = false
 resume_reports_session = true
 brief_after_session = false
@@ -74,6 +76,17 @@ one_paste = "every"
 [resume]
 session = ["--resume", "{session}"]
 
+# Claude Code (2.1.339 on) stops a conversation that opens under another
+# account than it began in at `This session belongs to another account`, each
+# time it opens, with Exit preselected. A conversation Hide carried to this
+# account was moved on purpose, so its resumes turn that one dialog off with
+# the setting Claude Code has for it. 2.1.358 reads only the last `--settings`
+# it is given, so a start that names the option already carries both in one
+# (both measured 2026-12-29).
+[resume.carried]
+option = "--settings"
+json = { env = { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1" } }
+
 # Where an account's folders are (docs/ARCHITECTURE.md, Agent profiles and
 # accounts). The default profile sets no CLAUDE_CONFIG_DIR: Claude keys its
 # login by the variable's exact value, so naming ~/.claude is another login.
@@ -83,6 +96,31 @@ by = "folder"
 [account.login]
 at = "usage"
 any = ["/claudeAiOauth/accessToken", "/claudeAiOauth/refreshToken"]
+
+# Its sign-in in a new account's folder, measured with 2.1.358 (2026-12-29):
+# it opens a page that comes back to it, through `BROWSER` or the system's own
+# opener, and prints another that wants a code pasted. An account's limit is
+# one organization's, and one person can be in several.
+[account.sign_in]
+run = ["auth", "login", "--claudeai"]
+# It names the keychain item by this folder in place of the account's, so a
+# new sign-in would replace the one the operator works in.
+without = ["CLAUDE_SECURESTORAGE_CONFIG_DIR"]
+browser_variable = true
+
+# Measured without a terminal (2026-12-30): it reads the code from its input,
+# waits on after one with no `#` and ends at a wrong one.
+[account.sign_in.elsewhere]
+run = ["auth", "login", "--claudeai"]
+pasted_code_has = "#"
+
+[account.sign_in.who]
+id = ["/oauthAccount/accountUuid", "/oauthAccount/organizationUuid"]
+name = "/oauthAccount/emailAddress"
+
+[account.shared]
+whole = ["CLAUDE.md", "commands", "agents"]
+each = ["skills"]
 
 [account.vars]
 CLAUDE_CONFIG_DIR = { default = "~/.claude", profile = "{account}" }
@@ -103,9 +141,9 @@ usage = "{CLAUDE_CONFIG_DIR}/.credentials.json"
 mcp = { default = "~/.claude.json", profile = "{CLAUDE_CONFIG_DIR}/.claude.json" }
 mcp_format = "claude"
 [screen]
-version = "2026.12.09.1"
+version = "2026.12.29.1"
 min_engine_version = 2
-updated_at = "2026-12-09T00:00:00Z"
+updated_at = "2026-12-29T00:00:00Z"
 
 [[screen.rules]]
 id = "osc_title_working"
@@ -252,7 +290,8 @@ all = [
   { regex = ['(?m)^\s*This session belongs to another account\s*$'] },
   { regex = ['(?m)^\s*(?:❯\s*)?Exit Claude Code\s*$'] },
   { regex = ['(?m)^\s*(?:❯\s*)?Change login\s*$'] },
-  { regex = ['(?:^|\n)[ \t]*Enter\s+to\s+confirm\s+·\s+Esc\s+to\s+exit[ \t]*(?:\n[ \t]*)*\z'] },
+  # 2.1.358 writes the keys in lower case.
+  { regex = ['(?:^|\n)[ \t]*(?i:enter\s+to\s+confirm\s+·\s+esc\s+to\s+exit)[ \t]*(?:\n[ \t]*)*\z'] },
 ]
 
 [[screen.rules]]
@@ -465,10 +504,13 @@ keys = ["esc"]
 
 # Claude Code's session records prove which background tasks still run and
 # when a new process began (PRD agent-blocked-state B18, D-26), and say where
-# each ended: the `<task-notification>` it hands the agent. The result of the
-# call that starts one says so, and a call whose later work they do not follow
-# is counted (`task_start` and `followed` in `hide-session/src/turns/wake.rs`,
-# checked against Claude Code 2.1.312 and 2.1.357 on 2026-12-24).
+# each ended: the `<task-notification>` it hands the agent, or the result of the
+# agent's own `TaskStop` (`task_stopped` in `hide-session/src/turns/wake.rs`,
+# checked against 2.1.312 and 2.1.358 on 2026-12-30; a stopped subagent's own
+# background commands ended with it, at work or waiting on them). The result
+# of the call that starts one says so, and a call whose later work they do not
+# follow is counted (`task_start` and `followed` there, checked against Claude
+# Code 2.1.312 and 2.1.357 on 2026-12-24).
 [session]
 jsonl = true
 turns = true
@@ -480,6 +522,9 @@ goal_command = true
 wake_devices = true
 background_ends = true
 background_known = true
+# `projects/<folder>/<id>.jsonl`, and `<id>/` beside it with the subagents'
+# conversations and long tool results.
+carries = "file_and_folder"
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).

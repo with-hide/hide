@@ -22,6 +22,7 @@ import { SHELL_DRAG_ATTRIBUTES, shellDragging } from "./shellDrag";
 import { windowDeviceId } from "./screenMachine";
 import { type SnapshotRest, type ViewLayoutSnapshot } from "./snapshot";
 import { useShellStore } from "./store";
+import { useUiStore } from "./ui";
 import { areasOf, workspaceKey, type ViewWorkspace } from "./viewLayout";
 import { hasScheme } from "./address";
 import { isLocalNetworkHost } from "./loopbackHost";
@@ -207,12 +208,17 @@ export function stillWanted(cached: CachedStill | undefined, url: string, rect: 
 /** The lane, or the files tool under another tool, out of sight. */
 const HIDDEN_LANE_SELECTOR = "[data-lane-hidden]";
 
-/** Where a shell layer is drawn; a tooltip is only read and stays under a page. Every layer can move with its anchor, so each is followed every frame. */
+/**
+ * Where a shell layer is drawn; a tooltip is only read and stays under a page. Every layer can move with its anchor, so each
+ * is followed every frame. What the window waits on (`ConnectionNotice.tsx`) is one over another computer's screen, which
+ * fills the window and says nothing itself; a page has every corner notice step beside it instead (`noticeShift`).
+ */
 const OVERLAY_SELECTOR = [
   "[data-radix-popper-content-wrapper]",
   '[role="dialog"]',
   '[role="alertdialog"]',
   '[data-slot$="-overlay"]',
+  "[data-connection-notice]",
 ].join(",");
 
 function isOverlayNode(node: Node): boolean {
@@ -252,17 +258,39 @@ export function watchShellLayers(onChange: () => void, skip?: () => boolean): ()
   return () => observer.disconnect?.();
 }
 
-export function overlayRects(): { rects: BrowserRect[]; moving: boolean } {
+/** The shell's layers as drawn now; `notices` leaves out what stands in the window's corner, for a caller that places it. */
+export function overlayRects(notices = true): { rects: BrowserRect[]; moving: boolean } {
   const rects: BrowserRect[] = [];
   let moving = false;
   for (const element of document.querySelectorAll<HTMLElement>(OVERLAY_SELECTOR)) {
     if (element.querySelector('[data-slot="tooltip-content"]')) continue;
+    if (!notices && element.closest(NOTICE_STACK_SELECTOR)) continue;
     const box = element.getBoundingClientRect();
     if (box.width <= 0 || box.height <= 0) continue;
     rects.push({ x: box.left, y: box.top, width: box.width, height: box.height });
     moving = true;
   }
   return { rects, moving };
+}
+
+/** The window's corner notices (`ToastStack`). */
+const NOTICE_STACK_SELECTOR = "[data-toast-stack]";
+
+/**
+ * How far left of its corner the notice stack stands so no page covers it, a
+ * page being a native view drawn over the shell: `home` is its box in the
+ * corner of a window `width` wide, and it keeps the corner's own margin from
+ * the page it steps beside. Null when no place in the window holds it.
+ */
+export function noticeShift(home: BrowserRect, pages: readonly BrowserRect[], width: number): number | null {
+  const margin = width - home.x - home.width;
+  let x = home.x;
+  for (;;) {
+    const met = pages.find((page) => intersects(page, { ...home, x }));
+    if (!met) return home.x - x;
+    x = met.x - margin - home.width;
+    if (x < 0) return null;
+  }
 }
 
 type Front = { workspace: string; rows: BrowserDisplayRow[] };
@@ -301,6 +329,8 @@ class BrowserSyncLoop {
   private frame = 0;
   private lastSent = "";
   private stopWatch: (() => void) | null = null;
+  /** The corner's notice stack, whose size says that a notice came, went or changed. */
+  private notices: HTMLElement | null = null;
   private focus: { workspace: string; id: string } | null = null;
   private attachmentEpoch: string | undefined;
   private attachmentConnectionWatch: (() => void) | null = null;
@@ -475,26 +505,57 @@ class BrowserSyncLoop {
     this.stopWatch = null;
   }
 
+  /** Each front page's slot as it is drawn now. */
+  private drawnSlots(front: Front | null): Map<string, BrowserRect> {
+    const rects = new Map<string, BrowserRect>();
+    for (const row of front?.rows ?? []) {
+      const element = this.slots.get(row.id)?.element;
+      // A slot in folded documents, or under another of its tools, keeps its
+      // layout for its scroll and is drawn by nobody: its page is hidden (PRD
+      // right-lane B21).
+      if (!element?.isConnected || element.closest(HIDDEN_LANE_SELECTOR)) continue;
+      const box = element.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) continue;
+      rects.set(row.id, { x: box.left, y: box.top, width: box.width, height: box.height });
+    }
+    return rects;
+  }
+
+  /**
+   * Stands the corner's notices clear of `pages`, and answers the box they
+   * keep over a page that leaves them no room, which gives way to them.
+   */
+  private placeNotices(pages: readonly BrowserRect[]): BrowserRect | null {
+    const stack = document.querySelector<HTMLElement>(NOTICE_STACK_SELECTOR);
+    if (stack !== this.notices) {
+      if (this.notices) this.resize?.unobserve(this.notices);
+      if (stack) this.resize?.observe(stack);
+      this.notices = stack;
+    }
+    const box = stack?.getBoundingClientRect();
+    const { noticeShift: now, setNoticeShift } = useUiStore.getState();
+    const home = box && box.height > 0 ? { x: box.left + now, y: box.top, width: box.width, height: box.height } : null;
+    const shift = home ? noticeShift(home, pages, window.innerWidth) : 0;
+    if ((shift ?? 0) !== now) setNoticeShift(shift ?? 0);
+    return shift === null ? home : null;
+  }
+
   private flush(): void {
     const front = this.front;
     const pages = useBrowserStore.getState().pages;
-    const overlays = this.slots.size > 0 ? overlayRects() : { rects: [], moving: false };
+    const overlays = this.slots.size > 0 ? overlayRects(false) : { rects: [], moving: false };
     const dragging = this.slots.size > 0 && shellDragging();
-    const rects = new Map<string, BrowserRect>();
+    const rects = this.drawnSlots(front);
+    // A failed page's place holds shell HTML, which covers no notice.
+    const over = this.placeNotices([...rects].flatMap(([id, rect]) => (front && pages[hostKey(front.workspace, id)]?.failure ? [] : [rect])));
+    if (over) overlays.rects.push(over);
     const devices = new Map<string, BrowserDevicePlacement>();
     const hidden = new Set<string>();
     const shown = new Map<string, boolean>();
     for (const row of front?.rows ?? []) {
+      const rect = rects.get(row.id);
       const slot = this.slots.get(row.id);
-      const element = slot?.element;
-      // A slot in folded documents, or under another of its tools, keeps its
-      // layout for its scroll and is drawn by nobody: its page is hidden (PRD
-      // right-lane B21).
-      if (!front || !slot || !element?.isConnected || element.closest(HIDDEN_LANE_SELECTOR)) continue;
-      const box = element.getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0) continue;
-      const rect = { x: box.left, y: box.top, width: box.width, height: box.height };
-      rects.set(row.id, rect);
+      if (!front || !rect || !slot) continue;
       if (slot.device) devices.set(row.id, slot.device);
       const page = pages[hostKey(front.workspace, row.id)];
       const url = page?.url || row.url;

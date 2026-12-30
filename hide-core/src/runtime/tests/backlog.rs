@@ -1199,7 +1199,7 @@ pub(super) fn seed_missed_turn(
             at_unix_ms: now - 1_500,
             end: crate::labels::analysis::LabelEnd::Done,
             work_author: true,
-            asks_answered: Some(crate::links::ledger::AsksAnswered::Operator),
+            answers: vec![crate::links::ledger::AsksAnswer::plain(1)],
             line: String::new(),
             turn_witness: witness,
             judgment: TurnJudgment {
@@ -1220,6 +1220,51 @@ pub(super) fn seed_missed_turn(
     let record = store.ledger_record(session).unwrap();
     assert_eq!(record.repository.as_deref(), Some("acme/project"));
     record.missed[0].id.clone()
+}
+
+/// The operator's plain message at `offset` and the end of the turn it began,
+/// which listed `missed`.
+pub(super) fn seed_turn_end(
+    store: &mut crate::links::store::LinkStore,
+    session: &crate::links::ledger::SessionIdentity,
+    offset: u64,
+    witness: String,
+    missed: crate::links::ledger::NewMissedWork,
+) {
+    use crate::links::ledger::{LedgerUpdate, RecordedRequest, TurnJudgment, WorkAuthor};
+    let now = super::super::unix_milliseconds();
+    let cwd = store.ledger_record(session).unwrap().cwd.unwrap();
+    for update in [
+        LedgerUpdate::Requests {
+            session: session.clone(),
+            cwd,
+            path: None,
+            requests: vec![RecordedRequest {
+                offset,
+                at_unix_ms: now - 1_000 + offset,
+                text: "Go on".into(),
+                author: WorkAuthor::Operator,
+                ..RecordedRequest::default()
+            }],
+        },
+        LedgerUpdate::TurnEnd {
+            session: session.clone(),
+            offset,
+            started_at_unix_ms: now - 900 + offset,
+            at_unix_ms: now - 900 + offset,
+            end: crate::labels::analysis::LabelEnd::Question,
+            work_author: true,
+            answers: vec![crate::links::ledger::AsksAnswer::plain(offset)],
+            line: String::new(),
+            turn_witness: Some(witness),
+            judgment: TurnJudgment {
+                missed: vec![missed],
+                ..Default::default()
+            },
+        },
+    ] {
+        store.apply_ledger_update(&update).unwrap();
+    }
 }
 
 fn missed_session() -> crate::links::ledger::SessionIdentity {

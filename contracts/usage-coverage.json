@@ -146,6 +146,83 @@
     }
   },
   {
+    "agent": "antigravity",
+    "cells": {
+      "cost": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "Google publishes no price table for the agent's models.",
+          "would_change": "A public price table for the agent's models."
+        }
+      },
+      "five_hour": {
+        "support": "supported",
+        "detail": {
+          "type": "limit",
+          "source": "antigravity_usage"
+        }
+      },
+      "models": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The transcript does not name the model of a call.",
+          "would_change": "The agent records the model beside each call's tokens."
+        }
+      },
+      "monthly": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no independent subscription window.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      },
+      "project": {
+        "support": "supported",
+        "detail": {
+          "type": "attribution",
+          "source": "usage_record"
+        }
+      },
+      "scoped": {
+        "support": "supported",
+        "detail": {
+          "type": "limit",
+          "source": "antigravity_usage"
+        }
+      },
+      "session": {
+        "support": "supported",
+        "detail": {
+          "type": "attribution",
+          "source": "usage_record"
+        }
+      },
+      "tokens": {
+        "support": "supported",
+        "detail": {
+          "type": "tokens",
+          "source": "antigravity_transcript"
+        }
+      },
+      "weekly": {
+        "support": "supported",
+        "detail": {
+          "type": "limit",
+          "source": "antigravity_usage"
+        }
+      }
+    }
+  },
+  {
     "agent": "grok",
     "cells": {
       "cost": {
@@ -387,7 +464,7 @@
     }
   },
   {
-    "agent": "antigravity",
+    "agent": "hermes",
     "cells": {
       "cost": {
         "support": "unsupported",
@@ -395,25 +472,25 @@
           "kind": {
             "kind": "no_such_data"
           },
-          "reason": "Google publishes no price table for the agent's models.",
-          "would_change": "A public price table for the agent's models."
+          "reason": "Hermes's hook gives no cost, and the price table lists models by one provider an agent, while Hermes goes through any, most often a router.",
+          "would_change": "Hermes gives a call's price with its hook, or the price table knows the routers and a call is priced by the provider it names."
         }
       },
       "five_hour": {
-        "support": "supported",
-        "detail": {
-          "type": "limit",
-          "source": "antigravity_usage"
-        }
-      },
-      "models": {
         "support": "unsupported",
         "detail": {
           "kind": {
             "kind": "no_such_data"
           },
-          "reason": "The transcript does not name the model of a call.",
-          "would_change": "The agent records the model beside each call's tokens."
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      },
+      "models": {
+        "support": "supported",
+        "detail": {
+          "type": "models",
+          "source": "usage_record"
         }
       },
       "monthly": {
@@ -422,7 +499,7 @@
           "kind": {
             "kind": "no_such_data"
           },
-          "reason": "The agent has no independent subscription window.",
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
           "would_change": "The agent exposes its own subscription limits."
         }
       },
@@ -434,10 +511,13 @@
         }
       },
       "scoped": {
-        "support": "supported",
+        "support": "unsupported",
         "detail": {
-          "type": "limit",
-          "source": "antigravity_usage"
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
         }
       },
       "session": {
@@ -451,14 +531,97 @@
         "support": "supported",
         "detail": {
           "type": "tokens",
-          "source": "antigravity_transcript"
+          "source": "hermes_hook"
         }
       },
       "weekly": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      }
+    }
+  },
+  {
+    "agent": "opencode",
+    "cells": {
+      "cost": {
         "support": "supported",
         "detail": {
-          "type": "limit",
-          "source": "antigravity_usage"
+          "type": "cost",
+          "source": "recorded"
+        }
+      },
+      "five_hour": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      },
+      "models": {
+        "support": "supported",
+        "detail": {
+          "type": "models",
+          "source": "usage_record"
+        }
+      },
+      "monthly": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      },
+      "project": {
+        "support": "supported",
+        "detail": {
+          "type": "attribution",
+          "source": "usage_record"
+        }
+      },
+      "scoped": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
+        }
+      },
+      "session": {
+        "support": "supported",
+        "detail": {
+          "type": "attribution",
+          "source": "usage_record"
+        }
+      },
+      "tokens": {
+        "support": "supported",
+        "detail": {
+          "type": "tokens",
+          "source": "opencode_messages"
+        }
+      },
+      "weekly": {
+        "support": "unsupported",
+        "detail": {
+          "kind": {
+            "kind": "no_such_data"
+          },
+          "reason": "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+          "would_change": "The agent exposes its own subscription limits."
         }
       }
     }

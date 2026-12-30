@@ -718,8 +718,13 @@ impl Runtime {
         if moved {
             self.store_profiles_moved(device_id);
         }
-        // A pane's reported account is matched against the list it has now.
-        self.refresh_reported_accounts() || listed
+        // A pane's reported account is matched against the list it has now,
+        // and so is where an agent at its usage limit can go on.
+        let accounts = self.refresh_reported_accounts();
+        if listed {
+            self.lay_limit_stops(device_id);
+        }
+        accounts || listed
     }
 
     /// An agent that is on, whose pieces waited on something the operator
@@ -1272,7 +1277,10 @@ impl Runtime {
     /// machine: what is queued for it, else its kit record, where only a
     /// switch off is kept. Before the machine's kit has reported, or while
     /// it cannot run, nothing says the operator did not switch it off, so it
-    /// reads off, as a catalog agent with no kit row does.
+    /// reads off, as a catalog agent with no kit row does. One the catalog has
+    /// too (Hermes) is off once the operator switched its row there off, and
+    /// not while they chose nothing for it: that says only that Hide installed
+    /// nothing into it, which Hide Bot does not need.
     pub(super) fn added_agent_on(&self, agent: &str) -> bool {
         let node = self.node.as_str();
         self.queued_agent_choice(node, agent).unwrap_or_else(|| {
@@ -1281,6 +1289,10 @@ impl Runtime {
                     && kit.refused.is_none()
                     && !kit.agents.is_empty()
                     && !kit.added_off.iter().any(|off| off == agent)
+                    && !kit
+                        .agents
+                        .iter()
+                        .any(|row| row.id == agent && row.chosen && !row.enabled)
             })
         })
     }
@@ -2009,7 +2021,7 @@ impl Runtime {
         self.set_kit_state(device_id, state);
     }
 
-    pub(super) fn set_kit_state(&mut self, device_id: &str, snapshot: KitSnapshot) -> bool {
+    pub(crate) fn set_kit_state(&mut self, device_id: &str, snapshot: KitSnapshot) -> bool {
         if self.kit_states.get(device_id) == Some(&snapshot) {
             return false;
         }
@@ -2083,6 +2095,7 @@ mod tests {
                 reason: None,
                 why: None,
                 location: None,
+                settings: None,
             },
             hook: None,
             update: None,
@@ -2106,6 +2119,7 @@ mod tests {
             reason: None,
             why: None,
             location: None,
+            settings: None,
         };
         let agent = |id: &str, label: &str, hook: ComponentState| hide_kit::AgentReport {
             id: id.to_owned(),
@@ -2184,6 +2198,7 @@ mod tests {
             reason: None,
             why: None,
             location: None,
+            settings: None,
         };
         let report = |profile_hook: ComponentState| KitReport {
             components: vec![hide_kit::ComponentReport {
@@ -2237,6 +2252,7 @@ mod tests {
                     env: None,
                     version: 1,
                     program_words: false,
+                    shares: false,
                     removing: false,
                     place: None,
                     login: None,
@@ -2324,6 +2340,7 @@ mod tests {
                 account: profile.account.clone(),
                 account_key: Some(hide_agent_adapter::AccountKey::Folder(folder.clone())),
                 program_words: false,
+                shares: false,
                 program: None,
                 env_keys: Vec::new(),
                 empty_env_keys: Vec::new(),

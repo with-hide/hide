@@ -379,6 +379,32 @@ mod answers {
         }
     }
 
+    /// A pane that just opened may still say it shows the conversation: the
+    /// plugin is told to ask a prompt again, and nothing is recorded as a
+    /// failure.
+    #[test]
+    fn a_conversation_whose_pane_is_just_opening_is_to_ask_again() {
+        let machine = Machine::new();
+        for operation in ["start", "prompt", "letters"] {
+            assert_eq!(
+                ask(
+                    &machine,
+                    operation,
+                    "opening-1",
+                    json!({"prompt": "Fix it"})
+                ),
+                json!({"pane": null, "opening": true}),
+                "{operation}"
+            );
+        }
+        let call = json!({"tool": "terminal", "args": {"command": "ls"}});
+        assert_eq!(
+            ask(&machine, "tool", "opening-1", call),
+            json!({"pane": null})
+        );
+        assert!(!machine.records().join("delivery-diagnostics.json").exists());
+    }
+
     #[test]
     fn a_shell_call_that_opens_a_result_is_refused_in_the_pane_that_shows_it_alone() {
         let machine = Machine::new();
@@ -447,25 +473,74 @@ mod answers {
     }
 
     /// The plugin in a pane's chat that cannot tell which conversation the
-    /// pane shows says so, and Settings and `doctor` show it as the hook's
-    /// failure until a report arrives.
+    /// pane shows says so: Settings and `doctor` show it as the hook's failure
+    /// until a report arrives.
     #[test]
     fn a_chat_that_cannot_name_its_conversation_is_the_hooks_failure() {
         let machine = Machine::new();
-        let input = json!({"session_id": "", "version": VERSION,
-            "unnamed": "ImportError: no module"});
-        let answer = machine.run_as("hermes", "session", &input, Who::Pane);
-        assert_eq!(answer["reported"], false);
         let failure = || hide_agent_hooks::report::last_failure_at(&machine.records()).unwrap();
+        let said = "ImportError: no module";
+        let unnamed = json!({"session_id": "", "version": VERSION, "unnamed": said});
+        let answer = machine.run_as("hermes", "session", &unnamed, Who::Pane);
+        assert_eq!(answer["reported"], false);
         let kept = failure().expect("the failure is kept");
         assert_eq!(
             (kept.agent.as_str(), kept.event.as_str()),
             ("hermes", "session start")
         );
-        assert!(kept.message().contains("ImportError"), "{}", kept.message());
+        assert!(kept.message().contains(said), "{}", kept.message());
         let named = json!({"session_id": "one", "version": VERSION});
         machine.run_as("hermes", "session", &named, Who::Pane);
         assert_eq!(failure(), None);
+    }
+
+    /// A background process older than the plugin's file runs without a
+    /// plugin, or with the one an update of Hide replaced. Only the first is
+    /// said, and it stands through every other report until the plugin asks
+    /// from that process.
+    #[test]
+    fn a_background_process_no_plugin_answers_in_is_said_until_one_does() {
+        let machine = Machine::new();
+        let failure = || hide_agent_hooks::report::last_failure_at(&machine.records()).unwrap();
+        let seconds = |time: std::time::SystemTime| {
+            time.duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs_f64()
+        };
+        let began = seconds(std::time::SystemTime::now()) - 60.0;
+        let older = |began: f64| {
+            let asked = json!({"session_id": "", "version": VERSION,
+                "start_again": "hermes gateway restart", "process_started": began});
+            machine.run_as("hermes", "session", &asked, Who::Pane)["reported"].clone()
+        };
+        assert_eq!(older(began), false);
+        let kept = failure().expect("the failure is kept");
+        assert!(
+            kept.message().contains("hermes gateway restart"),
+            "{}",
+            kept.message()
+        );
+        // Another pane's chat, and another agent, reported well.
+        let named = json!({"session_id": "one", "version": VERSION});
+        machine.run_as("hermes", "session", &named, Who::Pane);
+        hide_agent_hooks::report::record_outcome_at(
+            &machine.records(),
+            "w1:p9",
+            "claude",
+            "Stop",
+            &hide_agent_hooks::report::outcome(Ok(()), Ok(())),
+        )
+        .unwrap();
+        assert_eq!(failure(), Some(kept));
+        // The plugin asks from the process: the older one's too, after an update.
+        let opened = json!({"session_id": "one", "version": hide_agent_hooks::hermes_plugin::OLDEST_ANSWERED});
+        machine.run_as("hermes", "start", &opened, Who::Conversation("one"));
+        assert_eq!(failure(), None);
+        assert_eq!(older(began), true);
+        assert_eq!(failure(), None);
+        // One that began since has not asked yet.
+        assert_eq!(older(seconds(std::time::SystemTime::now()) + 60.0), false);
+        assert!(failure().is_some());
     }
 
     #[test]

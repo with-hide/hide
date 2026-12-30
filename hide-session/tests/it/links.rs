@@ -214,7 +214,9 @@ fn home_with_claude() -> (tempfile::TempDir, PathBuf) {
 #[test]
 fn a_read_resumes_from_its_checkpoint_and_reads_only_what_was_appended() {
     let (home, file) = home_with_claude();
-    let listed = links::candidates(&hide_session::Accounts::new(home.path()), 0, None).unwrap();
+    let listed = links::candidates(&hide_session::Accounts::new(home.path()), 0, None)
+        .unwrap()
+        .files;
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].agent, Agent::Claude);
 
@@ -274,6 +276,7 @@ fn a_listing_leaves_out_files_older_than_its_start() {
     assert!(
         links::candidates(&hide_session::Accounts::new(home.path()), future, None)
             .unwrap()
+            .files
             .is_empty()
     );
 }
@@ -281,12 +284,14 @@ fn a_listing_leaves_out_files_older_than_its_start() {
 #[test]
 fn a_later_page_takes_only_files_at_or_before_its_end() {
     let (home, _) = home_with_claude();
-    let modified = links::candidates(&hide_session::Accounts::new(home.path()), 0, None).unwrap()
-        [0]
-    .modified_unix_ms;
+    let modified = links::candidates(&hide_session::Accounts::new(home.path()), 0, None)
+        .unwrap()
+        .files[0]
+        .modified_unix_ms;
     assert_eq!(
         links::candidates(&hide_session::Accounts::new(home.path()), 0, Some(modified))
             .unwrap()
+            .files
             .len(),
         1
     );
@@ -297,6 +302,7 @@ fn a_later_page_takes_only_files_at_or_before_its_end() {
             Some(modified - 1)
         )
         .unwrap()
+        .files
         .is_empty()
     );
 }

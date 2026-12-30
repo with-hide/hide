@@ -246,7 +246,32 @@ pub struct AgentSleepStore {
     /// Sessions whose pane is intentionally closed, addressed by sleep id.
     #[serde(default, deserialize_with = "dormant::deserialize_records")]
     pub dormant: BTreeMap<SleepId, DormantRecord>,
+    /// The conversations Hide carried from one account of an agent to
+    /// another (`hide agent switch`), by session id, the last carried last:
+    /// every later resume of one, in this pane or another, opens a
+    /// conversation that began in another account
+    /// (`Engine::set_carried_sessions`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carried: Vec<String>,
+    /// The profiles `이어하기` took a conversation or its work to by the
+    /// operator's word,
+    /// as [`continued_key`] names them, the last one last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub continued: Vec<String>,
 }
+
+/// How [`AgentSleepStore::continued`] names the profile `profile` of the
+/// agent `kind`. A profile's id is one machine's alone, so no machine is
+/// named; the built-in default's is every machine's, and only this machine's
+/// is kept (`AgentSleepStore::note_continued`).
+fn continued_key(kind: &str, profile: &str) -> String {
+    format!("{}/{profile}", hide_agent_adapter::canonical_kind(kind))
+}
+
+/// The most conversations [`AgentSleepStore::carried`] keeps, one for each
+/// that was ever carried. Past it the one carried longest ago goes, whose
+/// next resume its agent may ask about as it would without Hide.
+const CARRIED_LIMIT: usize = 512;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PaneStamps {
@@ -316,6 +341,15 @@ pub enum WakeMode {
 }
 
 /// One sleeping agent, as much of its row as it takes to draw it again.
+/// The profile a switch moves a sleeping agent from
+/// ([`SleepRecord::moved_from`]).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct MovedFrom {
+    /// `None` for the built-in default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<crate::launch::LaunchProfile>,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SleepRecord {
     pub phase: SleepPhase,
@@ -418,6 +452,13 @@ pub struct SleepRecord {
     /// hours, a finish, a report or a person asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<SleepCause>,
+    /// The profile a switch moves it from, while no start on `profile`,
+    /// already the one it moves to, has been typed (with-hide/hide#3359): its
+    /// conversation is still in that profile's account, which the wake
+    /// carries it from, and a move that fails before its start goes back
+    /// there. None for a wake on the profile it slept with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<MovedFrom>,
 }
 
 impl SleepRecord {
@@ -435,6 +476,7 @@ impl SleepRecord {
             hide_session::label_reference_token(&agent.agent_kind, "id", session_id)
         });
         Some(Self {
+            moved_from: None,
             phase: SleepPhase::Ending,
             kind: agent.agent_kind.clone(),
             session_id,
@@ -621,6 +663,78 @@ pub enum Settled {
 }
 
 impl AgentSleepStore {
+    /// The conversations Hide carried between accounts, as an engine takes
+    /// them.
+    pub(crate) fn carried_sessions(&self) -> std::collections::BTreeSet<String> {
+        self.carried.iter().cloned().collect()
+    }
+
+    /// Keeps `profile` of the agent `kind` as one the operator let a
+    /// conversation go to, but a connected device's built-in default, which is
+    /// asked about each time, at most [`CARRIED_LIMIT`] of them: past it the one
+    /// used longest ago is asked about again.
+    pub(crate) fn note_continued(&mut self, here: bool, kind: &str, profile: &str) {
+        if !here && hide_agent_adapter::ProfileId(profile.to_owned()).is_default() {
+            return;
+        }
+        let went = continued_key(kind, profile);
+        self.continued.retain(|kept| *kept != went);
+        self.continued.push(went);
+        let past = self.continued.len().saturating_sub(CARRIED_LIMIT);
+        self.continued.drain(..past);
+    }
+
+    /// Whether a conversation of the agent `kind` went to `profile` by the
+    /// operator's word.
+    pub(crate) fn continued_to(&self, here: bool, kind: &str, profile: &str) -> bool {
+        (here || !hide_agent_adapter::ProfileId(profile.to_owned()).is_default())
+            && self.continued.contains(&continued_key(kind, profile))
+    }
+
+    /// The profiles of the agents other than `kind` that work went to by the
+    /// operator's word, as [`Self::continued`] names them.
+    pub(crate) fn continued_agents(&self, here: bool, kind: &str) -> Vec<String> {
+        let own = hide_agent_adapter::canonical_kind(kind);
+        self.continued
+            .iter()
+            .filter(|kept| {
+                kept.split_once('/').is_some_and(|(agent, profile)| {
+                    agent != own && self.continued_to(here, agent, profile)
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The sleeping children of a parent whose conversation is named `to` now
+    /// instead of `from`, each a digest, stay its children; whether any moved.
+    pub(crate) fn follow_parent(&mut self, from: &str, to: &str) -> bool {
+        let mut moved = false;
+        for record in self.records.values_mut() {
+            if record.parent_session.as_deref() == Some(from) {
+                record.parent_session = Some(to.to_owned());
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    /// Keeps `session` as one Hide carried to another account.
+    pub(crate) fn note_carried(&mut self, session: &str) {
+        self.carried.retain(|kept| kept != session);
+        self.carried.push(session.to_owned());
+        let past = self.carried.len().saturating_sub(CARRIED_LIMIT);
+        if past > 0 {
+            self.carried.drain(..past);
+            crate::diagnostic!(serde_json::json!({
+                "component": "agent_sleep",
+                "kind": "agent_sleep.carried_limit",
+                "limit": CARRIED_LIMIT,
+                "dropped": past,
+            }));
+        }
+    }
+
     /// A store read back at launch. An end or a wake that was in flight when
     /// the process stopped cannot be known to have happened, so its record
     /// reads asleep until an agent shows up in the pane.
@@ -1020,6 +1134,24 @@ mod tests {
 
     const HOUR: u64 = 60 * 60 * 1000;
 
+    /// The conversations Hide carried are kept once each and at most
+    /// `CARRIED_LIMIT`: one carried again counts from then, and past the
+    /// limit the one carried longest ago goes.
+    #[test]
+    fn the_carried_conversations_keep_the_last_ones_at_their_limit() {
+        let mut store = AgentSleepStore::default();
+        for number in 0..CARRIED_LIMIT {
+            store.note_carried(&format!("s-{number}"));
+        }
+        store.note_carried("s-0");
+        assert_eq!(store.carried.len(), CARRIED_LIMIT);
+        store.note_carried("newest");
+        assert_eq!(store.carried.len(), CARRIED_LIMIT);
+        let kept = store.carried_sessions();
+        assert!(kept.contains("s-0") && kept.contains("newest"));
+        assert!(!kept.contains("s-1"));
+    }
+
     fn agent(pane_id: &str) -> SidebarAgentSnapshot {
         SidebarAgentSnapshot {
             turn: Default::default(),
@@ -1138,6 +1270,9 @@ mod tests {
             raised_hint: None,
             spawn_origin_pane_id: None,
             lineage_collapsed: false,
+            at_limit: false,
+            before_move: None,
+            limit_stop: None,
             sleep: None,
             row_facts: None,
             hook: crate::agent_state::agent_turn::Hook::default(),

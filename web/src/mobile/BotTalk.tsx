@@ -1,6 +1,6 @@
 // One conversation with a bot on the phone, the same for its lasting conversation and for a thread (contract B1, B5; drawing
 // 14): the desktop's `DeskChat` at the phone's size over the page the computer sends (`botDesk.ts`), opened at its newest line and
-// left where the operator read (`useConversationFoot`), the messages that wait, what it asks over its box, and the box. A message
+// left where the operator read (`EndScroller`), the messages that wait, what it asks over its box, and the box. A message
 // held by a finger opens its tools (`MessageSheet`). The room (`BotRoom`) and the thread (`BotThread`) say what stands over it and
 // under its messages; a mission, an automation and a thread its words name open their phone pages while the phone holds them.
 
@@ -16,6 +16,7 @@ import { threadRunningWork } from "../components/desk/running-work";
 import { ROW_FACE, ThreadAsks } from "../components/desk/thread-asks";
 import { useThreadTray } from "../components/desk/thread-tray";
 import { JOINED_ROOM, ThreadMessage } from "../components/conversation/thread-message";
+import { EndScroller } from "../components/conversation/end-scroller";
 import { LatestButton } from "../components/conversation/latest-button";
 import { MissionMergeCard } from "../components/conversation/mission-merge-card";
 import { Button } from "../components/ui/button";
@@ -25,10 +26,8 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { answerView, NO_ANSWER_SOURCE, usePressedAnswer } from "../missionAnswer";
 import { missionListed } from "../notices";
-import { useThreadEdges } from "../threadHistory";
 import { answerLineSent } from "../threadMission";
-import { CONVERSATION_NAVIGATE } from "../conversationScroll";
-import { useConversationFoot } from "../useConversationFoot";
+import { goToEnd } from "../conversationScroll";
 import type { AskLine } from "../components/open-asks";
 import { questionQuote } from "../deskQuote";
 import { BotBoxComposer, botRefusalText, focusBotBox, phoneVoiceKey, useBotBar } from "./BotBox";
@@ -43,6 +42,7 @@ import { FindBar } from "./FindBar";
 import { LookCards, lookOutputs } from "./Looks";
 import { drawnItems } from "./keptTalk";
 import { firstNewItem } from "./newWords";
+import { bringsResult } from "../talkLines";
 import { looksByReply } from "./talkLooks";
 import { MessageSheet } from "./MessageSheet";
 import { TALK, TALK_SHARE } from "./TalkRoom";
@@ -51,7 +51,8 @@ import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import { noticeText, type PhoneBot, type PhoneThreadRow } from "./protocol";
 import type { SentChoice } from "../components/conversation/sending-ring";
-import { drawnSent, isUnsure, sendingOf, sentItem, type SentMessage } from "./sentWords";
+import { useSending } from "./later";
+import { drawnSent, sentItem, type SentMessage } from "./sentWords";
 import { answerSentFor, heldRow, openAutomation, openMission, openThread, outOfReach, patch, setBotDraft, usePhone, type BotPage } from "./store";
 
 const NO_SESSIONS: never[] = [];
@@ -63,9 +64,11 @@ const nothing = () => undefined;
 /** What the messages said before the page is there answer to: their words are copied, nothing else. */
 const NO_ACTIONS: DeskChatActions = { onAsk: async () => false, onCopy: copyOnPhone, onMention: nothing, onMission: nothing, onOpen: nothing, onAnswer: nothing, onCancel: nothing, onRequeue: nothing, onRetry: nothing };
 
-/** Which of the messages said here are still on their way, by the item each is drawn as. */
-const onItsWay = (said: readonly SentMessage[], connected: boolean): ReadonlyMap<number, boolean | SentChoice> =>
-  new Map(said.map((one) => [-one.id, sendingOf(one, ({ id }) => ({ onSend: connected ? () => sendKeptToBot(id) : null, sends: one.files.length === 0, onBack: () => takeKeptFromBot(id), unsure: isUnsure(one) }))]));
+/** What stands by each message said here, by the item it is drawn as. */
+function useOnItsWay(said: readonly SentMessage[]): ReadonlyMap<number, boolean | SentChoice> {
+  const sending = useSending(sendKeptToBot, takeKeptFromBot);
+  return useMemo(() => new Map(said.map((one) => [-one.id, sending(one)])), [said, sending]);
+}
 
 /** Whether the page is dimmed under the line: its computer is out of reach (`outOfReach`). */
 export function useDimmed(): boolean {
@@ -133,15 +136,13 @@ const NO_WORDS_YET: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: []
  * `row` its row as the computer's frames carry it, whose state moves without a page read. `lasting`: the bot's one conversation,
  * whose days are named, and whose messages start threads (`onStart`, contract B6).
  */
-export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = true, scrollKey, lead = null, empty = null, lines, foot = null, main = false, checks = null, asked, placeholder, label, onStart, onFindClose }: {
+export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKey, lead = null, empty = null, lines, foot = null, main = false, checks = null, asked, placeholder, label, onStart, onFindClose }: {
   bot: PhoneBot;
   thread: number | null;
   row: PhoneThreadRow | null;
   page: BotPage | null;
   box: BotBox;
   lasting?: boolean;
-  /** The conversation's box is in the page; another page covers it otherwise. */
-  drawn?: boolean;
   scrollKey: string;
   /** What heads the messages: a thread's quote of the message it started from. */
   lead?: ReactNode;
@@ -163,23 +164,21 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const { t } = useInterfaceTranslation();
   const dim = useDimmed();
   const agents = usePhone((s) => s.bots?.agents);
-  const items = useMemo(() => (page ? drawnItems(page) : NO_ITEMS), [page]);
+  const paged = useMemo(() => (page ? drawnItems(page) : NO_ITEMS), [page]);
+  // The main conversation draws no line for the letter a thread's result came by, as the desktop's.
+  const items = useMemo(() => (lasting ? paged.filter((item) => !bringsResult(item)) : paged), [paged, lasting]);
   const desk = useMemo(() => deskItemsOf(items), [items]);
   const held = page?.page ?? null;
   const olderMore = page?.olderMore ?? held?.more ?? false;
   const first = useMemo(() => (held ? firstPostOf(held, olderMore, lasting) : null), [held, olderMore, lasting]);
   const scroller = useRef<HTMLDivElement>(null);
-  const stick = useConversationFoot(scroller, scrollKey, drawn, true);
-  const firstItem = items[0]?.id ?? null;
+  const firstItem = paged[0]?.id ?? null;
   // A copy goes on from the computer's own page once that is here.
   const copy = page?.copy === true;
   const earlier = useCallback(() => { if (thread !== null && firstItem !== null && !copy) readThread(thread, firstItem); }, [thread, firstItem, copy]);
   const newWords = useMemo(() => firstNewItem(items, page?.fresh, olderMore), [items, page?.fresh, olderMore]);
-  const lastItem = items.at(-1)?.id;
+  const lastItem = paged.at(-1)?.id;
   const later = useCallback(() => { if (thread !== null && lastItem !== undefined) readLater(thread, lastItem); }, [thread, lastItem]);
-  useThreadEdges(scroller, stick, items, olderMore, held?.newer, earlier, later);
-
-  const leave = () => { scroller.current?.dispatchEvent(new Event(CONVERSATION_NAVIGATE)); };
 
   // What was said in this box and the page does not show yet (`sentWords.ts`). It brings the conversation to its end, where it stands.
   const key = boxKey(box);
@@ -187,13 +186,13 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const said = useMemo(() => drawnSent(sent, key, false), [sent, key]);
   const waits = useMemo(() => drawnSent(sent, key, true), [sent, key]);
   const connected = usePhone((s) => s.connected);
-  const sending = useMemo(() => onItsWay(said, connected), [said, connected]);
+  const sending = useOnItsWay(said);
   const atFoot = thread !== null && page?.state !== "failed" && said.length > 0 && !said.some((one) => one.to.kind === "bot" && one.to.begins);
   const newest = Math.max(0, ...[...said, ...waits].map((one) => one.id));
   const beyond = held?.newer === true;
   useLayoutEffect(() => {
     if (newest === 0) return;
-    stick.current = true;
+    goToEnd(scroller.current);
     if (beyond && thread !== null) readNewest(thread);
   }, [newest]);
 
@@ -261,7 +260,6 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const { goItem } = tray;
   useEffect(() => {
     if (seek === null || held === null) return;
-    stick.current = false;
     goItem(seek.item, true);
     patch({ talkSeek: null });
   }, [seek, held === null]);
@@ -271,9 +269,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const hit = find ? (find.hits[find.section.index - 1] ?? null) : null;
   const holdsHit = hit !== null && held !== null && (hit === held.head.item || items.some((item) => item.id === hit));
   useEffect(() => {
-    if (hit === null) return;
-    stick.current = false;
-    if (!holdsHit) goItem(hit, true);
+    if (hit !== null && !holdsHit) goItem(hit, true);
   }, [hit, find?.press]);
   const found = useMemo(() => (find && hit !== null && holdsHit ? { item: hit, term: find.section.term, at: `${hit}:${find.press}` } : null), [find, hit, holdsHit]);
 
@@ -303,10 +299,10 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       {onFindClose && thread !== null ? <ThreadFindBar thread={thread} onClose={onFindClose} /> : null}
       {/* A talk's bar stands over its messages as they scroll (Doop frames 3, 5). */}
       {!lasting && fresh?.talk ? <div className="shrink-0 pb-xs"><TalkBar talk={fresh.talk} size="phone" /></div> : null}
-      <div ref={scroller} {...TALK} className={cn(TALK_SHARE, "overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <EndScroller box={scroller} scrollKey={scrollKey} follows={!beyond} low={atFoot && !held} onNearTop={olderMore ? (reading) => { if (reading && !page?.olderFailed) earlier(); } : undefined} onNearEnd={beyond ? later : undefined} {...TALK} className={cn(TALK_SHARE, dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {thread === null || !page || page.state === "reading" || page.state === "failed" || !held ? (
           // Words said while a conversation is read stand at the foot, where its last message will be, and those it begins with at its top.
-          <div key="reading" className={cn("flex flex-col", atFoot && "min-h-full justify-end")} data-phone-bot-said={said.length > 0 ? (atFoot ? "foot" : "top") : undefined}>
+          <div key="reading" className="flex flex-col" data-phone-bot-said={said.length > 0 ? (atFoot ? "foot" : "top") : undefined}>
             {lead}
             {/* The first words said to a bot stand where its first tasks did; a new thread's keep the message they start from. */}
             {thread === null ? (said.length > 0 && box.kind !== "start" ? null : empty) : page?.state === "failed" ? (
@@ -325,12 +321,12 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
             {voiceKey ? <TalkSpeakingTurn box={voiceKey} /> : null}
           </div>
         )}
-      </div>
-      <LatestButton box={scroller} beyond={held?.newer === true} onLeave={leave} onLatest={() => { stick.current = true; if (thread !== null) readNewest(thread); }} />
+      </EndScroller>
+      <LatestButton box={scroller} beyond={beyond} onLatest={beyond && thread !== null ? () => readNewest(thread) : undefined} />
       {thread !== null ? <AskRefusal thread={thread} /> : null}
       <BotBoxComposer
         tray={<ThreadAsks over={checks} tucked={false} fold={fold} asks={tray.asks} onGo={tray.onGo} onSet={askFolds ? foldQuestion : undefined} onAnswer={main ? undefined : answerQuestion} answering={answered} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
-        box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
+        box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends} takesOver={bar.next}
         context={contextShown(held?.context ?? null, lasting)} blocked={blocked} limit={blocked === null && bot.conversation !== undefined ? fresh?.limit : undefined} agents={agents} waiting={(held?.queued.length ?? 0) > 0} busy={answering}
         onStop={stops && turns && thread !== null ? () => stopBot(thread) : undefined} stopping={thread !== null && stopping}
       />
@@ -385,8 +381,7 @@ function openMention(mention: DeskMention): void {
 function Messages({ said, waits, bot, thread, row, page, items: paged, jobs, first, lasting, newWords, lines, asked, hold, onWrite, goTo, onGoEnd, found }: { /** What was said here that the page does not show yet, at the conversation's end and among what waits. */ said: readonly SentMessage[]; waits: readonly SentMessage[]; onWrite: (card: DeskBotAsk) => void; found: DeskFound | null; bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; newWords: number | null; lines?: MessageLines; asked?: ReadonlySet<number>; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
   const { t } = useInterfaceTranslation();
   const items = useMemo(() => (said.length > 0 ? [...paged, ...said.map(sentItem)] : paged), [paged, said]);
-  const connected = usePhone((s) => s.connected);
-  const sending = useMemo(() => onItsWay(said, connected), [said, connected]);
+  const sending = useOnItsWay(said);
   const away = usePhone(outOfReach);
   const missions = usePhone((s) => s.missions);
   const sentAnswer = usePhone((s) => s.missionAnswer);

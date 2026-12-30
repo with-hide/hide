@@ -1,4 +1,5 @@
-- Dictate, and the open computer writes the final words, with names like PR and build spelled right. The computer needs Hide 1.5.4 too.
-- The phone still shows your words as you speak.
-- Each model and effort is listed once, with a dot on the agent's own default.
-- A bot that waits on subagents says how many run.
+- A conversation no longer jumps or goes blank as you scroll it or pull past its end, and the button to the newest message takes you there at once.
+- Swipe back, and the conversation behind stands just as you left it.
+- The reply box has more room: your words use its whole width and grow to six lines.
+- Long conversations open faster.
+- Starting an agent leaves the list where you were reading.

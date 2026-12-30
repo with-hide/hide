@@ -453,6 +453,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ad534f4357a5264cce5019c989cf66a4f0dc4e0d1b1d15f8aacec0ff7360273"
 dependencies = [
  "find-msvc-tools",
+ "jobserver",
+ "libc",
  "shlex 2.0.1",
 ]
 
@@ -1539,6 +1541,7 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "unicode-width",
  "workspace-hack",
 ]
 
@@ -1623,6 +1626,7 @@ dependencies = [
  "tokio",
  "unicode-normalization",
  "workspace-hack",
+ "zstd",
 ]
 
 [[package]]
@@ -1941,6 +1945,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "workspace-hack",
+ "zstd",
 ]
 
 [[package]]
@@ -2765,6 +2770,16 @@ checksum = "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264"
 dependencies = [
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jobserver"
+version = "0.1.36"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
 ]
 
 [[package]]
@@ -6180,6 +6195,7 @@ dependencies = [
  "base64 0.23.1",
  "bitflags 2.13.2",
  "bytes",
+ "cc",
  "chacha20",
  "crc32fast",
  "crypto-common 0.2.2",
@@ -6192,7 +6208,6 @@ dependencies = [
  "ed25519-dalek",
  "either",
  "errno",
- "fastrand",
  "flate2",
  "form_urlencoded",
  "futures-channel",
@@ -6406,3 +6421,31 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zstd"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.1+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
+dependencies = [
+ "cc",
+ "pkg-config",
+]

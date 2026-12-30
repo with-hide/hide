@@ -149,6 +149,8 @@ pub enum Key {
     },
     Enter,
     Esc,
+    /// Stops the turn of an agent whose Esc leaves it running.
+    CtrlC,
     Tab,
     ShiftTab,
     Up,

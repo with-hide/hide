@@ -841,6 +841,10 @@ pub struct DeskJobSnapshot {
     pub mission: Option<DeskJobMission>,
     /// The panes of a Conductor's workers, each its thread's key.
     pub workers: Vec<String>,
+    /// A failed start that cannot go on, since the pane it made is gone:
+    /// `다시 시도` is not offered. Absent for every other card.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_retry: bool,
     /// The Hide Bot thread that started it (D-06, D-28); none for a card
     /// that is no thread's (a named or worker card, or one from before
     /// threads).
@@ -1125,6 +1129,9 @@ impl DeskJobFailure {
             | "beside_other_checkout"
             | "beside_other_machine"
             | "beside_with_parent"
+            | "group_with_beside"
+            | "group_with_parent"
+            | "invalid_group_name"
             | "parent_authority_required"
             | "machine_not_permitted" => Self::InvalidRequest,
             _ => Self::Other,
@@ -1555,10 +1562,18 @@ pub enum DeskItem {
         /// before it reads past it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
-        /// An event, letter or answer opened this turn while the thread
-        /// conducted active work. It leaves the operator's read mark alone.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        mission_wake: bool,
+        /// It answers no message of the operator's: a session's letter, an
+        /// event or an answer Hide handed the agent, another bot, a
+        /// connection or the agent itself began its turn. The operator has no
+        /// such reply to read while the thread's work goes on, as a
+        /// session's turn a child's letter woke. Saved as `mission_wake`
+        /// while only a mission's wakes were told apart.
+        #[serde(
+            default,
+            alias = "mission_wake",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        wake: bool,
         /// From the message to the reply's first words: `생각 8초`.
         #[serde(default)]
         thought_ms: Option<u64>,
@@ -2662,7 +2677,8 @@ pub enum DeskThreadState {
     /// its line is stopped with ■, or a failed turn was not tried again.
     Stopped,
     /// A session it started waits, starts, works, or is open on a device
-    /// that is not connected.
+    /// that is not connected, or work its bot left running after its turn
+    /// goes on.
     Working,
     Done,
 }
@@ -2977,7 +2993,9 @@ pub struct DeskThreadRow {
     /// `desk_live` gives its own). None otherwise and from a core before it.
     #[serde(default)]
     pub waiting_since_unix_ms: Option<u64>,
-    /// Hide Bot replied since the operator last read its replies.
+    /// It holds something for the operator to read, by the rule its mark
+    /// follows: over work of its own that goes on, only a finished answer to
+    /// them, a mission's end or a reply they marked unread.
     pub unread: bool,
     /// Its state as the sidebar's status mark draws a task row's (D-30), read
     /// as a session whose parent is its bot: `turn` while it asks, `going`
@@ -4048,6 +4066,13 @@ pub struct DeskThreadSend {
     /// (B52). A window that does not say is read by the words.
     #[serde(default)]
     pub way: Option<DeskAnswerWay>,
+    /// The operator answered thread `thread` in its bot's main conversation,
+    /// over its box or in its words, so what comes of it is told there; left
+    /// out, they said it in the thread, which keeps it. A phone
+    /// sends it only to a computer whose hello says `from_conversation`,
+    /// since an older one refuses a field it does not know.
+    #[serde(default)]
+    pub from_conversation: bool,
     /// A new thread's key from its window: a post sent again with it,
     /// before or after a restart, answers the thread the first one made
     /// (B52).

@@ -463,9 +463,9 @@ export function automationEntries(section: AutomationsSection | null, language: 
   }));
 }
 
-/** A bot thread's state at its row's end, in the words its other lists use; a reply not read yet says so. */
+/** A bot thread's state at its row's end, in the words its other lists use; a reply to read says so, over a session at work too, as 읽을 것 lists it. */
 function threadStatus(row: DeskThreadRow, t: TFunction<"translation">): EntryStatus {
-  if (row.state === "done" && row.unread) return { tone: "done", label: t("desk.list.unread") };
+  if ((row.mark === "done" || row.mark === "unread") && row.state !== "stopped") return { tone: "done", label: t("desk.list.unread") };
   return { tone: THREAD_TONE[row.state], label: threadStateWord(row.state, row.wait, t) };
 }
 

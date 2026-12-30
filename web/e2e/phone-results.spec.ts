@@ -2,7 +2,7 @@
 // drawn by its reader under the app's own content policy, the reader's place kept across the viewer, and what the phone keeps of a
 // View on its disk, opened again in a page that never reached the computer and gone with the pairing.
 import { expect, type Page } from "@playwright/test";
-import { keptOnDisk, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { fromEnd, keptOnDisk, pairRelay, relayTest as test } from "./phone-relay-fixture";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 import { unchangedForFrames } from "./wait";
 import { screenshot } from "./wire";
@@ -31,10 +31,10 @@ test("a turn's results open from its words in one viewer, page through a PDF and
   await page.setViewportSize({ width: 393, height: 520 });
   await box.hover();
   await page.mouse.wheel(0, -60);
-  const fromEnd = () => box.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
-  await expect.poll(fromEnd).toBeGreaterThan(30);
+  const away = () => fromEnd(box);
+  await expect.poll(away).toBeGreaterThan(30);
   // The wheel's glide has come to rest.
-  await unchangedForFrames(page, fromEnd);
+  await unchangedForFrames(page, away);
   // From the conversation's own top: what is seen by then may change the lines around it.
   const place = async () => (await rows.first().boundingBox())!.y - (await box.boundingBox())!.y;
   const before = await place();

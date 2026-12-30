@@ -7,6 +7,7 @@
 mod budget;
 mod engine;
 mod evidence;
+mod habits;
 pub mod hook;
 mod matcher;
 mod reconcile;
@@ -23,6 +24,10 @@ pub use evidence::{
     EVIDENCE_ROW_LIMIT, Evidence, EvidenceFact, EvidenceKind, NAME_CANDIDATE_LIMIT, WrittenNames,
     still_holds, written_names,
 };
+pub use habits::{
+    HABIT_CHECKS_PER_SEARCH, HABITS_FEATURE, HabitGroup, Judged, NumberedNotes, Sorted,
+    check_request, find_request, parse_check, parse_found,
+};
 pub use reconcile::{
     COMPARISON_EXCERPT_BYTES, COMPARISON_SENTENCE_CHARS, DocumentAuthority, DocumentComparison,
     PROMOTION_BATCH_LIMIT, accepted_sentence_pair,
@@ -37,11 +42,12 @@ pub use store::{
     AnalysisBatch, ApplyOptions, ApplySummary, BatchBranch, BatchPurpose, Candidate, CandidateKind,
     CandidateOutcome, CandidateRelation, CardEvidence, ComparisonCard, Conversion, CorrectionCheck,
     CursorReader, DeleteProjectOutcome, InjectedItem, Injection, InjectionKind, InjectionOutcome,
-    InputFailure, MemoryDetail, MemoryError, MemoryItem, MemoryLifecycle, MemorySource,
-    MemoryStore, PendingCard, PreviousRevision, ProjectMemoryState, Promotion, PromotionState,
-    PromotionSuggestion, ReceiptRecord, RetrievalQuery, SessionCursorRecord, SessionSourceRecord,
-    StoreMode, branch_name, card_name, card_owner, escape_markup, owned_card_name, parse_card_name,
-    parse_owned_card_name, repository_path, words_digest,
+    InputFailure, MEMORY_DISCLOSURE_VERSION, MemoryDetail, MemoryError, MemoryItem,
+    MemoryLifecycle, MemorySource, MemoryStore, PendingCard, PreviousRevision, ProjectMemoryState,
+    Promotion, PromotionState, PromotionSuggestion, ReceiptRecord, RetrievalQuery,
+    SessionCursorRecord, SessionSourceRecord, StoreMode, branch_name, card_name, card_owner,
+    escape_markup, owned_card_name, parse_card_name, parse_owned_card_name, repository_path,
+    words_digest,
 };
 /// The bounds an analysis answer's repeats and merges are held to (PRD
 /// memory-self-improve D-44).
@@ -54,6 +60,10 @@ pub use store::{
     QUOTE_LIMIT_CHARS, RECHECK_LIMIT, RepeatRequest, RepeatScope, RepeatSource, Requester,
     SourceRef, SourceVerdicts, SourceWords, SourcesOutcome, UnquotedSession, UnquotedSource,
     instruction_line, quote,
+};
+pub use store::{
+    FoundHabits, HABIT_SESSIONS, HABIT_WINDOW_MS, HabitNote, HabitSearch, HabitState, HabitSummary,
+    KnownHabit, NewHabit, ToldRepeat,
 };
 pub use verify::{
     Correction, DOCUMENT_EXCERPT_BYTES, DOCUMENT_LIMIT, EXCERPT_SOURCE_BYTES, Excerpt,
@@ -115,6 +125,8 @@ pub const INDEX_LINE_LIMIT: usize = 20;
 /// How many of them say what the operator keeps asking for: on two past two-week
 /// spans of one Project, eight held as much of what was asked again as twenty.
 pub const INDEX_ASKED_LIMIT: usize = 8;
+/// How many say what agents here keep getting wrong.
+pub const INDEX_HABIT_LIMIT: usize = 5;
 /// Lines `hide memory search` answers with (B15).
 pub const SEARCH_RESULT_LIMIT: usize = 10;
 /// Cards one analysis compares new text against (D-13).
@@ -146,6 +158,13 @@ pub const HOOK_DEADLINE_MS: u64 = 100;
 pub const PROMOTION_HUMAN_SESSIONS: u64 = 2;
 pub const PROMOTION_PULLED_SESSIONS: u64 = 3;
 pub const PROMOTION_WINDOW_MS: u64 = 14 * 86_400_000;
+/// How long a Project rests after a bundle of cards started for its documents
+/// or was passed over, before the next one (operator decision 2026-12-29).
+pub const PROMOTION_REST_MS: u64 = 7 * 86_400_000;
+/// How many times one bundle is started before its failure is left to the
+/// operator, and how long Hide waits before it starts one again.
+pub const PROMOTION_ATTEMPTS: u32 = 3;
+pub const PROMOTION_RETRY_MS: u64 = 86_400_000;
 /// The most suggestions open at once (B29).
 pub const PROMOTION_OPEN_LIMIT: usize = 3;
 /// Significant new cards one extraction group may admit. Later groups have

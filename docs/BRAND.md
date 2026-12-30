@@ -5,8 +5,8 @@
 hide is a multi-agent IDE that helps one person keep several coding efforts in view without watching every terminal.
 It preserves the context of each task and brings forward the questions, approvals, and results that need a person's attention.
 
-**Brand line:** The ADE for humans.
-**Supporting line:** Run more agents. Hold less.
+**Brand line:** The agent IDE for humans.
+**Supporting line:** Run as many agents as you like. One of them runs the rest, and calls you when it takes a person.
 **Korean line:** 여러 에이전트의 흐름은 한눈에, 집중은 필요한 곳에만.
 
 The product should make three things easy:
@@ -36,7 +36,7 @@ The mark itself contains no lettering.
 | Focus | `#101112` | The two eyes and dark text on the light field |
 
 These values describe the artwork; they do not replace the web shell's functional tokens or status colors.
-The app's default Hide color theme carries the brand into the shell instead: its Dark is the landing page's Owl Field night, a blue-green near `#0D191B`, and its Light is white tinted with a little of the quiet field `#B7C9CC`, with a terminal palette tuned to each; the values live in `design/tokens.json` (`hide`), and the Neutral color theme keeps the grey chrome.
+The app's default Hide color theme carries the brand into the shell instead: its Dark is the site's Owl Field night, a blue-green near `#0D191B`, and its Light is white tinted with a little of the quiet field `#B7C9CC`, with a terminal palette tuned to each; the values live in `design/tokens.json` (`hide`), and the Neutral color theme keeps the grey chrome.
 In Settings the Hide choice is marked by that quiet field `#B7C9CC` and Neutral by a grey (`--swatch-hide`, `--swatch-neutral`), the same in Light and Dark.
 Keep the image's proportions, lower-right crop, eye spacing, and full square background.
 Do not add glow, gradients, expressions, accessories, or a different color to signal agent state.
@@ -67,17 +67,20 @@ It never speaks for an agent, never stands in for a status mark, and never signa
 Copy beside it describes keeping work in view, never watching people or agents.
 Inside the app the character appears only where a PRD puts it, because the shell's states belong to its status marks (design principle 13).
 
-The current poses are in `site/public/assets/owls/`.
+On the landing the character is carved: the same owl as a painted wooden figure at the top of a tree whose hollows other animals work in, awake with a mug in the hero and asleep at the close (`site/public/assets/landing/tree-*.webp`, `tree-rest-*.webp`).
+The other animals are the many, never one agent each: no animal stands for a provider or a role.
+In that world light and shade come from the carving and the morning, so the rule against gradients on the owl is about the flat poses below.
+
+The current drawn poses are in `site/public/assets/owls/`, and the app uses them ([Product decoration](#product-decoration)).
 Each takes part in one clear action that belongs to what it is doing, and under it the owl rises and settles on its own breath and blinks while its eyes are open:
 
-| Pose | Where | Scene | Motion |
-| --- | --- | --- | --- |
-| `owl-peek` | around the hero window | `owl-agents` traced into vector parts, peeking out from behind the window's edges | pops out at an edge, glances at the work there and ducks back, the same loop every time |
-| `owl-ai` | over the Hide AI section | reading an open book | reads along the lines of each page, lifts the corner with its wing and turns the page, its head and body following the page across |
-| `owl-agents` | over the multi-agent section | at ease among four terminals | the terminals clear and type in again one after another, clockwise, and the owl turns its head and leans toward each in turn |
-| `owl-devices` | beside the every-machine section | waving beside a laptop, the always-on core and a phone | a light runs along the dots from the laptop through the core to the phone and back, each device flashing as it arrives, and the owl's head follows it |
-| `owl-factory` | beside the Software Factory line under pricing | in a hard hat beside a conveyor | the conveyor steps one box on (the last box rolls off, the next gets its check, a new box is set down) and the owl turns to watch the box go |
-| `owl-rest` | at the close | asleep in the crescent moon | breathes in and out, and a small Z drifts up on each breath out |
+| Pose | Scene | Motion |
+| --- | --- | --- |
+| `owl-ai` | reading an open book | reads along the lines of each page, lifts the corner with its wing and turns the page, its head and body following the page across |
+| `owl-agents` | at ease among four terminals | the terminals clear and type in again one after another, clockwise, and the owl turns its head and leans toward each in turn |
+| `owl-devices` | waving beside a laptop, the always-on core and a phone | a light runs along the dots from the laptop through the core to the phone and back, each device flashing as it arrives, and the owl's head follows it |
+| `owl-factory` | in a hard hat beside a conveyor | the conveyor steps one box on (the last box rolls off, the next gets its check, a new box is set down) and the owl turns to watch the box go |
+| `owl-rest` | asleep in the crescent moon | breathes in and out, and a small Z drifts up on each breath out |
 
 A pose keeps work in view rather than reacting to it: the face keeps its expression whatever a pane shows, the owl follows its own prop on a fixed schedule, and nothing in a loop answers what an agent did.
 Every moving pose has a `-still.svg` frame that is complete on its own and is what shows off screen, in a hidden tab and under reduced motion; a section pose's loop starts on that frame.
@@ -87,7 +90,7 @@ The SVGs are traced from those generated poses into separate flat shapes, with a
 ## Third-party agent marks
 
 The first-run agent choice, the Agents tab and Hide AI's agent selects and Add menu draw an agent's mark on a fixed light plate (`--logo-plate`), so a dark-filled mark stays legible in both themes (`web/src/components/agent-logo.tsx`).
-`AgentMark` (`web/src/AgentMark.tsx`) draws the same logo at the compact badge size for each of the six supported agents on a pane's own header and in the places that are about the provider itself; a sidebar or Sessions row and an Agent tab draw it only while the operator's view mode shows logos or an ⌥ hold peeks at them (`AgentRowMark`, PRD agent-logo-view-mode), and every other list row or result draws no logo; every row names its agent in its hint and accessible name (PRD agent-mark-quiet), and a plain shell or a kind Hide does not support keeps the neutral `>_`; `agentMarkOf` in `web/src/agentLogos.ts` is the one place that picks the logo, from the adapter's `logo_id`.
+`AgentMark` (`web/src/AgentMark.tsx`) draws the same logo at the compact badge size for each supported agent on a pane's own header and in the places that are about the provider itself; a sidebar or Sessions row and an Agent tab draw it only while the operator's view mode shows logos or an ⌥ hold peeks at them (`AgentRowMark`, PRD agent-logo-view-mode), and every other list row or result draws no logo; every row names its agent in its hint and accessible name (PRD agent-mark-quiet), and a plain shell or a kind Hide does not support keeps the neutral `>_`; `agentMarkOf` in `web/src/agentLogos.ts` is the one place that picks the logo, from the adapter's `logo_id`.
 There the plate is only for a mark that would vanish on the dark theme: the manifest entry of a mark drawn dark on a transparent ground (Grok, Cursor) says `"plate": true`, and the others sit on the screen as published, since a plate behind every mark would turn the dark theme into a row of white tiles.
 `web/src/assets/agents/manifest.json` is the only list: a bundled file names its source URL, licence, any modification and the date it was taken, and every built-in agent has one; an agent with no logo, such as one a definition file adds without a picture, draws the neutral `>_` mark beside its name.
 `scripts/check-agent-logos.mjs` (run by `check-design-contract`) fails a bundled file the manifest does not list, an adapter with no logo, an unknown entry and an entry without its source and licence.

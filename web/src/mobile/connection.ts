@@ -55,6 +55,7 @@ import { openWebPage, underWebPage } from "./webPage";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { Acks, ASKS_ACKS } from "./acks";
+import { Outgoing } from "./outgoing";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost, transferEnded } from "./stills";
 import { searching, stepped } from "./sessionFind";
@@ -65,10 +66,10 @@ import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPus
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, botWay, refuseWaitingBotCalls, resumeBotWords, threadReads } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
-import { bindComputerVoice, computerVoiceConnected, computerVoiceLost, onVoiceFrame } from "./computerVoice";
-import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, hasFiles, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
+import { bindComputerVoice, computerVoiceConnected, computerVoiceGoesOn, computerVoiceLost, onVoiceFrame } from "./computerVoice";
+import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, keepShown, onAttachAck, pressedFiles, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsGoOn, uploadsLost } from "./uploads";
 import { followBars, giveBack, openBar } from "./giveBack";
-import { answered, keepForLater, nextToGo, notKept, resume, sendAsked, sentFull, takeBack, type Way } from "./later";
+import { answered, goAgain, keepForLater, nextToGo, notKept, resume, sendAsked, sentFull, takeBack, type Way } from "./later";
 import { agentPlace, changed, isCommand, newSentId, pressedAt, sentBox, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
@@ -107,6 +108,8 @@ function storeCredential(credential: string | null): void {
 }
 
 let socket: PhoneSocket | null = null;
+/** What `socket` has on its way to the computer: everything this phone sends it but an `ack`. */
+let outgoing: Outgoing | null = null;
 let credential: string | null = null;
 let pairCode: string | null = null;
 let attempt = 0;
@@ -131,8 +134,9 @@ function failPendingSleep(): void {
 
 /**
  * What the phone knows of one socket's health. Every frame from hided counts as
- * proof it is there, so a busy conversation never pings; after `IDLE_MS` of
- * silence the phone sends `ping` and gives hided `REPLY_MS` to send anything.
+ * proof it is there, so a busy conversation is never asked for its sake; after `IDLE_MS` of
+ * silence the phone sends `ping` and gives hided `REPLY_MS` to send anything,
+ * as it does from the first `ping` that asks for room for what it sends (`outgoing.ts`).
  * The longest a silent hided stays shown as connected is therefore
  * `IDLE_MS + REPLY_MS` after its last frame, and `REPLY_MS` after the phone
  * comes back to the foreground. One timer, re-armed for what is left of the
@@ -149,6 +153,8 @@ type Watch = {
 };
 let watch: Watch | null = null;
 let pingCounter = 0;
+/** The ping of the last way back to the page, whose answer comes behind all that queued meanwhile; one asked before it says nothing of that. With no place for it then, the one still out stands for it. */
+let backPing = 0;
 /** When the open computer last said anything, kept past the connection it said it on. */
 let heardAt = 0;
 
@@ -174,17 +180,14 @@ function stopWatch(): void {
   watch = null;
 }
 
-function askHided(w: Watch): void {
+/** Sends hided a `ping`; false with no place for it, since one is out. `anew` starts its time to answer over, for a page that may have been suspended; else a wait under way goes on. */
+function askHided(w: Watch, anew: boolean): boolean {
   pingCounter += 1;
-  w.askedAt = Date.now();
-  try {
-    w.ws.send(JSON.stringify({ type: "ping", id: pingCounter } satisfies PhoneMessage));
-    w.sentAt = w.askedAt;
-  } catch {
-    lose(w.ws);
-    return;
-  }
-  armWatch(w, REPLY_MS);
+  const now = Date.now();
+  if (anew || w.askedAt === null || w.heardAt >= w.askedAt) w.askedAt = now;
+  const left = outgoing?.ping(pingCounter) === true;
+  if (watch === w) armWatch(w, REPLY_MS - (now - w.askedAt));
+  return left;
 }
 
 function checkWatch(w: Watch): void {
@@ -212,7 +215,7 @@ function checkWatch(w: Watch): void {
   const left = Math.min(limit - quiet, unsent);
   if (left > 0) armWatch(w, left);
   else if (dropped(w, now)) replace(w);
-  else if (w.ready) askHided(w);
+  else if (w.ready) askHided(w, true);
   else lose(w.ws);
 }
 
@@ -261,19 +264,19 @@ function wake(): void {
   } else if (dropped(watch, Date.now())) {
     replace(watch);
   } else if (watch.ready) {
-    askHided(watch);
+    if (askHided(watch, true)) backPing = pingCounter;
   } else {
     watch.heardAt = Date.now();
   }
 }
 
 export function send(message: PhoneMessage, tap = true): boolean {
-  if (!socket || socket.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
+  if (!outgoing || socket?.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
   // The computer sends one transfer at a time: a message that ends it puts the picture it cuts off back in line.
   const transfer = transferEnded(message);
   if (transfer) stillsInterrupted();
-  try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); }
-  catch { if (socket) lose(socket); return false; }
+  // Refused with too many messages waiting for a place, or gone with the socket it closed on.
+  if (!outgoing.press(message) || socket === null) return false;
   if (transfer === "freed") pumpStills();
   if (tap && felt(message)) tapFelt();
   return true;
@@ -289,8 +292,14 @@ function felt(message: PhoneMessage): boolean {
     default: return false;
   }
 }
-bindUploads(send);
-bindComputerVoice((message) => send(message, false));
+/** Sends a frame of a file or of dictated sound; false while it has no place (`Outgoing.free`), and `goOn` sends on once there is one. */
+const sendBulk = (message: PhoneMessage): boolean => outgoing !== null && usePhone.getState().connected && outgoing.bulk(message) && socket !== null;
+function goOn(): void {
+  computerVoiceGoesOn();
+  uploadsGoOn();
+}
+bindUploads(sendBulk);
+bindComputerVoice((message) => send(message, false), sendBulk);
 bindBotThreads(send, () => newRequestId(), tapFelt);
 bindBoxes(keptBy, (requestId) => { notKept(requestId, agentWay); notKept(requestId, botWay); });
 followBars();
@@ -347,17 +356,22 @@ function connect(): void {
   socket = ws;
   if (!hidden()) clock.lost();
   startWatch(ws);
-  ws.onopen = () => {
-    ws.send(JSON.stringify(first));
-    // hided counts a connection's silence from its first frame, which its hello answers.
-    if (watch?.ws === ws) watch.sentAt = Date.now();
+  const put = (text: string): void => {
+    if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(text);
+      if (watch?.ws === ws) watch.sentAt = Date.now();
+    } catch { lose(ws); }
   };
+  const out = outgoing = new Outgoing(put, () => { if (watch?.ws === ws) askHided(watch, false); }, goOn);
+  // hided counts a connection's silence from its first frame, which its hello answers.
+  ws.onopen = () => out.first(first);
   const acks = new Acks();
   /** A View's chunk arrived; only a computer that does not pace by `ack` waits for this confirmation of it. */
   const confirm = (requestId: string, seq: number) => {
     if (!acks.acking) void send({ type: "look_ack", request_id: requestId, seq });
   };
-  const read = (event: MessageEvent) => {
+  const read = (text: string) => {
     if (watch) {
       heardAt = watch.heardAt = Date.now();
       // A frame from hided after a send means the link carried it.
@@ -365,10 +379,14 @@ function connect(): void {
     }
     let frame: ServerFrame;
     try {
-      frame = JSON.parse(String(event.data)) as ServerFrame;
+      frame = JSON.parse(text) as ServerFrame;
     } catch {
       return;
     }
+    // Once the page took it, since what it frees may be the next piece of the same file.
+    try { take(frame); } finally { out.heard(frame); }
+  };
+  const take = (frame: ServerFrame) => {
     if (frame.type === "refused") {
       refused = true;
       acks.refused();
@@ -388,7 +406,7 @@ function connect(): void {
         if (by) dropFrames(by, gone);
         resume(agentWay);
       }
-      settleInSight();
+      if (frame.id === FIRST_LISTS_PING || frame.id >= backPing) settleInSight();
       return;
     }
     if (by) keepFrame(by, frame);
@@ -450,6 +468,11 @@ function connect(): void {
     }
     if (frame.type === "attach_ack") {
       onAttachAck(frame);
+      // A file that is in, or that failed, may be the last one a message waited for.
+      if (frame.done || frame.failed) {
+        resume(agentWay);
+        resumeBotWords();
+      }
       return;
     }
     if (frame.type === "human_turn_result") {
@@ -518,17 +541,8 @@ function connect(): void {
     if (frame.type === "push_state" && !appHost()) browserPushResult(frame.notifications);
     if (frame.type === "refused_request" && (frame.request === "apns_registration" || frame.request === "fcm_registration")) appPushRefused();
   };
-  ws.onmessage = (event) => acks.take(() => read(event), (text) => acknowledge(ws, text));
+  ws.onmessage = (event) => { const text = String(event.data); acks.take(text, () => read(text), put); };
   ws.onclose = () => settleLoss(ws, refused);
-}
-
-/** Sends the computer the count of messages this phone has read (`acks.ts`), which makes room for its next ones. */
-function acknowledge(ws: PhoneSocket, ack: string): void {
-  if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
-  try {
-    ws.send(ack);
-    if (watch?.ws === ws) watch.sentAt = Date.now();
-  } catch { lose(ws); }
 }
 
 /** The socket is gone, closed or given up: the retries go on, and the screen says so by how long it lasts (`link.ts`, B23). */
@@ -536,6 +550,7 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   // A socket another one has replaced settles nothing of the new one.
   if (socket !== ws) return;
   socket = null;
+  outgoing = null;
   stopWatch();
   const state = usePhone.getState();
   failPendingSleep();
@@ -1315,26 +1330,26 @@ function onMissionResult(frame: Extract<ServerFrame, { type: "mission_result" }>
   patch({ missionDrafts: drafts, missionAnswerError: null });
 }
 
-/** What a press on send in the open detail holds: its files, once the computer has every one, and the id the same reply went under before; null when it cannot go, the reason said. */
-function pressedReply(text: string) {
+/** What a press on send in the open detail holds: its files (`pressedFiles`), by what was picked, and the id the same reply went under before; null when it cannot go, the reason said. */
+function pressedReply(text: string, linked: boolean) {
   const state = usePhone.getState();
   const detail = state.detail;
   // The files picked on the reply bar; a bot box's are its own.
-  const attached = detail && replyFiles(REPLY_BAR);
-  if (!detail || !attached) return null;
+  const files = detail && pressedFiles(REPLY_BAR, linked);
+  if (!detail || !files) return null;
   const lines = takesLines(state);
-  const problem = replyProblem(text, lines, detail.key, attached.stages.length);
+  const problem = replyProblem(text, lines, detail.key, files.length);
   if (problem) {
     patch({ inputError: inputFailure(problem, lines) });
     return null;
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is still the same reply's.
-  const intent = `${text}\u0000${attached.ids.join(",")}`;
+  const intent = `${text}\u0000${files.join(",")}`;
   const tag = keyTag(detail.key);
   const before = sentReplies.get(tag);
   const requestId = before?.intent === intent ? before.requestId : newRequestId();
   sentReplies.delete(tag);
-  return { detail, attached, intent, tag, requestId, draft: state.replyDrafts[tag] ?? { text } };
+  return { detail, files, intent, tag, requestId, draft: state.replyDrafts[tag] ?? { text } };
 }
 
 function rememberReply(tag: string, reply: SentReply): void {
@@ -1349,10 +1364,11 @@ function rememberReply(tag: string, reply: SentReply): void {
  */
 export function sendReply(text: string): boolean {
   if (usePhone.getState().pendingInput) return false;
-  const pressed = pressedReply(text);
-  if (!pressed) return false;
-  const { detail, attached, intent, tag, requestId, draft } = pressed;
-  rememberReply(tag, { intent, files: attached.ids, requestId, key: detail.key, words: draft.text });
+  const pressed = pressedReply(text, true);
+  const attached = replyFiles(REPLY_BAR);
+  if (!pressed || !attached) return false;
+  const { detail, files, intent, tag, requestId, draft } = pressed;
+  rememberReply(tag, { intent, files, requestId, key: detail.key, words: draft.text });
   const sent = send(replyMessage(detail.key, text, requestId, attached.stages));
   if (sent) refusalRead(detail.key);
   patch(sent ? { pendingInput: { requestId, kind: "text" }, inputError: null } : { inputError: inputFailure("offline") });
@@ -1405,7 +1421,7 @@ export const takeKept = (id: number): void => takeBack(id, agentWay);
  * Says `text` in the open conversation (mission-186): the words and files leave the bar at the press and stand at the conversation's
  * end, or in the waiting line where the computer will put them, until its own record shows them (`sentWords.ts`). One pressed while
  * another input is on its way goes once that is answered, in the order pressed (`sendNext`); one not taken comes back (`wordsBack`).
- * With no link the words, and never files, wait on this phone (`later.ts`).
+ * With no link the message waits on this phone, its files with it (`later.ts`).
  */
 export function sendMessage(written: string): boolean {
   // Blank lines at the end go nowhere: some records keep them and some do not, and what is drawn is what the record will hold.
@@ -1413,11 +1429,7 @@ export function sendMessage(written: string): boolean {
   const state = usePhone.getState();
   const place = state.detail && agentPlace(state.detail.key);
   if (!place || sentFull(state, place)) return false;
-  if (!state.connected && hasFiles(REPLY_BAR)) {
-    patch({ inputError: inputFailure("offline") });
-    return false;
-  }
-  const pressed = pressedReply(text);
+  const pressed = pressedReply(text, state.connected);
   if (!pressed) return false;
   const { detail, requestId, draft } = pressed;
   const { key } = detail;
@@ -1450,10 +1462,13 @@ function sendNext(pressed: number | null = null): void {
   const { key } = next.to;
   const files = replyFiles(sentBox(next.id));
   if (!files) {
+    // Its files are in before it goes (`later.ts`); were one not, it comes back rather than hold up what is said after it.
     wordsBack(next.place, "attachment_lost");
-    sendNext();
-  } else if (send(replyMessage(key, next.text, requestId, files.stages), next.id === pressed)) patch({ pendingInput: { requestId, kind: "message" }, sent: changed(sent, next.id, { state: "going" }) });
-  // Else the link is gone, and the message waits for it (`keepForLater`).
+    return sendNext();
+  }
+  if (!send(replyMessage(key, next.text, requestId, files.stages), next.id === pressed)) return;
+  keepShown(files.ids);
+  patch({ pendingInput: { requestId, kind: "message" }, sent: changed(sent, next.id, { state: "going" }) });
 }
 
 /** Gives the messages of `place` back to their agent's field (`giveBack`). The same words sent again are the same reply (B27), so one that came back alone keeps its request. */
@@ -1697,6 +1712,7 @@ function settleMessage(message: SentMessage, ok: boolean, reason: string | null,
     patch({ sent: read && read !== "none" && message.to.kind === "agent" ? sessionShown(now, message.to.key, read, { anew: false, dropFrom: null }) : now });
     return;
   }
+  if (reason === "attachment_lost" && goAgain(message.id)) return;
   wordsBack(message.place, reason ?? "unavailable");
 }
 

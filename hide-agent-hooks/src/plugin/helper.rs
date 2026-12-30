@@ -1,6 +1,7 @@
 //! `hide-agent-hooks <agent> <operation>`: what Hide's script file in an
 //! agent's own folder asks (`hide_agent_hooks::plugin`): Pi's and omp's
-//! extension (`pi`, `omp`) and Hermes's plugin (`hermes`). Each operation
+//! extension (`pi`, `omp`) and Hermes's and OpenCode's plugins (`hermes`,
+//! `opencode`). Each operation
 //! reads one JSON object on stdin, prints one on stdout and exits 0; a failure
 //! answers `{}`, the script then changes nothing, and the cause goes to the
 //! same private diagnostic the other hooks use.
@@ -17,17 +18,21 @@
 //! it was started for (`HIDE_SESSION`) and speaks for that one, and its
 //! answer names it (`pane`). A conversation no pane shows gets the guards of
 //! its project and nothing else, and what its model calls spent is kept as any
-//! other's (`usage`).
+//! other's (`usage`); `opening` says that a pane which just opened may still
+//! turn out to show it.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hide_agent_adapter::usage::{Support, TokenSource};
-use hide_agent_adapter::{AgentAdapter, AgentId, HookDialect, PluginDialect, SessionFormat};
+use hide_agent_adapter::{
+    ADAPTERS, AgentAdapter, HookDialect, HookInstall, PluginDialect, SessionFormat,
+};
 use hide_agent_hooks::delivery::{self, Intake, Prompt};
-use hide_agent_hooks::hook_request::{HookCommand, PullPoint};
+use hide_agent_hooks::hook_request::{HookCommand, PANE_OPENING, PullPoint};
 use hide_agent_hooks::memory::{self, HookMemoryOutcome, MemoryRequest, memory_context_until};
+use hide_agent_hooks::plugin::BUDGETS;
 use hide_agent_hooks::runtime::HookEvent;
 use hide_agent_hooks::turn_letters::Turn;
 use hide_agent_hooks::{counters, guardrails, report, usage_calls};
@@ -36,14 +41,15 @@ use serde_json::{Value, json};
 
 use crate::workspace_context;
 
-/// Inside the script's 1.85 s prompt budget, which also pays for this process
-/// starting.
-const PROMPT_BUDGET: Duration = Duration::from_millis(1_650);
-/// Inside the script's 2.5 s tool budget.
-const TOOL_BUDGET: Duration = Duration::from_millis(2_300);
-/// Inside the script's 1.5 s budget for the letters at a tool result.
-const LETTERS_BUDGET: Duration = Duration::from_millis(1_300);
-const CONFIRM_BUDGET: Duration = Duration::from_millis(1_800);
+/// The time to answer in of a question its script waits `budget` for, which
+/// also pays for this process starting.
+const fn inside(budget: u64) -> Duration {
+    Duration::from_millis(budget - 200)
+}
+const PROMPT_BUDGET: Duration = inside(BUDGETS.prompt);
+const TOOL_BUDGET: Duration = inside(BUDGETS.tool);
+const LETTERS_BUDGET: Duration = inside(BUDGETS.letters);
+const CONFIRM_BUDGET: Duration = inside(BUDGETS.report);
 const INPUT_LIMIT: u64 = 256 * 1024;
 
 #[derive(Default, Deserialize)]
@@ -76,9 +82,18 @@ struct Input {
     /// (the `session` operation), so the pane gets nothing: kept as the
     /// hook's failure, which Settings and `doctor` show.
     unnamed: Option<String>,
+    /// The command that starts the agent's shared process again, from a pane
+    /// whose shared process started before this script's file was written (the
+    /// `session` operation), and when it started, in seconds since 1970. Unless
+    /// an earlier script answers there, it runs without one: kept as the
+    /// hook's failure until one does.
+    start_again: Option<String>,
+    process_started: f64,
     /// The turn the script saw the session's own events start, end or wait
     /// in (the `turn` operation).
     turn: Option<report::HookTurn>,
+    /// Why the turn that ended failed, for one whose host said so.
+    failed: Option<report::TurnFailure>,
     /// The script tells, with a waiting turn, when something covers the
     /// agent's prompt and when it goes (`HookStatusReport::tells_cover`, the
     /// `session` and `turn` operations).
@@ -98,38 +113,46 @@ struct Input {
     guard_only: bool,
 }
 
-/// The agent a script speaks for: its adapter row and the runtime id the
-/// guard log and Memory know it by.
-struct Agent {
+/// The agent a script speaks for: its adapter row, whose id the guard log and
+/// Memory know it by, and what that row says of its script.
+pub struct Agent {
     adapter: &'static AgentAdapter,
     dialect: PluginDialect,
+    /// The hook dialect its tool calls are read in.
+    hook_dialect: HookDialect,
 }
 
 impl Agent {
-    fn parse(name: &str) -> Option<Self> {
-        // By its declaration, not by the list of agents Hide offers: a script
-        // of an agent that is not offered yet is the same script.
-        let adapter = [AgentId::Pi, AgentId::Omp, AgentId::Hermes]
-            .into_iter()
-            .map(AgentId::adapter)
-            .find(|row| row.id == name)?;
-        match adapter.hook {
-            hide_agent_adapter::HookInstall::Plugin(dialect) => Some(Self { adapter, dialect }),
-            _ => None,
-        }
+    /// The agents with a script.
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::among(ADAPTERS.iter())
     }
 
-    fn runtime(&self) -> &'static str {
+    /// The agents of `rows` whose hook is a script of Hide's.
+    fn among(rows: impl Iterator<Item = &'static AgentAdapter>) -> impl Iterator<Item = Self> {
+        rows.filter_map(|adapter| match (adapter.hook, adapter.guard) {
+            (HookInstall::Plugin(dialect), Some(hook_dialect)) => Some(Self {
+                adapter,
+                dialect,
+                hook_dialect,
+            }),
+            _ => None,
+        })
+    }
+
+    /// The agent whose script calls the helper by `name`.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::all().find(|agent| agent.runtime() == name)
+    }
+
+    pub fn runtime(&self) -> &'static str {
         self.adapter.id
     }
 
-    /// The hook dialect its tool calls are read in.
-    fn hook_dialect(&self) -> HookDialect {
-        match self.dialect {
-            PluginDialect::Pi => HookDialect::Pi,
-            PluginDialect::Omp => HookDialect::Omp,
-            PluginDialect::Hermes => HookDialect::Hermes,
-        }
+    /// Whether the agent's conversations share one background process, so its
+    /// script runs in no pane.
+    fn shares_a_process(&self) -> bool {
+        self.adapter.definition.shared.is_some()
     }
 
     /// Whether a script of `version` is answered: the one this build writes,
@@ -156,22 +179,39 @@ impl Agent {
     }
 }
 
-/// The pane that shows the conversation this helper was started for, taken as
-/// the one it speaks for; `None` when the daemon names none.
-fn placed(home: &Path, deadline: Instant) -> Option<String> {
-    let answer = delivery::answer_of(HookCommand::Registration {}, deadline)
-        .0
-        .map_err(|failure| delivery::diagnose_failure(home, &failure))
-        .ok()?;
-    let pane = answer["result"]["pane_id"]
-        .as_str()
-        .filter(|pane| !pane.is_empty())?;
-    hide_agent_hooks::pane::speak_for(pane.to_owned());
-    Some(pane.to_owned())
+/// Where the conversation this helper was started for stands.
+#[derive(PartialEq)]
+enum Placed {
+    /// The pane that shows it, which the helper speaks for.
+    In(String),
+    /// In none yet, while a pane that just opened may still say it shows it.
+    Opening,
+    Nowhere,
 }
 
-/// Answers one operation of the script of `agent` (`pi`, `omp`, `hermes`).
-pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
+/// Asks the daemon for the pane, and takes it as the one the helper speaks
+/// for.
+fn placed(home: &Path, deadline: Instant) -> Placed {
+    let answer = match delivery::answer_of(HookCommand::Registration {}, deadline).0 {
+        Ok(answer) if answer["reason"] == PANE_OPENING => return Placed::Opening,
+        Ok(answer) => answer,
+        Err(failure) => {
+            delivery::diagnose_failure(home, &failure);
+            return Placed::Nowhere;
+        }
+    };
+    let Some(pane) = answer["result"]["pane_id"]
+        .as_str()
+        .filter(|pane| !pane.is_empty())
+    else {
+        return Placed::Nowhere;
+    };
+    hide_agent_hooks::pane::speak_for(pane.to_owned());
+    Placed::In(pane.to_owned())
+}
+
+/// Answers one operation of `agent`'s script.
+pub fn run(agent: &Agent, operation: Option<&str>, started: Instant) {
     let Some(home) = hide_platform::host::home_dir().ok() else {
         answer(&json!({}));
         return;
@@ -190,10 +230,6 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     if input.lost > 0 {
         delivery::diagnose(&home, "plugin");
     }
-    let Some(agent) = Agent::parse(agent) else {
-        answer(&json!({}));
-        return;
-    };
     // Tokens are an account's, whichever pane shows the conversation or none.
     // A script of another build tells them too: it can run on for days in a
     // process an update found open, and nothing can count those days later.
@@ -205,10 +241,10 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     }
     if !agent.answers(input.version) {
         if operation == Some("turn") {
-            if agent.dialect.shares_a_process() {
+            if agent.shares_a_process() {
                 placed(&home, started + LETTERS_BUDGET);
             }
-            untold(&home, &agent, &input, started);
+            untold(&home, agent, &input, started);
         }
         answer(&json!({}));
         return;
@@ -216,39 +252,55 @@ pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     // Outside every pane but the guards, which hold in any session of a
     // guarded project.
     let shown = agent
-        .dialect
         .shares_a_process()
         .then(|| placed(&home, started + LETTERS_BUDGET));
-    if shown == Some(None) && operation != Some("tool") {
-        answer(&json!({ "pane": null }));
+    // The shared process asks these for each conversation it opens or runs.
+    if shown.is_some()
+        && matches!(operation, Some("start" | "prompt"))
+        && report::shared_process_answers(&home, agent.runtime()).is_err()
+    {
+        delivery::diagnose(&home, "shared_process_record");
+    }
+    let nowhere = match shown {
+        Some(Placed::Nowhere) => Some(json!({ "pane": null })),
+        // The script asks a prompt again in a moment.
+        Some(Placed::Opening) => Some(json!({ "pane": null, "opening": true })),
+        _ => None,
+    };
+    if let Some(nowhere) = &nowhere
+        && operation != Some("tool")
+    {
+        answer(nowhere);
         return;
     }
     let mut output = match operation {
         Some("start") => start(),
-        Some("prompt") => prompt(&home, &agent, input, started + PROMPT_BUDGET),
+        Some("prompt") => prompt(&home, agent, input, started + PROMPT_BUDGET),
         Some("confirm") => confirm(&home, input, started + CONFIRM_BUDGET),
         Some("tool") => {
             // A session no prompt places, such as a print run in a pane, is
             // told by its first call's answer.
             let guard_only = input.guard_only;
-            let mut answer = tool(&home, &agent, input, started + TOOL_BUDGET);
+            let mut answer = tool(&home, agent, input, started + TOOL_BUDGET);
             if !guard_only {
                 place_plan(&home, &mut answer);
             }
             answer
         }
         Some("letters") if agent.adapter.tool_letters.is_some() => {
-            letters(&home, &agent, input, started + LETTERS_BUDGET)
+            letters(&home, agent, input, started + LETTERS_BUDGET)
         }
         Some("subagents") if agent.adapter.subagent_counts.is_some() => {
-            subagents(&home, &agent, input, started)
+            subagents(&home, agent, input, started)
         }
-        Some("turn") => turn(&home, &agent, input, started),
-        Some("session") => session_start(&home, &agent, input, started),
+        Some("turn") => turn(&home, agent, input, started),
+        Some("session") => session_start(&home, agent, input, started),
         _ => json!({}),
     };
-    if let Some(shown) = shown {
-        output["pane"] = json!(shown);
+    match shown {
+        Some(Placed::In(pane)) => output["pane"] = json!(pane),
+        Some(_) => output["pane"] = Value::Null,
+        None => {}
     }
     answer(&output);
 }
@@ -342,7 +394,7 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
                 .map_err(|_| ())
         });
         let pulled = delivery::pull(deadline, &prompt);
-        if let Some(turn) = Turn::of(home, agent.hook_dialect(), &session) {
+        if let Some(turn) = Turn::of(home, agent.hook_dialect, &session) {
             let answered = !pulled.as_ref().is_err_and(delivery::Failure::transient);
             turn.prompted(prompt.digest.as_deref(), answered);
         }
@@ -458,7 +510,7 @@ fn letters(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value
     let Some(session) = session(&input) else {
         return json!({});
     };
-    let later = Turn::of(home, agent.hook_dialect(), &session).and_then(|turn| {
+    let later = Turn::of(home, agent.hook_dialect, &session).and_then(|turn| {
         turn.pull(PullPoint::Tool, deadline, |_, letters| {
             Some(letters.to_owned())
         })
@@ -481,7 +533,7 @@ fn confirm(home: &Path, input: Input, deadline: Instant) -> Value {
 }
 
 /// The project's guardrails for a shell or file tool, the opener guard for
-/// the shell (`bash`, Hermes's `terminal`): `deny`
+/// the shell (`bash`, Hermes's `terminal`, OpenCode's `shell`): `deny`
 /// carries the reason the script refuses with, and every other outcome lets
 /// the call run, as the Claude Code and Codex guards do.
 fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
@@ -496,7 +548,7 @@ fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
                 .map(|command| json!({ "command": command }))
         })?;
         Some(guardrails::payload::ToolCall {
-            action: guardrails::payload::action(agent.hook_dialect(), tool, &args)?,
+            action: guardrails::payload::action(agent.hook_dialect, tool, &args)?,
             cwd: input.cwd.clone(),
         })
     };
@@ -642,7 +694,15 @@ fn turn(home: &Path, agent: &Agent, input: Input, started: Instant) -> Value {
             session_start: false,
             waiting: None,
             account: None,
-            refused: None,
+            refused: input
+                .failed
+                .clone()
+                .filter(|_| turn == report::HookTurn::Done)
+                .map(|failed| (failed.again, report::HookRefusal::from(failed)))
+                // An error told again would have the agent sent on its way
+                // once more; a used-up account is as used up as before.
+                .filter(|(again, refused)| !again || refused.kind == report::RefusalKind::Limit)
+                .map(|(_, refused)| refused),
             asked: None,
             background: None,
             tells_cover: Some(input.tells_cover),
@@ -709,6 +769,36 @@ fn session_start(home: &Path, agent: &Agent, input: Input, started: Instant) -> 
         report::record_and_say(home, &pane, agent.runtime(), "session start", &outcome);
         return json!({ "reported": false });
     }
+    if let Some(command) = &input.start_again {
+        let since = Duration::try_from_secs_f64(input.process_started)
+            .ok()
+            .and_then(|started| UNIX_EPOCH.checked_add(started))
+            .unwrap_or(UNIX_EPOCH);
+        match report::shared_process_answered_since(home, agent.runtime(), since) {
+            Ok(true) => return json!({ "reported": true }),
+            Ok(false) => {}
+            Err(_) => {
+                delivery::diagnose(home, "shared_process_record");
+                return json!({ "reported": false });
+            }
+        }
+        let outcome = report::outcome(
+            Ok(()),
+            Err(format!(
+                "{} was running before Hide's {} was put in: guidance, letters and guards begin once `{command}` was run, or once it ended by itself",
+                agent.adapter.label,
+                agent.dialect.noun().to_lowercase(),
+            )),
+        );
+        report::record_and_say(
+            home,
+            &pane,
+            agent.runtime(),
+            report::SHARED_PROCESS,
+            &outcome,
+        );
+        return json!({ "reported": false });
+    }
     let who = reporter(agent, &input);
     if input.guard_only || who.session.is_none() {
         return json!({});
@@ -763,5 +853,64 @@ fn reporter<'a>(agent: &Agent, input: &'a Input) -> counters::Reporter<'a> {
             .session_id
             .as_deref()
             .filter(|id| delivery::valid_session(id)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An agent as the next one with a script comes: one more row. Its `hook`
+    /// and its `guard` are two agents', so neither can be taken for the other.
+    static NEXT: AgentAdapter = AgentAdapter {
+        id: "next-agent",
+        hook: hide_agent_adapter::AgentId::Pi.adapter().hook,
+        ..*hide_agent_adapter::AgentId::Hermes.adapter()
+    };
+
+    #[test]
+    fn a_new_row_with_a_script_is_all_the_helper_and_the_guards_know_an_agent_by() {
+        assert!(Agent::parse("next-agent").is_none());
+        let agent = Agent::among(ADAPTERS.iter().chain([&NEXT]))
+            .find(|agent| agent.runtime() == "next-agent")
+            .expect("the row is the agent's whole entry");
+        // The script is the one its `hook` names, not its `guard`'s.
+        assert!(agent.answers(Some(hide_agent_hooks::pi_extension::VERSION)));
+        assert!(!agent.answers(Some(hide_agent_hooks::hermes_plugin::VERSION)));
+
+        let folder = tempfile::tempdir().unwrap();
+        let root = hide_platform::fs::identity::canonical(folder.path()).unwrap();
+        let (home, project) = (root.join("home"), root.join("project"));
+        std::fs::create_dir_all(&project).unwrap();
+        let policy = guardrails::policy_path(&home);
+        std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
+        let rules = json!({
+            "worktree_folder": false, "base_branch": false, "agent_merge": false,
+            "git_commands": false, "files": true, "paths": ["*.key"],
+        });
+        std::fs::write(
+            policy,
+            json!({ "version": 1, "projects": [{ "root": project, "rules": rules }] }).to_string(),
+        )
+        .unwrap();
+        // A tool only the dialect its `guard` names judges.
+        let spoken = |name: &str| {
+            let call = Input {
+                tool: Some("text_to_speech".to_owned()),
+                args: Some(json!({ "text": "words", "output_path": project.join(name) })),
+                cwd: Some(project.clone()),
+                guard_only: true,
+                ..Input::default()
+            };
+            tool(&home, &agent, call, Instant::now() + TOOL_BUDGET)
+        };
+        let refused = spoken("server.key");
+        assert!(
+            refused["deny"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("\"Guard files\" protection is on")),
+            "{refused}"
+        );
+        assert_eq!(spoken("speech.mp3"), json!({}));
     }
 }

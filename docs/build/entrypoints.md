@@ -45,7 +45,7 @@ Desktop build uses esbuild without typechecking, so its separate typecheck remai
 Standalone package `build` and `e2e` commands keep their preparation: web build typechecks, web package e2e builds the shell, and desktop e2e builds the host.
 The desktop packager also runs the web build with its typecheck by default, for local builds and standalone CI calls alike.
 The web package's `bundle` script prepares the relay WASM and owns the Vite command; both `build` after its typecheck and the packager's CI-only path call it.
-`typecheck`, `test`, `dev` and `build:phone` also prepare their WASM prerequisite through `prepare:relay`; Cargo checks freshness on repeated calls, and a preparation failure stops the caller.
+`typecheck`, `test`, `dev` and `build:phone` also prepare their WASM prerequisite through `prepare:relay`; a call finds the package built from the same sources and starts no Cargo, and a preparation failure stops the caller.
 `package.yml` accepts `web-typechecked: true` only from a caller that requires the same source's verify web build before accepting or publishing its packages.
 It passes that source as `HIDE_WEB_TYPECHECKED_SHA`; `package.mjs` requires GitHub Actions, an exact checkout commit match and unchanged web inputs and lockfile with no untracked web source, then runs Vite without repeating `tsc`.
 The `GITHUB_ACTIONS=true` check guards against mistakes, not a security boundary; a caller that sets the environment still owns the verify dependency contract.
@@ -87,7 +87,8 @@ All test daemons and temporary files are cleaned up on failure as well as succes
 
 ## An attached check on a shared macOS builder
 
-For a remote Rust check, prepare a private clean Git checkout of the commit on the builder and check free space first.
+Where the operator keeps a shared macOS builder, such as the Mac mini, run Rust builds and tests there, not on the Mac they work at, even when `cargo` is installed on it.
+Prepare a private clean Git checkout of the commit on the builder and check free space first.
 Use the absolute remote checkout path and the same absolute lock path as every other build on that machine.
 Keep the SSH command attached and let your runtime notify you when it exits, including when it fails.
 
@@ -104,7 +105,8 @@ A busy lock (exit 75) means the check did not run. Keep independent work moving 
 The wait and run lines include the same job ID (UTC start and lock process ID), the commit and the relevant process ID.
 Save the output in the local run evidence when a later handoff needs it.
 It checks the commit and clean tree under the lock before and after the command.
-Keep the checkout exclusive throughout and clean up only your own outputs after the process ends.
+Keep the checkout exclusive throughout.
+After the process ends, delete only that checkout's own `target/`; every other folder there belongs to another session.
 The host needs noninteractive SSH, macOS `lockf` and the pinned toolchain.
 SSH probes a silent connection every 15 seconds and allows three missed replies.
 On disconnect the helper checks the host's boot session once.

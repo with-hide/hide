@@ -7,6 +7,7 @@
 
 Follow `hide mission help` for who merges, when to ask for decisions and what can start early.
 For this repository, follow [Merging into main](#merging-into-main) even when the plan authorizes the lead to merge.
+Choose each node's checkers by the kind of agent [CODE_REVIEW.md](../CODE_REVIEW.md) names, not by the help's preference for a different kind than the worker's.
 A changed head needs its own evidence.
 Leave deployment, installation and coordinated device updates outside merge approval unless separately authorized.
 Keep the required order for overlapping code paths, including waits on other missions' open pull requests.

@@ -118,7 +118,7 @@ it.each([
   document.documentElement.setPointerCapture = vi.fn();
   document.documentElement.hasPointerCapture = vi.fn(() => false);
   await draw(<Page />);
-  const dragged = { move: vi.fn(), stands: () => true, end: vi.fn() } satisfies Dragged;
+  const dragged = { move: vi.fn(), stands: () => true, end: vi.fn((goes: (() => boolean) | null) => void goes?.()) } satisfies Dragged;
   const stop = followEdge(() => dragged);
   const [first, ...rest] = path;
   const y = (index: number) => (name === "down the page" ? index * 50 : name.startsWith("up the page") ? [0, -3, -90][index]! : 0);
@@ -127,7 +127,7 @@ it.each([
   finger("pointerup", path.at(-1)![0], y(rest.length), path.at(-1)![1]);
   expect(pressed.mock.calls.map(([tag]) => tag)).toEqual(presses);
   if (went === null) expect(dragged.end).not.toHaveBeenCalled();
-  else expect(dragged.end).toHaveBeenCalledExactlyOnceWith(went);
+  else expect(dragged.end.mock.calls.map(([goes]) => goes !== null)).toEqual([went]);
   stop();
 });
 
@@ -165,7 +165,7 @@ it("goes back from nothing once another screen took the held one's place under t
   stands = false;
   finger("pointerup", 900, 0, 900);
   expect(pressed).not.toHaveBeenCalled();
-  expect(end).toHaveBeenCalledExactlyOnceWith(false);
+  expect(end).toHaveBeenCalledExactlyOnceWith(null);
   stop();
 });
 

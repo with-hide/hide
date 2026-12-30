@@ -7,6 +7,12 @@ import { DeskAgentBar, type UnableAgent } from "./desk-composer";
 /** What a switching bar sends: the agent picked, and its profile, model and effort when they were picked with it. */
 export type SwitchPick = { agent: DeskAgentId; model?: string; effort?: string; profile?: string };
 
+/** That the bar's agent takes over from the next message: before the desktop's bar, and under the phone's box, whose bar has no room for it. */
+export function SwitchNext({ agent, className }: { agent: string; className?: string }) {
+  const { t } = useInterfaceTranslation();
+  return <span className={cn("min-w-0 truncate text-muted-foreground", className)} data-desk-switch-next={agent}>{t("desk.switch.next")}</span>;
+}
+
 /**
  * A thread's and the room's agent bar, the desktop's and the phone's at its size (mission-163): the agent, its profile, model
  * and effort the next turn runs on. Another agent picked here waits for the next turn and the thread moves once its session
@@ -30,7 +36,6 @@ export function SwitchAgentBar({ agents, unable: given, current, waiting, choice
   onModel: (model: string) => void;
   onEffort: (effort: string) => void;
 }) {
-  const { t } = useInterfaceTranslation();
   const shown = waiting?.agent ? waiting : null;
   const selection = shown ?? current;
   const keep = (over: Partial<SwitchPick>): SwitchPick => ({
@@ -42,7 +47,7 @@ export function SwitchAgentBar({ agents, unable: given, current, waiting, choice
   });
   return (
     <span className="flex min-w-0 items-center gap-xs" data-desk-switch={shown?.agent ?? undefined}>
-      {shown ? <span className={cn("min-w-0 truncate text-muted-foreground", size === "phone" ? "text-caption" : "text-micro")} data-desk-switch-next={shown.agent ?? ""}>{t("desk.switch.next")}</span> : null}
+      {shown && size !== "phone" ? <SwitchNext agent={shown.agent!} className="text-micro" /> : null}
       <DeskAgentBar
         size={size}
         agents={agents}

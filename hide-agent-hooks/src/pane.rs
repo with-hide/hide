@@ -111,6 +111,17 @@ pub fn session() -> Option<String> {
 /// which the core hands it as it starts the process (`hide_desk::adapter`).
 pub const HIDE_CAP_REF: &str = "HIDE_CAP_REF";
 
+/// What a pane's own shell gives a `hide` command to say whose it is. A script
+/// in an agent's shared process takes them out of what that process starts,
+/// where they are the pane's that started it first (`crate::plugin`).
+pub(crate) const GIVEN_NAMES: [&str; 5] = [
+    HIDE_PANE_ID,
+    HIDE_SESSION,
+    crate::route::INSTALL_VARIABLE,
+    HIDE_CAP_REF,
+    crate::route::STATE_VARIABLE,
+];
+
 /// What a hook's own records and logs name a Hide Bot seat by, in the place
 /// a pane's id goes.
 pub const SEAT: &str = "hide-bot-seat";

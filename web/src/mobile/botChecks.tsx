@@ -67,7 +67,7 @@ export function usePhoneChecks(bot: PhoneBot, conversation: number | null): { tr
   const presses: CheckPresses = {
     onAnswer: async (check, choice) => {
       if (check.thread === undefined || check.what.kind !== "question" || check.what.item === undefined) throw new Error(`check ${check.id} takes no choice`);
-      if (await answerBot(check.thread, check.what.item, choice, "choice")) return { ok: true };
+      if (await answerBot(check.thread, check.what.item, choice, "choice", true)) return { ok: true };
       return refused(usePhone.getState().botRefusal?.code ?? "offline");
     },
     onWrite: (check) => {

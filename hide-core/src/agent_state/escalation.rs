@@ -45,11 +45,12 @@ pub(crate) const CHILD_BLOCKED_GRACE_MS: u64 = 60_000;
 
 /// When a blocked child's grace ends: its block's start as the core first
 /// read it (`SidebarAgentSnapshot::blocked_since_unix_ms`) plus the grace.
-/// `None` for a row that is not blocked or carries no start.
+/// `None` for a row that is not blocked or carries no start. A child its
+/// account's usage limit stopped is held the same.
 pub(crate) fn grace_end(child: &SidebarAgentSnapshot) -> Option<u64> {
     child
         .blocked_since_unix_ms
-        .filter(|_| child.blocked)
+        .filter(|_| child.blocked || super::stopped_at_limit(child))
         .map(|since| since.saturating_add(CHILD_BLOCKED_GRACE_MS))
 }
 
@@ -350,6 +351,8 @@ pub(crate) fn lift(
         // A child blocked on a native question asks for an answer, as its own
         // row does (`turn::demand_verb`), not for an approval.
         let verb = match escalation.cause {
+            // A used-up limit has nothing to approve, seen or not.
+            Cause::ChildBlocked if super::stopped_at_limit(&rows[i]) => Verb::Answer,
             Cause::ChildBlocked => super::turn::demand_verb(&rows[i]).unwrap_or(verb),
             _ => verb,
         };
@@ -718,6 +721,10 @@ mod tests {
         row.blocked = false;
         row.blocked_since_unix_ms = Some(500_000);
         assert_eq!(grace_end(&row), None, "only a blocked row has a grace");
+        // One its account's usage limit stopped is held the same: only an
+        // account the operator has can take it on.
+        row.at_limit = true;
+        assert_eq!(grace_end(&row), Some(end));
     }
 
     /// During a blocked child's grace the other causes keep their own clocks:

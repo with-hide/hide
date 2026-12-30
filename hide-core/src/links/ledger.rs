@@ -625,6 +625,11 @@ pub struct MissedWork {
     /// letter settles it. Core only.
     #[serde(skip)]
     pub reopened: bool,
+    /// For a question: whether only the operator can take its step
+    /// ([`NewMissedWork::operator_only`]); none on a line recorded before it
+    /// was kept. Core only: the row carries it (`OpenAskSnapshot`).
+    #[serde(skip)]
+    pub operator_only: Option<bool>,
     /// Whether the session's agent was already given the question at a
     /// prompt, which gives each one once. Core only.
     #[serde(skip)]
@@ -635,6 +640,16 @@ pub struct MissedWork {
     /// lights it in the message. None on a line recorded before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
+    /// When the later answer that asks it in `quote` was written; none while
+    /// that is the answer of `at_unix_ms`. Core only: the row carries it
+    /// (`OpenAskSnapshot`).
+    #[serde(skip)]
+    pub quoted_at_unix_ms: Option<u64>,
+    /// For an open question a turn listed again as it closed the line before
+    /// it: the line it was first asked in. A question answered and asked
+    /// again in a later turn is a new one. Core only.
+    #[serde(skip)]
+    pub first: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -685,6 +700,29 @@ pub struct ResolvedMissedWork {
 pub enum AsksAnswered {
     Operator,
     Parent,
+}
+
+/// A message that answered the session's questions (B12): where it stands
+/// in the conversation, whose it is, and the questions it names, which it
+/// answers alone; one that names none answers every question before it
+/// (`crate::session_answer`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AsksAnswer {
+    pub offset: u64,
+    pub by: AsksAnswered,
+    pub named: Vec<String>,
+}
+
+#[cfg(test)]
+impl AsksAnswer {
+    /// The operator's message at `offset` that names no question.
+    pub fn plain(offset: u64) -> Self {
+        Self {
+            offset,
+            by: AsksAnswered::Operator,
+            named: Vec::new(),
+        }
+    }
 }
 
 /// A request's summary from one analysis, keyed by the request's offset.
@@ -790,9 +828,11 @@ pub enum LedgerUpdate {
         end: LabelEnd,
         line: String,
         work_author: bool,
-        /// Whoever the session's asks wait on spoke in this turn: the
-        /// operator, or for a delegated session its parent (B12).
-        asks_answered: Option<AsksAnswered>,
+        /// What whoever the session's asks wait on said in the conversation
+        /// read so far, oldest first: the operator, or for a delegated
+        /// session its parent (B12). The store takes those since the turn it
+        /// recorded last, so one whose own turn was never judged counts here.
+        answers: Vec<AsksAnswer>,
         turn_witness: Option<String>,
         judgment: TurnJudgment,
     },

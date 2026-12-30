@@ -45,7 +45,7 @@ impl Runtime {
     /// The rows `hide ps` answers from, for a caller on `device` in `pane`.
     pub(crate) fn ps_rows(&self, device: &str, pane: &str) -> Result<PsRows, String> {
         let ledger = self.delivery_state()?;
-        let sleeping = self.sleeping_registrations(&ledger.agents);
+        let sleeping = self.answered_registrations(&ledger.agents);
         let node = self.node.as_str();
         let navigator = &self.snapshot.navigator;
         let disconnected: HashSet<String> = self

@@ -29,8 +29,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hide_agent_adapter::account::Refusal;
-use hide_agent_adapter::definition::By;
-use hide_agent_adapter::{AccountRef, NodeEnv, Profile, ProfileId};
+use hide_agent_adapter::definition::{By, Catalog, Definition, builtins};
+use hide_agent_adapter::{Account, AccountKey, AccountRef, NodeEnv, Profile, ProfileId};
 use hide_kit::{KitProfiles, ProfilePlace, ProfileReport, ProfileSource};
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +70,21 @@ struct Stored {
     profile: Profile,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     removing: bool,
+    /// Its account shares the default one's rules, skills and commands
+    /// (`crate::shared_setup`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    shares: bool,
+    /// Links of that sharing may be in its account: raised before the first is
+    /// made, and lowered once the last is out, so a node that ends or fails
+    /// between takes them out later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    linked: bool,
+}
+
+impl Stored {
+    fn sharing(&self) -> bool {
+        self.shares && !self.removing
+    }
 }
 
 /// Where this node keeps the file, and the home its accounts are under.
@@ -177,6 +192,85 @@ pub fn list(env: &Env, values: bool) -> HostResult<ProfileList> {
     Ok(listed(&place.home, &file, judged, values))
 }
 
+/// Notes that the folders the profiles of `file` run in are theirs.
+fn name_accounts(home: &Path, file: &File) {
+    for Stored { profile, .. } in &file.profiles {
+        let adapter = hide_agent_adapter::adapter(&profile.kind);
+        let account = adapter.and_then(|adapter| resolved(adapter, home, profile).ok());
+        if let Some(account) = account.filter(|account| !account.key.is_default()) {
+            crate::account_sign_in::named(&account);
+        }
+    }
+}
+
+/// Links what the accounts that share do, or the one of the profile `only`
+/// alone. The file is held meanwhile, so no change of it comes between.
+fn share(place: &Place, only: Option<&ProfileId>) {
+    let _file = lock();
+    let Ok(file) = load(&place.file) else { return };
+    for stored in &file.profiles {
+        if stored.sharing() && only.is_none_or(|id| *id == stored.profile.id) {
+            crate::shared_setup::settle(&place.home, &stored.profile, true);
+        }
+    }
+}
+
+/// Takes the links out of the accounts that share no more. A profile whose
+/// links could not all go stays marked, and the next change or start tries
+/// again.
+fn unshare(place: &Place) {
+    let _file = lock();
+    let Ok(mut file) = load(&place.file) else {
+        return;
+    };
+    let at = |profile: &Profile| {
+        let adapter = hide_agent_adapter::adapter(&profile.kind)?;
+        let account = resolved(adapter, &place.home, profile).ok()?;
+        Some((profile.kind.clone(), account.key))
+    };
+    // Another profile of the same account may share still.
+    let kept: Vec<_> = file
+        .profiles
+        .iter()
+        .filter(|stored| stored.sharing())
+        .filter_map(|stored| at(&stored.profile))
+        .collect();
+    let mut moved = false;
+    for stored in &mut file.profiles {
+        if stored.linked && !stored.sharing() {
+            let out = at(&stored.profile).is_some_and(|account| kept.contains(&account))
+                || crate::shared_setup::settle(&place.home, &stored.profile, false);
+            stored.linked = !out;
+            moved |= out;
+        }
+    }
+    // Nothing a list says moved, so its version stands.
+    if moved && let Err(error) = save(&place.file, &file) {
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "profiles", "kind": "account_share.unsaved", "reason": format!("{:?}", error.code),
+        }));
+    }
+}
+
+/// The accounts of `adapter`'s agent on this machine: its default one, then
+/// each profile's, one being removed included.
+pub(crate) fn accounts(
+    env: &Env,
+    adapter: &hide_agent_adapter::AgentAdapter,
+) -> HostResult<Vec<crate::account_sign_in::Known>> {
+    let place = place(env)?;
+    let builtin = Profile::builtin_default(adapter.id);
+    let stored = read(&place.file)?.profiles;
+    Ok(std::iter::once(builtin)
+        .chain(stored.into_iter().map(|stored| stored.profile))
+        .filter(|profile| profile.kind == adapter.id)
+        .filter_map(|profile| {
+            let account = resolved(adapter, &place.home, &profile).ok()?;
+            Some((profile.id, account))
+        })
+        .collect())
+}
+
 /// Applies `op` to the profiles of the version `expected_version`, then
 /// installs or takes out the pieces of the accounts it touches.
 pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<ProfileApplied> {
@@ -193,6 +287,11 @@ pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<Prof
         match change(&place.home, &file, op) {
             Ok(changed) => {
                 save(&place.file, &changed.file)?;
+                // The ones before the change too: a node that ended right
+                // after an earlier save left its mark, and one this change
+                // removes keeps its folder.
+                name_accounts(&place.home, &file);
+                name_accounts(&place.home, &changed.file);
                 Ok(changed)
             }
             Err(refused) => Err((refused, file)),
@@ -208,8 +307,13 @@ pub fn apply(env: &Env, op: ProfileOp, expected_version: u64) -> HostResult<Prof
             });
         }
     };
+    // Before the kit's pass, after which a removed profile is forgotten.
+    unshare(&place);
     let judged = judge(env, changed.install.then(BTreeSet::new));
     let file = settle(&place.file, &judged)?;
+    // After the kit's pass, so that what Hide keeps in every account is there
+    // first.
+    share(&place, None);
     Ok(ProfileApplied {
         refused: None,
         added: changed.added,
@@ -284,16 +388,20 @@ fn runnable(env: &Env, kind: &str, id: &ProfileId) -> HostResult<Result<Runnable
             ));
         }
     };
-    let program = match profile.program.as_deref().map(program_start) {
-        None => None,
-        Some(Ok(found)) => Some(found),
-        Some(Err(why)) => {
+    let program = match account_program(kind, profile.program.as_deref(), &account) {
+        Ok(program) => program,
+        Err(why) => {
             return refused(format!(
                 "the profile {} cannot start its program: {why}",
                 profile.name
             ));
         }
     };
+    if file.profiles.iter().any(|stored| stored.linked) {
+        unshare(&place);
+        // What the operator added to the default account since the last start.
+        share(&place, Some(id));
+    }
     Ok(Ok(Runnable {
         profile: profile.clone(),
         account,
@@ -314,13 +422,7 @@ pub fn ai_run(env: &Env, kind: &str, id: &ProfileId) -> HostResult<hide_ai::Item
     match runnable(env, kind, id)? {
         Ok(Runnable {
             account, program, ..
-        }) => Ok(hide_ai::ItemRun {
-            env: account.env,
-            program: program.map(|program| hide_ai::Wrapper {
-                file: PathBuf::from(program.file),
-                leading: program.leading,
-            }),
-        }),
+        }) => Ok(item_run(account, program)),
         Err(ProfileLaunch::Refused { text }) => Err(HostError::new(ErrorCode::InvalidPath, text)),
         Err(_) => Err(HostError::new(
             ErrorCode::NotFound,
@@ -329,21 +431,32 @@ pub fn ai_run(env: &Env, kind: &str, id: &ProfileId) -> HostResult<hide_ai::Item
     }
 }
 
-/// [`launch`] by the node whose program is `own`.
+/// [`launch`] by the node whose program is `own`. The built-in default runs as
+/// the agent always has, with nothing of a profile's: it is asked for the
+/// `hide` that hands over what one start alone carries.
 fn launch_beside(
     env: &Env,
     kind: &str,
     id: &ProfileId,
     own: Option<&Path>,
 ) -> HostResult<ProfileLaunch> {
-    let Runnable {
-        profile,
-        account,
-        program,
-    } = match runnable(env, kind, id)? {
-        Ok(runnable) => runnable,
-        Err(answer) => return Ok(answer),
+    let (profile, account, program) = if id.is_default() {
+        (
+            Profile::builtin_default(kind),
+            (AccountKey::Default, Vec::new()),
+            None,
+        )
+    } else {
+        match runnable(env, kind, id)? {
+            Ok(Runnable {
+                profile,
+                account,
+                program,
+            }) => (profile, (account.key, account.env), program),
+            Err(answer) => return Ok(answer),
+        }
     };
+    let (account, env) = account;
     let refused = |text: String| Ok(ProfileLaunch::Refused { text });
     let exec = match own
         .ok_or_else(|| "its node's program is unknown".to_owned())
@@ -359,9 +472,9 @@ fn launch_beside(
     };
     Ok(ProfileLaunch::Ready(ProfileStart {
         name: profile.name.clone(),
-        account: account.key,
+        account,
         version: profile.version,
-        env: account.env,
+        env,
         program,
         exec,
     }))
@@ -467,12 +580,42 @@ fn resolved(
     adapter.resolve(profile, &NodeEnv::new(Some(home.to_path_buf())))
 }
 
+/// What a run of `kind` in `account` starts instead of the agent's own
+/// program: the profile's `program`, and the words of an account no variable
+/// moves, before any other. `None` runs the agent as it always has.
+pub(crate) fn account_program(
+    kind: &str,
+    program: Option<&str>,
+    account: &Account,
+) -> Result<Option<ProfileProgram>, String> {
+    let own = hide_agent_adapter::adapter(kind)
+        .filter(|_| !account.arguments.is_empty())
+        .map(|adapter| adapter.executables[0]);
+    let Some(program) = program.or(own) else {
+        return Ok(None);
+    };
+    let mut found = program_start(program)?;
+    found.leading.extend(account.arguments.iter().cloned());
+    Ok(Some(found))
+}
+
+/// The run of Hide AI's backend that `account` and its `program` make.
+pub(crate) fn item_run(account: Account, program: Option<ProfileProgram>) -> hide_ai::ItemRun {
+    hide_ai::ItemRun {
+        env: account.env,
+        program: program.map(|program| hide_ai::Wrapper {
+            file: PathBuf::from(program.file),
+            leading: program.leading,
+        }),
+    }
+}
+
 /// How the profile's `program` starts here: a bare name found as a pane's
 /// shell finds an agent's program (`hide_platform::programs::account_path`),
 /// or an absolute path, each a program this account can start
 /// (`hide_platform::programs::runnable`) and read as it starts
 /// (`hide_platform::programs::Start`). Why it cannot start otherwise.
-fn program_start(program: &str) -> Result<ProfileProgram, String> {
+pub(crate) fn program_start(program: &str) -> Result<ProfileProgram, String> {
     use hide_platform::programs::{Program, Start, account_path, runnable};
     let search = account_path().ok_or("this account's PATH cannot be read")?;
     let named = Path::new(program);
@@ -535,6 +678,9 @@ pub(crate) fn settle_after_kit(env: &Env, reports: &[ProfileReport]) {
     let Ok(place) = place(env) else {
         return;
     };
+    // One the node ended in the middle of keeps its profile until its links
+    // are out.
+    unshare(&place);
     let judged = Judged {
         reports: Some(reports.to_vec()),
         unjudged: None,
@@ -556,6 +702,16 @@ pub(crate) fn settle_after_kit(env: &Env, reports: &[ProfileReport]) {
 /// files finds what it found (`hide_session::stamp::Seen`), so a session read
 /// costs one stat of each.
 pub fn session_accounts(state: Option<&Path>, home: &Path) -> Arc<hide_session::Accounts> {
+    machine(state, home).0
+}
+
+/// [`session_accounts`], and the agents this machine knows a program as: the
+/// built-in ones and the copies of the definition folder, the built-in ones
+/// alone where that cannot be read.
+pub(crate) fn machine(
+    state: Option<&Path>,
+    home: &Path,
+) -> (Arc<hide_session::Accounts>, Arc<[Definition]>) {
     static KEPT: Mutex<Option<KeptAccounts>> = Mutex::new(None);
     use hide_session::stamp::Seen;
     let file = state.map(hide_kit::layout::agent_profiles);
@@ -572,8 +728,11 @@ pub fn session_accounts(state: Option<&Path>, home: &Path) -> Arc<hide_session::
             && kept.seen == seen
             && kept.definitions == definitions
     }) {
-        return Arc::clone(&kept.accounts);
+        return (Arc::clone(&kept.accounts), Arc::clone(&kept.agents));
     }
+    let agents = catalog(home)
+        .inspect_err(|error| log("profiles.definitions_unread", &error.message))
+        .map_or_else(|_| builtins().to_vec(), |catalog| catalog.definitions);
     // A file that could not be looked at is not read: what it keeps is not
     // known, never the default accounts alone a missing file reads as.
     let profiles = match &seen {
@@ -591,7 +750,7 @@ pub fn session_accounts(state: Option<&Path>, home: &Path) -> Arc<hide_session::
                     .map(|stored| stored.profile)
                     .collect()
             });
-            profiles.extend(copies_read(home).unwrap_or_default());
+            profiles.extend(profiles_of(&agents, home));
             hide_session::Accounts::new(home).with_profiles(&profiles)
         }
         Err(error) => {
@@ -600,23 +759,26 @@ pub fn session_accounts(state: Option<&Path>, home: &Path) -> Arc<hide_session::
         }
     };
     let accounts = Arc::new(accounts);
+    let agents: Arc<[Definition]> = agents.into();
     *kept = Some(KeptAccounts {
         home: home.to_path_buf(),
         file,
         seen,
         definitions,
         accounts: Arc::clone(&accounts),
+        agents: Arc::clone(&agents),
     });
-    accounts
+    (accounts, agents)
 }
 
-/// [`session_accounts`]' last answer and what it was made from.
+/// [`machine`]'s last answer and what it was made from.
 struct KeptAccounts {
     home: PathBuf,
     file: Option<PathBuf>,
     seen: hide_session::stamp::Seen,
     definitions: Vec<(PathBuf, hide_session::stamp::Seen)>,
     accounts: Arc<hide_session::Accounts>,
+    agents: Arc<[Definition]>,
 }
 
 /// Each definition file of `home`'s folder as a look at it finds it, the
@@ -647,6 +809,8 @@ fn read_for(place: &Place, id: &ProfileId) -> HostResult<File> {
             .extend(copies(&place.home)?.into_iter().map(|profile| Stored {
                 profile,
                 removing: false,
+                shares: false,
+                linked: false,
             }));
     }
     Ok(file)
@@ -657,15 +821,23 @@ fn read_for(place: &Place, id: &ProfileId) -> HostResult<File> {
 /// they are now. Its `version` names what the profile says, so a start whose
 /// file was edited while it was starting is told apart as any profile's is.
 fn copies(home: &Path) -> HostResult<Vec<Profile>> {
-    use sha2::{Digest, Sha256};
-    let catalog = hide_kit::agent_definitions::definitions(home).map_err(|reason| {
+    catalog(home).map(|catalog| profiles_of(&catalog.definitions, home))
+}
+
+/// The built-in agents and the ones of the definition folder at `home`.
+fn catalog(home: &Path) -> HostResult<Catalog> {
+    hide_kit::agent_definitions::definitions(home).map_err(|reason| {
         HostError::new(
             ErrorCode::Io,
             format!("the agent definition folder could not be read: {reason}"),
         )
-    })?;
-    Ok(catalog
-        .definitions
+    })
+}
+
+/// The profile of each copy among `definitions` ([`copies`]).
+fn profiles_of(definitions: &[Definition], home: &Path) -> Vec<Profile> {
+    use sha2::{Digest, Sha256};
+    definitions
         .iter()
         .filter_map(|definition| definition.profile(home))
         .map(|profile| {
@@ -687,7 +859,7 @@ fn copies(home: &Path) -> HostResult<Vec<Profile>> {
                 ..profile
             }
         })
-        .collect())
+        .collect()
 }
 
 /// [`copies`] for an answer about every profile of the machine: a folder
@@ -755,7 +927,9 @@ fn settle(path: &Path, judged: &Judged) -> HostResult<File> {
         .collect();
     let before = file.profiles.len();
     file.profiles.retain(|stored| {
-        !(stored.removing && free.contains(&(&stored.profile.id, stored.profile.version)))
+        !(stored.removing
+            && !stored.linked
+            && free.contains(&(&stored.profile.id, stored.profile.version)))
     });
     if file.profiles.len() != before {
         file.version += 1;
@@ -777,6 +951,12 @@ fn kit_profiles(file: &File) -> KitProfiles {
             .map(|stored| stored.profile.clone())
             .collect(),
         copies_unread: false,
+        sharing: file
+            .profiles
+            .iter()
+            .filter(|stored| stored.linked)
+            .map(|stored| stored.profile.id.clone())
+            .collect(),
     }
 }
 
@@ -821,6 +1001,7 @@ fn account_facts(home: &Path, stored: &Stored) -> AccountFacts {
         .then(|| crate::login::login(&profile.kind, &account))
         .flatten();
     AccountFacts {
+        words: !account.arguments.is_empty(),
         key: Some(account.key),
         login,
         variables,
@@ -833,6 +1014,8 @@ struct AccountFacts {
     key: Option<hide_agent_adapter::AccountKey>,
     login: Option<hide_node_link::profiles::ProfileLogin>,
     variables: Vec<(String, String)>,
+    /// Its program starts with words of the account's own.
+    words: bool,
 }
 
 /// The account of the profile `id` that a usage read of `source` reads
@@ -886,6 +1069,8 @@ fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> ProfileList
         .map(|profile| Stored {
             profile,
             removing: false,
+            shares: false,
+            linked: false,
         })
         .collect();
     let places: BTreeMap<(&ProfileId, u64), &ProfilePlace> = judged
@@ -923,11 +1108,13 @@ fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> ProfileList
                 login: facts.login,
                 account_variables: facts.variables,
                 account_key: facts.key,
-                program_words: profile
-                    .program
-                    .as_deref()
-                    .and_then(|program| program_start(program).ok())
-                    .is_some_and(|start| !start.leading.is_empty()),
+                program_words: facts.words
+                    || profile
+                        .program
+                        .as_deref()
+                        .and_then(|program| program_start(program).ok())
+                        .is_some_and(|start| !start.leading.is_empty()),
+                shares: stored.shares,
             }
         })
         .collect();
@@ -983,6 +1170,8 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
             program,
             env,
             default,
+            shares,
+            new_account,
         } => {
             let kind = agent(&kind)?;
             let name = named(&file, &kind, &name, None)?;
@@ -994,11 +1183,17 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
                     format!("This machine already keeps {MAX_PROFILES} profiles"),
                 ));
             }
+            let id = new_id(&file, &kind, &name);
+            let account = if new_account {
+                Some(new_place(home, &file, &kind, &name, &id)?)
+            } else {
+                account.map(|account| expanded(account, home))
+            };
             let profile = Profile {
-                id: new_id(&file, &kind, &name),
+                id,
                 kind: kind.clone(),
                 name,
-                account: account.map(|account| expanded(account, home)),
+                account,
                 program: program_of(program)?,
                 env,
                 version,
@@ -1011,6 +1206,19 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
                     text,
                 )
             })?;
+            if new_account {
+                own_port(home, &file, &profile).map_err(|error| {
+                    // Nothing was in the folder before this add made it.
+                    if let Some(AccountRef::Folder(folder)) = &profile.account {
+                        let _ = std::fs::remove_dir_all(folder);
+                    }
+                    refused(
+                        ProfileField::Account,
+                        ProfileReason::AccountUnprepared,
+                        format!("its server's port could not be written: {error}"),
+                    )
+                })?;
+            }
             if default {
                 file.defaults.insert(kind, profile.id.clone());
             }
@@ -1019,6 +1227,8 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
             file.profiles.push(Stored {
                 profile,
                 removing: false,
+                shares,
+                linked: shares,
             });
         }
         ProfileOp::Edit {
@@ -1039,6 +1249,12 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
             };
             checked(home, &profile)?;
             file.profiles[at].profile = profile;
+        }
+        ProfileOp::Share { id, on } => {
+            let at = live(&file, &id)?;
+            file.profiles[at].shares = on;
+            file.profiles[at].linked |= on;
+            file.profiles[at].profile.version = version;
         }
         ProfileOp::Default { kind, id } => {
             let kind = agent(&kind)?;
@@ -1275,6 +1491,102 @@ fn checked(home: &Path, profile: &Profile) -> Result<(), ProfileRefusal> {
 
 /// A stable id no profile of the file has: what a start, an agent's record
 /// and a project's choice name the profile by, kept across a rename.
+/// The place of a new account of `kind`, for an agent that signs one in on its
+/// own screen (`[account.new]`): below the agent's own folder of accounts
+/// where it has one, else Hide's. It is called as the profile is where that
+/// can name a folder nothing is in yet, else by the profile's id.
+fn new_place(
+    home: &Path,
+    file: &File,
+    kind: &str,
+    name: &str,
+    id: &ProfileId,
+) -> Result<AccountRef, ProfileRefusal> {
+    let adapter = hide_agent_adapter::adapter(kind);
+    let rule = adapter.and_then(|adapter| adapter.account_rule());
+    let Some((adapter, rule)) = adapter
+        .zip(rule)
+        .filter(|(_, rule)| rule.new_account.is_some())
+    else {
+        return Err(refused(
+            ProfileField::Account,
+            ProfileReason::AccountUnsupported,
+            format!("Hide makes no new account of {kind} this way"),
+        ));
+    };
+    let node = NodeEnv::new(Some(home.to_path_buf()));
+    let below = hide_agent_adapter::new_account_below(rule, &node)
+        .unwrap_or_else(|| hide_kit::layout::accounts(home, kind));
+    let at = |part: &str| match rule.by {
+        By::Name => AccountRef::Name(part.to_owned()),
+        By::Folder | By::None => AccountRef::Folder(below.join(part).display().to_string()),
+    };
+    let nothing_at = |path: &Path| std::fs::symlink_metadata(path).is_err();
+    let free = |account: &AccountRef| {
+        let profile = Profile {
+            account: Some(account.clone()),
+            ..Profile::builtin_default(kind)
+        };
+        let kept = file.profiles.iter().map(|stored| &stored.profile);
+        let named = kept.filter(|other| other.kind == kind);
+        named
+            .into_iter()
+            .all(|other| other.account.as_ref() != Some(account))
+            && resolved(adapter, home, &profile)
+                .is_ok_and(|account| account.folder().is_some_and(nothing_at))
+    };
+    let called = name.to_ascii_lowercase();
+    let plain = hide_platform::path::portable_name(&called) && called != "default";
+    Ok(Some(at(&called))
+        .filter(|account| plain && free(account))
+        .unwrap_or_else(|| at(&id.0)))
+}
+
+/// Gives the new account of `profile` a port for the agent's own server, for
+/// an agent whose accounts would share one (`[account.new] port`): one no
+/// other profile of it has and nothing listens on.
+fn own_port(home: &Path, file: &File, profile: &Profile) -> std::io::Result<()> {
+    use sha2::{Digest, Sha256};
+    /// Below what any system hands out by itself.
+    const PORTS: std::ops::Range<u16> = 20_000..32_000;
+    let node = NodeEnv::new(Some(home.to_path_buf()));
+    let written = |profile: &Profile| {
+        let adapter = hide_agent_adapter::adapter(&profile.kind)?;
+        let account = resolved(adapter, home, profile).ok()?;
+        hide_agent_adapter::port_file(adapter.account_rule()?, &account, &node)
+    };
+    let Some((path, key)) = written(profile) else {
+        return Ok(());
+    };
+    let port_in = |(path, key): (PathBuf, &str)| -> Option<u64> {
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        kept.get(key)?.as_u64()
+    };
+    let others: Vec<u64> = file
+        .profiles
+        .iter()
+        .filter(|stored| stored.profile.kind == profile.kind)
+        .filter_map(|stored| port_in(written(&stored.profile)?))
+        .collect();
+    let digest = Sha256::digest(profile.id.0.as_bytes());
+    let first = usize::from(u16::from_le_bytes([digest[0], digest[1]]));
+    let port = (0..PORTS.len())
+        .filter_map(|step| PORTS.clone().nth((first + step) % PORTS.len()))
+        .filter(|port| !others.contains(&u64::from(*port)))
+        .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::AddrInUse))?;
+    if let Some(folder) = path.parent() {
+        hide_platform::fs::private::create_dir_all(folder)?;
+    }
+    let text = serde_json::json!({ key: port }).to_string();
+    hide_platform::fs::atomic::write_file(
+        &path,
+        text.as_bytes(),
+        hide_platform::fs::Access::Private,
+    )
+    .map(drop)
+}
+
 fn new_id(file: &File, kind: &str, name: &str) -> ProfileId {
     use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1378,6 +1690,142 @@ mod tests {
         }
     }
 
+    /// The links in the account `theirs` into the default one, `ours`, by the
+    /// path each leads to.
+    fn links(ours: &Path, theirs: &Path) -> Vec<String> {
+        let mut links = Vec::new();
+        for under in ["", "skills/"] {
+            for entry in std::fs::read_dir(theirs.join(under)).into_iter().flatten() {
+                let name = format!("{under}{}", entry.unwrap().file_name().to_string_lossy());
+                if hide_platform::fs::link::is_link_to(&theirs.join(&name), &ours.join(&name)) {
+                    links.push(name);
+                }
+            }
+        }
+        links.sort();
+        links
+    }
+
+    fn write_all(folder: &Path, paths: &[&str]) {
+        for path in paths {
+            let at = folder.join(path);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, path).unwrap();
+        }
+    }
+
+    /// A sharing account has the default one's rules, skills and commands by
+    /// link, those made since its last start too, and goes on without the ones
+    /// that are gone. What the operator put there, the skills the kit writes
+    /// or once wrote and the settings are never links, and one that stops
+    /// sharing loses the links alone.
+    #[test]
+    fn a_sharing_account_has_what_the_operator_put_in_the_default_one() {
+        let node = Node::new();
+        let (ours, theirs) = (node.home().join(".claude"), node.home().join("two"));
+        let made = [
+            "CLAUDE.md",
+            "settings.json",
+            "commands/ship.md",
+            "skills/mine/SKILL.md",
+            "skills/both/SKILL.md",
+            "skills/hide/SKILL.md",
+            "skills/hide-plan/SKILL.md",
+        ];
+        write_all(&ours, &made);
+        write_all(&theirs, &["skills/both/SKILL.md"]);
+        let two = node.apply(add("claude-code", "two", folder("~/two")));
+        assert!(links(&ours, &theirs).is_empty(), "nobody said to share");
+        let id = two.added.expect("it is added");
+        let share = |on: bool| node.apply(ProfileOp::Share { id: id.clone(), on });
+        assert!(share(true).list.profiles[0].shares);
+        let shared = ["CLAUDE.md", "commands", "skills/mine"];
+        assert_eq!(links(&ours, &theirs), shared);
+
+        write_all(&ours, &["agents/reviewer.md", "skills/new/SKILL.md"]);
+        std::fs::remove_file(ours.join("CLAUDE.md")).unwrap();
+        std::fs::remove_dir_all(ours.join("skills/mine")).unwrap();
+        launch(&node.env, "claude-code", &id).unwrap();
+        assert_eq!(links(&ours, &theirs), ["agents", "commands", "skills/new"]);
+        assert!(std::fs::symlink_metadata(theirs.join("skills/mine")).is_err());
+
+        assert!(!share(false).list.profiles[0].shares);
+        assert!(links(&ours, &theirs).is_empty());
+        assert!(theirs.join("skills/both/SKILL.md").is_file());
+        assert!(ours.join("skills/new/SKILL.md").is_file());
+    }
+
+    /// The links go with the last profile that shares the account, and what a
+    /// node left of them before it ended goes at the next change.
+    #[test]
+    fn an_account_shares_until_the_last_profile_that_does_is_gone() {
+        let node = Node::new();
+        let (ours, theirs) = (node.home().join(".claude"), node.home().join("two"));
+        write_all(&ours, &["commands/ship.md"]);
+        let mut ids = Vec::new();
+        for name in ["one", "other"] {
+            let mut op = add("claude-code", name, folder("~/two"));
+            if let ProfileOp::Add { shares, .. } = &mut op {
+                *shares = true;
+            }
+            ids.push(node.apply(op).added.expect("it is added"));
+        }
+        assert_eq!(links(&ours, &theirs), ["commands"]);
+        node.apply(ProfileOp::Remove { id: ids[0].clone() });
+        assert_eq!(links(&ours, &theirs), ["commands"]);
+        node.apply(ProfileOp::Remove { id: ids[1].clone() });
+        assert!(links(&ours, &theirs).is_empty());
+        assert!(node.list(false).profiles.is_empty());
+
+        let place = place(&node.env).unwrap();
+        let left = node.apply(add("claude-code", "left", folder("~/two")));
+        hide_platform::fs::link::create_link(&ours.join("commands"), &theirs.join("commands"))
+            .unwrap();
+        node.apply(ProfileOp::Share {
+            id: left.added.clone().unwrap(),
+            on: false,
+        });
+        assert_eq!(links(&ours, &theirs), ["commands"], "it is the operator's");
+        let mut file = load(&place.file).unwrap();
+        file.profiles[0].linked = true;
+        save(&place.file, &file).unwrap();
+        launch(&node.env, "claude-code", &left.added.unwrap()).unwrap();
+        assert!(links(&ours, &theirs).is_empty());
+
+        // A removal the node ended in the middle of is done by its next pass,
+        // with the default account's folder gone meanwhile.
+        hide_platform::fs::link::create_link(&ours.join("commands"), &theirs.join("commands"))
+            .unwrap();
+        let mut file = load(&place.file).unwrap();
+        (file.profiles[0].removing, file.profiles[0].linked) = (true, true);
+        save(&place.file, &file).unwrap();
+        std::fs::remove_dir_all(&ours).unwrap();
+        let judged = judge(&node.env, Some(BTreeSet::new()));
+        settle_after_kit(&node.env, &judged.reports.expect("the kit answers"));
+        assert!(std::fs::symlink_metadata(theirs.join("commands")).is_err());
+        assert!(load(&place.file).unwrap().profiles.is_empty());
+    }
+
+    /// An account a sign-in made is the operator's once a profile names it, by
+    /// `~` too: its mark goes, and when the node ended before it took the mark
+    /// off, the profile's removal does, so no later sign-in removes the folder.
+    #[test]
+    fn a_named_account_is_never_one_to_remove() {
+        let node = Node::new();
+        let folder = hide_kit::layout::accounts(node.home(), "claude-code").join("1");
+        hide_platform::fs::private::create_dir_all(&folder).unwrap();
+        let mark = folder.join(crate::account_sign_in::MARK);
+        std::fs::write(&mark, "").unwrap();
+        let spelled = AccountRef::Folder("~/.hide/accounts/claude-code/1".into());
+        let added = node.apply(add("claude-code", "mine", Some(spelled)));
+        let id = added.added.expect("it is added");
+        assert!(!mark.exists());
+
+        std::fs::write(&mark, "").unwrap();
+        node.apply(ProfileOp::Remove { id });
+        assert!(folder.is_dir() && !mark.exists());
+    }
+
     fn add(kind: &str, name: &str, account: Option<AccountRef>) -> ProfileOp {
         add_with(kind, name, account, &[], false)
     }
@@ -1399,6 +1847,8 @@ mod tests {
                 .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
                 .collect(),
             default,
+            shares: false,
+            new_account: false,
         }
     }
 
@@ -1526,12 +1976,6 @@ mod tests {
                 ProfileReason::AccountRelative,
             ),
             (
-                add("antigravity", "moved", folder("/tmp/agy")),
-                ProfileField::Account,
-                None,
-                ProfileReason::AccountUnsupported,
-            ),
-            (
                 reserved,
                 ProfileField::Env,
                 Some("CLAUDE_CONFIG_DIR"),
@@ -1582,6 +2026,8 @@ mod tests {
                         ..Profile::builtin_default("claude-code")
                     },
                     removing: false,
+                    shares: false,
+                    linked: false,
                 })
                 .collect(),
             defaults: BTreeMap::new(),
@@ -1755,6 +2201,25 @@ mod tests {
             Some(hide_agent_adapter::AccountKey::Folder(account.clone()))
         );
 
+        // The built-in default has nothing of its own, and the same `hide` to
+        // hand over what one start carries.
+        let hide = own
+            .with_file_name(format!("hide{}", std::env::consts::EXE_SUFFIX))
+            .display()
+            .to_string();
+        let default = ProfileId::default_profile();
+        assert_eq!(
+            launch_beside(&node.env, "claude", &default, Some(&own)).unwrap(),
+            ProfileLaunch::Ready(ProfileStart {
+                name: Profile::builtin_default("claude").name,
+                account: AccountKey::Default,
+                version: Profile::builtin_default("claude").version,
+                env: Vec::new(),
+                program: None,
+                exec: hide,
+            })
+        );
+
         let start = launch_beside(&node.env, "claude", &id, Some(&own)).unwrap();
 
         assert_eq!(
@@ -1906,6 +2371,93 @@ mod tests {
         }
     }
 
+    /// An agent that signs in on its own screen gets the place of a new
+    /// account made: Hermes below its own profiles, omp a name, the others in
+    /// Hide's folder, called as the profile is where that can name one that
+    /// is free. OpenCode's two servers get a port each.
+    #[test]
+    fn a_new_account_of_an_agent_with_its_own_sign_in_screen_gets_a_place_and_a_port() {
+        let node = Node::new();
+        let hermes = if cfg!(windows) {
+            node.home().join("AppData").join("Local").join("hermes")
+        } else {
+            node.home().join(".hermes")
+        };
+        let taken = hermes.join("profiles").join("work");
+        std::fs::create_dir_all(&taken).unwrap();
+        let add = |kind: &str, name: &str| {
+            node.apply(ProfileOp::Add {
+                kind: kind.to_owned(),
+                name: name.to_owned(),
+                account: None,
+                program: None,
+                env: Vec::new(),
+                default: false,
+                shares: false,
+                new_account: true,
+            })
+        };
+        let added = |kind: &str, name: &str| {
+            let applied = add(kind, name);
+            assert_eq!(applied.refused, None, "{applied:?}");
+            let id = applied.added.unwrap();
+            let list = applied.list.profiles;
+            let profile = list.into_iter().find(|profile| profile.id == id).unwrap();
+            (id, profile.account.unwrap())
+        };
+        let folder =
+            |below: PathBuf, part: &str| AccountRef::Folder(below.join(part).display().to_string());
+        let hides = |kind: &str| hide_kit::layout::accounts(node.home(), kind);
+
+        assert_eq!(added("omp", "Work").1, AccountRef::Name("work".to_owned()));
+        assert_eq!(added("pi", "Work").1, folder(hides("pi"), "work"));
+        // A name that is no folder's, and one that has a folder already.
+        let (id, account) = added("pi", "개인 2");
+        assert_eq!(account, folder(hides("pi"), &id.0));
+        let (id, account) = added("pi", "con");
+        assert_eq!(account, folder(hides("pi"), &id.0), "a device's name");
+        // A profile's folder that is gone is still its own.
+        std::fs::remove_dir_all(hides("pi").join("work")).unwrap();
+        node.apply(ProfileOp::Edit {
+            id: node
+                .list(false)
+                .profiles
+                .iter()
+                .find(|profile| profile.kind == "pi" && profile.name == "Work")
+                .unwrap()
+                .id
+                .clone(),
+            name: "First".to_owned(),
+            program: None,
+            env: Vec::new(),
+        });
+        let (id, account) = added("pi", "Work");
+        assert_eq!(account, folder(hides("pi"), &id.0));
+        let (id, account) = added("hermes", "work");
+        assert_eq!(account, folder(taken.parent().unwrap().to_owned(), &id.0));
+
+        let port = |name: &str| {
+            let (_, account) = added("opencode", name);
+            assert_eq!(account, folder(hides("opencode"), name));
+            let file = hides("opencode")
+                .join(name)
+                .join("config/opencode/service.json");
+            let kept: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+            kept["port"].as_u64().unwrap()
+        };
+        let (one, two) = (port("one"), port("two"));
+        assert_ne!(one, two);
+        assert!(
+            [one, two]
+                .iter()
+                .all(|port| (20_000..32_000).contains(port))
+        );
+
+        // Another agent's account is made by its sign-in in the browser.
+        let refused = add("claude-code", "x").refused.unwrap();
+        assert_eq!(refused.reason, Some(ProfileReason::AccountUnsupported));
+    }
+
     /// PRD agent-profiles-phase2 D-09: Hide AI's backend of a profile runs
     /// as a start of it would, with its account's variables, its own and its
     /// wrapper; the built-in default runs as the agent always has, and a
@@ -1924,6 +2476,8 @@ mod tests {
                 "https://gw.example".to_owned(),
             )],
             default: false,
+            shares: false,
+            new_account: false,
         });
         assert_eq!(added.refused, None, "{added:?}");
         let id = added.added.clone().unwrap();
@@ -1985,6 +2539,8 @@ mod tests {
                 "glm-4.6".to_owned(),
             )],
             default: false,
+            shares: false,
+            new_account: false,
         });
         let id = added.added.clone().unwrap();
         let backend = hide_node_link::ai::BackendSpec {
@@ -2028,6 +2584,8 @@ mod tests {
             program: Some(missing.display().to_string()),
             env: Vec::new(),
             default: false,
+            shares: false,
+            new_account: false,
         });
         let id = added.added.clone().unwrap();
         let launch = |kind: &str, id: &ProfileId, own: Option<&Path>| {
@@ -2049,12 +2607,6 @@ mod tests {
                 text: "the profile gateway is not one of claude-code's".to_owned()
             }
         );
-        assert_eq!(
-            launch("codex", &ProfileId::default_profile(), Some(&own)),
-            ProfileLaunch::Gone,
-            "the built-in profile is never asked"
-        );
-
         assert_eq!(
             node.apply(ProfileOp::Remove { id: id.clone() }).refused,
             None

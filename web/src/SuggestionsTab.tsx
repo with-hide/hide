@@ -1,10 +1,11 @@
 import { ThreadSourceChip } from "./PaneThreadChip";
-import { ChevronRightIcon, FileTextIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, FileTextIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
 import { AgentLogo } from "./components/agent-logo";
 import { Elapsed } from "./components/elapsed";
 import { StatusMark } from "./components/status-mark";
+import { BrandOwl } from "./components/brand-owl";
 import { HideAiExplainer } from "./components/hide-ai-explainer";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -19,14 +20,15 @@ import { pullName, servesSuggestions, useProjectHost } from "./codeHost";
 import { catalogWorkspaces, type AgentRow, type ChangeRequestRef, type RowMark, type ProjectSuggestions, type SuggestionBranch, type SuggestionEvidence, type SuggestionPlan, type SuggestionRow } from "./snapshot";
 import { suggestionSteps } from "./hideAiSteps";
 import { useShellStore } from "./store";
-import { applyOffer, appliedSummary, attemptLine, fileName, localLine, offered, suggestionGroups, suggestionMark, suggestionReason, suggestionTitle, type BranchChoice, type SuggestionMark } from "./suggestionList";
+import { applyOffer, appliedSummary, attemptLine, fileName, leadSuggestion, localLine, offered, suggestionGroups, suggestionMark, suggestionProblem, suggestionReason, suggestionTitle, type BranchChoice, type SuggestionMark } from "./suggestionList";
 import { useUiStore } from "./ui";
 import { RowOverlayButton, RowButton } from "./components/ui/row-button";
 
 /**
  * The Hide AI tool's 제안 tab (PRD hide-ai-suggestions D-05..D-07, D-37,
- * D-44, B10-B18): one line for the tab's state, then 고를 것, 반영 중 and the
- * folded 반영됨, each row as the core sent it. A row opens in place to its
+ * D-44, B10-B18): one line for the tab's state, then the first suggestion that
+ * waits as a card (operator decision 2026-12-29), any other under 고를 것 and
+ * 반영 중, and the folded 반영됨, each as the core sent it. A row opens in place to its
  * fix and evidence; every press is one `suggestion_action` and the core
  * moves the row. The open row's evidence is read again masked while it is
  * open (PRD memory-self-improve B7), and the Hide global instruction shows
@@ -34,10 +36,12 @@ import { RowOverlayButton, RowButton } from "./components/ui/row-button";
  */
 export function SuggestionsTab({ project, actions }: { project: ProjectSuggestions; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const groups = suggestionGroups(project.rows);
+  const waiting = suggestionGroups(project.rows);
+  const lead = leadSuggestion(waiting);
+  const groups = { ...waiting, choose: waiting.choose.filter((row) => row !== lead), applying: waiting.applying.filter((row) => row !== lead) };
   const [folded, setFolded] = useState(true);
   const applied = appliedSummary(groups.applied);
-  const line = statusLine(project, groups.choose.length + groups.applying.length);
+  const line = statusLine(project);
   const open = useUiStore((state) => state.openSuggestion);
   const workspace = project.workspace_id;
   useEffect(() => {
@@ -48,6 +52,13 @@ export function SuggestionsTab({ project, actions }: { project: ProjectSuggestio
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-md pb-lg" data-suggestions={project.status}>
       <GlobalInstruction project={project} actions={actions} />
+      {!line && !lead ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-xs py-lg text-center" data-suggestions-status={project.status}>
+          <BrandOwl pose="ai" className="size-(--size-owl-intro)" />
+          <span className="break-keep text-body font-medium text-foreground">{t("suggestions.status.noneToday")}</span>
+          <span className="break-keep text-caption text-muted-foreground">{t("suggestions.status.noneTodayNote")}</span>
+        </div>
+      ) : null}
       {line ? (
         <HideAiExplainer title={t(line)} steps={suggestionSteps(t)} data-suggestions-status={project.status}>
           {project.status === "off" ? (
@@ -59,14 +70,15 @@ export function SuggestionsTab({ project, actions }: { project: ProjectSuggestio
       ) : null}
       {project.status === "off" ? null : (
         <>
+          {lead ? <Card key={lead.id} row={lead} project={project} actions={actions} /> : null}
           <Group name={t("suggestions.group.choose")} rows={groups.choose} project={project} actions={actions} kind="choose" />
           <Group name={t("suggestions.group.applying")} rows={groups.applying} project={project} actions={actions} kind="applying" />
           {applied.count > 0 ? (
-            <section className="flex min-w-0 flex-col" data-suggestions-group="applied">
+            <section className="mt-auto flex min-w-0 flex-col border-t border-border" data-suggestions-group="applied">
               <Button variant="text" size="inline" aria-expanded={!folded} className="gap-xs self-start py-sm text-caption" onClick={() => setFolded(!folded)} data-suggestions-fold={applied.count}>
                 <ChevronRightIcon aria-hidden="true" className={cn("size-(--size-icon-sm)", !folded && "rotate-90")} />
                 <span>{t("suggestions.group.applied")} {applied.count}</span>
-                {applied.effective > 0 ? <span>· {t("suggestions.appliedEffective", { count: applied.effective })}</span> : null}
+                {applied.effective > 0 ? <span className="text-muted-foreground">· {applied.effective === applied.count ? t("suggestions.appliedQuiet") : t("suggestions.appliedEffective", { count: applied.effective })}</span> : null}
               </Button>
               {folded ? null : groups.applied.map((row) => <Row key={row.id} row={row} project={project} actions={actions} />)}
             </section>
@@ -77,12 +89,12 @@ export function SuggestionsTab({ project, actions }: { project: ProjectSuggestio
   );
 }
 
-/** The tab's one line (D-44), the owl's title over what the tab gives while nothing is open or it is off; `조사 중` and `조사 못 함` sit in the head, and the rows stay as they were. */
-function statusLine(project: ProjectSuggestions, open: number): "suggestions.status.firstRun" | "suggestions.status.noneToday" | "suggestions.status.off" | null {
+/** What stands in the tab's place before the first investigation and while it is off (D-44): the owl's title over what the tab gives; `조사 중` and `조사 못 함` sit in the head, and the rows stay as they were. */
+function statusLine(project: ProjectSuggestions): "suggestions.status.firstRun" | "suggestions.status.off" | null {
   switch (project.status) {
     case "first_run_pending": return "suggestions.status.firstRun";
-    case "none_today": return open === 0 ? "suggestions.status.noneToday" : null;
     case "off": return "suggestions.status.off";
+    case "none_today":
     case "investigating":
     case "not_investigated":
     case "idle": return null;
@@ -138,6 +150,104 @@ export function SuggestionMarkIcon({ mark }: { mark: SuggestionMark }) {
   return <StatusMark mark={mark ? SUGGESTION_MARK[mark] : null} label={label} className="mt-xxs" data-suggestion-mark={mark ?? undefined} />;
 }
 
+/**
+ * The suggestion that waits (operator decision 2026-12-29): what keeps going
+ * wrong and in how many conversations, why, what is better once it is fixed,
+ * and the one press; the conversations and the exact words unfold in place.
+ * Once pressed, the same card says how the fix stands and what is left.
+ */
+function Card({ row, project, actions }: { row: SuggestionRow; project: ProjectSuggestions; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const open = useUiStore((state) => state.openSuggestion === row.id);
+  const self = useRef<HTMLElement>(null);
+  const offer = offered(row);
+  const branch = row.attempt?.phase === "ready" ? row.attempt.branch ?? null : null;
+  const ready = branch !== null && !row.attempt?.failure;
+  const working = row.state === "hide_ai_working";
+  const title = suggestionProblem(t, row);
+  const better = row.plan?.title ?? (row.local ? null : row.fix ?? (row.outcome === "issue" ? t("suggestions.issueFix") : null));
+  const sessions = row.sessions;
+  // A bundle lists its cards from the start, so only its branch has more to unfold.
+  const folds = row.cards.length === 0 || branch !== null;
+  useEffect(() => {
+    if (open) self.current?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+  return (
+    <article ref={self} aria-label={title} className="flex min-w-0 flex-col gap-md py-lg" data-suggestion={row.id} data-suggestion-card="true" data-suggestion-state={row.state} data-suggestion-source={row.source} data-suggestion-open={open ? "true" : undefined}>
+      <header className="flex min-w-0 flex-col gap-xxs">
+        <div className="flex min-w-0 items-start gap-xs">
+          {offer ? null : <SuggestionMarkIcon mark={suggestionMark(row.state)} />}
+          <h3 className="min-w-0 flex-1 break-keep text-title font-semibold text-foreground" title={title}>{title}</h3>
+          {row.auto ? <Badge data-suggestion-auto="true">{t("suggestions.auto")}</Badge> : null}
+        </div>
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-xs text-caption text-muted-foreground">
+          {sessions > 0 ? <span data-suggestion-seen={sessions}>{t("suggestions.seen", { count: sessions })}</span> : null}
+          {sessions > 0 ? <span aria-hidden="true">·</span> : null}
+          {folds ? <Button variant="text-link" size="inline" aria-expanded={open} onClick={() => useUiStore.getState().showHideAiTab("suggestions", open ? null : row.id)} data-suggestion-toggle={row.id}>
+            {t(open ? "suggestions.fold" : sessions > 0 ? "suggestions.seeSessions" : "suggestions.unfold")}
+          </Button> : null}
+          {branch ? <AgentLink pane={row.attempt?.agent_pane ?? null} actions={actions} /> : null}
+        </span>
+      </header>
+      {ready ? <span className="flex items-center gap-xs text-body text-success" data-suggestion-ready="true"><CheckIcon aria-hidden="true" className="size-(--size-icon-sm)" />{t("suggestions.readyLine")}</span> : null}
+      <Lines row={row} open={open} project={project} actions={actions} card />
+      {!offer && row.group !== "applied" ? <AgentAsk pane={row.attempt?.agent_pane ?? null} actions={actions} /> : null}
+      {(offer && row.cause) || better ? (
+        <dl className={cn("grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-md gap-y-sm text-body", working && "opacity-(--opacity-dimmed)")}>
+          {offer && row.cause ? (
+            <>
+              <dt className="text-muted-foreground">{t("suggestions.why")}</dt>
+              <dd className="break-keep text-subtle-foreground" data-suggestion-cause="true">{row.cause}</dd>
+            </>
+          ) : null}
+          {better ? (
+            <>
+              <dt className="text-muted-foreground">{t("suggestions.better")}</dt>
+              <dd className="break-keep text-foreground" data-suggestion-better="true">{better}</dd>
+            </>
+          ) : null}
+        </dl>
+      ) : null}
+      {row.cards.length > 0 ? <BundleCards row={row} /> : null}
+      {offer && (row.local || (open && row.plan)) ? <Fix row={row} open={open} /> : null}
+      {branch && !open ? <BranchSummary branch={branch} /> : null}
+      {open ? <Detail row={row} project={project} actions={actions} card /> : null}
+      {open && branch ? <BranchFiles row={row} branch={branch} project={project} actions={actions} /> : null}
+      <Buttons row={row} project={project} actions={actions} card />
+      {offer && applyOffer(row) === "pr" ? <p className="break-keep text-caption text-muted-foreground" data-suggestion-hint="fix">{t("suggestions.fixHint")}</p> : null}
+      {ready && row.source === "notebook" ? <p className="break-keep text-caption text-muted-foreground" data-suggestion-hint="ready">{t("suggestions.readyHint")}</p> : null}
+    </article>
+  );
+}
+
+/** What a card's branch changed, by file, until the diffs unfold in its place. */
+function BranchSummary({ branch }: { branch: SuggestionBranch }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className="flex min-w-0 flex-col gap-xs rounded-md bg-secondary px-sm py-xs text-caption" data-suggestion-branch={branch.name}>
+      <span className="flex min-w-0 items-center gap-sm text-muted-foreground">
+        <span className="min-w-0 truncate" title={branch.name}>{t("suggestions.branch.files", { count: branch.files_total })}</span>
+        <Sizes added={branch.added} removed={branch.removed} />
+      </span>
+      {branch.files.slice(0, 3).map((file) => (
+        <span key={file.path} className="flex min-w-0 items-center gap-sm" data-suggestion-branch-name={file.path}>
+          <span className="min-w-0 flex-1 truncate font-mono text-foreground" title={file.path}>{file.path}</span>
+          {file.binary ? <span className="shrink-0 text-muted-foreground">{t("suggestions.card.binary")}</span> : <Sizes added={file.added} removed={file.removed} />}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function Sizes({ added, removed }: { added: number; removed: number }) {
+  return (
+    <span className="flex shrink-0 items-center gap-xs font-mono">
+      <span className="text-pr-mergeable">+{added}</span>
+      <span className="text-pr-failed">−{removed}</span>
+    </span>
+  );
+}
+
 function Row({ row, project, actions }: { row: SuggestionRow; project: ProjectSuggestions; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const open = useUiStore((state) => state.openSuggestion === row.id);
@@ -155,13 +265,13 @@ function Row({ row, project, actions }: { row: SuggestionRow; project: ProjectSu
       <div className="pointer-events-none relative grid min-w-0 grid-cols-[auto_1fr] gap-x-sm gap-y-xs px-xs py-sm">
         <SuggestionMarkIcon mark={mark} />
         <div className={cn("flex min-w-0 items-start gap-xs", working && "opacity-(--opacity-dimmed)")}>
-          {row.source === "memory" ? <span className="mt-xxs shrink-0 font-mono text-caption text-subtle-foreground" data-suggestion-memory={row.id}>{row.id}</span> : null}
           <span className={cn("min-w-0 flex-1 break-keep text-body", row.group === "applied" ? "text-subtle-foreground" : "text-foreground", !open && "line-clamp-2")} title={title}>{title}</span>
           {row.auto ? <span className="mt-xxs shrink-0 rounded-sm bg-secondary px-xs text-micro font-medium text-subtle-foreground" data-suggestion-auto="true">{t("suggestions.auto")}</span> : null}
         </div>
         <Lines row={row} open={open} project={project} actions={actions} />
         {!offered(row) && row.group !== "applied" ? <AgentAsk pane={row.attempt?.agent_pane ?? null} actions={actions} /> : null}
         <Fix row={row} open={open} />
+        {open && row.cards.length > 0 ? <BundleCards row={row} /> : null}
         {open ? <Detail row={row} project={project} actions={actions} /> : null}
         {open && row.attempt?.phase === "ready" && row.attempt.branch ? <BranchFiles row={row} branch={row.attempt.branch} project={project} actions={actions} /> : null}
         <Buttons row={row} project={project} actions={actions} />
@@ -176,14 +286,15 @@ function Row({ row, project, actions }: { row: SuggestionRow; project: ProjectSu
  * 생겼어요` after a skip), the attempt once pressed, with a refusal's reason
  * above a ready branch's line and `에이전트 ↗` once, the watch once merged.
  */
-function Lines({ row, open, project, actions }: { row: SuggestionRow; open: boolean; project: ProjectSuggestions; actions: Actions }) {
+function Lines({ row, open, project, actions, card = false }: { row: SuggestionRow; open: boolean; project: ProjectSuggestions; actions: Actions; card?: boolean }) {
   const { t } = useInterfaceTranslation();
   const working = row.state === "hide_ai_working";
   const attempt = attemptLine(t, row);
   const local = localLine(t, row, project.global?.unusable ?? null);
-  const reason = suggestionReason(t, row);
+  // A card is titled by the problem and gives the cause a place of its own.
+  const reason = card ? null : suggestionReason(t, row);
   return (
-    <div className={cn("col-start-2 flex min-w-0 flex-col gap-xxs text-caption", working && "opacity-(--opacity-dimmed)")}>
+    <div className={cn("col-start-2 flex min-w-0 flex-col gap-xxs text-caption empty:hidden", working && "opacity-(--opacity-dimmed)")}>
       {reason ? <span className={cn("min-w-0 break-words text-muted-foreground", !open && "line-clamp-2")} data-suggestion-reason="true">{reason}</span> : null}
       {local ? (
         <span className="flex min-w-0 flex-wrap items-center gap-x-sm" data-suggestion-local={row.local?.failure ?? (row.local?.recurred ? "recurred" : row.local?.present ? "present" : "held")}>
@@ -198,7 +309,7 @@ function Lines({ row, open, project, actions }: { row: SuggestionRow; open: bool
         </span>
       ) : null}
       {row.returned_after_skip ? <span className="text-warning" data-suggestion-returned="true">{t("suggestions.returnedAfterSkip")}</span> : null}
-      {offered(row) && row.cause && (open || !row.plan) ? (
+      {!card && offered(row) && row.cause && (open || !row.plan) ? (
         <span className={cn("min-w-0 text-muted-foreground", !open && "truncate")} title={row.cause} data-suggestion-cause="true">
           <span className="font-medium text-subtle-foreground">{t("suggestions.cause")}</span> · {row.cause}
         </span>
@@ -223,7 +334,7 @@ function Lines({ row, open, project, actions }: { row: SuggestionRow; open: bool
       {row.attempt?.phase === "ready" && !row.attempt.failure && row.attempt.branch?.moved_to ? (
         <span className="min-w-0 break-words text-muted-foreground" data-suggestion-moved-to={row.attempt.branch.moved_to}>{t("suggestions.branch.movedTo", { branch: row.attempt.branch.moved_to })}</span>
       ) : null}
-      {row.attempt?.phase === "ready" && row.attempt.branch ? <BranchLine row={row} branch={row.attempt.branch} project={project} actions={actions} /> : null}
+      {row.attempt?.phase === "ready" && row.attempt.branch && !card ? <BranchLine row={row} branch={row.attempt.branch} project={project} actions={actions} /> : null}
       {row.attempt?.phase === "failed" && row.cause && !attempt?.worded ? (
         <span className={cn("min-w-0 break-words text-muted-foreground", !open && "truncate")} title={row.cause} data-suggestion-failure-detail="true">{row.cause}</span>
       ) : null}
@@ -282,6 +393,11 @@ function AgentAsk({ pane, actions }: { pane: string | null; actions: Actions }) 
   );
 }
 
+/** The one file a branch changed, whose diff opens straight away; none for more. */
+function onlyFile(branch: SuggestionBranch): string | null {
+  return branch.files_total === 1 && branch.files.length === 1 ? branch.files[0]!.path : null;
+}
+
 /**
  * A ready branch's line (PRD hide-ai-branch-first-apply B3, B4): `바뀐 것
  * 보기`, the branch, its file count and +/−. The press opens the branch's
@@ -290,10 +406,9 @@ function AgentAsk({ pane, actions }: { pane: string | null; actions: Actions }) 
  */
 function BranchLine({ row, branch, project, actions }: { row: SuggestionRow; branch: SuggestionBranch; project: ProjectSuggestions; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const only = branch.files_total === 1 && branch.files.length === 1 ? branch.files[0]!.path : null;
   return (
     <span className="flex min-w-0 items-center gap-sm" data-suggestion-branch={branch.name}>
-      <Button variant="text-link" size="inline" className="pointer-events-auto shrink-0 text-warning hover:text-warning" onClick={() => actions.openBranchCard(project.workspace_id, row.id, only)} data-suggestion-branch-view={row.id}>
+      <Button variant="text-link" size="inline" className="pointer-events-auto shrink-0 text-warning hover:text-warning" onClick={() => actions.openBranchCard(project.workspace_id, row.id, onlyFile(branch))} data-suggestion-branch-view={row.id}>
         {t("suggestions.branch.view")}
       </Button>
       <span className="min-w-0 truncate font-mono text-subtle-foreground" title={branch.name}>{branch.name}</span>
@@ -315,7 +430,6 @@ function Fix({ row, open }: { row: SuggestionRow; open: boolean }) {
   if (!offered(row)) return null;
   if (row.local) return <LocalFix row={row} line={row.local.line} open={open} />;
   if (row.plan) return <PlanFix row={row} plan={row.plan} open={open} />;
-  if (row.memory) return <MemoryFix row={row} open={open} />;
   const text = row.fix ?? (row.outcome === "issue" ? t("suggestions.issueFix") : null);
   if (!text) return null;
   return (
@@ -341,29 +455,17 @@ function PlanFix({ row, plan, open }: { row: SuggestionRow; plan: SuggestionPlan
   );
 }
 
-/**
- * A Memory card offered for the documents: how often the operator said it
- * and agents read it, and, opened, the card itself and that the agent picks
- * the document and shows the branch before it merges.
- */
-function MemoryFix({ row, open }: { row: SuggestionRow; open: boolean }) {
-  const { t } = useInterfaceTranslation();
-  const memory = row.memory!;
-  const counts = [
-    memory.human_sessions > 0 ? t("suggestions.memory.said", { count: memory.human_sessions }) : null,
-    memory.pulled_sessions > 0 ? t("suggestions.memory.pulled", { count: memory.pulled_sessions }) : null,
-  ].filter(Boolean).join(" · ");
+/** What a Memory bundle puts into the documents, one line a card; a row under way keeps it, so what merges is known without its diff. */
+function BundleCards({ row }: { row: SuggestionRow }) {
   return (
-    <div className="col-start-2 flex min-w-0 flex-col gap-xxs text-caption" data-suggestion-fix={row.id} data-suggestion-memory-card={row.id}>
-      {counts ? <span className="text-muted-foreground">{counts}</span> : null}
-      {open && memory.body ? (
-        <>
-          <span className="text-micro text-muted-foreground">{t("suggestions.memory.body")}</span>
-          <p className="whitespace-pre-wrap break-keep rounded-xs bg-secondary px-xs py-xxs text-foreground" data-suggestion-memory-body="true">{memory.body}</p>
-        </>
-      ) : null}
-      {open ? <span className="text-muted-foreground" data-suggestion-memory-where="true">{t("suggestions.memory.where")}</span> : null}
-    </div>
+    <ul className="col-start-2 flex min-w-0 flex-col gap-xxs text-caption text-foreground" data-suggestion-cards={row.cards.length}>
+      {row.cards.map((card) => (
+        <li key={card.number} className="flex min-w-0 items-baseline gap-xs">
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span>
+          <span className="min-w-0 break-keep">{card.title}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -379,14 +481,14 @@ function LocalFix({ row, line, open }: { row: SuggestionRow; line: string; open:
 }
 
 /** A row in full (B10): the evidence it rests on, and 고칠 것 once it was pressed; evidence that is gone stays, dimmed, and opens nothing. */
-function Detail({ row, project, actions }: { row: SuggestionRow; project: ProjectSuggestions; actions: Actions }) {
+function Detail({ row, project, actions, card = false }: { row: SuggestionRow; project: ProjectSuggestions; actions: Actions; card?: boolean }) {
   const { t } = useInterfaceTranslation();
   return (
     <div className="col-start-2 flex min-w-0 flex-col gap-sm pt-xs" data-suggestion-detail={row.id}>
       {row.local && !offered(row) ? <LocalFix row={row} line={row.local.line} open /> : null}
       {/* A finished branch shows what it wrote, so the words planned before it give way. */}
       {row.plan && !offered(row) && !row.attempt?.branch ? <PlanFix row={row} plan={row.plan} open /> : null}
-      {row.fix && !row.local && !row.plan && !offered(row) ? (
+      {!card && row.fix && !row.local && !row.plan && !offered(row) ? (
         <div className="flex flex-col gap-xxs">
           <span className="text-micro text-muted-foreground">{t("suggestions.fix")}</span>
           <p className="whitespace-pre-wrap break-keep text-caption text-foreground">{row.fix}</p>
@@ -542,7 +644,7 @@ function Evidence({ evidence, project, actions }: { evidence: SuggestionEvidence
  * cannot be written, and `되돌리기` once it went in (PRD memory-self-improve
  * B8, B9).
  */
-function Buttons({ row, project, actions }: { row: SuggestionRow; project: ProjectSuggestions; actions: Actions }) {
+function Buttons({ row, project, actions, card = false }: { row: SuggestionRow; project: ProjectSuggestions; actions: Actions; card?: boolean }) {
   const { t } = useInterfaceTranslation();
   const id = project.workspace_id;
   // A host that files no issues, such as gitlab.com for now, holds an issue row for good: nothing to connect, so no hold is drawn.
@@ -550,7 +652,7 @@ function Buttons({ row, project, actions }: { row: SuggestionRow; project: Proje
   const offer = applyOffer(row);
   const line = !offered(row) && row.group !== "applied" ? attemptLine(t, row) : null;
   const retry = line?.retry === true;
-  if (line?.branch) return <BranchButtons row={row} project={project} actions={actions} again={line.branch.again} />;
+  if (line?.branch) return <BranchButtons row={row} project={project} actions={actions} again={line.branch.again} card={card} />;
   const revert = row.group === "applied" && row.local !== null && row.local !== undefined && row.local.failure !== "edited";
   if (revert) {
     return (
@@ -563,14 +665,14 @@ function Buttons({ row, project, actions }: { row: SuggestionRow; project: Proje
   return (
     <div className="col-start-2 flex flex-wrap items-center gap-xs pt-xxs">
       {offer === "local" || offer === "local_held" ? (
-        <Button variant="secondary" className="pointer-events-auto" size="sm" disabled={offer === "local_held"} onClick={() => row.local?.preview != null && actions.suggestionAction(id, row.id, "apply", row.local.preview)} data-suggestion-apply={offer}>
+        <Button variant={card ? "default" : "secondary"} className="pointer-events-auto" size="sm" disabled={offer === "local_held"} onClick={() => row.local?.preview != null && actions.suggestionAction(id, row.id, "apply", row.local.preview)} data-suggestion-apply={offer}>
           {t(row.local?.failure === "write_failed" ? "suggestions.retry" : "suggestions.makeLocal")}
         </Button>
       ) : offer === "github_needed" ? (
         servesSuggestions(host) ? <span className="text-caption text-muted-foreground" data-suggestion-github-needed="true">{t("suggestions.githubNeeded")}</span> : null
       ) : offer ? (
-        <Button className="pointer-events-auto" size="sm" variant="secondary" onClick={() => actions.suggestionAction(id, row.id, "apply")} data-suggestion-apply={offer}>
-          {offer === "issue" ? t("suggestions.makeIssue") : row.plan ? t("suggestions.makePrFile", { file: fileName(row.plan.path) }) : t("suggestions.makePr")}
+        <Button className="pointer-events-auto" size="sm" variant={card ? "default" : "secondary"} onClick={() => actions.suggestionAction(id, row.id, "apply")} data-suggestion-apply={offer}>
+          {card && offer === "pr" ? t("suggestions.fixIt") : offer === "issue" ? t("suggestions.makeIssue") : row.plan ? t("suggestions.makePrFile", { file: fileName(row.plan.path) }) : t("suggestions.makePr")}
         </Button>
       ) : null}
       {retry ? <Button className="pointer-events-auto" size="sm" variant="outline" onClick={() => actions.suggestionAction(id, row.id, "retry")} data-suggestion-retry={row.id}>{t("suggestions.retry")}</Button> : null}
@@ -595,7 +697,7 @@ function Buttons({ row, project, actions }: { row: SuggestionRow; project: Proje
  * and `내 커밋을 브랜치로 옮기고 main 맞추기`, which keeps main's own commits
  * on a new branch and puts main on GitHub's.
  */
-export function BranchButtons({ row, project, actions, again, className }: { row: SuggestionRow; project: ProjectSuggestions; actions: Actions; again: BranchChoice["again"]; className?: string }) {
+export function BranchButtons({ row, project, actions, again, className, card = false }: { row: SuggestionRow; project: ProjectSuggestions; actions: Actions; again: BranchChoice["again"]; className?: string; card?: boolean }) {
   const { t } = useInterfaceTranslation();
   const id = project.workspace_id;
   const branch = row.attempt?.branch;
@@ -606,14 +708,17 @@ export function BranchButtons({ row, project, actions, again, className }: { row
   return (
     <div className={cn("col-start-2 flex flex-wrap items-center gap-xs pt-xxs", className)} data-suggestion-branch-buttons={row.id}>
       {github ? null : (
-        <Button variant="secondary" className="pointer-events-auto" size="sm" onClick={() => actions.suggestionAction(id, row.id, "merge")} data-suggestion-merge={row.id}>{t(again === "merge" ? "suggestions.retry" : "suggestions.branch.merge", { base })}</Button>
+        <Button variant={card ? "default" : "secondary"} className="pointer-events-auto" size="sm" onClick={() => actions.suggestionAction(id, row.id, "merge")} data-suggestion-merge={row.id}>{t(again === "merge" ? "suggestions.retry" : "suggestions.branch.merge", { base })}</Button>
       )}
-      {pr ? <Button variant="secondary" className="pointer-events-auto" size="sm" onClick={() => actions.suggestionAction(id, row.id, "open_pr")} data-suggestion-open-pr={row.id}>{t("suggestions.branch.openPr")}</Button> : null}
+      {pr ? <Button variant={card ? "default" : "secondary"} className="pointer-events-auto" size="sm" onClick={() => actions.suggestionAction(id, row.id, "open_pr")} data-suggestion-open-pr={row.id}>{t("suggestions.branch.openPr")}</Button> : null}
       {again === "sync" ? <Button className="pointer-events-auto" size="sm" variant="outline" onClick={() => actions.suggestionAction(id, row.id, "sync_base")} data-suggestion-sync-base={row.id}>{t("suggestions.branch.sync", { base })}</Button> : null}
       {push === "allowed" ? (
         <Button className="pointer-events-auto" size="sm" variant="outline" onClick={() => actions.suggestionAction(id, row.id, "merge_push")} data-suggestion-merge-push={row.id}>{t(again === "merge" ? "suggestions.retry" : "suggestions.branch.mergePush", { base })}</Button>
       ) : push === "pr_only" ? (
         <span className="text-caption text-muted-foreground" data-suggestion-pr-only={row.id}>{t("suggestions.branch.prOnly")}</span>
+      ) : null}
+      {card && branch ? (
+        <Button className="pointer-events-auto" size="sm" variant="secondary" title={branch.name} onClick={() => actions.openBranchCard(id, row.id, onlyFile(branch))} data-suggestion-branch-view={row.id}>{t("suggestions.branch.view")}</Button>
       ) : null}
       <Button className="pointer-events-auto text-muted-foreground" size="sm" variant="ghost" onClick={() => actions.suggestionAction(id, row.id, "discard")} data-suggestion-discard={row.id}>{t("suggestions.branch.discard")}</Button>
     </div>

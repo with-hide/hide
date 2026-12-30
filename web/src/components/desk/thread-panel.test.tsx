@@ -1925,6 +1925,17 @@ it("shows a question in Hide AI's one sentence above the box, the agent's own on
   }
 });
 
+it("goes to the later message that asked a question again, not to the older turn's progress line", async () => {
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  Element.prototype.scrollIntoView = () => undefined;
+  const quote = "이제 스테이징 배포를 시작해도 될까요?";
+  const { container } = await mount(job, null, { asks: [{ id: "missed-1-0", text: "스테이징에 배포할지", at_unix_ms: 1_200, quote, quoted_at_unix_ms: 5_000 }] });
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: asked(answer("스테이징에 먼저 올릴까요?", 1_000), answer("도구 실행 결과를 확인해 볼게요.", 1_200), answer(`리뷰를 반영했어요. ${quote}`, 5_000)) }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  await act(async () => container.querySelector<HTMLElement>('[data-desk-thread-ask="missed-1-0"]')!.click());
+  const lit = Array.from(container.querySelectorAll("[data-desk-thread-message] [data-markdown-lit]")).map((one) => one.textContent);
+  expect(lit).toEqual([quote]);
+});
+
 it("shows the agent's sentence on a rest without Markdown marks and still lights the same sentence in its message", async () => {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   Element.prototype.scrollIntoView = () => undefined;
@@ -1973,6 +1984,20 @@ it("goes to the answer of a question kept without its sentence, in Hide AI's wor
   const again = container.querySelector('[data-desk-thread-message] [data-found-wash]');
   expect(again).not.toBeNull();
   expect(again).not.toBe(wash);
+});
+
+// `대화에서 보기` on the pane's sheet (docs/ui-behavior/pane-asks.md) asks before the conversation has read its record.
+it("goes to a question sought from the pane's sheet once its record is read, and only once", async () => {
+  const scrolled: string[] = [];
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
+  const { container } = await mount(job, null, { asks: [{ id: "missed-1-0", text: "다크 화면을 넣을지", at_unix_ms: 1_500 }] });
+  await act(async () => useUiStore.setState({ askSought: { paneId: job.pane_id!, id: "missed-1-0" } }));
+  expect(container.querySelector("[data-found-wash]")).toBeNull();
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: asked(answer("라이트를 찍었어요. 다크도 넣을까요?", 1_000)) }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  expect(scrolled.at(-1)).toContain("라이트를 찍었어요.");
+  expect(container.querySelector("[data-desk-thread-message] [data-found-wash]")).not.toBeNull();
+  expect(useUiStore.getState().askSought).toBeNull();
 });
 
 it("reads the pages before for a question asked further up, and says so when the conversation no longer holds it", async () => {
@@ -2852,6 +2877,12 @@ it("answers a question of the tray from the box: its band, the question typed be
   const line = container.querySelector<HTMLElement>('[data-desk-thread-line="user"]')!;
   expect(line.querySelector("[data-desk-quote]")?.textContent).toBe("Replied to a question다시 돌릴까요?");
   expect(line.querySelector("[data-desk-thread-words]")?.textContent).toBe("응, 돌려 줘");
+  // Several answered in one message stand each under its own question, in their order.
+  const both = { sessionUpdate: "user_message_chunk", content: { type: "text", text: `${text}\n\n> [Replied to a question] 지울까요?\n\n> 아까 말한\n\n아니` } };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [both], parts: {}, sessions: {} } }) }));
+  expect(Array.from(container.querySelectorAll('[data-desk-thread-line="user"] :is([data-desk-quote], [data-desk-thread-words])')).map((one) => one.textContent)).toEqual([
+    "Replied to a question다시 돌릴까요?", "응, 돌려 줘", "Replied to a question지울까요?", "> 아까 말한\n\n아니",
+  ]);
 });
 
 // docs/ui-behavior/voice-input.md: a session's box, beside Desk and over its pane alike, dictates as a bot's does.

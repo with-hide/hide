@@ -133,6 +133,18 @@ pub fn own_dir(path: &Path) -> io::Result<OwnDir> {
     Ok(OwnDir::Restricted)
 }
 
+/// This account's own folder `name` in the system's temporary folder, private
+/// and made when it is missing. It is one path for the account, whichever
+/// process asks: the account's id ends the name, because every account of a
+/// Linux machine shares `/tmp`. The system may remove a temporary folder
+/// nothing used for days, so a caller asks at each use instead of keeping the
+/// answer. What stands at the name is judged as [`own_dir`] judges it.
+pub fn own_temp_dir(name: &str) -> io::Result<PathBuf> {
+    let path = std::env::temp_dir().join(format!("{name}-{}", sys::current_user_id()?));
+    own_dir(&path)?;
+    Ok(path)
+}
+
 /// A bootstrap failure, with the last directory whose entries were synced.
 /// An uncertain component is retained, including one this call created;
 /// recovery revalidates and syncs the chain rather than assuming rollback.
@@ -763,6 +775,10 @@ mod sys {
         unsafe { libc::geteuid() }
     }
 
+    pub(super) fn current_user_id() -> io::Result<String> {
+        Ok(current_user().to_string())
+    }
+
     pub(super) fn owned_by_current_user(path: &Path) -> io::Result<bool> {
         Ok(fs::metadata(path)?.uid() == current_user())
     }
@@ -1088,6 +1104,10 @@ mod sys {
         Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(
             &buffer[..length],
         )))
+    }
+
+    pub(super) fn current_user_id() -> io::Result<String> {
+        current_user_sid()
     }
 
     pub(crate) fn current_user_sid() -> io::Result<String> {

@@ -1,18 +1,5 @@
-- Dictate, and the open computer writes the final words, with names like PR and build spelled right. The phone shows them as you speak. The computer needs Hide 1.5.4 too.
-- A short pause while you dictate no longer drops what you said before it. (iOS 26 or later)
-- The start sheet and the reply box move together with the keyboard.
-- Each model and effort is listed once, with a dot on the agent's own default.
-- Agent and bot conversations now read as one chat.
-- Start an agent with a file or by voice, and dictate into an agent's conversation with the mic button.
-- Follow a mission as one flow with its question on top.
-- Read a pull request's changed lines on the phone before you merge.
-- A message you send shows in the conversation the moment you press send, even on a slow link.
-- Words you send with no link are kept and go by themselves once it is back.
-- A conversation opens at once on its last words, with a line over the new ones.
-- The cards over the box stay one line until you press them, so you see about twice as much of the talk.
-- Pick a bot's agent, model and effort from one chip under its box.
-- On iPhone, the page stays put while the keyboard comes.
-- Screens slide over one another and keep the ones under, so a half-written reply stays.
-- Adding an agent sits under your thumb, and an agent that waits for a sign-in is handled right from the list.
-- Every press answers, and sheets pull down to close.
-- Choose how deeply an agent thinks right beside its model when you start it.
+- A conversation no longer jumps or goes blank as you scroll it or pull past its end, and the button to the newest message takes you there at once.
+- Swipe back, and the conversation behind stands just as you left it.
+- The reply box has more room: your words use its whole width and grow to six lines.
+- Long conversations open faster.
+- Starting an agent leaves the list where you were reading.

@@ -60,8 +60,8 @@ fn a_read_keeps_each_bot_on_its_own_within_the_caps() {
     let mut bots = vec![
         bot("b1", "  Reviewer  "),
         serde_json::json!({"id": "b2", "name": 7}),
-        serde_json::json!({"id": "b3", "name": "Old", "agent": "opencode",
-            "selection": {"agent": "opencode"}, "memory": true}),
+        serde_json::json!({"id": "b3", "name": "Old", "agent": "goose",
+            "selection": {"agent": "goose"}, "memory": true}),
         bot("b1", "Twice"),
         bot("b4", &"가".repeat(30)),
     ];
@@ -83,11 +83,11 @@ fn a_read_keeps_each_bot_on_its_own_within_the_caps() {
     assert_eq!(named[1].0, "b3");
     assert_eq!(named[2], ("b4", "가".repeat(DESK_BOT_NAME_CHARS).as_str()));
     let old = list.get("b3").unwrap();
-    let opencode = hide_desk::AdapterId::named("opencode");
-    assert!(opencode.is_some_and(|kind| !kind.listed()));
+    let goose = hide_desk::AdapterId::named("goose");
+    assert!(goose.is_some_and(|kind| !kind.listed()));
     assert_eq!(
         (old.agent, old.selection.agent, old.memory),
-        (opencode, opencode, true)
+        (goose, goose, true)
     );
     assert!(list.get("b2").is_none());
     // The settled list is written naming the kind still.
@@ -98,8 +98,8 @@ fn a_read_keeps_each_bot_on_its_own_within_the_caps() {
         .iter()
         .find(|bot| bot["id"] == "b3")
         .expect("the bot is written");
-    assert_eq!(kept["agent"], "opencode");
-    assert_eq!(kept["selection"]["agent"], "opencode");
+    assert_eq!(kept["agent"], "goose");
+    assert_eq!(kept["selection"]["agent"], "goose");
 }
 
 /// mission-181: a bot an older Hide wrote has no answer style and is read

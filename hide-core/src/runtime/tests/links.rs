@@ -325,7 +325,7 @@ fn native_lineage_reaches_the_ledger_on_remote_and_cross_device_sessions() {
             at_unix_ms: CREATED + 1,
             end: crate::labels::analysis::LabelEnd::Done,
             work_author: true,
-            asks_answered: Some(crate::links::ledger::AsksAnswered::Operator),
+            answers: vec![crate::links::ledger::AsksAnswer::plain(1)],
             line: String::new(),
             turn_witness: None,
             judgment: TurnJudgment {
@@ -1784,9 +1784,9 @@ fn resuming_starts_the_providers_resume_and_refuses_what_cannot_resume() {
         ("omp", "--yolo", "agent_start.invalid_resume"),
         ("grok", "native-one", "agent_start.invalid_resume"),
         ("cursor", "native-one", "agent_start.unknown_provider"),
-        // A session an earlier build's catalog listed for OpenCode, which
-        // 1.3.0 stopped supporting.
-        ("opencode", "ses_native1", "agent_start.unknown_provider"),
+        // A session an earlier build's catalog listed for Goose, which Hide
+        // stopped supporting.
+        ("goose", "ses_native1", "agent_start.unknown_provider"),
         ("unknown", "native-one", "agent_start.unknown_provider"),
         ("claude", "a b", "agent_start.invalid_resume"),
         ("claude", "--dangerous", "agent_start.invalid_resume"),

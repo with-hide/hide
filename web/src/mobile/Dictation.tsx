@@ -49,12 +49,12 @@ export function DictationBar({ dictation }: { dictation: PhoneDictation }) {
   return dictation.session ? <VoiceBar size="phone" session={dictation.session} wave={<HeardWave />} onStop={dictation.stop} onCancel={dictation.cancel} /> : null;
 }
 
-/** The words heard and their bar in a reply field's place, in its look, while it listens. */
+/** The words heard and their bar in a reply field's place, in its shape (`Composer`), while it listens. */
 export function DictationBox({ dictation }: { dictation: PhoneDictation }) {
   return dictation.session ? (
-    <div className="flex min-w-0 flex-col gap-xs rounded-xl border border-input bg-input py-sm pr-sm pl-lg" data-phone-voice-box={dictation.session.phase}>
-      <VoiceWords session={dictation.session} className="min-h-(--size-touch-target) text-title" />
-      <DictationBar dictation={dictation} />
+    <div className="flex min-w-0 flex-col rounded-(--spacing-xl) border border-input bg-input" data-phone-voice-box={dictation.session.phase}>
+      <VoiceWords session={dictation.session} className="min-h-(--size-touch-target) px-lg py-sm text-subhead" />
+      <div className="relative -mt-xs flex min-h-(--size-touch-target) items-center pr-xxs pb-xxs pl-sm"><DictationBar dictation={dictation} /></div>
     </div>
   ) : null;
 }

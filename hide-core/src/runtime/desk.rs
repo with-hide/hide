@@ -554,6 +554,23 @@ impl Turn {
         self.acts() > 0
     }
 
+    /// It answers no message of the operator's (`DeskItem::Reply::wake`):
+    /// none it began on or took while it ran is theirs, and with no message
+    /// the agent woke itself or began on what Hide handed it (`read`). A turn
+    /// told only of a refusal goes on with what the turn before did, which
+    /// the operator refused, so it answers them.
+    fn woken(&self, read: &parent::Read, body: &ThreadBody) -> bool {
+        let mut said = self
+            .message
+            .into_iter()
+            .chain(self.delivered.iter().map(|one| one.message))
+            .peekable();
+        if said.peek().is_none() {
+            return self.own || !read.is_empty();
+        }
+        !said.any(|message| body.operator_said(message))
+    }
+
     fn done(&self) -> Done {
         Done {
             acts: self.acts(),
@@ -1560,7 +1577,10 @@ impl Runtime {
         let Some(reply) = resting.or_else(|| line.newest_reply()) else {
             return false;
         };
-        if !line.question_read(Some(reply)) {
+        // One not read yet that waits with the thread's work is put to them
+        // now.
+        let waits = resting.is_none() && line.marked < reply;
+        if !line.question_read(Some(reply)) && !waits {
             return false;
         }
         let Some(line) = self.desk.threads.line_mut(thread) else {
@@ -1569,7 +1589,7 @@ impl Runtime {
         if resting.is_none() {
             line.mark_for_reading(reply);
         }
-        line.seen = reply.saturating_sub(1);
+        line.seen = line.seen.min(reply.saturating_sub(1));
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true
@@ -2382,21 +2402,15 @@ impl Runtime {
         if !left_out && !restart && !lost && !body.reply_room(line) {
             return Err("desk_queued_full");
         }
-        // A follow-up in the thread can arrive before the room's
-        // settling interval ends, or while a bot run's result waits for its
-        // time's others. Preserve the answer to the first ask.
-        let mut own = false;
-        if line.reporting {
-            self.desk_collect_results(results::Collect::Thread(thread), crate::links::now_ms());
-            // Words that answer nothing it asks, to a thread at rest whose
-            // reply went back, begin work of its own, which stays there.
-            let facts = self.desk_thread_facts_of(thread);
-            own = answered.is_none()
-                && !facts.asks
-                && self.desk.threads.line(thread).is_some_and(|line| {
-                    self.desk.threads.returned(line) && threads::result_returns(line, &facts)
-                });
-        }
+        // The operator's words were judged as they came in
+        // (`desk_result_follows`). Another's that answer nothing it asks, to
+        // a thread at rest whose reply went back, begin work of its own,
+        // which stays there.
+        let own = line.reporting
+            && !author.is_operator()
+            && self
+                .desk_result_went(thread)
+                .is_some_and(|facts| answered.is_none() && !facts.asks);
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
@@ -4519,7 +4533,6 @@ impl Runtime {
             called: kept.called,
             done: state == DeskReplyState::Done && !turn.cut,
         };
-        let conducting = self.desk_mission_running(thread);
         // The agent took the letters and end lines it was handed once its
         // turn ended done (`parent.rs`); a turn that failed leaves them for
         // the next.
@@ -4538,6 +4551,11 @@ impl Runtime {
         if self.desk.ended.len() == ENDED_TURNS {
             self.desk.ended.pop_front();
         }
+        let wake = self
+            .desk
+            .threads
+            .body(thread)
+            .is_some_and(|body| turn.woken(&kept.read, body));
         let closing = turn.lines.finish(turn.answer.text());
         self.desk.ended.push_back(Ended {
             tag: turn.tag,
@@ -4631,7 +4649,7 @@ impl Runtime {
                 lines: std::sync::Arc::unwrap_or_clone(turn.lines.lines),
                 lines_cut: turn.lines.cut,
                 compactions: turn.lines.compactions,
-                mission_wake: turn.message.is_none() && conducting,
+                wake,
                 steps: crate::model::OldSteps,
                 mentions,
                 missions,
@@ -5538,7 +5556,9 @@ impl Runtime {
                 };
                 // The agent that asks is the one the seat runs, which a
                 // switch can leave apart from the line's (mission-163): its
-                // own permission answers, never another agent's.
+                // own permission answers, never another agent's. One a
+                // definition file adds is asked for each time, whether or not
+                // the catalog has a row for its panes.
                 let running = self.desk.seats.get(seat).and_then(|held| {
                     held.turn
                         .as_ref()
@@ -5548,6 +5568,7 @@ impl Runtime {
                 let answered = hide_line
                     || running
                         .or_else(|| self.desk.threads.line(thread).and_then(|line| line.agent))
+                        .filter(|agent| agent.key().is_some())
                         .is_some_and(|agent| {
                             self.agent_permission(self.node.as_str(), agent.definition_id())
                                 == crate::agent_permission::AgentPermission::Full
@@ -6615,6 +6636,7 @@ impl Runtime {
                 reply: 2,
                 line: "Which build?".into(),
                 question: true,
+                end: None,
             });
         }
         self.compose_desk_threads();
@@ -6635,6 +6657,21 @@ impl Runtime {
             .expect("a thread")
             .last_reply = Some(item);
         self.compose_desk_threads();
+    }
+
+    /// Hide AI read the end of `thread`'s last reply as `end`.
+    pub(in crate::runtime) fn test_thread_judged(
+        &mut self,
+        thread: u64,
+        end: crate::labels::analysis::LabelEnd,
+    ) {
+        let reply = self.desk.threads.line(thread).expect("a thread").last_reply;
+        self.desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+            number: thread,
+            reply: reply.map(|reply| (reply, end)),
+            line: Some("어떻게 됐는지".into()),
+            ..Default::default()
+        }]);
     }
 
     /// `thread` has a post waiting for its seat, as its row reads it: work
@@ -7004,6 +7041,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::labels::analysis::LabelEnd;
     use crate::model::DeskItem;
     use hide_desk::permission::ChoiceKind;
 
@@ -7090,6 +7128,7 @@ mod tests {
                     state: hide_kit::ComponentState::Installed,
                     why: None,
                     location: None,
+                    settings: None,
                     repairs: false,
                 },
                 hook: None,
@@ -7568,6 +7607,67 @@ mod tests {
         assert_eq!(answers(&received), [selected("allow-once")]);
     }
 
+    /// A bot that ran on an agent by its definition file's `[acp]` while Hide
+    /// started that agent in no pane goes on as it was once the catalog has a
+    /// row for it, with nothing for anyone to do: it is read from the file
+    /// 1.5.4 kept it in, the new row in Settings is one nobody answered, and
+    /// each request is still asked. The operator's own switch off ends it.
+    #[test]
+    fn a_bot_on_an_agent_of_a_definition_file_goes_on_once_the_catalog_has_the_agent() {
+        let rows: Vec<&str> = hide_agent_adapter::ADAPTERS
+            .iter()
+            .map(|row| row.id)
+            .filter(|id| {
+                hide_agent_adapter::definition::builtin(id)
+                    .is_some_and(|file| file.acp_run.is_some())
+            })
+            .collect();
+        assert!(!rows.is_empty(), "no listed agent names [acp]");
+        for id in rows {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = runtime(root.path());
+            let state = root.path().join("state");
+            let file = hide_kit::layout::desk_bots_store(&state);
+            hide_platform::fs::private::create_dir_all(file.parent().unwrap()).unwrap();
+            let kept = json!({"schema_version": 1, "next_id": 2, "bots": [
+                {"id": "b1", "name": "Courier", "agent": id,
+                    "selection": {"agent": id}, "memory": true},
+            ]});
+            std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+            runtime.install_desk_store(crate::desk::restore(&state));
+            runtime.desk.stored.settings.enabled = true;
+            // Every agent of the catalog reads off, this one among them, and
+            // no choice of anyone's is on record.
+            kit_on(&mut runtime, &["claude-code"]);
+            let agent = AdapterId::named(id).unwrap();
+
+            assert!(
+                send(
+                    &mut runtime,
+                    None,
+                    json!({"bot": "b1", "text": "where were we?"})
+                ),
+                "{id}: a bot that ran on it by its file's [acp] can no longer be written to; \
+                 `added_of` (hide-desk/src/adapter.rs) and `added_agent_on` \
+                 (hide-core/src/runtime/kit.rs) keep it"
+            );
+            assert_eq!(sent(&received).adapter, agent, "{id}");
+            opened(&mut runtime, agent);
+            assert!(
+                request(&mut runtime, "touch notes.md").is_some(),
+                "{id}: asked"
+            );
+
+            let node = runtime.node.as_str().to_owned();
+            assert!(runtime.added_agent_on(id), "{id}");
+            let mut kit = runtime.kit_state(&node);
+            let row = kit.agents.iter_mut().find(|row| row.id == id);
+            row.unwrap().chosen = true;
+            runtime.set_kit_state(&node, kit);
+            assert!(!runtime.added_agent_on(id), "{id}: switched off");
+        }
+    }
+
     /// A definition file that adds `echo` under `name`, started as
     /// `echo-agent <word>`.
     fn echo_file(name: &str, word: &str) -> hide_agent_adapter::definition::UserFile {
@@ -8014,7 +8114,7 @@ mod tests {
             };
             assert_eq!(
                 names(runtime),
-                ["claude", "codex", "grok", "pi", "omp", "agy"]
+                ["claude", "codex", "agy", "grok", "pi", "omp"]
             );
             // The look the read ordered found its program.
             runtime.desk_report(Report::Availability(vec![(
@@ -8025,7 +8125,7 @@ mod tests {
             let listed = bar(runtime);
             assert_eq!(
                 names(runtime),
-                ["claude", "codex", "grok", "pi", "omp", "agy", "echo"]
+                ["claude", "codex", "agy", "grok", "pi", "omp", "echo"]
             );
             assert_eq!(
                 listed.last().unwrap(),
@@ -8176,12 +8276,12 @@ mod tests {
         thread: u64,
         reply: u64,
         line: &str,
-        question: bool,
+        end: LabelEnd,
     ) -> Vec<crate::labels::worker::ThreadLabel> {
         vec![crate::labels::worker::ThreadLabel {
             number: thread,
-            reply: Some(reply),
-            verdict: Some((line.into(), question)),
+            reply: Some((reply, end)),
+            line: Some(line.into()),
             ..Default::default()
         }]
     }
@@ -8298,7 +8398,12 @@ mod tests {
             )
         };
         let summary = Some("A와 B 중 고르기".to_owned());
-        assert!(runtime.desk_thread_labels(verdict(thread, reply, "A와 B 중 고르기", true)));
+        assert!(runtime.desk_thread_labels(verdict(
+            thread,
+            reply,
+            "A와 B 중 고르기",
+            LabelEnd::Question
+        )));
         assert_eq!(
             read(&mut runtime),
             (
@@ -8340,7 +8445,12 @@ mod tests {
                 vec![]
             )
         );
-        assert!(!runtime.desk_thread_labels(verdict(thread, reply, "A와 B 중 고르기", true)));
+        assert!(!runtime.desk_thread_labels(verdict(
+            thread,
+            reply,
+            "A와 B 중 고르기",
+            LabelEnd::Question
+        )));
         assert_eq!(
             read(&mut runtime),
             (
@@ -8369,7 +8479,12 @@ mod tests {
         );
         let before = newest_row(&mut runtime);
         assert_eq!(before.summary, None);
-        assert!(runtime.desk_thread_labels(verdict(thread, reply, "테스트 3개 모두 통과", false)));
+        assert!(runtime.desk_thread_labels(verdict(
+            thread,
+            reply,
+            "테스트 3개 모두 통과",
+            LabelEnd::Done
+        )));
         let row = newest_row(&mut runtime);
         assert_eq!(row.summary.as_deref(), Some("테스트 3개 모두 통과"));
         assert_eq!(row.state, crate::model::DeskThreadState::Done);
@@ -8396,8 +8511,13 @@ mod tests {
                 text: "하나 더 돌렸어요".into()
             })
         );
-        assert!(!runtime.desk_thread_labels(verdict(thread, reply, "테스트 3개 모두 통과", false)));
-        assert!(runtime.desk_thread_labels(verdict(thread, newer, "하나 더 통과", false)));
+        assert!(!runtime.desk_thread_labels(verdict(
+            thread,
+            reply,
+            "테스트 3개 모두 통과",
+            LabelEnd::Done
+        )));
+        assert!(runtime.desk_thread_labels(verdict(thread, newer, "하나 더 통과", LabelEnd::Done)));
         assert_eq!(
             newest_row(&mut runtime).summary.as_deref(),
             Some("하나 더 통과")
@@ -8536,7 +8656,12 @@ mod tests {
         let next = sent(&received);
         assert_eq!(lines(&mut runtime).0, Vec::<u64>::new());
         let (_, question) = answered(&mut runtime, next.tag, "A와 B 중 어느 쪽으로 할까요?");
-        assert!(runtime.desk_thread_labels(verdict(thread, question, "A와 B 중 고르기", true)));
+        assert!(runtime.desk_thread_labels(verdict(
+            thread,
+            question,
+            "A와 B 중 고르기",
+            LabelEnd::Question
+        )));
         assert_eq!(
             lines(&mut runtime),
             (vec![], vec![thread], done, needs_you + 1)
@@ -9784,13 +9909,14 @@ mod tests {
                 // A sign-in Hide AI checked releases that account's holds.
                 ("claude", "Claude Code", Some(true)),
                 ("codex", "Codex", Some(true)),
-                ("pi", "Pi", None),
-                ("omp", "omp", None),
                 // Hide AI reading it signed out is not its refusal.
                 ("agy", "Antigravity", None),
-                // One a built-in definition file adds, its program in
+                ("pi", "Pi", None),
+                ("omp", "omp", None),
+                // Those a built-in definition file adds, their programs in
                 // place: after the catalog's.
                 ("hermes", "Hermes", None),
+                ("opencode", "OpenCode", None),
             ]
         );
         // An adapter in place is not a sign-in: Pi is ready.
@@ -12337,7 +12463,12 @@ mod tests {
             working_line: Some("늦은 줄".into()),
             ..ThreadLabel::default()
         }]));
-        assert!(runtime.desk_thread_labels(verdict(thread, reply, "A와 B 중 고르기", true)));
+        assert!(runtime.desk_thread_labels(verdict(
+            thread,
+            reply,
+            "A와 B 중 고르기",
+            LabelEnd::Question
+        )));
         let row = newest_row(&mut runtime);
         assert_eq!(row.summary.as_deref(), Some("A와 B 중 고르기"));
         assert_eq!(row.title, "봇 스레드 분석", "kept across turns");

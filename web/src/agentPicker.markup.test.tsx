@@ -33,11 +33,15 @@ describe("the agent picker (B27, B28)", () => {
     expect(html).toMatch(/data-agent-model="opus"[^>]*disabled|disabled[^>]*data-agent-model="opus"/);
   });
 
-  it("names the CLI default when nothing is remembered and the catalog failed, still with the reason", () => {
+  it("opens to a line to type a name once no list came, whoever the agent is, the closed box saying the default or the name chosen", () => {
     withCatalog({ providers: [{ id: "codex", label: "Codex", agent: "codex", state: "needs_login", headline: "", message: null, model: "", models: [], models_unavailable_reason: "Codex is not signed in" }] } as never);
-    const html = draw("codex", null);
-    expect(html).toContain('data-agent-model=""');
-    expect(html).toContain("data-agent-model-reason");
+    const box = (model: string | null) => draw("codex", model).match(/<button[^>]*data-agent-model=.*?<\/button>/)![0];
+    expect(box(null)).toContain("Default model");
+    expect(box("gpt-7")).toContain("gpt-7");
+    for (const html of [box(null), box("gpt-7")]) {
+      expect(html).toContain('aria-haspopup="dialog"');
+      expect(html).not.toMatch(/ disabled=/);
+    }
   });
 
   it("enables the model menu once the catalog lists the kind", () => {

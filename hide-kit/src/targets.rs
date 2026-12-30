@@ -85,6 +85,7 @@ use crate::{
 /// Where one profile's pieces are, as a report states it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // one per profile in a report, never kept in number
 pub enum ProfilePlace {
     /// The agent's default account, whose pieces are the agent's own row.
     Default,
@@ -146,6 +147,10 @@ pub struct KitProfiles {
     /// The machine's agent definition folder could not be read, so `live`
     /// says nothing of its copies: a pass leaves their accounts as they are.
     pub copies_unread: bool,
+    /// The profiles in use whose account may hold links into the default
+    /// one's folder that the node made (`hide-host`'s `shared_setup`). In any
+    /// other account such a link is the operator's.
+    pub sharing: BTreeSet<ProfileId>,
 }
 
 /// One profile after a pass or a read.
@@ -180,11 +185,9 @@ struct Own {
     /// The agent's own folder in the account (`AccountPath::State`), as the
     /// file system names it.
     folder: PathBuf,
-    /// The same folder as the account spells it, which every path of its
-    /// pieces starts with.
-    spelled: PathBuf,
-    /// The folder the profile named, as the file system names it: every
-    /// folder from it down to [`Self::folder`] must be the account's own.
+    /// The account's folder (`Account::folder`), as the file system names it:
+    /// every folder from it down to [`Self::folder`] must be the account's
+    /// own.
     root: PathBuf,
 }
 
@@ -229,7 +232,6 @@ fn locate(home: &Path, agent: &str, spelled: &AccountRef) -> Result<Located, Rea
         account,
         physical,
         folder,
-        spelled: state,
         root,
     })))
 }
@@ -575,7 +577,8 @@ fn written_by(place: AccountPath) -> Option<PieceKind> {
         | AccountPath::Login
         | AccountPath::State
         | AccountPath::Usage
-        | AccountPath::Mcp => None,
+        | AccountPath::Mcp
+        | AccountPath::Process => None,
     }
 }
 
@@ -692,7 +695,7 @@ enum Touch<'a> {
 /// profile account `own`, a piece's paths at once ([`Spot::paths`]); the
 /// answer is their real places. A piece whose own place is not among the
 /// paths its places give is refused whole: it would write where nothing
-/// judges. Each path must lie in the account's own folder with no link from
+/// judges. Each path must lie in the account's folder with no link from
 /// that folder down to it, the path itself included: it is then its own real
 /// place, inside the account, and a write lands there and a removal takes
 /// out exactly that, never a file a link leads to. Taking a file out also
@@ -732,18 +735,20 @@ fn judged(own: &Own, spot: &Spot, touch: Touch<'_>) -> Result<Vec<PathBuf>, Reas
         .collect()
 }
 
-/// The real place of `path` in the account `own`: the account's own folder
+/// The real place of `path` in the account `own`: the account's folder
 /// with the rest of the path, once nothing on the way is a link. A part that
 /// is not there yet is made by the write as a plain folder or file.
 fn real_in(own: &Own, path: &Path) -> Result<PathBuf, Reason> {
-    let rest = path.strip_prefix(&own.spelled).map_err(|_| {
+    // As the account spells it, which every path of its pieces starts with.
+    let spelled = own.account.folder().unwrap_or(&own.root);
+    let rest = path.strip_prefix(spelled).map_err(|_| {
         Reason::not_changed(format!(
             "{} is not in the account's folder {}, so Hide writes nothing there",
             path.display(),
-            own.spelled.display()
+            spelled.display()
         ))
     })?;
-    let mut at = own.folder.clone();
+    let mut at = own.root.clone();
     let mut there = true;
     for part in rest.components() {
         let Component::Normal(name) = part else {
@@ -930,9 +935,24 @@ pub fn trust_writable(home: &Path, profile: &Profile) -> Result<(), String> {
     checked(&own.root, &own.folder).map_err(|reason| reason.text)?;
     let (_, spot) = trust_spot(&own)
         .ok_or_else(|| format!("Hide records no folder trust for {}", adapter.label))?;
-    judged(&own, &spot, Touch::Write)
-        .map(drop)
+    let places = judged(&own, &spot, Touch::Write).map_err(|reason| reason.text)?;
+    // The file may lie beside the agent's own folder, as agy's does.
+    let folders = places.iter().filter_map(|place| place.parent());
+    folders
+        .filter(|folder| folder.exists())
+        .try_for_each(|folder| checked(&own.root, folder))
         .map_err(|reason| reason.text)
+}
+
+/// Whether the node may make and take out links in the account `profile`
+/// runs in: one of its own whose folders pass the judgment every write Hide
+/// makes in a profile account does.
+pub fn account_writable(home: &Path, profile: &Profile) -> Result<(), String> {
+    let spelled = profile.account.as_ref().ok_or("it has no account")?;
+    match locate(home, &profile.kind, spelled).map_err(|reason| reason.text)? {
+        Located::Default => Err("it is the default account".to_owned()),
+        Located::Own(own) => checked(&own.root, &own.folder).map_err(|reason| reason.text),
+    }
 }
 
 /// What a pass may do: a read changes nothing.
@@ -1256,9 +1276,7 @@ fn pass(
         .collect();
     if matches!(mode, Mode::Apply { .. }) {
         for (key, gone) in record.targets().clone() {
-            // A retired agent's targets are the retirement pass's
-            // (`retired_agents::retire`), which every full pass runs.
-            if wanted.contains_key(&key) || crate::retired_agents::is_retired(&gone.agent) {
+            if wanted.contains_key(&key) {
                 continue;
             }
             if profiles.copies_unread && gone.refs.iter().any(|id| id.copy().is_some()) {
@@ -1449,6 +1467,7 @@ impl Accounts {
 pub(crate) struct ProfileAccount {
     own: Own,
     profiles: Vec<String>,
+    shares: bool,
 }
 
 impl ProfileAccount {
@@ -1459,6 +1478,12 @@ impl ProfileAccount {
     /// The ids of the profiles that run in it.
     pub(crate) fn profiles(&self) -> &[String] {
         &self.profiles
+    }
+
+    /// Whether a link in it into the default account's folder is the node's
+    /// ([`KitProfiles::sharing`]).
+    pub(crate) fn shares(&self) -> bool {
+        self.shares
     }
 
     /// The account's own place `place`, as the account spells it.
@@ -1510,14 +1535,15 @@ pub(crate) fn accounts(target: &KitTarget, profiles: Option<&KitProfiles>) -> Ac
         };
         match locate(&target.home, &profile.kind, spelled) {
             Ok(Located::Own(own)) => {
-                by_key
+                let account = by_key
                     .entry(own.key.clone())
                     .or_insert_with(|| ProfileAccount {
                         own: *own,
                         profiles: Vec::new(),
-                    })
-                    .profiles
-                    .push(profile.id.0.clone());
+                        shares: false,
+                    });
+                account.profiles.push(profile.id.0.clone());
+                account.shares |= profiles.sharing.contains(&profile.id);
             }
             Ok(Located::Default) => {}
             Err(reason) => log("profile_target.unplaced", None, &reason.text),
@@ -1568,14 +1594,6 @@ pub(crate) fn remove(target: &KitTarget, record: &mut Record) -> Vec<(String, Re
         .clone()
         .into_iter()
         .map(|(key, known)| {
-            if crate::retired_agents::is_retired(&known.agent) {
-                let outcome = match crate::retired_agents::release_target(target, &known) {
-                    Ok(true) => RemoveOutcome::Removed,
-                    Ok(false) => RemoveOutcome::Absent,
-                    Err(reason) => RemoveOutcome::Failed { reason },
-                };
-                return (format!("profile:{key}"), outcome);
-            }
             let outcome = match locate(&target.home, &known.agent, &known.account) {
                 Ok(Located::Own(own)) if own.key == key => {
                     let places = Places::of(&own, &target.home, &target.install);

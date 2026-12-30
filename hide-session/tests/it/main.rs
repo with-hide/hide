@@ -5,13 +5,16 @@
 
 mod adapters;
 mod background_end;
+mod compressed;
 mod conversation_cursor;
 mod cursor;
 mod environment;
 mod hermes;
 mod links;
 mod native_listing;
+mod opencode;
 mod session_account;
+mod session_carry;
 mod source;
 mod thread;
 mod usage;

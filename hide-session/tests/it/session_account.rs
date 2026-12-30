@@ -40,6 +40,7 @@ fn of(accounts: &Accounts, agent: Agent, path: &Path) -> Result<AccountKey, Stri
 fn listed(accounts: &Accounts) -> Vec<String> {
     hide_session::links::candidates(accounts, 0, None)
         .unwrap()
+        .files
         .into_iter()
         .map(|candidate| candidate.path)
         .collect()

@@ -5,7 +5,7 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -27,7 +27,7 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close() {}
 }

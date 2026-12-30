@@ -43,6 +43,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a wake waits for its pane's holder to be renewed: the earlier
 /// holder's end, then the new one's start, as the node bounds them.
 const RENEW_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long a wake on another profile waits for its machine to copy the
+/// conversation to that profile's account: a long session's file is tens of
+/// megabytes.
+const CARRY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long an ended agent has to hand the terminal back to its shell before
 /// the sleep is given up and the agent is left awake (B8).
 const END_TIMEOUT: Duration = Duration::from_secs(10);
@@ -70,6 +74,10 @@ const QUIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum EndError {
     Busy(String),
+    /// Text stands unsent in the agent's input box, which its quit would
+    /// clear, and the end keeps it ([`EndFor::Switch`]); nothing was
+    /// signalled.
+    Unsent(String),
     Unread(String),
     Failed(String),
 }
@@ -77,11 +85,35 @@ pub(crate) enum EndError {
 impl std::fmt::Display for EndError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Busy(message) | Self::Unread(message) | Self::Failed(message) => {
-                formatter.write_str(message)
-            }
+            Self::Busy(message)
+            | Self::Unsent(message)
+            | Self::Unread(message)
+            | Self::Failed(message) => formatter.write_str(message),
         }
     }
+}
+
+/// What an agent is ended for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EndFor {
+    /// A sleep or a Reopen: only an agent at rest is ended, and what its
+    /// input box still holds goes with it.
+    Rest,
+    /// A switch to another profile (`runtime::agent_sleep::switch`): an agent
+    /// its screen says stopped at the account's usage limit is ended too, the
+    /// one a switch is for, and text left unsent in its input box refuses the
+    /// end ([`EndError::Unsent`]), since the agent is meant to go on.
+    Switch,
+}
+
+/// [`end_agent_by`] for an agent at rest, as a sleep and a Reopen end one.
+pub(crate) fn end_agent(
+    engine: &dyn Engine,
+    node: &dyn NodeLink,
+    pane_id: &str,
+    kind: &str,
+) -> Result<u64, EndError> {
+    end_agent_by(engine, node, pane_id, kind, EndFor::Rest)
 }
 
 /// Ends the agent in `pane_id` and returns the state change sequence the engine
@@ -105,16 +137,25 @@ impl std::fmt::Display for EndError {
 /// agent ended by a signal leaves its keyboard protocol, alternate screen and mouse reports on for the shell
 /// (`quit_on_key`). Only an agent still running after `EXIT_GRACE` is
 /// ended by the node.
-pub(crate) fn end_agent(
+pub(crate) fn end_agent_by(
     engine: &dyn Engine,
     node: &dyn NodeLink,
     pane_id: &str,
     kind: &str,
+    wanted: EndFor,
 ) -> Result<u64, EndError> {
     let state = engine
         .agent_state(Wait::Each(REQUEST_TIMEOUT), pane_id)
         .map_err(|error| EndError::Failed(error.within("agent.get failed")))?;
-    if !crate::agent_state::agent_turn::screen_at_rest(&state.status) {
+    let at_limit = || {
+        wanted == EndFor::Switch
+            && engine
+                .delivery_agent(Wait::Each(REQUEST_TIMEOUT), pane_id)
+                .is_ok_and(|agent| {
+                    agent.asks == Some(hide_agent_adapter::definition::Asks::UsageLimit)
+                })
+    };
+    if !crate::agent_state::agent_turn::screen_at_rest(&state.status) && !at_limit() {
         return Err(EndError::Busy(format!("the agent is {} now", state.status)));
     }
     if !state.agent.as_deref().is_some_and(|agent| {
@@ -143,6 +184,15 @@ pub(crate) fn end_agent(
     if foreground == shell {
         return Err(EndError::Failed(
             "the pane's shell already holds the terminal".into(),
+        ));
+    }
+    if wanted == EndFor::Switch
+        && let Some(composer) = composer_of(kind)
+        && composer.judge(&screen(engine, pane_id).map_err(EndError::Failed)?)
+            == hide_agent_adapter::composer::Verdict::Holds
+    {
+        return Err(EndError::Unsent(
+            "text stands unsent in the agent's input box".into(),
         ));
     }
     if let Some(quit) = Quit::of(kind) {
@@ -201,6 +251,13 @@ pub(crate) fn end_agent(
     )))
 }
 
+/// How the input box of an agent of `kind` is read, where Hide can.
+fn composer_of(kind: &str) -> Option<hide_agent_adapter::composer::Composer> {
+    hide_agent_adapter::start_adapter(kind)?
+        .composer
+        .supported()
+}
+
 /// An agent's own quit, as its definition declares it (`[launch] quit`).
 struct Quit {
     key: &'static str,
@@ -218,12 +275,11 @@ enum Quitting {
 
 impl Quit {
     fn of(kind: &str) -> Option<Self> {
-        let adapter = hide_agent_adapter::start_adapter(kind)?;
-        let quit = adapter.start?.quit?;
+        let quit = hide_agent_adapter::start_adapter(kind)?.start?.quit?;
         Some(Self {
             key: quit.key,
             again: quit.again,
-            composer: adapter.composer.supported(),
+            composer: composer_of(kind),
         })
     }
 
@@ -403,6 +459,13 @@ pub(crate) struct WakeRequest {
     /// The profile the agent ran with, which it wakes with again; `None` for
     /// the built-in default.
     pub(crate) profile: Option<crate::launch::LaunchProfile>,
+    /// The account the conversation is in when the wake runs on another
+    /// profile than the agent slept with: the wake copies it from there to
+    /// the account of `profile` before it resumes it (with-hide/hide#3359).
+    pub(crate) carry_from: Option<hide_agent_adapter::AccountKey>,
+    /// Whether the agent takes over the work of another that ran in the pane,
+    /// so it may never have worked in this folder.
+    pub(crate) takes_over: bool,
 }
 
 /// Why a wake failed, as the codes the screen words (`web/src/startReason.ts`);
@@ -412,6 +475,29 @@ pub(crate) const WAKE_NOT_RESUMED: &str = "agent_wake.not_resumed";
 pub(crate) const WAKE_NOT_STARTED: &str = "agent_wake.not_started";
 pub(crate) const WAKE_NOT_READY: &str = "agent_wake.not_ready";
 pub(crate) const WAKE_LAUNCH_CHOICE: &str = "agent_wake.launch_choice_refused";
+/// A switch's conversation did not reach the account it moves to, so the
+/// agent goes back to the profile it came from ([`stayed`]); neither code is
+/// ever left on a record.
+pub(crate) const WAKE_NOT_CARRIED: &str = "agent_wake.not_carried";
+/// The same, because that account holds the conversation with turns of its
+/// own.
+pub(crate) const WAKE_DIVERGED: &str = "agent_wake.diverged";
+
+/// Whether a wake on another profile that failed with `reason` typed nothing
+/// and left the conversation where it was: its copy was refused, or its
+/// profile was, before the copy was asked for.
+pub(crate) fn stayed(reason: &str) -> bool {
+    use crate::launch::{PROFILE_GONE, PROFILE_REFUSED, PROFILE_UNANSWERED, PROFILES_UNSUPPORTED};
+    [
+        WAKE_NOT_CARRIED,
+        WAKE_DIVERGED,
+        PROFILE_GONE,
+        PROFILE_REFUSED,
+        PROFILE_UNANSWERED,
+        PROFILES_UNSUPPORTED,
+    ]
+    .contains(&reason)
+}
 
 /// How a wake ended. `reason` is the code the pane words (B14); `detail` is
 /// what only the diagnostic carries, the engine's own code and message among it
@@ -462,8 +548,119 @@ pub(crate) fn start_agent(
     request: &WakeRequest,
 ) -> WakeOutcome {
     match wake_launch(node, request) {
-        Ok(launch) => start_launched(engine, node, request, launch),
+        Ok(launch) => match carry_conversation(node, request, &launch) {
+            Ok(()) => {
+                if request.takes_over {
+                    trust_taken_over(node, request, &launch);
+                }
+                start_launched(engine, node, request, launch)
+            }
+            Err(failed) => failed,
+        },
         Err(failed) => failed,
+    }
+}
+
+/// A resume on another profile than the agent slept with carries its
+/// conversation from the account it is in (`carry_from`) to the account the
+/// machine answered for the profile, before anything is typed
+/// (with-hide/hide#3359): the agent's own resume then finds it there. Only
+/// the conversation moves (`hide_session::session_carry`); a carry the
+/// machine refuses wakes nothing there, so the conversation is never started
+/// empty in its place, and the agent goes back where it came from
+/// ([`stayed`]). The worktree the agent works in is trusted in the
+/// account it moves to as a spawn trusts one there, so the resume does not
+/// wait unseen on the agent's trust question; any other folder stays the
+/// operator's to trust.
+pub(crate) fn carry_conversation(
+    node: &dyn NodeLink,
+    request: &WakeRequest,
+    launch: &crate::launch::Launch,
+) -> Result<(), WakeOutcome> {
+    let (Some(from), Some(session), WakeMode::Resume) =
+        (&request.carry_from, &request.session_id, request.mode)
+    else {
+        return Ok(());
+    };
+    let to = crate::launch::LaunchProfile::account_of(launch.record().as_ref());
+    if *from == to {
+        return Ok(());
+    }
+    let refused = |reason: &str, detail: String| WakeOutcome::Failed {
+        reason: reason.to_owned(),
+        detail,
+        passing: false,
+    };
+    let failed = |detail: String| refused(WAKE_NOT_CARRIED, detail);
+    let agent = hide_session::Agent::from_kind(&request.kind)
+        .ok_or_else(|| failed(format!("{} keeps no session Hide carries", request.kind)))?;
+    let carried = crate::node_access::call_as::<hide_session::session_carry::SessionCarried>(
+        node,
+        hide_node_link::protocol::Call::SessionCarry {
+            request: hide_session::session_carry::SessionCarryRequest {
+                agent,
+                session_id: session.clone(),
+                cwd: request.cwd.clone(),
+                from: from.clone(),
+                to,
+            },
+        },
+        CARRY_TIMEOUT,
+    )
+    .map_err(|error| {
+        let reason = match &error {
+            LinkError::Refused(refusal)
+                if refusal.message == hide_session::session_carry::DIVERGED =>
+            {
+                WAKE_DIVERGED
+            }
+            _ => WAKE_NOT_CARRIED,
+        };
+        refused(
+            reason,
+            format!("the conversation was not carried to the profile's account: {error}"),
+        )
+    })?;
+    crate::diagnostic!(serde_json::json!({
+        "component": "agent_sleep",
+        "kind": "agent_sleep.conversation_carried",
+        "pane_id": request.pane_id,
+        "provider": request.kind,
+        "written": carried.written,
+    }));
+    trust_linked_worktree(node, request, launch).map_err(|refusal| failed(String::from(refusal)))
+}
+
+/// Trusts the linked worktree `request` starts its agent in, in the account
+/// the start runs in; any other folder stays the operator's to trust.
+fn trust_linked_worktree(
+    node: &dyn NodeLink,
+    request: &WakeRequest,
+    launch: &crate::launch::Launch,
+) -> Result<(), crate::agent_start::TrustRefusal> {
+    let Some(cwd) = request.cwd.as_deref() else {
+        return Ok(());
+    };
+    if !crate::agent_start::linked_worktree(Some(node), &request.kind, cwd, REQUEST_TIMEOUT)? {
+        return Ok(());
+    }
+    let profile = launch.record().map(|profile| profile.id);
+    crate::agent_start::trust_worktree(Some(node), &request.kind, cwd, profile.as_ref())
+}
+
+/// [`trust_linked_worktree`] for an agent that takes over another's work. One
+/// whose trust could not be recorded starts all the same: it asks in its
+/// pane, where its first line waits for the answer.
+fn trust_taken_over(node: &dyn NodeLink, request: &WakeRequest, launch: &crate::launch::Launch) {
+    if let Err(refusal) = trust_linked_worktree(node, request, launch) {
+        crate::diagnostic!(serde_json::json!({
+            "component": "agent_sleep",
+            "kind": "agent_sleep.worktree_not_trusted",
+            "pane_id": request.pane_id,
+            "provider": request.kind,
+            "reason": refusal.code,
+            "detail": refusal.detail,
+        }));
     }
 }
 
@@ -621,6 +818,101 @@ pub(crate) fn start_launched(
     }
 }
 
+/// How long an agent started on another profile has to open its
+/// conversation: as long as any start has to take its first input.
+const OPEN_DEADLINE: Duration = Duration::from_secs(120);
+/// How often it is asked whether it has.
+const OPEN_POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// How long an agent that takes over another's work may stand at a question
+/// of its start (a sign-in, its folder's trust) before its end no longer
+/// brings the other one back, and how often it is looked at meanwhile.
+const ASKS_DEADLINE: Duration = Duration::from_secs(10 * 60);
+const ASKS_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// How many looks in a row have to say the same before an agent that asks
+/// something, or that the engine no longer lists, is told of: a screen that is
+/// still being drawn says neither for long.
+const OPEN_LOOKS: usize = 4;
+
+/// What the wait on an agent a switch started found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Opened {
+    /// It takes input.
+    Open,
+    /// It stopped on a screen only a person ends (the folder's trust, a
+    /// sign-in, any other question), by the code a switch says it with.
+    Asks(&'static str),
+    /// The engine lists no agent there: its program ended.
+    Ended,
+    /// None of these within [`OPEN_DEADLINE`].
+    Late,
+}
+
+impl Opened {
+    /// How a switch to another profile that found it ended.
+    pub(crate) fn result(self) -> Result<(), &'static str> {
+        match self {
+            Self::Open => Ok(()),
+            Self::Asks(code) => Err(code),
+            Self::Ended | Self::Late => Err("agent_switch_not_opened"),
+        }
+    }
+}
+
+/// Waits until the agent a switch started in `pane_id` has opened its
+/// conversation and takes input, or says why it does not ([`Opened`]).
+/// `wanted` is asked before each look, and the wait ends once nobody wants
+/// its answer. An agent that asks something ends it too, unless `stays` says
+/// to wait on past its question, which it is told of once.
+#[allow(clippy::disallowed_methods)] // a production wait, not test code
+fn wait_until_open(
+    engine: &dyn Engine,
+    pane_id: &str,
+    wanted: &dyn Fn() -> bool,
+    stays: &dyn Fn() -> bool,
+) -> Option<Opened> {
+    let mut deadline = Instant::now() + OPEN_DEADLINE;
+    let mut interval = OPEN_POLL_INTERVAL;
+    let mut same: (Option<Opened>, usize) = (None, 0);
+    while wanted() {
+        let stopped = match engine.delivery_agent(Wait::Each(REQUEST_TIMEOUT), pane_id) {
+            Ok(agent) if agent.readiness.accepts_input() => return Some(Opened::Open),
+            Ok(agent) => agent.asking().map(|asks| {
+                Opened::Asks(match asks {
+                    "folder_trust" => "agent_switch_folder_trust",
+                    "sign_in" => "agent_switch_sign_in",
+                    _ => "agent_switch_question",
+                })
+            }),
+            Err(EngineError::Refused { .. }) => Some(Opened::Ended),
+            // A look that did not reach the pane's machine says nothing.
+            Err(_) => None,
+        };
+        same = match stopped {
+            Some(found) if same.0 == Some(found) => (Some(found), same.1 + 1),
+            _ => (stopped, 1),
+        };
+        if let (Some(found), OPEN_LOOKS..) = same {
+            let asks = matches!(found, Opened::Asks(_));
+            if !asks || (interval == OPEN_POLL_INTERVAL && !stays()) {
+                return Some(found);
+            }
+            if interval == OPEN_POLL_INTERVAL {
+                interval = ASKS_POLL_INTERVAL;
+                deadline = Instant::now() + ASKS_DEADLINE;
+            }
+        }
+        if Instant::now() >= deadline {
+            return Some(Opened::Late);
+        }
+        // One that may have ended is looked at again at once.
+        thread::sleep(match same.0 {
+            Some(Opened::Ended) => OPEN_POLL_INTERVAL,
+            _ => interval,
+        });
+    }
+    None
+}
+
 fn refused_reason(mode: WakeMode) -> &'static str {
     match mode {
         WakeMode::Resume => WAKE_NOT_RESUMED,
@@ -644,8 +936,13 @@ pub(crate) struct SleepTarget {
     pub(crate) input_gate: Arc<crate::input_gate::PaneInputGate>,
 }
 
-pub(crate) fn spawn_end(context: SleepTarget, pane_id: String, kind: String) -> Result<(), String> {
-    spawn_end_within(context, pane_id, kind, WRITE_DRAIN_LIMIT)
+pub(crate) fn spawn_end(
+    context: SleepTarget,
+    pane_id: String,
+    kind: String,
+    wanted: EndFor,
+) -> Result<(), String> {
+    spawn_end_within(context, pane_id, kind, wanted, WRITE_DRAIN_LIMIT)
 }
 
 /// Waits for the writes admitted before the pane closed, and ends the agent
@@ -656,6 +953,7 @@ fn end_after_drain(
     context: &SleepTarget,
     pane_id: &str,
     kind: &str,
+    wanted: EndFor,
     drain_limit: Duration,
 ) -> Result<u64, EndError> {
     if context.input_gate.wait_drained(pane_id, drain_limit) == Drain::Stalled {
@@ -669,11 +967,12 @@ fn end_after_drain(
             "a write to the pane was still in flight".to_owned(),
         ));
     }
-    end_agent(
+    end_agent_by(
         context.engine.as_ref(),
         context.node.as_ref(),
         &context.engine_pane_id,
         kind,
+        wanted,
     )
 }
 
@@ -681,12 +980,13 @@ fn spawn_end_within(
     context: SleepTarget,
     pane_id: String,
     kind: String,
+    wanted: EndFor,
     drain_limit: Duration,
 ) -> Result<(), String> {
     thread::Builder::new()
         .name("hide-core-agent-sleep".into())
         .spawn(move || {
-            let result = end_after_drain(&context, &pane_id, &kind, drain_limit);
+            let result = end_after_drain(&context, &pane_id, &kind, wanted, drain_limit);
             let Some(runtime) = context.runtime.upgrade() else {
                 return;
             };
@@ -726,6 +1026,39 @@ pub(crate) fn spawn_wake(context: SleepTarget, request: WakeRequest) -> Result<(
             drop(runtime);
             if changed {
                 context.notifier.notify();
+            }
+            // Whoever asked for a switch is told once the conversation is
+            // open, or what it stopped on. A wake that failed has ended its
+            // switch, unless its agent showed all the same.
+            let switches = || {
+                context
+                    .runtime
+                    .upgrade()
+                    .is_some_and(|runtime| lock(&runtime).agent_switch_runs(&request.pane_id))
+            };
+            let stays = || {
+                let Some(runtime) = context.runtime.upgrade() else {
+                    return false;
+                };
+                let stays = lock(&runtime).taker_asks(&request.pane_id);
+                drop(runtime);
+                if stays {
+                    context.notifier.notify();
+                }
+                stays
+            };
+            if let Some(opened) = wait_until_open(
+                context.engine.as_ref(),
+                &context.engine_pane_id,
+                &switches,
+                &stays,
+            ) && let Some(runtime) = context.runtime.upgrade()
+            {
+                let changed = lock(&runtime).agent_switch_opened(&request.pane_id, opened);
+                drop(runtime);
+                if changed {
+                    context.notifier.notify();
+                }
             }
         })
         .map(|_| ())
@@ -797,6 +1130,8 @@ mod tests {
                     fake.engine().as_ref(),
                     &hide_node::Local::of_process(),
                     &WakeRequest {
+                        carry_from: None,
+                        takes_over: false,
                         pane_id: "w1:p1".into(),
                         name: "wake".into(),
                         kind: kind.into(),
@@ -889,8 +1224,13 @@ mod tests {
         let gate = Arc::new(crate::input_gate::PaneInputGate::default());
         let admission = gate.admit("w1:p1").expect("awake");
         gate.close("w1:p1");
-        spawn_end(sleep_target(&fake, &gate), "w1:p1".into(), "claude".into())
-            .expect("the worker starts");
+        spawn_end(
+            sleep_target(&fake, &gate),
+            "w1:p1".into(),
+            "claude".into(),
+            EndFor::Rest,
+        )
+        .expect("the worker starts");
         // The write is released once the worker is at its wait, not at its spawn.
         let deadline = Instant::now() + Duration::from_secs(30);
         while !gate.is_waiting("w1:p1") {
@@ -921,6 +1261,7 @@ mod tests {
             &sleep_target(&fake, &gate),
             "w1:p1",
             "claude",
+            EndFor::Rest,
             Duration::from_millis(50),
         )
         .expect_err("the drain did not finish");
@@ -1053,7 +1394,7 @@ mod tests {
             "claude",
             |presses| match presses {
                 0 => "\u{276f} \n",
-                _ => "\u{276f} \nPress Ctrl-C again to exit\n",
+                _ => "\u{276f} \n  ctrl+c again to exit\n",
             },
             |before, pid| {
                 if before == 1 {
@@ -1301,6 +1642,154 @@ mod tests {
         assert_eq!(fake.methods(), ["agent_state"]);
     }
 
+    /// with-hide/hide#3359: an agent stopped at its account's usage limit reads
+    /// blocked on its screen, and a switch ends it where a sleep does not;
+    /// any other agent that is not at rest is left alone by both. Text a
+    /// person left unsent in its input box is kept, where a sleep's quit
+    /// clears it.
+    #[test]
+    fn a_switch_ends_an_agent_at_its_limit_and_keeps_text_left_unsent() {
+        let ended = |wanted: EndFor, status: &'static str, asks: Value, drawn: &'static str| {
+            let pressed = Arc::new(AtomicBool::new(false));
+            let fake = FakeEngine::start(move |method, _| match method {
+                "agent_state" => agent_of("codex", status, 3),
+                "delivery_agent" => reply(delivery_agent(&json!({
+                    "pane_id": "w1:p1", "agent": "codex", "agent_status": status, "asks": asks
+                }))),
+                "pane_processes" if pressed.load(Ordering::SeqCst) => process_info(42, 42),
+                "pane_processes" => process_info(42, 9),
+                "read_screen" => screen(drawn),
+                "send_keys" => {
+                    pressed.store(true, Ordering::SeqCst);
+                    reply(())
+                }
+                other => panic!("unexpected {other}"),
+            });
+            let ended = end_agent_by(fake.engine().as_ref(), &NoNode, "w1:p1", "codex", wanted);
+            (ended, fake.methods().contains(&"send_keys"))
+        };
+        let limit = || json!("usage_limit");
+        assert_eq!(
+            ended(EndFor::Switch, "blocked", limit(), CODEX_EMPTY),
+            (Ok(3), true)
+        );
+        for (wanted, status, asks) in [
+            (EndFor::Rest, "blocked", limit()),
+            (EndFor::Switch, "blocked", Value::Null),
+            (EndFor::Switch, "working", Value::Null),
+        ] {
+            let (left, pressed) = ended(wanted, status, asks, CODEX_EMPTY);
+            assert!(
+                matches!(left, Err(EndError::Busy(_))),
+                "{wanted:?} {status}"
+            );
+            assert!(!pressed, "{wanted:?} {status}");
+        }
+
+        let (unsent, pressed) = ended(EndFor::Switch, "idle", Value::Null, CODEX_DRAFT);
+        assert!(matches!(unsent, Err(EndError::Unsent(_))), "{unsent:?}");
+        assert!(!pressed, "its text is still there");
+    }
+
+    /// An agent that names no quit key is ended by its node for a switch, at
+    /// its limit's dialog too, and text left unsent keeps it all the same.
+    #[test]
+    fn a_switch_ends_an_agent_with_no_quit_key_by_its_node_and_keeps_its_unsent_text() {
+        let ended = |kind: &'static str, status: &'static str, asks: Value, drawn: &'static str| {
+            let asked = Arc::new(AtomicBool::new(false));
+            let node = EndingNode(json!({"outcome": "ended", "left": []}), Arc::clone(&asked));
+            let gone = Arc::clone(&asked);
+            let fake = FakeEngine::start(move |method, _| match method {
+                "agent_state" => agent_of(kind, status, 3),
+                "delivery_agent" => reply(delivery_agent(&json!({
+                    "pane_id": "w1:p1", "agent": kind, "agent_status": status, "asks": asks
+                }))),
+                "pane_processes" if gone.load(Ordering::SeqCst) => process_info(42, 42),
+                "pane_processes" => process_info(42, 9),
+                "read_screen" => screen(drawn),
+                other => panic!("unexpected {other}"),
+            });
+            let ended = end_agent_by(fake.engine().as_ref(), &node, "w1:p1", kind, EndFor::Switch);
+            (ended, asked.load(Ordering::SeqCst))
+        };
+        let drawn = include_str!(
+            "../../hide-agent-adapter/tests/fixtures/screens/grok/blocked-usage-limit.txt"
+        );
+        let limit = json!("usage_limit");
+        assert_eq!(ended("grok", "blocked", limit, drawn), (Ok(3), true));
+
+        let empty =
+            include_str!("../../hide-agent-adapter/tests/fixtures/composer/pi-0-empty.ansi");
+        assert_eq!(ended("pi", "idle", Value::Null, empty), (Ok(3), true));
+        let typed =
+            include_str!("../../hide-agent-adapter/tests/fixtures/composer/pi-1-typed.ansi");
+        let (unsent, asked) = ended("pi", "idle", Value::Null, typed);
+        assert!(matches!(unsent, Err(EndError::Unsent(_))), "{unsent:?}");
+        assert!(!asked, "its text is still there");
+    }
+
+    /// with-hide/hide#3359: a switch is told done only once the agent takes
+    /// input on the other profile, and otherwise what it stopped on: a start
+    /// that waits at a question reads as started everywhere else.
+    #[test]
+    fn a_switch_waits_until_the_conversation_is_open_or_says_what_stopped_it() {
+        let opens_past = |answers: &[Value], stays: &dyn Fn() -> bool| {
+            let mut answers = answers.to_vec();
+            let fake = FakeEngine::start(move |method, _| {
+                assert_eq!(method, "delivery_agent");
+                let answer = if answers.len() > 1 {
+                    answers.remove(0)
+                } else {
+                    answers[0].clone()
+                };
+                if answer.is_null() {
+                    refused("agent_not_found", "no agent runs there")
+                } else {
+                    reply(delivery_agent(&answer))
+                }
+            });
+            wait_until_open(fake.engine().as_ref(), "w1:p1", &|| true, stays)
+        };
+        let opens = |answers: &[Value]| opens_past(answers, &|| false);
+        let agent = |status: &str, ready: bool, asks: Value| {
+            json!({"pane_id": "w1:p1", "agent": "claude", "agent_status": status,
+                "interactive_ready": ready, "asks": asks})
+        };
+        let starting = agent("working", false, Value::Null);
+        assert_eq!(
+            opens(&[starting.clone(), agent("idle", true, Value::Null)]),
+            Some(Opened::Open)
+        );
+        for (asks, code) in [
+            (json!("folder_trust"), "agent_switch_folder_trust"),
+            (json!("sign_in"), "agent_switch_sign_in"),
+            (json!("another_account"), "agent_switch_question"),
+        ] {
+            assert_eq!(
+                opens(&[starting.clone(), agent("blocked", false, asks)]),
+                Some(Opened::Asks(code))
+            );
+        }
+        assert_eq!(opens(&[starting.clone(), Value::Null]), Some(Opened::Ended));
+        // One that takes another's work over is waited for past its question,
+        // which is told once.
+        let told = std::cell::Cell::new(0);
+        let stays = || {
+            told.set(told.get() + 1);
+            true
+        };
+        let mut quit = vec![agent("blocked", false, json!("sign_in")); OPEN_LOOKS + 1];
+        quit.push(Value::Null);
+        assert_eq!(opens_past(&quit, &stays), Some(Opened::Ended));
+        assert_eq!(told.get(), 1);
+        let untouched = FakeEngine::start(|method, _| panic!("unexpected {method}"));
+        assert_eq!(
+            wait_until_open(untouched.engine().as_ref(), "w1:p1", &|| false, &|| false),
+            None,
+            "nobody waits for it any more"
+        );
+    }
+
     #[test]
     fn an_unknown_codex_wake_keeps_the_next_action_and_sends_no_start() {
         let fake = FakeEngine::start(|method, _| panic!("unexpected {method}"));
@@ -1308,6 +1797,8 @@ mod tests {
             fake.engine().as_ref(),
             &hide_node::Local::of_process(),
             &WakeRequest {
+                carry_from: None,
+                takes_over: false,
                 codex_daemon: crate::codex_launch::CodexDaemon::Unknown,
                 profile: None,
                 pane_id: "w1:p1".into(),
@@ -1343,6 +1834,8 @@ mod tests {
             fake.engine().as_ref(),
             &hide_node::Local::of_process(),
             &WakeRequest {
+                carry_from: None,
+                takes_over: false,
                 codex_daemon: Default::default(),
                 profile: None,
                 pane_id: "w1:p1".into(),
@@ -1415,6 +1908,8 @@ mod tests {
                 fake.engine().as_ref(),
                 &hide_node::Local::of_process(),
                 &WakeRequest {
+                    carry_from: None,
+                    takes_over: false,
                     codex_daemon: Default::default(),
                     profile: None,
                     pane_id: "w1:p1".into(),
@@ -1484,6 +1979,8 @@ mod tests {
                 fake.engine().as_ref(),
                 &Starts(form),
                 &WakeRequest {
+                    carry_from: None,
+                    takes_over: false,
                     codex_daemon: Default::default(),
                     profile: None,
                     pane_id: "w1:p1".into(),
@@ -1499,6 +1996,146 @@ mod tests {
             let starts = fake.calls_of("start_agent");
             assert_eq!(starts.len(), 1);
             assert_eq!(starts[0]["program"], named);
+        }
+    }
+
+    /// with-hide/hide#3359: a wake on another profile than the agent slept
+    /// with has its machine carry the conversation from the account it is
+    /// in to the account the machine answered for the profile, before the
+    /// pane's holder is touched or anything is typed; a carry the machine
+    /// refuses wakes nothing, rather than starting the conversation empty
+    /// in the new account.
+    #[test]
+    fn a_wake_on_another_profile_carries_the_conversation_before_it_types_the_resume() {
+        struct Carries {
+            answer: Result<Value, hide_node_link::ErrorCode>,
+            carried: std::sync::Mutex<Vec<hide_session::session_carry::SessionCarryRequest>>,
+            trusted: std::sync::Mutex<Vec<String>>,
+        }
+        impl NodeLink for Carries {
+            fn call(
+                &self,
+                call: Call,
+                _: Duration,
+            ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+                match call {
+                    Call::SessionCarry { request } => {
+                        self.carried.lock().unwrap().push(request);
+                        self.answer
+                            .clone()
+                            .map(crate::node_access::LinkAnswer::Parsed)
+                            .map_err(|code| {
+                                crate::node_access::LinkError::Refused(
+                                    hide_node_link::HostError::new(
+                                        code,
+                                        hide_session::session_carry::DIVERGED,
+                                    ),
+                                )
+                            })
+                    }
+                    // The agent works in a linked worktree.
+                    Call::Repository { .. } => Ok(crate::node_access::LinkAnswer::Parsed(json!({
+                        "root": "/work/agent",
+                        "git_dir": "/work/.git/worktrees/agent",
+                        "common_dir": "/work/.git"
+                    }))),
+                    Call::AgentTrust { path, trusted, .. } => {
+                        assert!(trusted);
+                        self.trusted.lock().unwrap().push(path);
+                        Ok(crate::node_access::LinkAnswer::Parsed(Value::Null))
+                    }
+                    other => PlainNode.call(other, Duration::ZERO),
+                }
+            }
+
+            fn reader_features(&self) -> Option<&hide_node_link::sessions::ReaderFeatures> {
+                static CURRENT: std::sync::OnceLock<hide_node_link::sessions::ReaderFeatures> =
+                    std::sync::OnceLock::new();
+                Some(CURRENT.get_or_init(hide_node_link::sessions::ReaderFeatures::implemented))
+            }
+        }
+        let limited = hide_agent_adapter::AccountKey::Folder("/accounts/limited".into());
+        let request = WakeRequest {
+            carry_from: Some(limited.clone()),
+            session_id: Some("abc".into()),
+            ..resume_in("/work/agent")
+        };
+
+        let node = Carries {
+            answer: Ok(json!({"written": 1})),
+            carried: Default::default(),
+            trusted: Default::default(),
+        };
+        let fake = FakeEngine::start(|method, _| match method {
+            "renew_holder" => reply(HolderRenewal::Current),
+            "pane_processes" => process_info(42, 42),
+            "start_agent" => started(),
+            "report_agent_session" => reply(Value::Null),
+            other => panic!("unexpected {other}"),
+        });
+        assert_eq!(
+            start_agent(fake.engine().as_ref(), &node, &request),
+            WakeOutcome::Started
+        );
+        assert_eq!(
+            *node.carried.lock().unwrap(),
+            [hide_session::session_carry::SessionCarryRequest {
+                agent: hide_session::Agent::Claude,
+                session_id: "abc".into(),
+                cwd: Some("/work/agent".into()),
+                from: limited.clone(),
+                to: hide_agent_adapter::AccountKey::Default,
+            }]
+        );
+        assert_eq!(*node.trusted.lock().unwrap(), ["/work/agent"]);
+
+        let refusing = Carries {
+            answer: Err(hide_node_link::ErrorCode::Io),
+            carried: Default::default(),
+            trusted: Default::default(),
+        };
+        let untouched = FakeEngine::start(|method, _| panic!("unexpected {method}"));
+        let outcome = start_agent(untouched.engine().as_ref(), &refusing, &request);
+        let WakeOutcome::Failed {
+            reason,
+            detail,
+            passing,
+        } = outcome
+        else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(reason, WAKE_DIVERGED);
+        assert!(stayed(&reason), "the agent goes back where it came from");
+        assert!(!passing);
+        assert!(
+            detail.contains(hide_session::session_carry::DIVERGED),
+            "{detail}"
+        );
+        assert!(untouched.methods().is_empty());
+
+        // A fresh start, or a wake on the account it slept in, carries
+        // nothing: the plain node refuses any call it does not expect.
+        for request in [
+            WakeRequest {
+                mode: WakeMode::Fresh,
+                ..request.clone()
+            },
+            WakeRequest {
+                carry_from: Some(hide_agent_adapter::AccountKey::Default),
+                ..request.clone()
+            },
+        ] {
+            let fake = FakeEngine::start(|method, _| match method {
+                "renew_holder" => reply(HolderRenewal::Current),
+                "pane_processes" => process_info(42, 42),
+                "start_agent" => started(),
+                "report_agent_session" => reply(Value::Null),
+                other => panic!("unexpected {other}"),
+            });
+            assert_eq!(
+                start_agent(fake.engine().as_ref(), &PlainNode, &request),
+                WakeOutcome::Started
+            );
         }
     }
 
@@ -1525,6 +2162,8 @@ mod tests {
 
     fn resume_in(cwd: &str) -> WakeRequest {
         WakeRequest {
+            carry_from: None,
+            takes_over: false,
             codex_daemon: Default::default(),
             profile: None,
             pane_id: "w1:p1".into(),
@@ -1685,6 +2324,8 @@ mod tests {
                 fake.engine().as_ref(),
                 &node,
                 &WakeRequest {
+                    carry_from: None,
+                    takes_over: false,
                     codex_daemon: Default::default(),
                     profile: None,
                     pane_id: "w1:p1".into(),
@@ -1710,6 +2351,8 @@ mod tests {
             fake.engine().as_ref(),
             &hide_node::Local::of_process(),
             &WakeRequest {
+                carry_from: None,
+                takes_over: false,
                 codex_daemon: Default::default(),
                 profile: None,
                 pane_id: "w1:p1".into(),
@@ -1785,6 +2428,8 @@ mod tests {
                     args: vec!["resume".into(), "abc".into()],
                     cwd: None,
                     session_id: None,
+                    carry_from: None,
+                    takes_over: false,
                 },
             );
             match expected_args {

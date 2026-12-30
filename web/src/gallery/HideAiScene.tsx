@@ -5,8 +5,11 @@
 // and are tested in hide-core.
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
-import { InterfaceLanguageBoundary } from "../i18n/client";
+import { InterfaceLanguageBoundary, useInterfaceTranslation } from "../i18n/client";
+import { ToastStack } from "../components/ui/toast";
 import { TooltipProvider } from "../components/ui/tooltip";
+import { memoryNotice } from "../memoryNotice";
+import { NoticeToasts } from "../Overlays";
 import type { Checkout, ProjectSuggestions, SnapshotRest, SuggestionRow, SuggestionSignal } from "../snapshot";
 import { useShellStore } from "../store";
 import { Lane } from "../Tools";
@@ -15,7 +18,7 @@ import type { LaneFrame, LaneSizes, WorkspaceView } from "../workspace";
 import { memorySceneProject } from "./MemoryScene";
 import { blankWorkspaceView } from "../blankRows";
 
-export const HIDE_AI_SCENE_STATES = ["new", "improvement", "applying", "applied", "settings", "settings_unread", "off", "first_run", "not_investigated", "memory", "empty", "memory_empty", "suggestions_off", "global", "global_unusable", "memory_offer", "memory_pressed", "asking", "ready", "ready_pr_only", "ready_local", "ready_folded", "ready_failed", "ready_apart", "ready_synced", "remaking"] as const;
+export const HIDE_AI_SCENE_STATES = ["new", "one", "one_working", "one_ready", "improvement", "applying", "applied", "settings", "settings_unread", "off", "memory_intro", "memory_off_all", "first_run", "not_investigated", "memory", "empty", "memory_empty", "suggestions_off", "global", "global_unusable", "memory_offer", "memory_working", "memory_failed", "memory_ready", "asking", "ready", "ready_pr_only", "ready_local", "ready_folded", "ready_failed", "ready_apart", "ready_synced", "remaking"] as const;
 export type HideAiSceneState = (typeof HIDE_AI_SCENE_STATES)[number];
 export type HideAiSceneLanguage = "en" | "ko" | "zh-CN" | "ja";
 export type HideAiSceneParams = { theme: "light" | "dark"; state: HideAiSceneState; width: number; language: HideAiSceneLanguage };
@@ -35,7 +38,8 @@ const SIGNALS: SuggestionSignal[] = ["failed_tool", "agent_wait", "correction", 
 
 const row = (id: string, fields: Partial<SuggestionRow>): SuggestionRow => ({
   id, source: "notebook", group: "choose", state: "new", discomfort: null, cause: null, fix: null, outcome: "pr", basis: null,
-  auto: false, hold: null, escalated: null, returned_after_skip: false, evidence: [], attempt: null, watch: null, plan: null, local: null, evidence_unconfirmed: false, memory_cards: [], memory: null, ...fields,
+  auto: false, hold: null, escalated: null, returned_after_skip: false, evidence: [], attempt: null, watch: null, plan: null, local: null, evidence_unconfirmed: false, cards: [], ...fields,
+  sessions: fields.sessions ?? (fields.evidence ?? []).filter((seen) => seen.kind === "session").length,
 });
 
 const NEW_ROWS: SuggestionRow[] = [
@@ -89,23 +93,24 @@ const APPLIED_ROWS: SuggestionRow[] = [
   row("s2", { group: "applied", state: "effective", discomfort: "커밋 메시지에 도구 이름이 들어가요", attempt: { phase: "merged", started_at_unix_ms: Date.now() - 6 * 1440 * MINUTE, pr_number: 1661, url: "https://github.com/hide/hide/pull/1661", agent_pane: null, failure: null, reference: null, branch: null, purpose: "pr" } }),
 ];
 
-/** A Memory card offered for the documents, opened to its text and evidence. */
-const MEMORY_OFFER: SuggestionRow = row("m569", {
-  source: "memory", discomfort: "premerge-check는 공용 잠금으로 한 번에 하나씩", outcome: "pr",
-  memory: { body: "premerge-check를 여러 개 동시에 돌리면 부하가 200을 넘겨 20분 넘게 걸려요. lockf -k /tmp/hide-premerge.lock으로 감싸 한 번에 하나씩 돌려요.", human_sessions: 3, pulled_sessions: 2 },
-});
-
-/** A Memory card's `문서 고치기` the moment it is pressed: working before its agent exists, and a press Memory refused, drawn on its own row. */
-const MEMORY_PRESSED: SuggestionRow[] = [
-  row("m400", {
-    source: "memory", group: "choose", state: "my_turn", discomfort: "빠르고 되돌릴 수 있는 배포 경로", cause: "Wait for the pending Memory change to finish",
-    attempt: { phase: "failed", started_at_unix_ms: Date.now() - MINUTE, pr_number: null, url: null, agent_pane: null, failure: "action_busy", purpose: "branch", reference: null, branch: null },
-  }),
-  row("m146", {
-    source: "memory", group: "applying", state: "hide_ai_working", discomfort: "외부 PR은 승인 기여자만 열고 나머지는 자동 닫기",
-    attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch", reference: null, branch: null },
-  }),
+/** The Project's next Memory bundle where the operator is asked first. */
+const BUNDLE_CARDS = [
+  { number: 860, title: "설계 논의는 목업으로 먼저 보여 주기" },
+  { number: 660, title: "미션 완료 후 작업물 정리" },
+  { number: 240, title: "레이어별 CI 검증 강도" },
+  { number: 744, title: "입력창의 흐린 추천 문구는 내 입력이 아님" },
 ];
+const MEMORY_OFFER: SuggestionRow = row("m240", { source: "memory", outcome: "pr", discomfort: null, cards: BUNDLE_CARDS });
+
+/** A Memory bundle from its press, or from Hide's own start, to the branch that waits for the operator. */
+const MEMORY_WORKING: SuggestionRow = row("m240", {
+  source: "memory", group: "applying", state: "hide_ai_working", discomfort: null, cards: BUNDLE_CARDS,
+  attempt: { phase: "working", started_at_unix_ms: Date.now() - MINUTE, pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch", reference: null, branch: null },
+});
+const MEMORY_FAILED: SuggestionRow = row("m240", {
+  source: "memory", group: "choose", state: "my_turn", discomfort: null, cards: BUNDLE_CARDS,
+  attempt: { phase: "failed", started_at_unix_ms: Date.now() - MINUTE, pr_number: null, url: null, agent_pane: null, failure: "agent_not_started", purpose: "branch", reference: null, branch: null },
+});
 
 /** The applying agent stopped on a question for the operator. */
 const ASKING_ROW: SuggestionRow = { ...APPLYING_ROWS[0]!, plan: { title: "작업 트리를 나눠 쓰게 하기", path: "AGENTS.md", new_file: false, draft: "+ 브랜치마다 작업 트리를 따로 연다." } };
@@ -210,7 +215,7 @@ export function hideAiSceneProject(state: HideAiSceneState, workspaceId = "herdr
   const base: ProjectSuggestions = {
     workspace_id: workspaceId, loading: false, unavailable: null, enabled: true, intro_seen: true, status: "idle", ai: "ready", github: "connected",
     settings: {
-      suggestions_enabled: true, quantity: "normal", apply_mode: "confirm",
+      suggestions_enabled: true, quantity: "few", apply_mode: "confirm",
       signals: SIGNALS.map((signal) => ({ signal, enabled: true, unavailable: null })),
       dismissed: [
         { id: "s4", discomfort: "탭 이름이 너무 길어요", basis: null, may_return: true },
@@ -218,13 +223,17 @@ export function hideAiSceneProject(state: HideAiSceneState, workspaceId = "herdr
       ],
     },
     rows: [CI_FAILED_ROW, ...NEW_ROWS, ...APPLYING_ROWS, ...APPLIED_ROWS],
-    counts: { suggestions: 6, rail: 7 }, global: null,
+    counts: { suggestions: 6 }, global: null,
   };
   switch (state) {
     case "new":
     case "settings":
     case "memory": return base;
-    case "improvement": return { ...base, rows: [CI_FAILED_ROW, IMPROVEMENT_ROW, ...NEW_ROWS, ...APPLYING_ROWS, ...APPLIED_ROWS], counts: { suggestions: 7, rail: 8 } };
+    // One suggestion through its life: offered, being fixed, waiting for the merge.
+    case "one": return { ...base, rows: [...NEW_ROWS.slice(0, 1), ...APPLIED_ROWS], counts: { suggestions: 1 } };
+    case "one_working": return { ...base, rows: [...APPLYING_ROWS.slice(0, 1), ...APPLIED_ROWS], counts: { suggestions: 0 } };
+    case "one_ready": return { ...base, github: "missing", rows: [READY_ROW, ...APPLIED_ROWS], counts: { suggestions: 1 } };
+    case "improvement": return { ...base, rows: [CI_FAILED_ROW, IMPROVEMENT_ROW, ...NEW_ROWS, ...APPLYING_ROWS, ...APPLIED_ROWS], counts: { suggestions: 7 } };
     // Not on GitHub, with Memory and the turn-end analysis off: GitHub reads nothing, the session records read all but corrections and improvements (D-52, D-57).
     case "settings_unread": return {
       ...base,
@@ -237,28 +246,32 @@ export function hideAiSceneProject(state: HideAiSceneState, workspaceId = "herdr
         )),
       },
     };
-    case "applying": return { ...base, rows: [CI_FAILED_ROW, ...APPLYING_ROWS, ...APPLIED_ROWS], counts: { suggestions: 2, rail: 3 } };
-    case "applied": return { ...base, status: "none_today", rows: APPLIED_ROWS, counts: { suggestions: 0, rail: 1 } };
-    case "off": return { ...base, enabled: false, counts: { suggestions: 0, rail: 0 } };
-    case "not_investigated": return { ...base, status: "not_investigated", rows: [CI_FAILED_ROW, ...APPLYING_ROWS, ...APPLIED_ROWS], counts: { suggestions: 2, rail: 3 } };
-    case "first_run": return { ...base, intro_seen: false, status: "first_run_pending", rows: [], counts: { suggestions: 0, rail: 1 } };
+    case "applying": return { ...base, rows: [CI_FAILED_ROW, ...APPLYING_ROWS, ...APPLIED_ROWS], counts: { suggestions: 2 } };
+    case "applied": return { ...base, status: "none_today", rows: APPLIED_ROWS, counts: { suggestions: 0 } };
+    case "memory_intro":
+    case "memory_off_all": return base;
+    case "off": return { ...base, enabled: false, counts: { suggestions: 0 } };
+    case "not_investigated": return { ...base, status: "not_investigated", rows: [CI_FAILED_ROW, ...APPLYING_ROWS, ...APPLIED_ROWS], counts: { suggestions: 2 } };
+    case "first_run": return { ...base, intro_seen: false, status: "first_run_pending", rows: [], counts: { suggestions: 0 } };
     case "empty":
-    case "memory_empty": return { ...base, status: "none_today", rows: [], counts: { suggestions: 0, rail: 0 } };
-    case "global": return { ...base, global: { path: GLOBAL_PATH, unusable: null }, rows: [LOCAL_NEW, LOCAL_RECURRED, ...NEW_ROWS.slice(0, 1), LOCAL_APPLIED, ...APPLIED_ROWS], counts: { suggestions: 3, rail: 4 } };
-    case "global_unusable": return { ...base, global: { path: GLOBAL_PATH, unusable: "too_large" }, rows: [LOCAL_HELD, ...NEW_ROWS.slice(1, 2)], counts: { suggestions: 2, rail: 3 } };
-    case "memory_offer": return { ...base, rows: [MEMORY_OFFER, ...NEW_ROWS.slice(0, 2)], counts: { suggestions: 3, rail: 3 } };
-    case "memory_pressed": return { ...base, rows: [MEMORY_PRESSED[0]!, MEMORY_OFFER, MEMORY_PRESSED[1]!], counts: { suggestions: 2, rail: 2 } };
-    case "asking": return { ...base, rows: [CI_FAILED_ROW, ASKING_ROW, ...APPLYING_ROWS.slice(1), ...APPLIED_ROWS], counts: { suggestions: 2, rail: 3 } };
+    case "memory_empty": return { ...base, status: "none_today", rows: [], counts: { suggestions: 0 } };
+    case "global": return { ...base, global: { path: GLOBAL_PATH, unusable: null }, rows: [LOCAL_NEW, LOCAL_RECURRED, ...NEW_ROWS.slice(0, 1), LOCAL_APPLIED, ...APPLIED_ROWS], counts: { suggestions: 3 } };
+    case "global_unusable": return { ...base, global: { path: GLOBAL_PATH, unusable: "too_large" }, rows: [LOCAL_HELD, ...NEW_ROWS.slice(1, 2)], counts: { suggestions: 2 } };
+    case "memory_offer": return { ...base, rows: [MEMORY_OFFER], counts: { suggestions: 1 } };
+    case "memory_working": return { ...base, rows: [MEMORY_WORKING, ...APPLIED_ROWS], counts: { suggestions: 0 } };
+    case "memory_failed": return { ...base, rows: [MEMORY_FAILED], counts: { suggestions: 1 } };
+    case "memory_ready": return { ...base, rows: [{ ...READY_ROW, id: "m240", source: "memory", discomfort: null, cause: null, fix: null, plan: null, evidence: [], sessions: 0, cards: BUNDLE_CARDS }, ...APPLIED_ROWS], counts: { suggestions: 1 } };
+    case "asking": return { ...base, rows: [CI_FAILED_ROW, ASKING_ROW, ...APPLYING_ROWS.slice(1), ...APPLIED_ROWS], counts: { suggestions: 2 } };
     case "ready":
-    case "ready_folded": return { ...base, rows: readyRows(READY_ROW), counts: { suggestions: 3, rail: 4 } };
-    case "ready_pr_only": return { ...base, rows: readyRows(READY_PR_ONLY_ROW), counts: { suggestions: 3, rail: 4 } };
+    case "ready_folded": return { ...base, rows: readyRows(READY_ROW), counts: { suggestions: 3 } };
+    case "ready_pr_only": return { ...base, rows: readyRows(READY_PR_ONLY_ROW), counts: { suggestions: 3 } };
     // The same branch in a Project without GitHub: the local main is the real one, so it offers `main에 합치기` in place of `PR 올리기`.
-    case "ready_local": return { ...base, github: "missing", rows: readyRows(READY_ROW), counts: { suggestions: 3, rail: 4 } };
-    case "ready_failed": return { ...base, rows: readyRows(READY_SIGN_FAILED_ROW), counts: { suggestions: 3, rail: 4 } };
-    case "ready_apart": return { ...base, rows: readyRows(READY_APART_ROW), counts: { suggestions: 3, rail: 4 } };
-    case "ready_synced": return { ...base, rows: readyRows(READY_SYNCED_ROW), counts: { suggestions: 3, rail: 4 } };
-    case "remaking": return { ...base, rows: REMAKING_ROWS, counts: { suggestions: 7, rail: 8 } };
-    case "suggestions_off": return { ...base, status: "off", settings: { ...base.settings, suggestions_enabled: false }, counts: { suggestions: 0, rail: 0 } };
+    case "ready_local": return { ...base, github: "missing", rows: readyRows(READY_ROW), counts: { suggestions: 3 } };
+    case "ready_failed": return { ...base, rows: readyRows(READY_SIGN_FAILED_ROW), counts: { suggestions: 3 } };
+    case "ready_apart": return { ...base, rows: readyRows(READY_APART_ROW), counts: { suggestions: 3 } };
+    case "ready_synced": return { ...base, rows: readyRows(READY_SYNCED_ROW), counts: { suggestions: 3 } };
+    case "remaking": return { ...base, rows: REMAKING_ROWS, counts: { suggestions: 7 } };
+    case "suggestions_off": return { ...base, status: "off", settings: { ...base.settings, suggestions_enabled: false }, counts: { suggestions: 0 } };
   }
 }
 
@@ -276,15 +289,15 @@ export function HideAiScene({ theme, state, width, language }: HideAiSceneParams
       devices: [{ id: "local", label: "This Mac", kind: "local", state: "local" }],
       workspaces: [{ id: "herdr-ide", label: "herdr-ide", device_id: "local", path: "/projects/herdr-ide", checkouts: [{ id: "main", workspace_id: "herdr-ide", path: "/projects/herdr-ide", label: "main", tabs: [], active_tab_id: null, strip: [] }] }],
     },
-    status: { background_ai: { enabled: true, provider: "claude", chosen: true, unavailable_reason: null, providers: [{ id: "claude", label: "Claude Code", agent: "claude-code", state: "ready", selectable: true }] } },
+    status: { background_ai: { enabled: true, memory: state !== "memory_off_all", memory_notice: state === "memory_intro", provider: "claude", chosen: true, unavailable_reason: null, providers: [{ id: "claude", label: "Claude Code", agent: "claude-code", state: "ready", selectable: true }] } },
     ui_state: { interface_language: language },
-  }) as unknown as SnapshotRest, [language]);
+  }) as unknown as SnapshotRest, [language, state]);
   useLayoutEffect(() => {
-    const memory = { ...memorySceneProject(state === "off" || state === "settings_unread" ? "off" : state === "memory_empty" ? "empty" : "correction"), workspace_id: "herdr-ide" };
+    const memory = { ...memorySceneProject(state === "off" || state === "settings_unread" || state === "memory_off_all" ? "off" : state === "memory_empty" ? "empty" : "outdated"), workspace_id: "herdr-ide" };
     const ready = state.startsWith("ready");
     const shown = ready ? { ...rest, pr_work: { link: null, feedback: null, branch_diffs: HIDE_AI_SCENE_DIFFS } } as SnapshotRest : rest;
     useShellStore.setState({ rest: shown, agents: (state === "asking" ? HIDE_AI_SCENE_AGENTS : ready ? READY_AGENTS : []) as never, memory: { project: memory }, suggestions: { project: hideAiSceneProject(state) }, connection: "gone" });
-    useUiStore.setState({ hideAiTab: state === "memory" || state === "memory_empty" ? "memory" : "suggestions", openSuggestion: state === "new" ? "s12" : state === "improvement" ? "s18" : state === "global" ? "s21" : state === "memory_offer" ? "m569" : ready ? "s12" : null });
+    useUiStore.setState({ hideAiTab: state === "memory" || state === "memory_empty" || state === "memory_off_all" ? "memory" : "suggestions", openSuggestion: state === "new" ? "s12" : state === "improvement" ? "s18" : state === "global" ? "s21" : state === "memory_offer" ? "m569" : ready ? "s12" : null });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
   }, [rest, state, theme]);
@@ -299,11 +312,17 @@ export function HideAiScene({ theme, state, width, language }: HideAiSceneParams
     const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-hide-ai-dismissed] > button")?.click());
     return () => cancelAnimationFrame(frame);
   }, [drawn, state]);
+  const { t } = useInterfaceTranslation();
+  // The app raises the corner notice when the core starts waiting for the answer.
+  useEffect(() => {
+    if (state === "memory_intro") useUiStore.getState().showNotice(memoryNotice(rest.status!.background_ai!, t));
+  }, [rest, state, t]);
   return (
     <TooltipProvider>
       <InterfaceLanguageBoundary />
       <div className="flex h-screen bg-background text-foreground" style={{ width }} data-gallery-scene="hide-ai" data-hide-ai-scene={state}>
         <Lane view={{ ...VIEW, panel_width: width }} frame={{ ...FRAME, width, tool: { field: "panel_width", width, min: 360 } }} documents={{ ...FRAME, width, tool: null, view: { field: "document_width", width, min: 360 } }} sizes={SIZES} checkout={rest.navigator!.workspaces![0]!.checkouts[0] as Checkout} actions={actions} />
+        {state === "memory_intro" ? <ToastStack><NoticeToasts actions={actions} /></ToastStack> : null}
       </div>
     </TooltipProvider>
   );

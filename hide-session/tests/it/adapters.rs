@@ -135,6 +135,8 @@ fn retiring_cursor_keeps_its_history_reader_without_restoring_active_support() {
         Agent::Pi,
         Agent::Omp,
         Agent::Antigravity,
+        Agent::Hermes,
+        Agent::OpenCode,
         Agent::Cursor,
     ];
     assert_eq!(readers.len(), expected.len());
@@ -144,8 +146,6 @@ fn retiring_cursor_keeps_its_history_reader_without_restoring_active_support() {
     assert_eq!(Agent::from_kind("cursor"), Some(Agent::Cursor));
     assert!(hide_agent_adapter::adapter("cursor").is_none());
     assert!(hide_agent_adapter::start_kind("cursor").is_none());
-    // OpenCode is no longer an agent Hide reads, and keeps no history reader.
-    assert_eq!(Agent::from_kind("opencode"), None);
 }
 
 /// 2026-10-03T01:00:00Z, when every fixture's conversation starts.
@@ -185,7 +185,8 @@ pub(crate) fn home(agent: Agent) -> tempfile::TempDir {
         | Agent::Omp
         | Agent::Cursor
         | Agent::Antigravity
-        | Agent::Hermes => {
+        | Agent::Hermes
+        | Agent::OpenCode => {
             unreachable!("Native file fixtures bind their cwd to an owned checkout")
         }
     }
@@ -202,6 +203,7 @@ pub(crate) fn request(agent: Agent) -> LabelTranscriptRequest {
         Agent::Cursor => "a1b2c3d4-0000-4000-8000-000000000001",
         Agent::Antigravity => AGY_ID,
         Agent::Hermes => unreachable!("Hermes's sessions are read in hermes.rs"),
+        Agent::OpenCode => unreachable!("OpenCode's sessions are read in opencode.rs"),
     };
     LabelTranscriptRequest {
         account: Default::default(),
@@ -681,13 +683,11 @@ mod wake_devices {
     }
 
     fn stopped(call: &str, task: &str) -> serde_json::Value {
-        stop_result(
-            call,
-            &format!(
-                "{{\"message\":\"Successfully stopped task: {task} (sleep 600)\",\"task_id\":\"{task}\",\"task_type\":\"local_bash\"}}"
-            ),
-            false,
-        )
+        let said = json!({"message": format!("Successfully stopped task: {task} (sleep 600)"),
+            "task_id": task, "task_type": "local_bash", "command": "sleep 600"});
+        let mut record = stop_result(call, &said.to_string(), false);
+        record["toolUseResult"] = said;
+        record
     }
 
     fn stop_refused(call: &str, task: &str) -> serde_json::Value {
@@ -710,9 +710,9 @@ mod wake_devices {
     }
 
     /// PRD agent-blocked-state B18: a `TaskStop` call ends a device only when
-    /// its own result says it stopped the task, found by `tool_use_id`, or when
-    /// the task's notification says it ended (#906). Until a result arrives
-    /// the task is still running as far as the records show.
+    /// its result says it stopped the task, or when the task's notification
+    /// says it ended (#906). Until a result arrives the task is still running
+    /// as far as the records show.
     #[test]
     fn a_task_stop_ends_a_device_only_when_its_result_says_it_stopped() {
         let home = home(Agent::Claude);
@@ -749,11 +749,14 @@ mod wake_devices {
             "a stop that succeeded ends its task and no other"
         );
 
-        append(&path, &[stopped("toolu_unrelated", "bg2")]);
+        // A command that printed a record holds the stop's words and none of
+        // its fields.
+        let quoted = stopped("", "bg2")["toolUseResult"].to_string();
+        append(&path, &[stop_result("toolu_cat", &quoted, false)]);
         assert_eq!(
             live(&read_whole(home.path(), Agent::Claude)).len(),
             1,
-            "a result of a call that was no stop of bg2 ends nothing"
+            "a stop's words quoted in a command's output end nothing"
         );
 
         append(&path, &[ended("bg2")]);
@@ -780,31 +783,7 @@ mod wake_devices {
         request.checkpoint = Some(first.checkpoint.clone());
         request.turns = first.turns.clone();
         let second = read(&hide_session::Accounts::new(home.path()), &request).unwrap();
-        assert_eq!(
-            live(&second),
-            [],
-            "the tracker remembers the call it waits on"
-        );
-    }
-
-    #[test]
-    fn a_stop_nobody_answers_before_the_next_process_ends_with_that_process() {
-        let home = home(Agent::Claude);
-        let path = session_file(home.path(), Agent::Claude);
-        append(
-            &path,
-            &[
-                boot("SessionStart:startup"),
-                started("Command running in background with ID: bg1"),
-                stop_call("toolu_s1", "bg1"),
-                boot("SessionStart:resume"),
-                started("Command running in background with ID: bg1"),
-            ],
-        );
-        // The call belonged to the process before; its result, if one is ever
-        // written, does not stop the task the new process started.
-        append(&path, &[stopped("toolu_s1", "bg1")]);
-        assert_eq!(live(&read_whole(home.path(), Agent::Claude)), [None]);
+        assert_eq!(live(&second), [], "the result names its task by itself");
     }
 
     /// A call to the tool `name`, and the result of a call, as Claude Code
@@ -828,6 +807,18 @@ mod wake_devices {
             "{text}{}",
             "x".repeat(hide_session::SESSION_LINE_LIMIT_BYTES)
         ));
+        record
+    }
+
+    /// A `TaskStop` call in a record over the limit.
+    fn stop_call_beside_a_long_write(id: &str, task: &str) -> serde_json::Value {
+        let mut record = stop_call(id, task);
+        let write = json!({"type": "tool_use", "id": "toolu_w", "name": "Write",
+            "input": {"file_path": "/x", "content": "y".repeat(hide_session::SESSION_LINE_LIMIT_BYTES)}});
+        record["message"]["content"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, write);
         record
     }
 
@@ -856,11 +847,11 @@ mod wake_devices {
                 "/message/content/0/content",
             ),
         ];
-        let stopping = json!({"type": "assistant", "timestamp": "2026-10-03T01:11:00.000Z",
-            "message": {"role": "assistant", "content": [
-                {"type": "tool_use", "id": "toolu_w", "name": "Write",
-                    "input": {"file_path": "/x", "content": "y".repeat(hide_session::SESSION_LINE_LIMIT_BYTES)}},
-                {"type": "tool_use", "id": "toolu_s", "name": "TaskStop", "input": {"task_id": "bg1"}}]}});
+        // The answer to a stop, its call in a record too large to keep as well.
+        let stopping = [
+            stop_call_beside_a_long_write("toolu_s", "bg1"),
+            oversized(stopped("toolu_s", "bg1"), "/toolUseResult/command"),
+        ];
         let booting = oversized(
             json!({"type": "attachment", "timestamp": "2026-10-03T01:30:00.000Z",
                 "attachment": {"type": "hook_success", "hookName": "SessionStart:resume", "content": "ctx\n"}}),
@@ -891,7 +882,7 @@ mod wake_devices {
             (vec![unpaired], "a result that names no call"),
             (vec![empty_call], "a call with an empty id"),
             (vec![empty_result], "a result with an empty id"),
-            (vec![stopping], "a TaskStop call"),
+            (stopping.to_vec(), "the answer to a TaskStop call"),
             (vec![booting], "a process start"),
         ] {
             let home = home(Agent::Claude);
@@ -1022,6 +1013,27 @@ mod wake_devices {
             answer.turns.as_ref().unwrap().wake_loss(),
             Some(WakeLoss::Lost)
         );
+    }
+
+    /// A stop's result names its task by itself, so a call too large to keep
+    /// loses nothing: the task it stopped ends and the others stay proven.
+    #[test]
+    fn a_stop_whose_call_is_too_large_to_keep_ends_its_task_and_no_other() {
+        let home = home(Agent::Claude);
+        let path = session_file(home.path(), Agent::Claude);
+        append(
+            &path,
+            &[
+                boot("SessionStart:startup"),
+                started("Command running in background with ID: bg1"),
+                started("Command running in background with ID: bg2"),
+                stop_call_beside_a_long_write("toolu_s", "bg1"),
+                stopped("toolu_s", "bg1"),
+            ],
+        );
+        let answer = read_whole(home.path(), Agent::Claude);
+        assert_eq!(live(&answer), [None]);
+        assert_eq!(answer.turns.as_ref().unwrap().wake_loss(), None);
     }
 
     /// agy 1.5.30's transcript of 2026-12-15 (with-hide/hide#3989), cut to
@@ -2640,7 +2652,8 @@ pub(crate) mod grok {
             0,
             None,
         )
-        .unwrap();
+        .unwrap()
+        .files;
         let grok: Vec<_> = candidates
             .iter()
             .filter(|candidate| candidate.agent == Agent::Grok)
@@ -3081,6 +3094,7 @@ pub(crate) mod pi {
                 None
             )
             .unwrap()
+            .files
             .iter()
             .any(|candidate| candidate.agent == Agent::Pi)
         );
@@ -3485,6 +3499,7 @@ pub(crate) mod pi {
                 None
             )
             .unwrap()
+            .files
             .is_empty()
         );
     }
@@ -4236,6 +4251,24 @@ fn original_issue_turn_is_scoped_and_bound_to_the_end_witness_for_native_adapter
             .find(|event| event.kind == LabelEventKind::Human)
             .unwrap();
         let original = work_turn(&transcript.events, first.offset).unwrap();
+        // Each turn's messages are the agent's own, one by one.
+        let mut messages = 0;
+        for (at, event) in transcript.events.iter().enumerate() {
+            if event.kind != LabelEventKind::Human {
+                continue;
+            }
+            let said: Vec<_> = transcript.events[at + 1..]
+                .iter()
+                .take_while(|event| event.kind != LabelEventKind::Human)
+                .filter(|event| event.kind == LabelEventKind::Assistant)
+                .map(|event| event.text.trim_end_matches('\n'))
+                .collect();
+            let turn = work_turn(&transcript.events, event.offset).unwrap();
+            let read: Vec<_> = turn.said().filter(|said| !said.is_empty()).collect();
+            assert_eq!(read, said, "{agent:?}");
+            messages += said.len();
+        }
+        assert!(messages > 0, "{agent:?}");
         let request = WorkTurnRequest {
             agent,
             session_id: request(agent).reference_value,
@@ -4253,6 +4286,7 @@ fn original_issue_turn_is_scoped_and_bound_to_the_end_witness_for_native_adapter
         changed.witness = hide_session::label_transcript::WorkTurn {
             request: "another turn".into(),
             assistant: original.assistant,
+            messages: Vec::new(),
         }
         .witness();
         assert_eq!(
@@ -4353,17 +4387,24 @@ pub(crate) mod antigravity {
 
     pub(crate) struct Native {
         pub(crate) home: tempfile::TempDir,
+        /// agy's own folder in the account it runs in.
+        pub(crate) app: PathBuf,
         pub(crate) cwd: PathBuf,
         pub(crate) request: LabelTranscriptRequest,
     }
 
     impl Native {
         pub(crate) fn new() -> Self {
+            Self::below(".gemini")
+        }
+
+        /// agy in the account `folder` below the home.
+        fn below(folder: &str) -> Self {
             let home = tempfile::tempdir().unwrap();
             let cwd = home.path().join("checkout 1");
             fs::create_dir(&cwd).unwrap();
             let cwd = hide_platform::fs::identity::canonical(cwd).unwrap();
-            let folder = home.path().join(".gemini/antigravity-cli");
+            let folder = home.path().join(folder).join("antigravity-cli");
             fs::create_dir_all(&folder).unwrap();
             let database =
                 rusqlite::Connection::open(folder.join("conversation_summaries.db")).unwrap();
@@ -4380,6 +4421,7 @@ pub(crate) mod antigravity {
                     ..request(Agent::Antigravity)
                 },
                 home,
+                app: folder,
                 cwd,
             };
             native.conversation(AGY_ID, "", "2026-10-03 01:02:09+00:00");
@@ -4388,14 +4430,14 @@ pub(crate) mod antigravity {
 
         /// agy writes a conversation's transcript, its store and its index row.
         fn conversation(&self, id: &str, parent: &str, modified: &str) {
-            let transcript = hide_session::antigravity::transcript(self.home.path(), id);
+            let transcript = hide_session::antigravity::transcript(&self.app.join("brain"), id);
             fs::create_dir_all(transcript.parent().unwrap()).unwrap();
             fs::copy(
                 fixtures().join("antigravity-1.3.6/transcript_full.jsonl"),
                 &transcript,
             )
             .unwrap();
-            let folder = self.home.path().join(".gemini/antigravity-cli");
+            let folder = &self.app;
             fs::create_dir_all(folder.join("conversations")).unwrap();
             fs::write(folder.join("conversations").join(format!("{id}.db")), b"").unwrap();
             // agy's spelling: `file:///work/repo`, or on Windows
@@ -4464,6 +4506,67 @@ pub(crate) mod antigravity {
         );
     }
 
+    /// A conversation of a profile's account is proven, titled, resumed and
+    /// forked in that account's folder, and is no conversation of the
+    /// default account.
+    #[test]
+    fn a_conversation_of_an_account_of_its_own_is_read_in_that_account_alone() {
+        use hide_agent_adapter::{AccountKey, AccountRef, Profile};
+        use hide_session::session_account::{self, SessionAccountRequest};
+        use hide_session::session_activity::{self, SessionActivityRequest};
+        let native = Native::below("accounts/agy");
+        let folder = native.home.path().join("accounts/agy");
+        let folder = folder.to_str().unwrap().to_owned();
+        let accounts = hide_session::Accounts::new(native.home.path()).with_profiles([&Profile {
+            account: Some(AccountRef::Folder(folder.clone())),
+            ..Profile::builtin_default("antigravity")
+        }]);
+        let own = AccountKey::Folder(folder);
+        let request = SessionAccountRequest {
+            agent: Agent::Antigravity,
+            reference_kind: "id".into(),
+            reference_value: AGY_ID.into(),
+        };
+        assert_eq!(session_account::read(&accounts, &request), Ok(own.clone()));
+
+        let labelled = LabelTranscriptRequest {
+            account: own.clone(),
+            ..native.request.clone()
+        };
+        let transcript = read(&accounts, &labelled).unwrap();
+        assert_eq!(transcript.title.as_deref(), Some("요청 보기 만들기"));
+        assert!(read(&accounts, &native.request).is_err());
+
+        let route = |account: &AccountKey| {
+            session_activity::read(
+                &accounts,
+                &SessionActivityRequest {
+                    account: account.clone(),
+                    agent: Agent::Antigravity,
+                    reference_kind: "id".into(),
+                    reference_value: AGY_ID.into(),
+                    cwd: native.cwd.to_str().map(str::to_owned),
+                    exact_route: true,
+                    expected_id: None,
+                },
+            )
+            .map(|_| ())
+        };
+        assert_eq!(route(&own), Ok(()));
+        assert!(route(&AccountKey::Default).is_err());
+
+        let reading = accounts.reading(Agent::Antigravity, &own).unwrap();
+        assert!(hide_session::antigravity::fork_mark(&reading, AGY_ID, &native.cwd).is_ok());
+        assert!(hide_session::antigravity::fork_mark(&accounts, AGY_ID, &native.cwd).is_err());
+
+        let since = 0;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let worked =
+            hide_session::SessionCatalog::new(&accounts, "local").worked_folders(since, deadline);
+        assert_eq!(worked.folders.len(), 1);
+        assert_eq!(worked.folders[0].cwd, native.cwd);
+    }
+
     /// The link listing hands the link reader each conversation's
     /// transcript, as it hands every other agent's session files, and
     /// nothing else in agy's folder: agy's sessions once had a link reader
@@ -4472,7 +4575,7 @@ pub(crate) mod antigravity {
     #[test]
     fn the_link_listing_takes_each_transcript_and_its_read_finds_the_pull_request() {
         let native = Native::new();
-        let transcript = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
+        let transcript = hide_session::antigravity::transcript(&native.app.join("brain"), AGY_ID);
         let conversation = transcript.ancestors().nth(3).unwrap();
         // Tool output agy keeps beside the transcript, and a folder named by
         // no conversation id.
@@ -4487,6 +4590,7 @@ pub(crate) mod antigravity {
 
         let listed: Vec<_> = hide_session::links::candidates(&accounts, 0, None)
             .unwrap()
+            .files
             .into_iter()
             .filter(|candidate| candidate.agent == Agent::Antigravity)
             .collect();
@@ -4523,6 +4627,7 @@ pub(crate) mod antigravity {
         let listed = || {
             let links = hide_session::links::candidates(&accounts, 0, None)
                 .unwrap()
+                .files
                 .into_iter()
                 .filter(|candidate| candidate.agent == Agent::Antigravity)
                 .count();
@@ -4533,7 +4638,7 @@ pub(crate) mod antigravity {
             (links, usage)
         };
         assert_eq!(listed(), (1, 1));
-        let transcript = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
+        let transcript = hide_session::antigravity::transcript(&native.app.join("brain"), AGY_ID);
         for linked in [transcript.ancestors().nth(3), transcript.parent()] {
             let linked = linked.unwrap();
             let outside = native.home.path().join("outside");
@@ -4561,7 +4666,7 @@ pub(crate) mod antigravity {
             .unwrap();
         assert_eq!(
             located,
-            hide_session::antigravity::transcript(native.home.path(), AGY_ID)
+            hide_session::antigravity::transcript(&native.app.join("brain"), AGY_ID)
         );
     }
 
@@ -4573,7 +4678,7 @@ pub(crate) mod antigravity {
 
     fn append_lines(native: &Native, lines: impl IntoIterator<Item = String>) {
         use std::io::Write;
-        let path = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
+        let path = hide_session::antigravity::transcript(&native.app.join("brain"), AGY_ID);
         let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
         for line in lines {
             writeln!(file, "{line}").unwrap();
@@ -4801,7 +4906,7 @@ pub(crate) mod antigravity {
         assert!(!native.cwd.join(".git").exists(), "a plain folder");
         fs::copy(
             fixtures().join("antigravity-1.5.19-plain/transcript_full.jsonl"),
-            hide_session::antigravity::transcript(native.home.path(), AGY_ID),
+            hide_session::antigravity::transcript(&native.app.join("brain"), AGY_ID),
         )
         .unwrap();
         let transcript = read(
@@ -4902,7 +5007,7 @@ pub(crate) mod antigravity {
     fn a_file_read_tells_a_proof_that_met_agy_writing_from_one_that_refused() {
         let native = Native::new();
         let accounts = hide_session::Accounts::new(native.home.path());
-        let path = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
+        let path = hide_session::antigravity::transcript(&native.app.join("brain"), AGY_ID);
         let journal = native
             .home
             .path()
@@ -4961,10 +5066,11 @@ pub(crate) mod antigravity {
         let older = "a9c0e2f4-0000-4000-8000-00000000000b";
         native.conversation(older, "", "2026-10-03 01:02:30+00:00");
         steps(older, 7);
-        let mark = hide_session::antigravity::fork_mark(native.home.path(), AGY_ID, &cwd).unwrap();
+        let accounts = hide_session::Accounts::new(native.home.path());
+        let mark = hide_session::antigravity::fork_mark(&accounts, AGY_ID, &cwd).unwrap();
         assert_eq!(mark.steps, 7);
         let forked = || {
-            hide_session::antigravity::forked(native.home.path(), AGY_ID, &cwd, &mark)
+            hide_session::antigravity::forked(&accounts, AGY_ID, &cwd, &mark)
                 .map_err(|error| error.to_string())
         };
         assert_eq!(
@@ -5001,14 +5107,14 @@ pub(crate) mod antigravity {
             steps: 7,
         };
         assert_eq!(
-            hide_session::antigravity::forked(native.home.path(), AGY_ID, &cwd, &oversized)
+            hide_session::antigravity::forked(&accounts, AGY_ID, &cwd, &oversized)
                 .unwrap_err()
                 .to_string(),
             "antigravity_fork_mark_invalid"
         );
         assert_eq!(
             hide_session::antigravity::fork_mark(
-                native.home.path(),
+                &accounts,
                 "a9c0e2f4-0000-4000-8000-00000000000f",
                 &cwd
             )
@@ -5022,7 +5128,7 @@ pub(crate) mod antigravity {
     fn a_reported_conversation_the_index_does_not_hold_is_refused() {
         let native = Native::new();
         let missing = "a9c0e2f4-0000-4000-8000-00000000000a";
-        let transcript = hide_session::antigravity::transcript(native.home.path(), missing);
+        let transcript = hide_session::antigravity::transcript(&native.app.join("brain"), missing);
         fs::create_dir_all(transcript.parent().unwrap()).unwrap();
         fs::copy(
             fixtures().join("antigravity-1.3.6/transcript_full.jsonl"),

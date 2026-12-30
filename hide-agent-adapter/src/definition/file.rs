@@ -109,7 +109,7 @@ struct File {
     /// That one background process runs the agent's conversations
     /// ([`Shared`]); the built-in files' alone.
     #[serde(default)]
-    pub shared: Option<Shared>,
+    pub shared: Option<SharedFile>,
     /// How the operator signs the agent in ([`SignIn`]); the built-in files'
     /// alone.
     #[serde(default)]
@@ -160,10 +160,12 @@ fn check_sign_in(name: &str, sign_in: &SignIn) -> Result<(), String> {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LaunchFile {
-    /// How the CLI takes a model.
+    /// How the CLI takes a model: its option's words, or one word `NAME={}`,
+    /// a variable of that one start, for a CLI with no such option whose model
+    /// Hide's own script in it chooses (`hide_agent_adapter::Launch::start_variables`).
     pub model: Vec<String>,
-    /// How the CLI takes one of the file's `efforts`; empty for a CLI Hide
-    /// starts with its own default only.
+    /// How the CLI takes one of the file's `efforts`, in either form of
+    /// `model`; empty for a CLI Hide starts with its own default only.
     pub effort: Vec<String>,
     /// The options that start the agent without asking before each tool call,
     /// each as its words with the option's name first: the words its `--help`
@@ -172,12 +174,28 @@ pub struct LaunchFile {
     pub full_access: OrFalse<Vec<Vec<String>>>,
     /// The option that gives a start its first interactive prompt, every
     /// spelling the CLI takes, the one Hide types first; the prompt is the one
-    /// word after it, so a prompt that starts with `-` is never an option.
+    /// word after it, or the rest of the same word after an option that ends
+    /// with `=`, so a prompt that starts with `-` is never an option.
     pub prompt: Vec<String>,
-    /// The words that open a conversation as a new one; the words of the
-    /// file's resume for a CLI that has none, whose fork code of its own makes
-    /// in the conversation resumed.
+    /// The variable that names the file of a start's first prompt instead, in
+    /// a start that hands `model` or `effort` over as variables: Hide's script
+    /// that makes such a conversation sends its prompt too, and a CLI that had
+    /// it on its command line as well would send it again.
+    #[serde(default)]
+    pub prompt_file: Option<String>,
+    /// The words that open a conversation as a new one; for a CLI that has
+    /// none, the words of the file's resume, or no word where one of
+    /// `fork_typed` takes the conversation; or one variable,
+    /// `HIDE_<NAME>={session}`, for a CLI whose start Hide's script in it
+    /// opens on the copy.
     pub fork: Vec<String>,
+    /// The CLI's own commands that make the fork, for a CLI with no option
+    /// for one: Hide types them in this order, each once the agent rests
+    /// (`hide-core/src/fork/typed.rs`). The last makes the new conversation;
+    /// one before it takes the source conversation, `{session}`, in a pane
+    /// opened with none, for a CLI that opens one conversation in one place.
+    #[serde(default)]
+    pub fork_typed: Vec<String>,
     /// The key that makes the idle agent quit on its own, as the operator
     /// quits it, or `false` for an agent that is put to sleep by closing its
     /// pane. A sleep in the agent's pane presses it first, so the agent puts
@@ -361,6 +379,17 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
     if !launch.effort.is_empty() && efforts.is_empty() {
         return Err(format!("{name}: launch.effort needs efforts"));
     }
+    // A variable is all a choice is handed over by: beside an option of the
+    // same choice one of the two would go unread.
+    for (field, words) in [("model", &launch.model), ("effort", &launch.effort)] {
+        let variable = words.iter().any(|word| is_start_variable(word, VALUE));
+        let option = words.first().is_some_and(|word| word.starts_with('-'));
+        if !words.is_empty() && (variable == option || (variable && words.len() > 1)) {
+            return Err(format!(
+                "{name}: launch.{field} is an option's words or one variable, NAME={VALUE}"
+            ));
+        }
+    }
     if matches!(launch.full_access, OrFalse::Off(true)) || matches!(launch.quit, OrFalse::Off(true))
     {
         return Err(format!(
@@ -385,7 +414,56 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
     if launch.prompt.is_empty() {
         return Err(format!("{name}: launch.prompt is empty"));
     }
-    check_words(name, "launch.fork", &launch.fork, 1)?;
+    if let Some(variable) = &launch.prompt_file
+        && (!is_start_variable(&format!("{variable}={VALUE}"), VALUE)
+            || !launch
+                .model
+                .iter()
+                .any(|word| is_start_variable(word, VALUE)))
+    {
+        return Err(format!(
+            "{name}: launch.prompt_file is a variable, HIDE_<NAME>, beside a model that is one"
+        ));
+    }
+    let opens = launch.fork_typed.len() > 1;
+    check_words(name, "launch.fork", &launch.fork, usize::from(!opens))?;
+    if launch
+        .fork
+        .iter()
+        .any(|word| is_start_variable(word, SESSION))
+        && (launch.fork.len() > 1 || !launch.fork_typed.is_empty())
+    {
+        return Err(format!(
+            "{name}: launch.fork is words or one variable, NAME={SESSION}, which needs no fork_typed"
+        ));
+    }
+    match launch.fork_typed.as_slice() {
+        [] => {}
+        [make] => check_command(name, "launch.fork_typed", make)?,
+        [open, make] => {
+            let taken = open
+                .strip_suffix(SESSION)
+                .and_then(|open| open.strip_suffix(' '));
+            check_command(
+                name,
+                "launch.fork_typed",
+                taken.ok_or_else(|| {
+                    format!("{name}: launch.fork_typed {open:?} does not end with {SESSION}")
+                })?,
+            )?;
+            check_command(name, "launch.fork_typed", make)?;
+            if !launch.resume_reports_session {
+                return Err(format!(
+                    "{name}: launch.fork_typed takes a conversation the agent does not report"
+                ));
+            }
+        }
+        _ => {
+            return Err(format!(
+                "{name}: launch.fork_typed holds more than two commands"
+            ));
+        }
+    }
     if let Some(quit) = launch.quit.value()
         && (!QUIT_KEY_NAMES.contains(&quit.key.as_str()) || quit.again.trim().is_empty())
     {
@@ -395,6 +473,20 @@ fn check_launch(name: &str, launch: &LaunchFile, efforts: &[String]) -> Result<(
         ));
     }
     Ok(())
+}
+
+/// Whether a word of a start hands its `value` over as a variable: `NAME={}`
+/// or `NAME={session}`, with a name of `HIDE_`, which no CLI reads for itself.
+pub(crate) fn is_start_variable(word: &str, value: &str) -> bool {
+    word.strip_suffix(value)
+        .and_then(|word| word.strip_suffix('='))
+        .and_then(|name| name.strip_prefix("HIDE_"))
+        .is_some_and(|rest| {
+            !rest.is_empty()
+                && rest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+        })
 }
 
 /// A command of the agent's own as it is typed: a slash and one word.
@@ -459,6 +551,25 @@ pub struct Session {
     /// for it; Codex's records hold a command only once it ended.
     #[serde(default)]
     pub background_known: bool,
+    /// What a conversation is on disk, when it is files of its own that the
+    /// agent's resume finds by id in an account's folder, so Hide can carry
+    /// it to another account of the agent (`hide_session::session_carry`).
+    /// Left out where it cannot.
+    #[serde(default)]
+    pub carries: Option<Carries>,
+}
+
+/// What Hide copies to carry a conversation to another account
+/// (`[session] carries`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Carries {
+    /// The conversation's file.
+    File,
+    /// The file, and the folder beside it named as the file is.
+    FileAndFolder,
+    /// The folder the conversation's file is in, named by its id.
+    Folder,
 }
 
 /// What a session's reported reference names (`[session] proof_reference`).
@@ -503,14 +614,14 @@ pub const INTERRUPT_KEY_NAMES: [&str; 2] = ["esc", "ctrl-c"];
 /// that process and from no pane's shell. What Hide puts inside the agent
 /// says, from the program in front of a pane, which conversation the pane
 /// shows, and names the conversation it asks for from the shared process
-/// (`hide_host::shared_process`, ADR 0009). An agent that leaves the table
-/// out speaks for a pane only from under that pane's shell.
+/// (`hide_host::shared_process`, ADR 0009). Which process it is says the file
+/// that process keeps, `[account.paths] process`, so an agent names both or
+/// neither. An agent that leaves the table
+/// out speaks for a pane only from under that pane's shell. `build.rs` writes
+/// it out as the constant [`super::Shared`].
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Shared {
-    /// The file the process holds while it runs, below the account's folder
-    /// (`[account.paths] state`): JSON whose `pid` is its own.
-    pub process: String,
+pub struct SharedFile {
     /// The Python module the agent's programs run (`python -m <module>`, or
     /// code handed to `-c` that imports it), for an agent whose client and
     /// shared process are a runtime under no name of its `executables`. A
@@ -520,13 +631,7 @@ pub struct Shared {
     pub module: Option<String>,
 }
 
-fn check_shared(name: &str, shared: &Shared) -> Result<(), String> {
-    let part = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0']);
-    if !shared.process.split('/').all(part) {
-        return Err(format!(
-            "{name}: shared.process is a file below the account's folder"
-        ));
-    }
+fn check_shared(name: &str, shared: &SharedFile) -> Result<(), String> {
     if let Some(module) = &shared.module
         && !module.split('.').all(|part| {
             !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -972,6 +1077,7 @@ pub enum Hooks {
     Omp,
     Agy,
     Hermes,
+    OpenCode,
     /// No hook, no session reader: the state is read from the screen.
     None,
 }
@@ -1000,11 +1106,12 @@ impl Hooks {
 
     /// Whether the dialect's hook says when a wait it reported ends, answered
     /// or dismissed, as Hide's extension does for a dialog or a panel of
-    /// Pi's (`ui_prompt_end`). Such a wait may stand over a turn that already
+    /// Pi's (`ui_prompt_end`) and its plugin for a window over OpenCode's
+    /// prompt. Such a wait may stand over a turn that already
     /// finished, so neither the session file nor the screen under it ends it:
     /// only the hook does (docs/agent-hooks.md, The turn the hook reports).
     pub const fn ends_waits(self) -> bool {
-        matches!(self, Self::Pi | Self::Omp)
+        matches!(self, Self::Pi | Self::Omp | Self::OpenCode)
     }
 }
 
@@ -1087,6 +1194,20 @@ pub struct Resume {
     /// is known.
     #[serde(default)]
     pub last: Option<Vec<String>>,
+    /// What a resume adds for a conversation Hide carried here from another
+    /// account of the agent (`hide agent switch`). Left out for an agent that
+    /// opens such a conversation as any other.
+    #[serde(default)]
+    pub carried: Option<Carried>,
+}
+
+/// One option and the JSON object it takes, written here as a table; an
+/// object a start already gives that option is joined with it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Carried {
+    pub option: String,
+    pub json: toml::Table,
 }
 
 /// How the agent's own program speaks the Agent Client Protocol on its
@@ -1149,6 +1270,7 @@ pub struct Fields {
     pub start_ready: Option<String>,
     pub resume_session: Option<Vec<String>>,
     pub resume_last: Option<Vec<String>>,
+    pub resume_carried: Option<Carried>,
     /// `[acp] run`: the program and the words after it.
     pub acp_run: Option<Vec<String>>,
     pub account: Option<AccountRule>,
@@ -1158,7 +1280,7 @@ pub struct Fields {
     pub switch: Option<Switch>,
     pub interrupt: Option<Interrupt>,
     pub session: Option<Session>,
-    pub shared: Option<Shared>,
+    pub shared: Option<SharedFile>,
     pub sign_in: Option<SignIn>,
     /// `logo`: the picture's path as written, relative to the folder.
     pub logo: Option<String>,
@@ -1352,6 +1474,10 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     if let Some(words) = &resume.last {
         check_words(name, "resume.last", words, 0)?;
     }
+    if let Some(carried) = &resume.carried {
+        let option = std::slice::from_ref(&carried.option);
+        check_words(name, "resume.carried.option", option, 0)?;
+    }
     if let Some(acp) = &file.acp {
         check_acp(name, acp)?;
     }
@@ -1359,6 +1485,14 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         .account
         .map(|account| account_rule(name, account))
         .transpose()?;
+    let process = account
+        .as_ref()
+        .is_some_and(|rule| *rule.path(AccountPath::Process) != PathRule::Absent);
+    if process != file.shared.is_some() {
+        return Err(format!(
+            "{name}: shared and account.paths.process say one thing together, and one of them is missing"
+        ));
+    }
     Ok(Fields {
         id: file.id,
         name: file.name,
@@ -1378,6 +1512,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         start_ready: start.ready,
         resume_session: resume.session,
         resume_last: resume.last,
+        resume_carried: resume.carried,
         acp_run: file.acp.map(|acp| acp.run),
         account,
         screen: file.screen,
@@ -1602,10 +1737,13 @@ pub enum AccountPath {
     /// [`McpFormat`] names, which Hide writes its own servers into
     /// (`hide_agent_hooks::mcp`).
     Mcp,
+    /// The file the one background process of the account's conversations
+    /// keeps while it runs (`[shared]`): JSON whose `pid` is its own.
+    Process,
 }
 
 impl AccountPath {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Hooks,
         Self::HookTrust,
         Self::Plugins,
@@ -1616,6 +1754,7 @@ impl AccountPath {
         Self::State,
         Self::Usage,
         Self::Mcp,
+        Self::Process,
     ];
 
     /// The key a definition writes under `[account.paths]`.
@@ -1631,6 +1770,7 @@ impl AccountPath {
             Self::State => "state",
             Self::Usage => "usage",
             Self::Mcp => "mcp",
+            Self::Process => "process",
         }
     }
 }
@@ -1714,7 +1854,144 @@ pub struct AccountRule {
     pub folder_trust_format: Option<TrustFormat>,
     /// Variables a profile's own environment may not set.
     pub forbid: Vec<String>,
+    /// Variables every start in an account of its own sets to one value
+    /// (`[account.set]`), such as the one that keeps its sign-in in the
+    /// account's folder.
+    pub set: Vec<(String, String)>,
+    /// Arguments every run in an account of its own starts with, for an agent
+    /// no variable moves: a word may end in `{account}`, the account's folder.
+    pub arguments: Vec<String>,
     pub login: Option<LoginRule>,
+    pub sign_in: Option<SignInRule>,
+    pub new_account: Option<NewAccountRule>,
+    pub shared: Option<SharedRule>,
+}
+
+/// What of the operator's own making another account of the agent may share
+/// with the default one (`[account.shared]`), by its name in the account's
+/// own folder (the `state` place). A settings file is none: it holds Hide's
+/// hooks and the account's own choices.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SharedRule {
+    /// Files and folders shared whole.
+    pub whole: Vec<String>,
+    /// Folders whose entries are shared one by one, since the agent or Hide
+    /// keeps some of its own there.
+    pub each: Vec<String>,
+}
+
+/// How the agent signs a new account in by itself, without its own screen
+/// (`[account.sign_in]`): it opens its page in the browser and waits.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SignInRule {
+    /// Its arguments that sign in, at the machine the operator sits at, with
+    /// a page that comes back to it. None for an agent whose page never does:
+    /// it signs in as `elsewhere` everywhere.
+    #[serde(default)]
+    pub run: Option<Vec<String>>,
+    /// Variables a terminal of the operator's may set that would keep the
+    /// sign-in somewhere other than the account's folder: it runs without
+    /// them.
+    #[serde(default)]
+    pub without: Vec<String>,
+    /// It hands its page to the program `BROWSER` names, and the page it
+    /// prints is another one, which wants a code pasted back. Without this
+    /// the page it prints is the one it opens.
+    #[serde(default)]
+    pub browser_variable: bool,
+    pub elsewhere: ElsewhereRule,
+    pub who: WhoRule,
+}
+
+/// How it signs an account in on a machine the operator does not sit at,
+/// where the page cannot come back to it: it prints the page, and a code goes
+/// between the two.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ElsewhereRule {
+    pub run: Vec<String>,
+    /// The page gives the code, which it reads from its input: what stands
+    /// inside a whole one. Without this it prints the code the page asks for.
+    #[serde(default)]
+    pub pasted_code_has: Option<String>,
+}
+
+impl ElsewhereRule {
+    /// Whether `code` is one the page gives, whole.
+    pub fn takes(&self, code: &str) -> bool {
+        let inside = |has: &str| code.split_once(has);
+        code.len() <= MAX_PASTED_CODE_BYTES
+            && code.chars().all(|c| c.is_ascii_graphic())
+            && self
+                .pasted_code_has
+                .as_deref()
+                .and_then(inside)
+                .is_some_and(|(before, after)| !before.is_empty() && !after.is_empty())
+    }
+}
+
+const MAX_PASTED_CODE_BYTES: usize = 4096;
+
+/// Where a signed-in account says whose it is. Two sign-ins are one account,
+/// with one usage limit, when every value of `id` is the same.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WhoRule {
+    /// JSON pointers into the account's `login` file, to what together tells
+    /// two accounts apart: the first is always there, and an account may lack
+    /// the others. With an initial `/*/`, which all of them and `name` have or
+    /// none, they are read in the first value of the file's object that has
+    /// the first.
+    pub id: Vec<String>,
+    /// The pointer to what the operator knows it by, an email.
+    pub name: String,
+    /// The pointer to a signed token (JWT) in the file, whose claims the
+    /// other pointers read under `/claims`.
+    #[serde(default)]
+    pub claims: Option<String>,
+}
+
+/// How an agent that signs in on its own screen alone begins a new account
+/// (`[account.new]`): Hide makes the account's place, and the agent opened
+/// there signs it in.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NewAccountRule {
+    /// The folder of the agent's own that its accounts belong below, for one
+    /// that would set itself up anew anywhere else; Hide keeps the others'.
+    pub below: Option<Template>,
+    /// What the operator types on its screen to sign in, for an agent that
+    /// does not ask by itself.
+    pub types: Option<String>,
+    /// Where an account says the port its own server listens on, since two
+    /// accounts at once cannot have one.
+    pub port: Option<PortRule>,
+}
+
+/// The number at the top level of a JSON file of the account.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PortRule {
+    pub file: Template,
+    pub key: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewAccountFile {
+    #[serde(default)]
+    below: Option<String>,
+    #[serde(default)]
+    types: Option<String>,
+    #[serde(default)]
+    port: Option<PortFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PortFile {
+    file: String,
+    key: String,
 }
 
 /// Nonblank credential values that say this account has signed in.
@@ -1760,6 +2037,16 @@ pub struct AccountFile {
     forbid: Option<ForbidFile>,
     #[serde(default)]
     login: Option<LoginFile>,
+    #[serde(default)]
+    sign_in: Option<SignInRule>,
+    #[serde(default)]
+    new: Option<NewAccountFile>,
+    #[serde(default)]
+    shared: Option<SharedRule>,
+    #[serde(default)]
+    set: BTreeMap<String, String>,
+    #[serde(default)]
+    arguments: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1793,6 +2080,9 @@ struct PathsFile {
     state: PathFile,
     usage: PathFile,
     mcp: PathFile,
+    /// Left out by the agents whose conversations share no process.
+    #[serde(default)]
+    process: Option<PathFile>,
     #[serde(default)]
     mcp_format: Option<McpFormat>,
     #[serde(default)]
@@ -1922,6 +2212,7 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
         state,
         usage,
         mcp,
+        process,
         mcp_format,
         folder_trust_format,
     } = file.paths;
@@ -1936,6 +2227,7 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
         state,
         usage,
         mcp,
+        process.unwrap_or(PathFile::Off(false)),
     ];
     let mut paths = Vec::with_capacity(written.len());
     for (feature, written) in AccountPath::ALL.into_iter().zip(written) {
@@ -2023,18 +2315,83 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
             return Err(fail(".login.at names an absent account path".into()));
         }
         if login.any.is_empty() || login.any.len() > 16 || login.any.iter().any(|pointer| {
-            !pointer.starts_with('/') || pointer.len() > 256
-                || pointer.split('/').count() > 9
-                || pointer.chars().any(char::is_control)
-                || pointer.strip_prefix("/*/").unwrap_or(pointer).contains('*')
-                || pointer.split('~').skip(1).any(|part| !part.starts_with(['0', '1']))
+            !is_pointer(pointer) || pointer.strip_prefix("/*/").unwrap_or(pointer).contains('*')
         }) {
             return Err(fail(".login.any needs 1 to 16 JSON pointers, at most 8 parts and 256 bytes each; only an initial /*/ may be a wildcard".into()));
         }
         Ok(LoginRule { at, any: login.any })
     }).transpose()?;
+    if let Some(sign_in) = &file.sign_in {
+        check_account_sign_in(sign_in).map_err(|why| fail(format!(".sign_in{why}")))?;
+        let keeps_login = |(feature, rule): &(AccountPath, PathRule)| {
+            *feature == AccountPath::Login && !matches!(rule, PathRule::Absent)
+        };
+        if file.by != By::Folder || !paths.iter().any(keeps_login) {
+            return Err(fail(
+                ".sign_in is for an agent whose account is a folder with a login file".into(),
+            ));
+        }
+    }
+    let new_account = file.new.map(|new| {
+        let in_place = |at: &str, text: &str| {
+            template(text, &declared, Side::Default, file.by)
+                .map_err(|why| fail(format!(".new.{at} {why}")))
+        };
+        if file.by == By::None || file.sign_in.is_some() {
+            return Err(fail(".new is for an agent that keeps accounts and signs one in on its own screen alone".into()));
+        }
+        if new.types.as_ref().is_some_and(|typed| !typed.starts_with('/') || typed.chars().any(|c| c.is_whitespace() || c.is_control())) {
+            return Err(fail(".new.types is one slash command".into()));
+        }
+        Ok(NewAccountRule {
+            below: new.below.map(|text| in_place("below", &text)).transpose()?,
+            types: new.types,
+            port: new.port.map(|port| {
+                Ok::<_, String>(PortRule { file: in_place("port.file", &port.file)?, key: port.key })
+            }).transpose()?,
+        })
+    }).transpose()?;
+    if let Some(SharedRule { whole, each }) = &file.shared {
+        let plain = |name: &String| {
+            name.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        };
+        if file.by != By::Folder || !whole.iter().chain(each).all(plain) {
+            return Err(fail(
+                ".shared names files and folders of an account that is a folder".into(),
+            ));
+        }
+    }
+    if file.by != By::Folder && !(file.set.is_empty() && file.arguments.is_empty()) {
+        return Err(fail(
+            ".set and .arguments are for an account that is a folder".into(),
+        ));
+    }
+    for (name, value) in &file.set {
+        let known = vars.iter().any(|var: &AccountVar| var.name == *name);
+        if known || !valid_variable(name) || reserved_variable(name) || value.is_empty() {
+            return Err(fail(format!(
+                ".set: {name:?} is not another variable of the agent's own with a value"
+            )));
+        }
+    }
+    for word in &file.arguments {
+        let plain = word.strip_suffix(ACCOUNT_PART).unwrap_or(word);
+        let ok = plain
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '='));
+        if word.is_empty() || !ok {
+            return Err(fail(format!(
+                ".arguments: {word:?} is not a plain word, or one that ends in {ACCOUNT_PART}"
+            )));
+        }
+    }
     Ok(AccountRule {
         by: file.by,
+        set: file.set.into_iter().collect(),
+        arguments: file.arguments,
         reason: file.reason,
         vars,
         paths,
@@ -2042,7 +2399,57 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
         folder_trust_format,
         forbid,
         login,
+        sign_in: file.sign_in,
+        new_account,
+        shared: file.shared,
     })
+}
+
+/// Whether `pointer` is a JSON pointer a definition may name: at most eight
+/// parts and 256 bytes.
+fn is_pointer(pointer: &str) -> bool {
+    pointer.starts_with('/')
+        && pointer.len() <= 256
+        && pointer.split('/').count() <= 9
+        && !pointer.chars().any(char::is_control)
+        && pointer
+            .split('~')
+            .skip(1)
+            .all(|part| part.starts_with(['0', '1']))
+}
+
+fn check_account_sign_in(rule: &SignInRule) -> Result<(), String> {
+    let plain = |word: &String| {
+        !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let here = rule.run.iter().map(|run| ("", run));
+    for (at, run) in here.chain([(".elsewhere", &rule.elsewhere.run)]) {
+        if run.is_empty() || run.len() > 8 || !run.iter().all(plain) {
+            return Err(format!("{at}.run is 1 to 8 plain arguments"));
+        }
+    }
+    if rule.elsewhere.pasted_code_has.as_deref() == Some("") {
+        return Err(".elsewhere.pasted_code_has is empty".into());
+    }
+    if !rule.without.iter().all(|name| valid_variable(name)) {
+        return Err(".without names variables".into());
+    }
+    let WhoRule { id, name, claims } = &rule.who;
+    let mut pointers = id.iter().chain(claims).chain([name]);
+    if id.is_empty() || id.len() > 4 || !pointers.all(|pointer| is_pointer(pointer)) {
+        return Err(".who names 1 to 4 JSON pointers in id, one in name and one in claims".into());
+    }
+    let mut read = id
+        .iter()
+        .chain([name])
+        .map(|pointer| pointer.starts_with("/*/"));
+    if read
+        .next()
+        .is_some_and(|first| read.any(|other| other != first))
+    {
+        return Err(".who reads id and name in one place: all of them under /*/ or none".into());
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -2351,10 +2758,67 @@ mod tests {
             ("\"{session}\"", "\"session\""),
             ("ctrl+c", "ctrl+d"),
             ("\"every\"", "\"macos\""),
+            // A choice goes by an option or by one variable of Hide's.
+            (
+                "[\"--model\", \"{}\"]",
+                "[\"--model\", \"HIDE_X_MODEL={}\"]",
+            ),
+            (
+                "[\"--model\", \"{}\"]",
+                "[\"HIDE_X_MODEL={}\", \"--model\"]",
+            ),
+            ("[\"--model\", \"{}\"]", "[\"X_MODEL={}\"]"),
+            ("[\"--model\", \"{}\"]", "[\"HIDE_X_MODEL\"]"),
         ] {
             let text = LAUNCH.replacen(right, wrong, 1);
             assert_ne!(text, LAUNCH, "{right}");
             assert!(builtin(&text).is_err(), "{wrong}");
+        }
+        let variable = LAUNCH.replace("[\"--model\", \"{}\"]", "[\"HIDE_X_MODEL={}\"]");
+        assert_eq!(
+            builtin(&variable).unwrap().launch.unwrap().model,
+            ["HIDE_X_MODEL={}"]
+        );
+        // Its prompt then goes by a file one more variable names.
+        let file = |text: &str, name: &str| {
+            builtin(&text.replace("fork =", &format!("prompt_file = \"{name}\"\nfork =")))
+        };
+        file(&variable, "HIDE_X_PROMPT_FILE").unwrap();
+        assert!(file(&variable, "X_PROMPT_FILE").is_err());
+        assert!(file(LAUNCH, "HIDE_X_PROMPT_FILE").is_err());
+        // A fork by typed commands: one makes it, and one before that takes
+        // the conversation the words did not open.
+        let typed = |fork: &str, commands: &str, reports: bool| {
+            builtin(
+                &LAUNCH
+                    .replace(
+                        "fork = [\"--fork\", \"{session}\"]",
+                        &format!("fork = {fork}\nfork_typed = {commands}"),
+                    )
+                    .replace(
+                        "reports_session = true",
+                        &format!("reports_session = {reports}"),
+                    ),
+            )
+        };
+        let resumed = "[\"--resume\", \"{session}\"]";
+        let takes = "[\"/resume {session}\", \"/branch\"]";
+        typed(resumed, "[\"/fork\"]", false).unwrap();
+        typed("[]", takes, true).unwrap();
+        // Or a start opens on the copy, by one variable of Hide's.
+        let named = "[\"HIDE_X_FORK={session}\"]";
+        typed(named, "[]", false).unwrap();
+        for (fork, commands, reports) in [
+            ("[]", "[\"/fork\"]", true),
+            (named, "[\"/fork\"]", true),
+            ("[\"HIDE_X_FORK={session}\", \"--new\"]", "[]", true),
+            (resumed, takes, true),
+            ("[]", takes, false),
+            ("[]", "[\"/resume\", \"/branch\"]", true),
+            ("[]", "[\"/resume {session}\", \"branch\"]", true),
+            ("[]", "[\"/a {session}\", \"/b {session}\", \"/c\"]", true),
+        ] {
+            assert!(typed(fork, commands, reports).is_err(), "{fork} {commands}");
         }
         assert!(builtin(&SESSION.replace("\"id\"", "\"file\"")).is_err());
         assert!(builtin("[input]\narrow_after = \"linux\"\n").is_err());
@@ -2390,33 +2854,42 @@ mod tests {
         }
     }
 
-    /// `[shared]` names a file below the account's folder and a module, and
-    /// only a built-in file may set it.
+    /// `[shared]` says how the process is known and the account's `process`
+    /// which file names it, one never without the other, and only a built-in
+    /// file may set the table.
     #[test]
-    fn a_shared_table_names_a_file_below_the_account_and_is_the_built_in_files_alone() {
-        let file = |shared: &str| {
+    fn a_shared_table_comes_with_the_file_of_its_process_and_is_the_built_in_files_alone() {
+        let written = |process: &str, shared: &str| {
+            let places = ["hooks", "hook_trust", "plugins", "skills", "folder_trust"]
+                .into_iter()
+                .chain(["sessions", "login", "state", "usage", "mcp"])
+                .map(|place| format!("{place} = false\n"))
+                .collect::<String>();
             format!(
-                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[shared]\n{shared}"
+                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n{shared}\
+                 [account]\nby = \"folder\"\n\
+                 [account.vars]\nX_HOME = {{ default = \"~/.x\", profile = \"{{account}}\" }}\n\
+                 [account.paths]\n{places}{process}"
             )
         };
-        let good = "process = 'run/server.lock'\nmodule = 'x_cli.main'\n";
+        let place = "process = \"{X_HOME}/run/server.lock\"\n";
+        let file = |shared: &str| written(place, &format!("[shared]\n{shared}"));
+        let good = "module = 'x_cli.main'\n";
         let shared = read("x.toml", &file(good), Origin::Builtin)
             .unwrap()
             .shared
             .unwrap();
-        assert_eq!(shared.process, "run/server.lock");
-        assert!(read("x.toml", &file("process = 'x'\n"), Origin::Builtin).is_ok());
+        assert_eq!(shared.module.as_deref(), Some("x_cli.main"));
+        assert!(read("x.toml", &file(""), Origin::Builtin).is_ok());
+        assert!(read("x.toml", &written("", ""), Origin::Builtin).is_ok());
         for refused in [
-            "process = ''\n",
-            "process = '/server.lock'\n",
-            "process = '../server.lock'\n",
-            "process = 'C:\\server.lock'\n",
-            "process = 'x'\nmodule = 'x; import os'\n",
-            "process = 'x'\nmodule = ''\n",
-            "module = 'x'\n",
+            file("module = 'x; import os'\n"),
+            file("module = ''\n"),
+            written(place, ""),
+            written("", "[shared]\n"),
         ] {
             assert!(
-                read("x.toml", &file(refused), Origin::Builtin).is_err(),
+                read("x.toml", &refused, Origin::Builtin).is_err(),
                 "{refused}"
             );
         }

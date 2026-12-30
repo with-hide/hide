@@ -17,6 +17,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use hide_agent_hooks::hook_request::PANE_OPENING;
 use hide_agent_hooks::hook_request::install::{self, PaneRequest};
 use hide_core::address;
 use hide_core::engine::EngineHandle;
@@ -1042,6 +1043,9 @@ fn attest_bootstrap(
     }
     match pane {
         Ok(attestation) => Ok((attestation, None)),
+        // Its conversation is about to have a pane, so its folder binds it to
+        // nothing: it asks again.
+        Err(PANE_OPENING) => Err(PANE_OPENING.into()),
         Err(pane_reason) => {
             // A caller in no pane of this core's is proved by its folder,
             // and the folder may be a guest's: then this daemon answers

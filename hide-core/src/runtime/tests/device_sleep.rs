@@ -236,6 +236,28 @@ fn row(runtime: &Runtime) -> SidebarAgentSnapshot {
         .expect("the device's agent row")
 }
 
+/// An agent whose sleep closes its pane sleeps on the core's machine alone,
+/// and hands its work to another agent in its pane on a device all the same.
+#[test]
+fn a_devices_agent_whose_sleep_closes_its_pane_hands_its_work_on_in_it() {
+    let device = dialed_device();
+    let mut runtime = device.shared.lock().unwrap();
+    let mut there = reported(Some(4));
+    there.agents[0].agent_kind = "pi".to_owned();
+    runtime.ingest_remote_session(DEVICE, Ok(there));
+    let refused = device_pane(&runtime)
+        .sleep_action
+        .and_then(|sleep| sleep.reason);
+    assert_eq!(
+        refused,
+        Some(crate::model::AgentActionRefusal::CoreMachineOnly)
+    );
+
+    let press = json!({"pane_id": PANE, "profile": "default", "agent": "codex"});
+    assert!(runtime.request_agent_continue(serde_json::from_value(press).unwrap()));
+    assert_eq!(phase(&runtime), Some(SleepPhase::Ending));
+}
+
 /// The hours rule ends an idle agent on a device the core dials, on that
 /// device's engine, with its own quit key; the pane menu offers Sleep agent
 /// and Wake agent resumes the same conversation in the same pane there; the

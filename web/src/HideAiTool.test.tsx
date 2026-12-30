@@ -7,7 +7,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { GITLAB } from "./gallery/PrCardScene";
 import { HideAiTool } from "./HideAiTool";
 import { clientI18n } from "./i18n/translator";
-import type { DeskSection, ProjectSuggestions, SnapshotRest } from "./snapshot";
+import type { BackgroundAi, DeskSection, ProjectSuggestions, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { ToolRail } from "./Tools";
 import { useUiStore } from "./ui";
@@ -22,6 +22,8 @@ const browserCanvas = vi.hoisted(() => {
 });
 afterAll(() => browserCanvas.restore());
 Element.prototype.scrollIntoView = () => {};
+
+const BUNDLE = [7, 9, 12].map((number) => ({ number, title: `card ${number}` }));
 
 // The front checkout `c` belongs to Project `p` (PRD hide-ai-suggestions B1-B19).
 const rest = {
@@ -45,6 +47,8 @@ describe("the Hide AI tool", () => {
   beforeEach(async () => {
     saved = useShellStore.getState();
     savedUi = useUiStore.getState();
+    // Most of these read the 제안 tab; the tool itself opens on Memory.
+    useUiStore.getState().showHideAiTab("suggestions");
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     events = [];
     container = document.createElement("div");
@@ -90,16 +94,41 @@ describe("the Hide AI tool", () => {
     await render(suggestionsProject({ workspace_id: "another" }));
     expect(q("[data-hide-ai-tool]")?.getAttribute("data-hide-ai")).toBe("loading");
     expect(container.textContent).toContain("Reading");
-    await render(suggestionsProject({ rows: [suggestionRow("s1"), suggestionRow("s2")], counts: { suggestions: 2, rail: 3 } }));
+    await render(suggestionsProject({ rows: [suggestionRow("s1"), suggestionRow("s2")], counts: { suggestions: 2 } }));
     expect(q("[data-hide-ai-tool]")?.textContent).toContain("Hide AI· herdr-ide");
     expect(q('[data-hide-ai-tool-tab="suggestions"] [data-hide-ai-tool-tab-count]')?.textContent).toBe("2");
-    expect(q('[data-hide-ai-tool-tab="memory"] [data-hide-ai-tool-tab-count]')?.textContent).toBe("1");
-    expect(q('[data-lane-tool="memory"] [data-lane-todo-count]')?.textContent).toBe("3");
+    expect(q('[data-hide-ai-tool-tab="memory"] [data-hide-ai-tool-tab-count]')).toBeNull();
+    expect(q('[data-lane-tool="memory"] [data-lane-todo-count]')?.textContent).toBe("2");
     expect(q('[data-lane-tool="memory"] svg.lucide-brain')).not.toBeNull();
     expect(q('[data-lane-tool="memory"]')?.getAttribute("aria-label")).toBe("Hide AI");
-    await render(suggestionsProject({ counts: { suggestions: 0, rail: 0 } }));
+    await render(suggestionsProject({ counts: { suggestions: 0 } }));
     expect(q("[data-hide-ai-tool-tab-count]")).toBeNull();
     expect(q('[data-lane-tool="memory"] [data-lane-todo-count]')).toBeNull();
+  });
+
+  it("says what Memory does and sends before anything of it, until the operator answers here or in the corner", async () => {
+    const untold = { ...rest.status!.background_ai!, memory: true, memory_notice: true } as BackgroundAi;
+    await render(suggestionsProject(), untold);
+    expect(q("[data-memory-intro]")?.textContent).toContain("your global ones included, go to your own Claude Code login");
+    expect(q("[data-hide-ai-tool-tab]")).toBeNull();
+    await click('[data-memory-intro-answer="keep"]');
+    await click('[data-memory-intro-answer="off"]');
+    expect(sent("ai_settings")).toEqual([{ memory: true }, { memory: false }]);
+
+    useUiStore.setState({ hideAiTab: useUiStore.getInitialState().hideAiTab });
+    await render(suggestionsProject(), { ...untold, memory_notice: false });
+    expect(q("[data-memory-intro]")).toBeNull();
+    expect([...document.body.querySelectorAll("[data-hide-ai-tool-tab]")].map((tab) => tab.getAttribute("data-hide-ai-tool-tab"))).toEqual(["memory", "suggestions"]);
+    expect(q('[data-hide-ai-tool-tab="memory"]')?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("holds this project's Memory switch while Memory is off for every project, Memory standing before suggestions", async () => {
+    await render(suggestionsProject(), { ...rest.status!.background_ai!, memory: false, memory_notice: false } as BackgroundAi);
+    await press("[data-hide-ai-settings-open]");
+    const groups = [...document.body.querySelectorAll("[data-hide-ai-settings-group]")].map((group) => group.getAttribute("data-hide-ai-settings-group"));
+    expect(groups).toEqual(["memory", "suggestions"]);
+    expect(q('[data-hide-ai-group-switch="memory"]')?.hasAttribute("disabled")).toBe(true);
+    expect(q('[data-hide-ai-group-switch="memory"]')?.getAttribute("aria-checked")).toBe("false");
   });
 
   it("turns all of Hide AI off from the head, and with it off shows one line and nothing to count (B3)", async () => {
@@ -109,7 +138,7 @@ describe("the Hide AI tool", () => {
     await render(suggestionsProject({ enabled: false, status: "off", rows: [suggestionRow("s1")] }));
     expect(q("[data-hide-ai-off]")?.textContent).toContain("Hide AI is off");
     // Off, the owl says what each tab gives once it is on.
-    expect([...document.querySelectorAll("[data-hide-ai-explainer-group]")].map((group) => group.getAttribute("data-hide-ai-explainer-group"))).toEqual(["Suggestions", "Memory"]);
+    expect([...document.querySelectorAll("[data-hide-ai-explainer-group]")].map((group) => group.getAttribute("data-hide-ai-explainer-group"))).toEqual(["Memory", "Suggestions"]);
     expect(q('[data-hide-ai-explainer-group="Memory"]')?.textContent).toContain("Every agent uses the same memories");
     expect(q('[role="tablist"]')).toBeNull();
     expect(q("[data-suggestion]")).toBeNull();
@@ -138,7 +167,7 @@ describe("the Hide AI tool", () => {
     expect([...document.querySelectorAll("[data-suggestions-status] li")].map((step) => step.textContent)).toEqual([
       "Finds where agents keep getting stuck in sessions and PR reviews",
       "Suggests how to stop the same mistakes",
-      "Pick one and the fix waits on a branch for you to merge, so agents get smarter on their own",
+      "The fix waits on a branch for you to merge, so agents get smarter on their own",
     ]);
     await render(suggestionsProject({ status: "investigating", rows: [suggestionRow("s1")] }));
     expect(q("[data-hide-ai-investigating]")?.textContent).toBe("Investigating");
@@ -152,7 +181,7 @@ describe("the Hide AI tool", () => {
     expect(q('[data-suggestion="s1"]')).not.toBeNull();
     await render(suggestionsProject({ status: "none_today" }));
     expect(q("[data-hide-ai-not-investigated]")).toBeNull();
-    expect(q("[data-suggestions-status] [data-hide-ai-explainer-title]")?.textContent).toBe("No suggestions today");
+    expect(q('[data-suggestions-status="none_today"]')?.textContent).toBe("No suggestions right nowWhen one comes up, it waits here, one at a time");
     await render(suggestionsProject({ status: "off", rows: [suggestionRow("s1")] }));
     expect(q("[data-suggestion]")).toBeNull();
     // Suggestions off: the owl says what they give, with 켜기 under it.
@@ -171,10 +200,16 @@ describe("the Hide AI tool", () => {
       suggestionRow("s5", { outcome: "issue", fix: null }),
       suggestionRow("s6", { returned_after_skip: true }),
     ] }));
-    expect(q('[data-suggestion="s1"] [data-suggestion-mark]')?.getAttribute("data-suggestion-mark")).toBe("new");
-    expect(q('[data-suggestion="s1"]')?.textContent).toContain("Missed · cause s1");
-    expect(q('[data-suggestion-fix="s1"]')?.textContent).toBe("Fixfix s1");
-    expect(q('[data-suggestion="s1"] [data-suggestion-apply]')?.textContent).toBe("Fix the docs");
+    // The first is the card: the problem, why, what is better after, and one press.
+    expect([...document.querySelectorAll("[data-suggestion-card]")].map((card) => card.getAttribute("data-suggestion"))).toEqual(["s1"]);
+    expect(q('[data-suggestion="s1"] [data-suggestion-cause]')?.textContent).toBe("cause s1");
+    expect(q('[data-suggestion="s1"] [data-suggestion-better]')?.textContent).toBe("fix s1");
+    expect(q('[data-suggestion="s1"] [data-suggestion-apply]')?.textContent).toBe("Fix it");
+    expect(q('[data-suggestion="s1"] [data-suggestion-hint="fix"]')?.textContent).toContain("on its own branch");
+    // Any other stays a row under 고를 것.
+    expect(q('[data-suggestion="s6"] [data-suggestion-mark]')?.getAttribute("data-suggestion-mark")).toBe("new");
+    expect(q('[data-suggestion="s6"]')?.textContent).toContain("Missed · cause s6");
+    expect(q('[data-suggestion="s6"] [data-suggestion-apply]')?.textContent).toBe("Fix the docs");
     expect(q('[data-suggestion="s2"] [data-suggestion-apply]')?.textContent).toBe("Leave it as an issue");
     // An issue says why it becomes one: in the core's words, else in Hide's.
     expect(q('[data-suggestion-fix="s2"]')?.textContent).toBe("Fixfix s2");
@@ -208,7 +243,7 @@ describe("the Hide AI tool", () => {
     await click('[data-suggestion-toggle="s1"]');
     expect(useUiStore.getState().openSuggestion).toBe("s1");
     expect(q('[data-suggestion-detail="s1"]')?.textContent).not.toContain("fix s1");
-    expect(q('[data-suggestion-fix="s1"]')?.textContent).toContain("fix s1");
+    expect(q('[data-suggestion-better]')?.textContent).toBe("fix s1");
     const evidence = [...document.body.querySelectorAll<HTMLButtonElement>("[data-suggestion-evidence]")];
     expect(evidence.map((button) => button.disabled)).toEqual([false, false, true]);
     expect(evidence[2]?.className).toContain("opacity-(--opacity-dimmed)");
@@ -315,7 +350,7 @@ describe("the Hide AI tool", () => {
       suggestionRow("s4", ready("merge_conflict")),
       suggestionRow("s5", { group: "applying", state: "hide_ai_working", attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch", reference: null, branch: null } }),
       suggestionRow("s6", { group: "choose", state: "my_turn", attempt: { phase: "failed", started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: null, failure: "no_change", purpose: "branch", reference: null, branch: null } }),
-      suggestionRow("m7", { source: "memory", memory_cards: [7, 9, 12], ...ready(null) }),
+      suggestionRow("m7", { source: "memory", cards: BUNDLE, ...ready(null) }),
       suggestionRow("s7", ready(null, 2, "pr_only")),
       suggestionRow("s8", ready(null, 2, "unknown")),
       suggestionRow("s9", ready("push_refused")),
@@ -333,7 +368,7 @@ describe("the Hide AI tool", () => {
     expect(q('[data-suggestion-merge-push="s9"]')).toBeNull();
     expect(q('[data-suggestion-open-pr="s9"]')).not.toBeNull();
     expect(q('[data-suggestion="s1"] [data-suggestion-mark]')?.getAttribute("data-suggestion-mark")).toBe("my_turn");
-    expect(q('[data-suggestion-branch="hide-suggestion-s1-x"]')?.textContent).toContain("See what changed");
+    expect(q('[data-suggestion-branch-view="s1"]')?.textContent).toBe("See what changed");
     expect(q('[data-suggestion="s1"] [data-suggestion-branch]')?.textContent).toContain("2 files+6−1");
     expect(q('[data-suggestion-merge="s1"]')).toBeNull();
     expect(q('[data-suggestion-open-pr="s1"]')?.textContent).toBe("Open a PR");
@@ -371,7 +406,7 @@ describe("the Hide AI tool", () => {
     await render(suggestionsProject({ github: "missing", rows: [
       suggestionRow("s1", ready(null)),
       suggestionRow("s2"),
-      suggestionRow("m7", { source: "memory", memory_cards: [7, 9, 12], ...ready(null) }),
+      suggestionRow("m7", { source: "memory", cards: BUNDLE, ...ready(null) }),
       suggestionRow("s4", ready("merge_dirty")),
     ] }));
     expect(q('[data-suggestion-merge="s1"]')?.textContent).toBe("Merge into main");
@@ -385,15 +420,13 @@ describe("the Hide AI tool", () => {
     expect(sent("suggestion_action")).toEqual([{ workspace_id: "p", id: "s1", action: "merge" }]);
     expect(q('[data-suggestion="s2"] [data-suggestion-apply]')?.textContent).toBe("Fix the docs");
     expect(q('[data-suggestion="s2"] [data-suggestion-github-needed]')).toBeNull();
-    expect(q('[data-suggestion="m7"]')?.textContent).toContain("Apply 3 corrections to the docs");
+    expect(q('[data-suggestion="m7"]')?.textContent).toContain("Put 3 things you keep saying into the docs");
   });
 
-  it("words a Memory card's failed way into the documents, with its card id and the core's detail (D-02, B12)", async () => {
+  it("words a Memory bundle's failed way into the documents, with the core's detail (D-02, B12)", async () => {
     const failed = (failure: string, cause: string | null) => ({ group: "choose" as const, state: "my_turn" as const, source: "memory" as const, cause, attempt: { phase: "failed" as const, started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: null, failure, purpose: "pr" as const, reference: null, branch: null } });
     await render(suggestionsProject({ rows: [
       suggestionRow("m8", failed("shell_starting", "[oh-my-zsh] Would you like to update? [Y/n]")),
-      suggestionRow("m14", failed("unbuilt", "The backlog screen is not built yet")),
-      suggestionRow("m15", failed("card_not_processed", null)),
       suggestionRow("m16", failed("start_failed", null)),
       suggestionRow("m17", failed("a_code_of_a_newer_build", null)),
       suggestionRow("s18", { ...failed("issue_failed", null), source: "notebook", outcome: "issue" }),
@@ -401,16 +434,11 @@ describe("the Hide AI tool", () => {
     const line = (id: string) => q(`[data-suggestion="${id}"] [data-suggestion-attempt]`)?.textContent;
     expect(line("m8")).toBe("The shell didn't finish starting");
     expect(q('[data-suggestion="m8"] [data-suggestion-failure-detail]')?.textContent).toBe("[oh-my-zsh] Would you like to update? [Y/n]");
-    expect(line("m14")).toBe("Not built yet, so the docs were left as they are");
-    expect(q('[data-suggestion="m14"] [data-suggestion-failure-detail]')?.textContent).toBe("The backlog screen is not built yet");
-    expect(line("m15")).toBe("The agent didn't write this memory in");
-    expect(q('[data-suggestion="m15"] [data-suggestion-failure-detail]')).toBeNull();
     expect(line("m16")).toBe("Couldn't start the agent");
     expect(line("m17")).toBe("Ended without a PR");
     expect(line("s18")).toBe("Couldn't open the issue");
-    expect(q('[data-suggestion="m8"] [data-suggestion-memory]')?.textContent).toBe("m8");
-    await click('[data-suggestion-retry="m14"]');
-    expect(sent("suggestion_action")).toEqual([{ workspace_id: "p", id: "m14", action: "retry" }]);
+    await click('[data-suggestion-retry="m16"]');
+    expect(sent("suggestion_action")).toEqual([{ workspace_id: "p", id: "m16", action: "retry" }]);
   });
 
   it("folds 반영됨 with how many worked, and keeps the watch a quiet line inside it (B15)", async () => {
@@ -421,7 +449,7 @@ describe("the Hide AI tool", () => {
       suggestionRow("s4", { escalated: { level: 1, previous_pr_url: "https://github.com/acme/one/pull/1720", previous_pr_reference: { repository: { host: "github", authority: "github.com", path: "acme/one" }, number: 1720, key: `github:github.com/acme/one${"#"}1720`, label: `${"#"}1720`, url: "https://github.com/acme/one/pull/1720", checks_url: "", files_url: "" } } }),
       suggestionRow("s5", { escalated: { level: 1, previous_pr_url: "https://gitlab.com/acme/shop/-/merge_requests/7", previous_pr_reference: { repository: { host: "gitlab", authority: "gitlab.com", path: "acme/shop" }, number: 7, key: "gitlab:gitlab.com/acme/shop!7", label: "!7", url: "https://gitlab.com/acme/shop/-/merge_requests/7", checks_url: "", files_url: "" } } }),
     ] }));
-    expect(q("[data-suggestions-fold]")?.textContent).toBe("Applied 3· worked 1");
+    expect(q("[data-suggestions-fold]")?.textContent).toBe("Fixed 3· worked 1");
     expect(q('[data-suggestion="s1"]')).toBeNull();
     // It came back after its fix merged: back in 고를 것 with the last PR.
     expect(q('[data-suggestion="s4"] [data-suggestion-escalated]')?.textContent).toContain("The doc didn't do it");
@@ -487,7 +515,7 @@ describe("the Hide AI tool", () => {
     expect(q('[data-suggestion-apply="local_held"]')?.hasAttribute("disabled")).toBe(true);
   });
 
-  it("draws no GitHub hold and no GitHub signals for a gitlab.com project, whose host files no issues (docs/UI_BEHAVIOR.md, Code hosts)", async () => {
+  it("draws no GitHub hold and no word of GitHub for a gitlab.com project, whose host files no issues (docs/UI_BEHAVIOR.md, Code hosts)", async () => {
     const project = suggestionsProject({ rows: [suggestionRow("s3", { outcome: "issue", hold: "github_needed" })] });
     project.settings.signals = project.settings.signals.map((row) => (row.signal === "check_failed" || row.signal === "change_request" ? { ...row, enabled: false, unavailable: "no_github" as const } : row));
     await render(project);
@@ -497,7 +525,6 @@ describe("the Hide AI tool", () => {
     expect(q('[data-suggestion="s3"] [data-suggestion-github-needed]')).toBeNull();
     expect(q('[data-suggestion="s3"] [data-suggestion-dismiss]')?.textContent).toBe("Skip");
     await press("[data-hide-ai-settings-open]");
-    expect([...q("[data-hide-ai-settings]")!.querySelectorAll("[data-hide-ai-signal-group]")].map((row) => row.getAttribute("data-hide-ai-signal-group"))).toEqual(["session"]);
     expect(q("[data-hide-ai-settings]")?.textContent).not.toContain("GitHub");
   });
 
@@ -510,47 +537,45 @@ describe("the Hide AI tool", () => {
     expect(q('[data-suggestion="s1"]')?.getAttribute("data-suggestion-open")).toBeNull();
   });
 
-  it("sets how many, how fixes are applied, where it reads and the skipped lines in ⚙ (B5, B13, B16, B19)", async () => {
+  it("sets how many, how fixes are applied and the skipped lines in ⚙ (B5, B13, B16, B19)", async () => {
     const project = suggestionsProject({ ai: "not_ready" });
-    // Not on GitHub, with Memory and the turn-end analysis off: GitHub reads nothing, the session records read all but corrections and improvements.
+    // What cannot be read, for want of a GitHub repository or with Memory off, is no choice: nothing is said of it.
     project.settings.signals = project.settings.signals.map((row) => (
       row.signal === "check_failed" || row.signal === "change_request" ? { ...row, enabled: false, unavailable: "no_github" as const }
-        : row.signal === "correction" ? { ...row, enabled: false, unavailable: "memory_off" as const }
-        : row.signal === "improvement" ? { ...row, enabled: false, unavailable: "analysis_off" as const } : row
+        : row.signal === "correction" ? { ...row, enabled: false, unavailable: "memory_off" as const } : row
     ));
     project.settings.dismissed = [{ id: "s9", discomfort: "Tab names come out wrong", basis: null, may_return: true }, { id: "s8", discomfort: "Bell too loud", basis: null, may_return: false }];
     await render(project);
     await press("[data-hide-ai-settings-open]");
     const sheet = q("[data-hide-ai-settings]");
     expect(sheet?.querySelector("[data-hide-ai-provider]")?.textContent).toContain("Hide AI is off or signed out");
-    expect(sheet?.querySelector("[data-hide-ai-provider-order]")?.textContent).toBe("Follows the order in Settings › Hide AI. At a usage limit, the next AI");
-    expect(sheet?.querySelector('[data-hide-ai-choice="quantity"]')?.getAttribute("data-hide-ai-choice-value")).toBe("normal");
-    expect(sheet?.textContent).toContain("Pressing the button fixes it on a branch or opens an issue");
-    await click("#hide-ai-quantity-few");
+    expect(sheet?.querySelector('[data-hide-ai-choice="quantity"]')?.getAttribute("data-hide-ai-choice-value")).toBe("few");
+    expect(sheet?.textContent).toContain("One at a time");
+    expect(sheet?.textContent).toContain("Press Fix it and an agent fixes it on its own branch.");
+    expect(sheet?.querySelector("[data-hide-ai-read-from]")).toBeNull();
+    await click("#hide-ai-quantity-many");
     await click("#hide-ai-apply_mode-auto_pr");
-    expect([...sheet!.querySelectorAll("[data-hide-ai-signal-group]")].map((row) => row.getAttribute("data-hide-ai-signal-group"))).toEqual(["session", "github"]);
-    const session = sheet?.querySelector('[data-hide-ai-signal-group="session"]');
-    expect(session?.textContent).toContain("Failed commands · agents stuck · my corrections · requests I repeat · memories not followed · problems left over in sessions · things to improve");
-    expect(session?.querySelector("[data-hide-ai-correction-off]")?.textContent).toBe("Memory is off, so my corrections and repeated requests aren't read");
-    expect(session?.querySelector("[data-hide-ai-analysis-off]")?.textContent).toBe("Things to improve are recorded only while the turn-end analysis is on");
-    expect(session?.querySelector("button")?.getAttribute("aria-checked")).toBe("true");
-    const github = sheet?.querySelector('[data-hide-ai-signal-group="github"]');
-    expect(github?.textContent).toContain("Not a GitHub repository");
-    expect(github?.querySelector("button")?.hasAttribute("disabled")).toBe(true);
-    expect(github?.querySelector("button")?.getAttribute("aria-checked")).toBe("false");
-    await click("#hide-ai-read-p-session");
     await click("[data-hide-ai-dismissed] button");
     expect(sheet?.querySelector("[data-hide-ai-dismissed] > button")?.textContent).toBe("2 skipped suggestions");
     expect([...sheet!.querySelectorAll("[data-hide-ai-dismissed-may-return]")].map((line) => line.textContent)).toEqual(["Comes back once if it piles up again", "Won't come back"]);
     await click('[data-hide-ai-restore="s9"]');
     expect(sent("suggestion_settings")).toEqual([
-      { workspace_id: "p", quantity: "few" },
+      { workspace_id: "p", quantity: "many" },
       { workspace_id: "p", apply_mode: "auto_pr" },
-      { workspace_id: "p", signal_group: { group: "session", enabled: false } },
     ]);
     expect(sent("suggestion_action")).toEqual([{ workspace_id: "p", id: "s9", action: "restore" }]);
     await click("[data-hide-ai-provider-chip]");
     expect(useUiStore.getState()).toMatchObject({ overlay: "settings", settingsTab: "hideAi" });
+  });
+
+  it("says a place an earlier choice keeps unread, until its switch turns it back on", async () => {
+    const project = suggestionsProject();
+    project.settings.signals = project.settings.signals.map((row) => (row.signal === "check_failed" || row.signal === "change_request" ? { ...row, enabled: false } : row));
+    await render(project);
+    await press("[data-hide-ai-settings-open]");
+    expect([...q("[data-hide-ai-settings]")!.querySelectorAll("[data-hide-ai-signal-group]")].map((row) => row.textContent)).toEqual(["This project doesn't read GitHub"]);
+    await click("#hide-ai-read-p-github");
+    expect(sent("suggestion_settings")).toEqual([{ workspace_id: "p", signal_group: { group: "github", enabled: true } }]);
   });
 
   it("names the agent standing in under ⚙ while Runs on is past the limit, and nothing in the head", async () => {
@@ -564,28 +589,36 @@ describe("the Hide AI tool", () => {
     await render(suggestionsProject({ rows: [
       suggestionRow("s1", { discomfort: "머지할 때마다 같은 절차를 말했어요", plan: { title: "Write the merge steps down", path: "docs/CONTRIBUTING.md", new_file: true, draft: "+ Merge in merge-order's order." } }),
       suggestionRow("s2"),
+      suggestionRow("s3", { discomfort: "테스트 명령을 매번 말했어요", plan: { title: "Name the test command", path: "AGENTS.md", new_file: false, draft: "+ Test with verify-web.sh." } }),
     ] }));
-    const row = q('[data-suggestion="s1"]')!;
-    expect(row.querySelector("[title]")?.textContent).toBe("Write the merge steps down");
-    expect(row.querySelector("[data-suggestion-reason]")?.textContent).toBe("머지할 때마다 같은 절차를 말했어요");
-    expect(row.querySelector("[data-suggestion-plan]")?.textContent).toContain("docs/CONTRIBUTING.md");
-    expect(row.querySelector("[data-suggestion-plan-new]")?.textContent).toBe("New file");
-    expect(row.querySelector("[data-suggestion-draft]")?.textContent).toBe("+ Merge in merge-order's order.");
-    expect(q('[data-suggestion-apply="pr"]')?.textContent).toBe("Fix CONTRIBUTING.md");
+    // The card is titled by the problem; the file and its exact words unfold with the conversations.
+    const card = q('[data-suggestion="s1"]')!;
+    expect(card.querySelector("h3")?.textContent).toBe("머지할 때마다 같은 절차를 말했어요");
+    expect(card.querySelector("[data-suggestion-better]")?.textContent).toBe("Write the merge steps down");
+    expect(card.querySelector("[data-suggestion-plan]")).toBeNull();
+    await click('[data-suggestion-toggle="s1"]');
+    expect(card.querySelector("[data-suggestion-plan]")?.textContent).toContain("docs/CONTRIBUTING.md");
+    expect(card.querySelector("[data-suggestion-plan-new]")?.textContent).toBe("New file");
+    expect(card.querySelector("[data-suggestion-draft]")?.textContent).toBe("+ Merge in merge-order's order.");
+    // A row says the result first, why, and names the file on its button.
+    const row = q('[data-suggestion="s3"]')!;
+    expect(row.querySelector("[title]")?.textContent).toBe("Name the test command");
+    expect(row.querySelector("[data-suggestion-reason]")?.textContent).toBe("테스트 명령을 매번 말했어요");
+    expect(row.querySelector("[data-suggestion-plan]")?.textContent).toContain("AGENTS.md");
+    expect(row.querySelector("[data-suggestion-apply]")?.textContent).toBe("Fix AGENTS.md");
     // A line written before plans keeps its fix sentence and the plain button.
     expect(q('[data-suggestion="s2"] [data-suggestion-fix]')?.textContent).toContain("fix s2");
     expect(q('[data-suggestion="s2"] [data-suggestion-apply="pr"]')?.textContent).toBe("Fix the docs");
   });
 
-  it("opens an offered Memory card to its text, its evidence and who picks the document", async () => {
-    await render(suggestionsProject({ rows: [
-      suggestionRow("m569", { source: "memory", discomfort: "premerge-check는 공용 잠금으로 한 번에 하나씩", cause: null, fix: null, memory: { body: "Run premerge-check under the shared lock.", human_sessions: 3, pulled_sessions: 0 } }),
-    ] }));
-    expect(q("[data-suggestion-memory-card]")?.textContent).toBe("You said it in 3 sessions");
-    expect(q("[data-suggestion-memory-body]")).toBeNull();
-    await click('[data-suggestion-toggle="m569"]');
-    expect(q("[data-suggestion-memory-body]")?.textContent).toBe("Run premerge-check under the shared lock.");
-    expect(q("[data-suggestion-memory-where]")?.textContent).toBe("The agent picks the document, and you see what changed before it merges");
+  it("draws a Memory bundle as one suggestion that lists its cards, and presses them together", async () => {
+    await render(suggestionsProject({ rows: [suggestionRow("m7", { source: "memory", discomfort: null, cards: BUNDLE })] }));
+    expect(container.querySelectorAll("[data-suggestion]")).toHaveLength(1);
+    expect(q('[data-suggestion="m7"] h3')?.textContent).toBe("Put 3 things you keep saying into the docs");
+    expect([...container.querySelectorAll("[data-suggestion-cards] li")].map((item) => item.textContent)).toEqual(["·card 7", "·card 9", "·card 12"]);
+    expect(q('[data-suggestion-toggle="m7"]')).toBeNull();
+    await click('[data-suggestion="m7"] [data-suggestion-apply]');
+    expect(sent("suggestion_action")).toEqual([{ workspace_id: "p", id: "m7", action: "apply" }]);
   });
 
   it("shows the applying agent's question with the way to its session, and links the agent by its pane", async () => {
@@ -670,7 +703,7 @@ describe("the Hide AI tool", () => {
     expect(sent("suggestion_action")).toEqual([{ workspace_id: "p", id: "s2", action: "sync_base" }]);
   });
 
-  it("draws a ready branch and a failed attempt under 고를 것 where the core puts them, ahead of new suggestions", async () => {
+  it("draws a ready branch as the card, and what else waits under it where the core puts it", async () => {
     await render(suggestionsProject({ rows: [
       suggestionRow("s1", ready("merge_sign_failed")),
       suggestionRow("s2", { group: "choose", state: "my_turn", attempt: { phase: "failed", started_at_unix_ms: 1, pr_number: null, url: null, agent_pane: null, failure: "no_change", purpose: "branch", reference: null, branch: null } }),
@@ -678,12 +711,63 @@ describe("the Hide AI tool", () => {
       suggestionRow("s4", { group: "applying", state: "hide_ai_working", attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch", reference: null, branch: null } }),
     ] }));
     const ids = (group: string) => [...document.querySelectorAll(`[data-suggestions-group="${group}"] [data-suggestion]`)].map((row) => row.getAttribute("data-suggestion"));
-    expect(ids("choose")).toEqual(["s1", "s2", "s3"]);
+    expect(q("[data-suggestion-card]")?.getAttribute("data-suggestion")).toBe("s1");
+    expect(ids("choose")).toEqual(["s2", "s3"]);
     expect(ids("applying")).toEqual(["s4"]);
     // A pressed row offers its decision, never the fix it was offered with.
     expect(q('[data-suggestion="s1"] [data-suggestion-apply]')).toBeNull();
     expect(q('[data-suggestion="s1"] [data-suggestion-fix]')).toBeNull();
     expect(q('[data-suggestion="s2"] [data-suggestion-retry="s2"]')).not.toBeNull();
     expect(q('[data-suggestion="s3"] [data-suggestion-apply="pr"]')).not.toBeNull();
+  });
+
+  it("says in how many conversations a problem was seen, past the ones it lists, and offers those from the card", async () => {
+    const at = Date.now();
+    const seen = (session: string) => ({ kind: "session" as const, signal: "correction" as const, improvement: null, agent: "claude", session_id: session, pr_number: null, url: null, at_unix_ms: at, gone: false, reference: null, given: null, excerpt: null, unreadable: false });
+    await render(suggestionsProject({ rows: [suggestionRow("s1", { sessions: 23, evidence: [seen("a"), seen("b")] })] }));
+    expect(q("[data-suggestion-seen]")?.textContent).toBe("In 23 conversations");
+    expect(q('[data-suggestion-toggle="s1"]')?.textContent).toBe("See the conversations");
+    await click('[data-suggestion-toggle="s1"]');
+    expect(document.querySelectorAll("[data-suggestion-evidence]")).toHaveLength(2);
+    expect(q('[data-suggestion-toggle="s1"]')?.textContent).toBe("Fold");
+  });
+
+  it("keeps the card on the suggestion being fixed when another is offered meanwhile, and gives it back to what waits for the operator", async () => {
+    const working = suggestionRow("s1", { group: "applying", state: "hide_ai_working", attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch", reference: null, branch: null } });
+    const card = () => q("[data-suggestion-card]")?.getAttribute("data-suggestion");
+    await render(suggestionsProject({ rows: [suggestionRow("s2"), working] }));
+    expect(card()).toBe("s1");
+    expect(q('[data-suggestions-group="choose"] [data-suggestion="s2"]')).not.toBeNull();
+    await render(suggestionsProject({ rows: [suggestionRow("s3", ready(null)), suggestionRow("s2"), working] }));
+    expect(card()).toBe("s3");
+    // An open pull request waits elsewhere, so what is new comes before it.
+    const reviewed = suggestionRow("s4", { group: "applying", state: "my_turn", attempt: { phase: "pr_open", started_at_unix_ms: 1, pr_number: 9, url: null, agent_pane: null, failure: null, purpose: "pr", reference: null, branch: null } });
+    await render(suggestionsProject({ rows: [suggestionRow("s2"), reviewed] }));
+    expect(card()).toBe("s2");
+  });
+
+  it("says nothing waits before today's run too, once an earlier one looked", async () => {
+    await render(suggestionsProject({ status: "idle", rows: [] }));
+    expect(q('[data-suggestions-status="idle"]')?.textContent).toContain("No suggestions right now");
+  });
+
+
+  it("says a ready fix waits for the merge, with what it changed and what Hide does after", async () => {
+    await render(suggestionsProject({ rows: [suggestionRow("s1", ready(null))] }));
+    expect(q("[data-suggestion-ready]")?.textContent).toBe("Fixed. Merge it and it is done");
+    expect([...document.querySelectorAll("[data-suggestion-branch-name]")].map((file) => file.textContent)).toEqual(["AGENTS.md+4−1", "docs/a.md+2−0"]);
+    expect(q('[data-suggestion-hint="ready"]')?.textContent).toContain("watches whether it happens again");
+    expect(q('[data-suggestion-branch-view="s1"]')?.textContent).toBe("See what changed");
+    // A Memory card's fix is not watched after its merge, and nothing says it is.
+    await render(suggestionsProject({ rows: [suggestionRow("m7", { source: "memory", ...ready(null) })] }));
+    expect(q("[data-suggestion-ready]")).not.toBeNull();
+    expect(q('[data-suggestion-hint="ready"]')).toBeNull();
+  });
+
+  it("keeps the card while Hide AI works on it, with no second button to press", async () => {
+    await render(suggestionsProject({ rows: [suggestionRow("s1", { group: "applying", state: "hide_ai_working", attempt: { phase: "working", started_at_unix_ms: Date.now(), pr_number: null, url: null, agent_pane: null, failure: null, purpose: "branch", reference: null, branch: null } })] }));
+    expect(q("[data-suggestion-card]")?.getAttribute("data-suggestion")).toBe("s1");
+    expect(q("[data-suggestion-apply]")).toBeNull();
+    expect(q('[data-suggestions-group="applying"]')).toBeNull();
   });
 });

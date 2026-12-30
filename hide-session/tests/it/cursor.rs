@@ -300,15 +300,6 @@ fn labels_archive_and_search_share_native_graph_and_checkpoint_ownership() {
     );
     assert!(sessions[0].title.is_none());
     assert_eq!(sessions[0].event_count, 2);
-    assert_eq!(
-        hide_session::SessionCatalog::filtered(
-            &sessions,
-            hide_session::SessionFilter::Cursor,
-            "conversation"
-        )
-        .len(),
-        1
-    );
     let activity = hide_session::session_activity::read(
         &hide_session::Accounts::new(fixture.home.path()),
         &hide_session::session_activity::SessionActivityRequest {

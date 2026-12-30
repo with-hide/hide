@@ -4,6 +4,7 @@ import { overReadings } from "./usageModel";
 import { ASKS, missionsOnWire, refusalOf, type AgentGroup, type NoticeStanding, type PhoneDevice, type PhoneMessage, type PhoneNotices, type PhoneUsage, type ServerFrame } from "./protocol";
 import { RelaySocket } from "./relaySocket";
 import { Acks, ASKS_ACKS } from "./acks";
+import { Outgoing } from "./outgoing";
 import { awayClock, type Away } from "./link";
 import { dropFrames, FIRST_LISTS_PING, keepFrame, KEPT_TYPES, type KeptFrame } from "./keptList";
 
@@ -142,23 +143,25 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     const finishTurn: Presence["finishTurn"] = (done) => new Promise((settle) => {
       if (ws.readyState !== WebSocket.OPEN) return settle(false);
       asked.set(done.request_id, settle);
-      try { ws.send(JSON.stringify(done)); } catch { ws.close(); }
+      if (!out.press(done)) answered(done.request_id, false);
     });
     const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...said, ...(whole ? { whole } : {}), finishTurn });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
     // It asks to be paced like the phone's own session, and confirms what it reads to a computer that does (`acks.ts`).
     const acks = new Acks();
-    const confirm = (ack: string) => {
+    const put = (text: string) => {
       if (ws.readyState !== WebSocket.OPEN) return;
-      try { ws.send(ack); } catch { ws.close(); }
+      try { ws.send(text); } catch { ws.close(); }
     };
-    ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential, ...ASKS_ACKS, ...ASKS }));
-    const read = (event: MessageEvent) => {
+    // It counts what it sends as the session does (`outgoing.ts`); it sends no file and no sound.
+    const out: Outgoing = new Outgoing(put, () => out.ping(FIRST_LISTS_PING), () => undefined);
+    ws.onopen = () => out.first({ client_kind: "phone", token: host.credential, ...ASKS_ACKS, ...ASKS });
+    const read = (text: string) => {
       heard = Date.now();
       try {
-        const frame = JSON.parse(String(event.data)) as ServerFrame;
-        if (frame.type === "hello") { acks.hello(frame); attempt = 0; clock.rest(); lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}), finishTurn }); ws.send(JSON.stringify({ type: "ping", id: FIRST_LISTS_PING })); }
+        const frame = JSON.parse(text) as ServerFrame;
+        if (frame.type === "hello") { acks.hello(frame); attempt = 0; clock.rest(); lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}), finishTurn }); out.ping(FIRST_LISTS_PING); }
         if (frame.type === "pong" && !whole) {
           whole = true;
           dropFrames(host, KEPT_TYPES.filter((type) => type !== "usage" && !came.has(type)));
@@ -173,14 +176,13 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
         if (said !== before && said.gathered) tell();
         // The computer closes the socket once it hears that its refusal was read (`Acks.refused`).
         if (frame.type === "refused") { acks.refused(); denied = frame.reason !== "mobile_off"; revoked = refusalOf(frame.reason) === "revoked"; if (!denied) clock.refused(); }
+        out.heard(frame);
       } catch { ws.close(); }
     };
-    ws.onmessage = (event) => acks.take(() => read(event), confirm);
+    ws.onmessage = (event) => { const text = String(event.data); acks.take(text, () => read(text), put); };
     const health = () => {
       if (Date.now() - heard >= 30_000) { ws.close(); return; }
-      if (ws.readyState === WebSocket.OPEN) {
-        try { ws.send(JSON.stringify({ type: "ping", id: 0 })); } catch { ws.close(); return; }
-      }
+      out.ping(FIRST_LISTS_PING);
       timer = setTimeout(health, 10_000);
     };
     timer = setTimeout(health, 10_000);

@@ -263,6 +263,12 @@ struct StoredUiState {
     /// as a choice, so a key of its own is what lets a 24 chosen since stay.
     #[serde(default, skip_serializing)]
     agent_sleep_after_hours: Option<u32>,
+    /// Absent while no agent switches accounts by itself.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::model::AutoSwitchSettings::is_empty"
+    )]
+    auto_switch: crate::model::AutoSwitchSettings,
     /// Absent in a store written before issue sources could be chosen, which
     /// loads every project at its default source.
     #[serde(default)]
@@ -621,14 +627,17 @@ pub fn load(path: &Path) -> LoadedState {
     }
 }
 
-/// The choices the panes' agents were started with, for the engine, which
-/// reads them before the core starts and leaves a file it cannot read to the
-/// core's [`load`].
-pub(crate) fn pane_launches(path: &Path) -> BTreeMap<String, crate::model::PaneLaunch> {
+/// What the engine resumes its agents by, which it reads before the core
+/// starts, leaving a file it cannot read to the core's [`load`]: the choices
+/// the panes' agents were started with, and the conversations Hide carried
+/// between accounts.
+pub(crate) fn resumes(
+    path: &Path,
+) -> (BTreeMap<String, crate::model::PaneLaunch>, BTreeSet<String>) {
     fs::read(path)
         .ok()
         .and_then(|bytes| decode(&bytes).ok())
-        .map(|(state, _, _)| state.pane_launches)
+        .map(|(state, _, _)| (state.pane_launches, state.agent_sleep.carried_sessions()))
         .unwrap_or_default()
 }
 
@@ -960,6 +969,7 @@ fn decode(bytes: &[u8]) -> Result<LoadedState, String> {
                     stored.issue_settings.default_agent.as_deref(),
                 )
             }),
+            auto_switch: stored.auto_switch,
             issue_settings: stored.issue_settings.settings,
             conductor_settings,
             agent_permissions,
@@ -1169,6 +1179,7 @@ pub fn save(
         )),
         agent_sleep_after_hours: None,
         project_issue_sources: state.project_issue_sources.clone(),
+        auto_switch: state.auto_switch.clone(),
         issue_settings: StoredIssueSettings {
             settings: state.issue_settings.clone(),
             default_agent: None,
@@ -2366,6 +2377,10 @@ mod tests {
         state
             .agent_permissions
             .insert("claude-code".into(), AgentPermission::Ask);
+        state.auto_switch = crate::model::AutoSwitchSettings {
+            agents: ["codex".to_owned()].into(),
+            skipped: ["codex/p-work".to_owned()].into(),
+        };
         state.device_agent_permissions.insert(
             "mini".into(),
             [(
@@ -2378,6 +2393,7 @@ mod tests {
         let (restored, _sizes, disposition) = load(&path);
         assert_eq!(disposition, LoadDisposition::Loaded);
         assert_eq!(restored.agent_permissions, state.agent_permissions);
+        assert_eq!(restored.auto_switch, state.auto_switch);
         assert_eq!(
             restored.device_agent_permissions,
             state.device_agent_permissions
@@ -2439,9 +2455,9 @@ mod tests {
             LoadDisposition::Unrecognized(vec![UnrecognizedField::AgentPermissions])
         );
         let asks = |permissions: &crate::agent_permission::AgentPermissions| {
-            ["claude-code", "codex", "grok", "omp", "antigravity", "pi"]
-                .into_iter()
-                .all(|agent| permissions.get(agent) == Some(&AgentPermission::Ask))
+            hide_agent_adapter::ADAPTERS
+                .iter()
+                .all(|row| permissions.get(row.id) == Some(&AgentPermission::Ask))
         };
         assert!(
             asks(&state.agent_permissions),

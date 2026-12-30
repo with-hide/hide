@@ -1,0 +1,26 @@
+│                                                           grounded-citations                                         │
+│                                                           social-media: xurl                                         │
+│                                                           software-development: codebase-inspection, dogfood, +6     │
+│                                                           more                                                       │
+│                                                           web: blocked-page-recovery                                 │
+│                                                                                                                      │
+│                                                           16 tools · 46 skills · /help for commands                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+Welcome to Hermes Agent! Type your message or /help for commands.
+✦ Tip: /statusbar indicator kaomoji|emoji|unicode|ascii picks the TUI busy-indicator style shown during agent runs.
+
+
+
+────────────────────────────────────────
+❯ PLAIN typed
+────────────────────────────────────────
+
+────────────────────────────────────────
+☤ Hermes
+REPLY ok
+────────────────────────────────────────
+──────────────────────────────────────────────────────────────────────────────────────────────── 로그인 카드 만들기 #3 ─
+❯ What changed in this repo recently?
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☤ journey-model · 1.05K/200K · [░░░░░░░░░░] 1% · ◎ 20.0% · ◷ 0.0s · ↑ 2845 t/s · 9s · ⏲ 0s · ✓ 0s

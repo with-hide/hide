@@ -9,6 +9,7 @@ Pi and omp have no command hook; their extension point is a module in the user e
 omp is a fork of Pi with the same extension shape, so Hide writes one source, `hide-agent-hooks/src/pi_extension/extension.js`, as `hide.ts` into `~/.pi/agent/extensions/` and `~/.omp/agent/extensions/`, beside any `herdr-agent-state.ts` and `herdr-omp-agent-state.ts` an earlier build's Herdr integration left there, and nothing else of either agent's (PRD pi-omp-extension D-01).
 `hide-agent-hooks/src/pi_extension.rs` declares both files on the owned script file of `hide-agent-hooks/src/plugin.rs`, which writes, judges and removes them by the same code.
 The first line, `// hide-extension@<version> sha256=<hash of the rest>`, proves the file is Hide's, carries its version and shows whether it was edited; the body holds `const HELPER`, `const AGENT = "pi"` or `"omp"` and `const VERSION`, and the two files differ only in `AGENT`, so the other agent's file copied into a folder reads Outdated and is replaced.
+A script made from these templates, Hermes's and OpenCode's too, has LF line ends whatever the checkout it was built from has, and one a `__HIDE_...__` placeholder is left in is refused before anything is written, with an error that names the placeholder (`PluginFile::filled` and `whole`).
 The file is plain JavaScript that is also TypeScript, as Herdr's own extension for these agents is, so both hosts load it without a build step.
 It is written on Windows too: on a `windows-latest` runner on 2026-10-11, Pi 1.0.4 (Node 22) and omp 18.7.0 (Bun 1.3.14) loaded an extension from `%USERPROFILE%\.pi\agent\extensions` and `%USERPROFILE%\.omp\agent\extensions`, emitted `session_start` to it, and its `spawn` of an absolute `.exe` path with no shell crossed stdin and stdout and ended with `SIGKILL`; `hide-agent-hooks/tests/it/windows_scripts.rs` runs this build's file for both in Node on Windows against the real helper in a folder whose name has a space, a quote, brackets and a `$`, with the session file named by a `C:\` path as Windows reports it.
 A session file counts as saved when it is absolute in either system's spelling (`path.posix.isAbsolute` or `path.win32.isAbsolute`, the check Herdr's own Pi integration makes), so the same string is judged alike on every system; a relative path is an unsaved session.
@@ -35,7 +36,6 @@ Each handler calls `hide-agent-hooks <pi|omp> <start|prompt|confirm|tool|subagen
   A script tool that calls other tools, as the `eval` of omo, a program built on Pi, calls `bash`, brings their results to the same event under ids of their own; such a result goes to the script and is never a message, so it carries no letter and the script's own result does (measured with omo 5.1.193 on 2026-12-26: a letter added to the inner result was never confirmed, held every later letter for ten minutes and came again with the next prompt).
 - `tool_call` sends a `bash` call that can hand a result to the system opener to the [opener guard](guards.md#the-opener-guard), and returns `{block: true, reason}`, which the host hands to the model as the tool's result.
   While some project of the machine has a protection on, every shell, read and write tool of the guards' list goes to the helper too, for the [project guardrails](guards.md#project-guardrails), and while the pane's plan waits for review or a mission binds the agent, every shell and write tool ([the pane's plan record](guards.md#the-panes-plan-record)); the extension reads the policy file and the plan's record again only when they change, so with neither it starts no helper for them (PRD agent-guardrails B27).
-  The text omp or omo runs in `eval` is judged as [any agent's inline code](guards.md#project-guardrails) is, by its language's `python3 -c`, `node -e`, `ruby -e` or `julia -e`; a tool the code calls (omo's `tool.bash`) comes to the same event and is judged there as itself.
 - `ui_prompt_start` and `ui_prompt_end`, which Pi sends around a dialog or a panel an extension opens (`ctx.ui.select`, `confirm`, `input`, `editor` and `custom`; 1.0.4 has them, omp does not), report the pane's turn as waiting for the person and then as it is by the time it closes: a run that settled meanwhile as done, and a turn that had finished as finished still.
   A panel drawn over the screen takes the keys while the empty prompt stays on show under it, so no read of the screen can tell a letter's bell to stay out; this report does.
   Pi sends the panel's end itself, so neither the session file's end of the turn under it nor the screen ends the wait (`Hooks::ends_waits`); a report Hide did not take is made up to three times, since no later event would say it.
@@ -44,24 +44,22 @@ Each handler calls `hide-agent-hooks <pi|omp> <start|prompt|confirm|tool|subagen
 
 ### The tools the guards judge
 
-The guards' own list (`hide_agent_hooks::guardrails::payload`), which the kit writes into the extension, holds every built-in tool of Pi 1.9.1 and omp 19.4.11, judged or not; one in neither part is one nobody has decided on.
+The built-in tools of Pi 1.9.1 and omp 19.4.11; what being judged means and what no guard sees is [one rule for every agent](guards.md#what-the-guards-judge).
 
 | Tool | Judged as |
 | --- | --- |
 | `bash`; Pi's `powershell`, off unless a start names it | a shell command, the second read as PowerShell |
-| `eval` of omp and omo | the shell command that runs the same text inline, by its language |
-| `edit`, `write` | a write of the files it names; refused where Hide cannot read which |
+| `eval` of omp and omo | code run inline, by its language's `python3 -c`, `node -e`, `ruby -e` or `julia -e` |
+| `edit`, `write` | a write of the files it names |
 | omp's `ast_edit`; its `lsp` where it renames, applies a code action or sends a request of its own | a change to files it does not name one by one: under a waiting plan refused, with Guard files on refused unless it names one file, and for the other two protections judged by the folder it names |
 | `read` | a read of that file |
-| Pi's `find`, `grep`, `ls`; omp's other tools (`OMP_UNJUDGED`): search, questions, plans, waits, services, its own notes, memory and skills | not judged, as such tools of every agent; `github` and `gitlab`, off by default, can push |
+| Pi's `find`, `grep`, `ls`; omp's other tools (`OMP_UNJUDGED`), a tool of omo's own names | not judged; `github` and `gitlab`, off by default, can push |
 | omp's `task` and `debug` | not judged: the first starts an agent whose own calls are, the second runs a program as a script a shell runs does |
-
-A tool of omo's own names, of another extension or of an MCP server is not judged.
 
 ### An agent kept open through an update
 
 An agent runs the script it loaded until it is started again, and Hermes's background process longer than any pane, so an update of Hide finds older scripts at work.
-The helper answers every version from the oldest answered to its own (`PluginFile::oldest_answered`: 15 for Pi and omp, the extension of Hide 1.2.0, and 2 for Hermes): the guards, the letters, the guidance, Memory, the counts and the turns go on as before the update.
+The helper answers every version from the oldest answered to its own (`PluginFile::oldest_answered`: 15 for Pi and omp, the extension of Hide 1.2.0, 2 for Hermes and 1 for OpenCode, which loads a changed plugin again by itself): the guards, the letters, the guidance, Memory, the counts and the turns go on as before the update.
 
 - What an older script does not say is taken as not said, so some things come only once the agent is started again (19 was never released):
 
@@ -71,7 +69,7 @@ The helper answers every version from the oldest answered to its own (`PluginFil
   | An omp `edit` of several files or by a patch, with a protection on | refused, since these hand on none of its names; one file in each call goes on | judged by its files |
   | The opener guard | holds | holds |
   | Letters while it works, guidance, Memory | go on | go on |
-  | A letter at rest | with the next prompt, not rung: these never say whether something covers the prompt | rung; Hermes is rung by no version |
+  | A letter at rest | with the next prompt, not rung: these never say whether something covers the prompt | rung; Hermes by plugin 4 and later |
   | What a Hermes model call spends | | counted from plugin 3; one process of plugin 2 counts none of its panes' |
   | Writes while its plan waits for review | held only while some project of the machine has a protection on, since these never look at the pane's plan record | held |
 
@@ -81,11 +79,11 @@ The helper answers every version from the oldest answered to its own (`PluginFil
 - The oldest answered version is raised only when a request such a script sends, or an answer it reads, means something else; a word added beside them is no reason.
   `hide-agent-hooks/tests/it/kept_open.rs` runs earlier scripts, in the bytes Hide wrote then (`tests/fixtures/kept-open/`), against the helper, so a change that breaks one fails there; raising a script's version takes a copy of the one before it, or a line in that test that says why it needs none.
 - A script older than that, of a newer Hide than the helper's, or that names no version gets nothing: no guard, no letter, no bell; what a Hermes model call spent is counted all the same.
-  Each of its turns leaves a hook failure that says to start the agent again, for Hermes under the pane that shows the conversation, and Settings and `hide doctor` show it until the next report of any pane's hook that succeeds; `hide inbox` still reads its letters.
+  Each of its turns leaves a hook failure that says to start the agent again, for Hermes under the pane that shows the conversation, and Settings and `hide-agent-hooks doctor` show it until the next report of any pane's hook that succeeds; `hide inbox` still reads its letters.
 
 Each handler has a budget: 1.85 seconds for a prompt (the Claude Code prompt hook's), 2.5 seconds for a tool call (the opener guard's), 1.5 seconds for a tool result's letters, 2 seconds for a confirmation or a count and 8 seconds for the guidance read at a session's start.
 Both hosts wait on a handler far longer (omp blocks the tool call after 30 seconds), so the extension enforces them: past the budget the helper is killed, the prompt goes on unchanged and the tool call runs.
-At most eight helpers run at once; a call skipped at that cap or given up on is counted and passed on the next call, which records it in the private delivery diagnostic (cause `plugin`), since the extension has no log of its own and a handler's output reaches nobody who could act on it; the `plugin` cause also records a prompt whose host gave no usable session id for Memory.
+At most sixteen helpers run at once; a call skipped at that cap or given up on is counted and passed on the next call, which records it in the private delivery diagnostic (cause `plugin`), since the extension has no log of its own and a handler's output reaches nobody who could act on it; the `plugin` cause also records a prompt whose host gave no usable session id for Memory.
 Every callback catches its own error, since a throw from a timer callback ends an omp session.
 A letter to a resting Pi or omp rings as it does for the other agents: the doorbell types one line into its empty prompt, and the turn that line opens brings the letter in Hide's hidden message ([What Pi's and omp's screens do with the line](../delivery/intake.md#what-pis-and-omps-screens-do-with-the-line)).
 The helper names each prompt by its digest, so the core gives the letters to the bell's own turn and tells the operator's prompt only how many wait ([Recognizing the bell](../delivery/bell-and-composer.md#recognizing-the-bell)); a prompt the core had no time to answer is asked for again at the turn's next tool result ([A letter its prompt hook did not bring](../delivery/letters-while-working.md#a-letter-its-prompt-hook-did-not-bring)).

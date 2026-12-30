@@ -9,7 +9,7 @@ import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { HEAD, card, keyOf, pr, project, standing } from "./prFixture";
 import type { LookResultState, PhonePr, PhonePrFeedback, PrFileChange, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn, ON_VIEW } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, pageRoot, pairOn, ON_VIEW } from "./testPage";
 
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -30,7 +30,7 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close() {}
 }

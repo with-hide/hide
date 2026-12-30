@@ -25,6 +25,11 @@ use crate::report::HookStatusReport;
 
 pub mod install;
 
+/// Refuses a caller under an agent's shared process whose conversation no
+/// pane shows, while a pane of that agent's that just opened has not said
+/// yet what it shows: ask again in a moment.
+pub const PANE_OPENING: &str = "pane_opening";
+
 /// Where a runtime hook can hand letters to its model.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]

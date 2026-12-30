@@ -11,6 +11,7 @@ import type { RowMark, StatusTone, RequestVerb, SubagentRow } from "../snapshot"
 import { useShellStore } from "../store";
 import { taskFoldKey } from "../taskList";
 import { useUiStore } from "../ui";
+import { AskSheetCases } from "./AskSheetCases";
 import { TurnCardCases } from "./TurnCardCases";
 import { listedPull, REFERENCE_FOLDS, sidebarScene } from "./sceneData";
 import type { SceneParams } from "./SidebarScene";
@@ -311,6 +312,7 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
     document.documentElement.style.setProperty("--interface-scale", String(scale));
   }, [fixture, theme, scale, turnRow, resting]);
   // state=turn-card: the turn card opened on three sessions' facts (docs/UI_BEHAVIOR.md, the turn card).
+  if (kind === "pane-header" && state === "ask-sheet") return <AskSheetCases seed={fixture.agents[0]!} />;
   if (kind === "pane-header" && state === "turn-card") return <TurnCardCases seed={fixture.agents[0]!} />;
   // state=widths: one head, its PR, children and finished mission, at each width its chips fold at (docs/UI_BEHAVIOR.md, Agent panes).
   if (kind === "pane-header" && state === "widths") {

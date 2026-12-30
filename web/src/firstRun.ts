@@ -95,7 +95,7 @@ export function underHome(path: string, home: string | null): string {
 /**
  * What Continue changes on this Mac: for each agent left on, the files and
  * folders its pieces are written to (the hook file or its plugin or
- * extension, the skill), one row per place, so a skill
+ * extension, with the settings that turn it on, the skill), one row per place, so a skill
  * folder agents share is one row naming them all; then the `hide` command's
  * link. Each place is where the kit reports it, with the account home as `~`
  * (B11, D-26). A piece the agent does not have here (`absent`) writes nothing.
@@ -109,10 +109,13 @@ export function whatChanges(agents: readonly KitAgent[], on: ReadonlySet<string>
     const pieces: (KitPiece | null | undefined)[] = [agent.hook, agent.skill];
     for (const piece of pieces) {
       if (!piece || piece.state === "absent" || !piece.location) continue;
-      const path = underHome(piece.location, home);
-      const shared = rows.find((row) => row.path === path);
-      if (shared) shared.labels.push(agent.label);
-      else rows.push({ path, labels: [agent.label] });
+      for (const place of [piece.location, piece.settings]) {
+        if (!place) continue;
+        const path = underHome(place, home);
+        const shared = rows.find((row) => row.path === path);
+        if (shared) shared.labels.push(agent.label);
+        else rows.push({ path, labels: [agent.label] });
+      }
     }
   }
   return { rows, cli: cli === null ? null : underHome(cli, home) };

@@ -17,14 +17,14 @@
 //! (`docs/agent-hooks/installing.md`, Profile accounts); an omp profile or a
 //! `PI_CODING_AGENT_DIR` folder no Hide profile names gets none (PRD non-goal).
 
-use hide_agent_adapter::AgentId;
+use hide_agent_adapter::{AgentId, PluginDialect};
 
 use crate::plugin::{Language, Plugin, PluginFile};
 
 /// The extension's version: the marker's, and the one the extension tells the
 /// helper. Raise both when the text or the helper protocol changes.
-pub const VERSION: u32 = 20;
-const VERSION_TEXT: &str = "20";
+pub const VERSION: u32 = 22;
+const VERSION_TEXT: &str = "22";
 
 /// The oldest extension the helper still answers. An agent runs the one it
 /// loaded until it is started again, so an update of Hide finds older ones at
@@ -43,7 +43,7 @@ const TEMPLATE: &str = include_str!("pi_extension/extension.js");
 
 pub const PI: PluginFile = PluginFile {
     agent: "Pi",
-    noun: "extension",
+    noun: PluginDialect::Pi.noun(),
     language: Language::JavaScript,
     own_folder: None,
     source_name: SOURCE_NAME,
@@ -60,7 +60,7 @@ pub const PI: PluginFile = PluginFile {
 
 pub const OMP: PluginFile = PluginFile {
     agent: "omp",
-    noun: "extension",
+    noun: PluginDialect::Omp.noun(),
     language: Language::JavaScript,
     own_folder: None,
     source_name: SOURCE_NAME,
@@ -78,11 +78,13 @@ pub const OMP: PluginFile = PluginFile {
 pub const PI_PLUGIN: Plugin = Plugin {
     files: &[PI],
     listing: None,
+    replaces: None,
 };
 
 pub const OMP_PLUGIN: Plugin = Plugin {
     files: &[OMP],
     listing: None,
+    replaces: None,
 };
 
 #[cfg(test)]

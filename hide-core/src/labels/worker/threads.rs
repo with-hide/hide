@@ -53,11 +53,12 @@ pub(crate) struct ThreadLabel {
     pub(crate) title: Option<String>,
     /// The line of the turn that runs, at its start.
     pub(crate) working_line: Option<String>,
-    /// At a turn's end, the reply it read.
-    pub(crate) reply: Option<u64>,
-    /// That reply's line and whether it asks, when the judgment stands for
-    /// the thread's newest turn.
-    pub(crate) verdict: Option<(String, bool)>,
+    /// At a turn's end, the reply it read and how it ended, though a newer
+    /// turn may have begun since.
+    pub(crate) reply: Option<(u64, LabelEnd)>,
+    /// That reply's line, when the judgment stands for the thread's newest
+    /// turn.
+    pub(crate) line: Option<String>,
     /// The questions of the thread's sessions that reply relayed.
     pub(crate) relayed: Vec<(String, u64)>,
 }
@@ -65,13 +66,13 @@ pub(crate) struct ThreadLabel {
 /// What a judgment of thread `number`'s turn says of it, read from its
 /// record once the judgment landed: the goal as its title and, when the
 /// judgment stands for the thread's newest turn (`current`), the turn
-/// start's line while the turn works or the turn end's line and question of
-/// `reply`; the questions that reply relayed in any case.
+/// start's line while the turn works or the turn end's line of `reply`; how
+/// that reply ended (`end`) and the questions it relayed in any case.
 pub(super) fn thread_label(
     number: u64,
     record: &PaneRecord,
     phase: super::super::analysis::AnalysisPhase,
-    reply: Option<u64>,
+    (reply, end): (Option<u64>, LabelEnd),
     relayed: Vec<(String, u64)>,
     current: bool,
 ) -> ThreadLabel {
@@ -81,10 +82,10 @@ pub(super) fn thread_label(
         number,
         title: record.goal.clone(),
         working_line: line.clone().filter(|_| phase == AnalysisPhase::TurnStart),
-        reply: reply.filter(|_| phase == AnalysisPhase::TurnEnd),
-        verdict: line
-            .filter(|_| phase == AnalysisPhase::TurnEnd && reply.is_some())
-            .map(|line| (line, record.end == Some(LabelEnd::Question))),
+        reply: reply
+            .filter(|_| phase == AnalysisPhase::TurnEnd)
+            .map(|reply| (reply, end)),
+        line: line.filter(|_| phase == AnalysisPhase::TurnEnd && reply.is_some()),
         relayed,
     }
 }
@@ -226,14 +227,14 @@ impl LabelWorker {
             relayed.extend(label.relayed.iter().cloned());
             relayed.sort_unstable();
             relayed.dedup();
-            let (reply, verdict) = match label.reply {
-                Some(_) => (label.reply, label.verdict.clone()),
-                None => (held.reply, held.verdict.take()),
+            let (reply, line) = match label.reply {
+                Some(_) => (label.reply, label.line.clone()),
+                None => (held.reply, held.line.take()),
             };
             *held = ThreadLabel {
                 relayed,
                 reply,
-                verdict,
+                line,
                 ..label
             };
             return;

@@ -8,6 +8,7 @@
 //   as a finger comes down.
 
 import { standsAt } from "../components/ui/sheet-pull";
+import { fromEnd } from "../conversationScroll";
 import { LONG_PRESS_MS } from "../lib/useLongPress";
 import { layerOpen } from "./appBack";
 import { tellRiding, type Riding } from "./appBridge";
@@ -128,9 +129,8 @@ function riding(page: Document, pressed: EventTarget | null, up: boolean): Ridin
   const column = page.querySelector("[data-phone-page='top'] [data-phone-box]")?.parentElement;
   const foot = column?.querySelector("[data-phone-over-box]:not(:empty), [data-phone-box]");
   if (!column || !foot) return null;
-  const talk = column.querySelector("[data-phone-talk]");
-  const words = talk?.querySelector("[data-desk-thread-conversation]") ?? talk;
+  const talk = column.querySelector<HTMLElement>("[data-phone-talk]");
+  const words = talk?.querySelector<HTMLElement>("[data-desk-thread-conversation]") ?? talk;
   const under = talk?.getBoundingClientRect().top ?? 0;
-  const over = words ? words.scrollHeight - words.clientHeight : 0;
-  return { under, from: words && over > 0 && over - words.scrollTop < 1 ? under : foot.getBoundingClientRect().top };
+  return { under, from: words && words.scrollHeight > words.clientHeight && fromEnd(words) < 1 ? under : foot.getBoundingClientRect().top };
 }

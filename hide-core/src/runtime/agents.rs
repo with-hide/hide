@@ -2245,8 +2245,9 @@ impl Runtime {
     /// Marks the tabs that exist only to hold delegated children, and asks
     /// the engine to move any child still sharing its parent's tab into one,
     /// and any session a bot thread started into that thread's tab
-    /// (`desk::thread_tab`): the one step that places a pane Hide did not
-    /// open where it goes.
+    /// (`desk::thread_tab`), and files the tab of a spawn that names a group
+    /// (`spawn_group`): the one step that places a pane Hide did not open
+    /// where it goes.
     ///
     /// Detection is the same on every pass, so a child that arrives while
     /// Hide is running and a child already split when Hide started are the
@@ -2254,7 +2255,9 @@ impl Runtime {
     /// owning split geometry and the PTY size, so the pane is really moved
     /// rather than merely left undrawn (PRD D-15).
     pub(super) fn relocate_delegated_child_panes(&mut self) -> bool {
-        self.relocate_panes_at(unix_milliseconds())
+        let now = unix_milliseconds();
+        let asked = self.relocate_panes_at(now);
+        self.place_grouped_spawns(now) | asked
     }
 
     /// The placing pass at `now`, the moment each retry interval is judged
@@ -2499,14 +2502,19 @@ impl Runtime {
     /// placing pass after that asks it, but a quiet machine brings none, so
     /// the operation tick runs the pass once for each interval that ended
     /// since it last looked. A move still refused is asked again by that
-    /// pass and looked at once more an interval later, never in between.
+    /// pass and looked at once more an interval later, never in between. A
+    /// spawn whose checkout had no room for its group is tried again by the
+    /// same interval.
     pub(crate) fn tick_relocation_retries(&mut self, now_unix_ms: u64) -> bool {
         let since = std::mem::replace(&mut self.relocation_retries_looked_ms, now_unix_ms);
         let due = self.pane_relocations_in_flight.values().any(|asked| {
             let at = asked.asked_at.saturating_add(RELOCATION_RETRY_INTERVAL_MS);
             asked.join.is_none() && since < at && at <= now_unix_ms
         });
-        due && self.relocate_panes_at(now_unix_ms)
+        let asked = due && self.relocate_panes_at(now_unix_ms);
+        let grouped =
+            self.spawn_groups.due(since, now_unix_ms) && self.place_grouped_spawns(now_unix_ms);
+        asked | grouped
     }
 
     /// Whether a bot thread session's join holds `tab` (`JoinHold`).
@@ -2674,6 +2682,16 @@ impl Runtime {
         if let Some(limit) = payload.usage_limit {
             next.usage_limit = limit;
         }
+        if let Some(on) = payload.memory {
+            if on && !next.memory {
+                next.memory_since_unix_ms = crate::runtime::memory::now_ms();
+            }
+            next.memory = on;
+            next.memory_told = hide_memory::MEMORY_DISCLOSURE_VERSION as u32;
+            if on {
+                self.bring_memory_hooks_up_to_date();
+            }
+        }
         let device = match self.ai_device_named(payload.device.as_deref()) {
             Ok(device) => device,
             Err(()) => return true,
@@ -2688,6 +2706,12 @@ impl Runtime {
             };
             let item = hide_ai::Item::of(provider, profile.clone());
             match payload.model {
+                _ if payload.model_auto == Some(true) => {
+                    if next.fallback.iter().any(|entry| entry.item == item) {
+                        next.set_fallback_model(&item, None);
+                    }
+                    next.clear_model(&item);
+                }
                 // A model names the item it is for: Runs on, or an item in
                 // the fallback list, which keeps its own model. Choosing a
                 // model for the item that is already selected is also
@@ -3354,8 +3378,12 @@ impl Runtime {
                 },
             )
             .collect();
+        let memory_notice = self.memory_notice_due();
         let snapshot = &mut self.snapshot.status.background_ai;
         snapshot.enabled = settings.enabled;
+        snapshot.memory = settings.memory;
+        snapshot.memory_notice = memory_notice;
+        snapshot.model_picked = settings.picked_model(runs_on);
         snapshot.chosen = settings.chosen;
         snapshot.provider = settings
             .chosen
@@ -3939,10 +3967,25 @@ impl Runtime {
     }
 
     /// Readiness affects held keys only. A slow or unreadable agent keeps
-    /// its successful fork and pane; the node reports actual lost bytes.
+    /// its successful fork and pane; the node reports actual lost bytes. A
+    /// fork whose agent asks the person something lets them go too: they were
+    /// typed for the chat, and the answer goes to the pane as it is typed.
     pub(crate) fn discard_fork_input(&mut self, parent_pane_id: &str) {
         let origin = super::terminal_input::InputOrigin::Fork(parent_pane_id.to_owned());
         self.discard_input_request(&origin, "unconfirmed");
+    }
+
+    /// The person answered what the fork's agent asked: what they type next
+    /// waits for its chat again, so none of it joins or loses to the commands
+    /// the fork types there.
+    pub(crate) fn hold_fork_input_again(&mut self, parent_pane_id: &str, pane_id: &str) {
+        let origin = super::terminal_input::InputOrigin::Fork(parent_pane_id.to_owned());
+        self.input_requests.open(
+            &format!("fork-answered-{}", unix_milliseconds()),
+            origin.clone(),
+            std::time::Instant::now(),
+        );
+        self.hold_input_request_for(&origin, pane_id);
     }
 
     pub fn ingest_fork_result(

@@ -4,13 +4,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, type ElectronApplication } from "@playwright/test";
 import { openProject, withControl } from "../../web/e2e/daemon-actions";
+import { aiSettingsFile, seededHideAi } from "../../web/e2e/hided-fixture";
 import { countSent, showProjectMemory, showProjectRow } from "../../web/e2e/wire";
 import { fitWindow, launchShell, screenshot, startStack, test } from "./fixture";
 import { seedReconciliation } from "./memory-reconcile-fixture";
 import { progressGithub } from "./memory-progress-fixture";
 
 test("the Hide AI tool's Memory tab compares sources and reads at its minimum width in all four languages", async () => {
-  const stack = await startStack("memory-docs", { agents: false });
+  // The operator here let Memory stand for every project, so this one's turns on by itself once it is opened.
+  const stack = await startStack("memory-docs", { agents: false, prepare: (_, run) => fs.writeFileSync(aiSettingsFile(run.env.HOME!), seededHideAi("on")) });
   const { fixture, run, daemon } = stack;
   // The fake gh is a file on the daemon's PATH, which it looks up when it asks GitHub.
   progressGithub(fixture);
@@ -31,33 +33,39 @@ test("the Hide AI tool's Memory tab compares sources and reads at its minimum wi
     await (await showProjectRow(page, page.locator("[data-project]", { hasText: "sample" }).locator("[data-checkout]").first())).click({ position: { x: 12, y: 8 } });
     await showProjectMemory(page);
     await page.locator('[data-lane="memory"] [data-hide-ai-tool-tab="memory"]').click();
-    await expect(page.locator('[data-memory="off"]')).toBeVisible();
-    await page.locator('[data-memory-switch="off"]').click();
     await expect(page.locator('[data-memory="on"]')).toBeVisible({ timeout: 30000 });
-    seedReconciliation(run, "acme/memory-fixture");
+    seedReconciliation(run, repo, "acme/memory-fixture");
     await page.reload();
     await expect(page.locator('[data-workspace-screen]')).toBeVisible();
-    await expect(page.locator('[data-connection]')).toHaveCount(0);
     await showProjectMemory(page);
     const tab = page.locator('[data-lane="memory"]');
-    // The tab shown is the page's own, so a reload starts on 제안.
+    // The tab shown is the page's own, so a reload starts on Memory again.
     await tab.locator('[data-hide-ai-tool-tab="memory"]').click();
     await expect(tab.locator('[data-memory="on"]')).toBeVisible();
     // A promotion is a row of the 제안 tab now (PRD hide-ai-suggestions D-02); the Memory tab holds no PR group.
     await expect(tab.locator("[data-memory-pr-group]")).toHaveCount(0);
-    await expect(tab).toContainText("Personal");
     await expect(tab).toContainText("Outdated");
     const facts = { home: run.env.HOME, state: run.env.HIDE_STATE_DIR, fixture: "invented cards and scripted GitHub facts; no network", daemonPid: run.daemonPid(), capture: "candidate-window renderer via its own CDP; no OS capture" };
     const candidate = await app.evaluate(({ BrowserWindow }) => ({ pid: process.pid, executable: process.execPath, windows: BrowserWindow.getAllWindows().length, visible: BrowserWindow.getAllWindows()[0]?.isVisible() }));
     expect(candidate.windows).toBe(1);
     if (process.env.HIDE_E2E_SCREENSHOT_DIR) fs.writeFileSync(path.join(process.env.HIDE_E2E_SCREENSHOT_DIR, "candidate.json"), JSON.stringify({ candidate, ...facts }, null, 2));
     await screenshot(page, "memory-compact-dark");
-    await tab.locator('[data-memory-cards] [data-memory-card="5"]').scrollIntoViewIfNeeded();
+    // Every memory is in the list now, so the sixth is under the fold.
+    await tab.locator("[data-memory-more]").click();
+    // What kind of memory a card is shows once it is open.
+    const personal = tab.locator('[data-memory-cards] [data-memory-card="5"]');
+    await personal.getByRole("button").first().click();
+    await expect(personal.locator('[data-memory-facts="5"]')).toContainText("Personal");
     await screenshot(page, "memory-personal-outdated-dark");
-    await tab.locator('[data-memory-compare="2"]').click();
-    await expect(tab.locator("[data-memory-comparison]")).toContainText("Use a pooled connection for all writes.");
+    // A contradiction is Hide's to settle: nothing asks, the one stored as a question before goes by its document, and an opened card shows both sides.
+    await expect(tab.locator("[data-memory-questions]")).toHaveCount(0);
+    await expect(tab.locator('[data-memory-outdated="3"]')).toBeVisible();
+    const outdated = tab.locator('[data-memory-cards] [data-memory-card="4"]');
+    const toggle = outdated.locator("button[aria-expanded]").first();
+    await toggle.click();
+    await expect(outdated.locator("[data-memory-comparison]")).toContainText("Use one unpooled connection per write.");
     await screenshot(page, "memory-compare-dark");
-    await tab.locator('[data-memory-compare="2"]').click();
+    await toggle.click();
     // Return to this Memory, then the light/narrow state.
     await (await showProjectRow(page, page.locator("[data-project]", { hasText: "sample" }).locator("[data-checkout]").first())).click({ position: { x: 12, y: 8 } });
     await showProjectMemory(page);
@@ -85,12 +93,17 @@ test("the Hide AI tool's Memory tab compares sources and reads at its minimum wi
       await expect(tab.locator('[data-memory-outdated="4"] [data-memory-document]')).toHaveAttribute("title", "docs/architecture/repository-ownership-and-session-verification-guide.md");
       await expect.poll(() => tab.locator('[data-memory-outdated="4"]').evaluate((element) => element.getBoundingClientRect().height <= Number.parseFloat(getComputedStyle(element).lineHeight))).toBe(true);
       await screenshot(page, `memory-minimum-${language}`);
-      await tab.locator('[data-memory-compare="2"]').click();
-      await expect(tab.locator("[data-memory-comparison]")).toBeVisible();
+      await toggle.click();
+      await expect(outdated.locator("[data-memory-comparison]")).toBeVisible();
       await expect.poll(() => tab.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
       await screenshot(page, `memory-minimum-compare-${language}`);
-      await tab.locator('[data-memory-compare="2"]').click();
+      await toggle.click();
+      await expect(outdated.locator("[data-memory-comparison]")).toHaveCount(0);
     }
+    // The operator can say the memory holds after all.
+    await toggle.click();
+    await outdated.locator('[data-memory-uphold="4"]').click();
+    await expect(tab.locator('[data-memory-outdated="4"]')).toHaveCount(0);
     // Optional bounded interactive inspection of this same private daemon through Aside.
     const inspection = process.env.HIDE_MEMORY_INSPECTION_FILE;
     if (inspection) {

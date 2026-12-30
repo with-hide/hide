@@ -17,7 +17,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import type { DeskThreadRow, SessionPull } from "../snapshot";
 import { startedByItem, threadTitles } from "../talkLines";
-import { useConversationFoot } from "../useConversationFoot";
+import { EndScroller } from "../components/conversation/end-scroller";
 import { BotBoxComposer, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
 import { BotTalk, useBotPage, useDimmed } from "./BotTalk";
@@ -226,7 +226,6 @@ function PostsRoom({ bot }: { bot: PhoneBot }) {
     if (unread) readMoreRows(bot);
   }, [unread, bot.id]);
   const scroller = useRef<HTMLDivElement>(null);
-  useConversationFoot(scroller, `phone:${host ?? ""}:threads:${bot.id}`, true, true);
   const box = useMemo(() => ({ kind: "post" as const, bot: bot.id }), [bot.id]);
   const bar = useBotBar({ bot });
   const writer = useMemo(() => ({ face: { default: bot.default, name: bot.name, look: bot.look, photo: null }, name: bot.name, agent: bot.agent }), [bot.default, bot.name, bot.look, bot.agent]);
@@ -234,14 +233,14 @@ function PostsRoom({ bot }: { bot: PhoneBot }) {
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
       <RoomHead bot={bot} />
       <ConnectionLine />
-      <div ref={scroller} {...TALK} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <EndScroller box={scroller} scrollKey={`phone:${host ?? ""}:threads:${bot.id}`} {...TALK} className={cn("min-h-0 flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         <StaleRows room={room} />
         {posts.length === 0 && room.reading ? (
           <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p>
         ) : posts.length === 0 && !room.more ? <EmptyRoom bot={bot} box={box} sends={bar.sends} /> : (
           <DeskChat size="phone" items={items} jobs={NO_JOBS} agents={[]} bot={writer} days lines={lines} earlier={room.more ? <MoreRows room={room} bot={bot} /> : null} {...POST_ACTIONS} />
         )}
-      </div>
+      </EndScroller>
       <BotBoxComposer box={box} placeholder={t("mobile.bots.ask", { name: bot.name })} label={t("mobile.bots.askLabel", { name: bot.name })} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends} />
     </main>
   );

@@ -1665,6 +1665,9 @@ pub struct ProfileSnapshot {
     /// the judgment, not this.
     #[serde(skip)]
     pub program_words: bool,
+    /// Its account shares the default one's rules, skills and commands.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shares: bool,
 }
 
 /// Where a profile's pieces are.
@@ -1758,6 +1761,7 @@ impl ProfilesSnapshot {
                     account_key: profile.account_key.clone(),
                     account_variables: profile.account_variables.clone(),
                     program_words: profile.program_words,
+                    shares: profile.shares,
                 })
                 .collect(),
             defaults: list
@@ -2029,6 +2033,9 @@ pub struct KitPieceSnapshot {
     /// As [`KitComponentSnapshot::why`].
     pub why: Option<hide_kit::PartWhy>,
     pub location: Option<String>,
+    /// The agent's own settings file the piece adds a line to as well.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<String>,
     /// Whether Reinstall repairs this piece ([`reinstall_repairs`]).
     pub repairs: bool,
 }
@@ -2040,6 +2047,7 @@ impl KitPieceSnapshot {
             state: piece.state,
             why: piece.why.clone(),
             location: piece.location.clone(),
+            settings: piece.settings.clone(),
             repairs: reinstall_repairs(piece.state, piece.why.as_ref(), agent_on),
         }
     }
@@ -2506,6 +2514,39 @@ impl AskSubject {
 pub struct OpenAsksSnapshot {
     pub session: crate::links::ledger::SessionIdentity,
     pub items: Vec<OpenAskSnapshot>,
+    /// The operator's answers to them that wait for the agent's rest, first
+    /// to go first; absent while none does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<WaitingAnswersSnapshot>,
+}
+
+/// Answers to a session's questions in the pane's waiting line, one message
+/// that names each question it answers (`crate::session_answer`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "WaitingAnswers"))]
+pub struct WaitingAnswersSnapshot {
+    /// The line's id, which `session_asks_take_back` names.
+    pub line: u64,
+    pub text: String,
+    /// The session it was written for, when a pane's sheet sent it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// The line stopped and goes only once the operator sends it on.
+    pub paused: bool,
+    /// `이어 보내기` here sends on answers alone. It sends on all that waits
+    /// in the pane, so a message among them, or one that may have landed, is
+    /// seen first where it was written.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub resumes: bool,
+    /// It is on its way into the terminal, where nothing takes it back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub typing: bool,
+    /// It stopped at words left in the terminal's input, which it is not typed over.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub over_words: bool,
+    /// Why it did not go, for one that stopped so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<crate::input_queue::Failure>,
 }
 
 /// What every id of a question a session put to the operator starts with
@@ -2535,6 +2576,10 @@ pub(crate) fn open_ask_id(session: &crate::links::ledger::SessionIdentity, id: &
 pub struct OpenAskSnapshot {
     /// The record's id for it, which 무시하기 names.
     pub id: String,
+    /// The id it was first asked under, for one a plain message closed and
+    /// the turn it began listed again: what is written for it stays with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_id: Option<String>,
     pub text: String,
     pub at_unix_ms: u64,
     /// The sentence of the agent's answer that asks it, which the thread's
@@ -2542,6 +2587,16 @@ pub struct OpenAskSnapshot {
     /// on one recorded before Hide kept it, whose line shows `text`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
+    /// When the later answer that asks it again in `quote` was written, which
+    /// is where the thread goes for it; absent while that is the answer it
+    /// was first asked in, at `at_unix_ms`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quoted_at_unix_ms: Option<u64>,
+    /// Whether only a person can settle it (a sign-in, an approval, a
+    /// permission, information to type in), so no surface offers to leave it
+    /// to the agent; absent on one recorded before Hide kept it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operator_only: Option<bool>,
 }
 
 /// A person's turn a row's own agent declared, as the row carries it.
@@ -3161,6 +3216,21 @@ pub struct SidebarAgentSnapshot {
     /// something to read.
     pub spawn_origin_pane_id: Option<String>,
     pub lineage_collapsed: bool,
+    /// Its account's used-up usage limit stopped the agent
+    /// (`agent_turn::limit_reached`), whatever else is laid on the row since.
+    #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
+    pub(crate) at_limit: bool,
+    /// What the row said before it was drawn as moving to another account
+    /// (`auto_switch::read_as_moving`).
+    #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
+    pub(crate) before_move: Option<Box<crate::runtime::BeforeMove>>,
+    /// Present while its account's used-up usage limit holds this agent and
+    /// Hide can carry its conversation to another account, which `이어하기`
+    /// does (`Runtime::lay_profiles`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_stop: Option<LimitStopSnapshot>,
     /// Present while Hide has ended this agent's process and holds its
     /// conversation to resume (`agent_sleep.rs`). It rides beside `group`,
     /// never as a group or transport value, and is absent from the wire when
@@ -3296,6 +3366,150 @@ pub struct AgentSleepSnapshot {
     /// D-15, B18); absent for an agent asleep with no wait.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait: Option<crate::waits::WaitLine>,
+}
+
+/// What `이어하기` on an agent its usage limit stopped has to know.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentLimitStop"))]
+pub struct LimitStopSnapshot {
+    /// The first profile of the account it runs in now, by id: whose usage
+    /// says when it opens again. None in an account no profile lists.
+    pub current: Option<String>,
+    /// The profiles of its agent on its machine in another account, by id,
+    /// `default` being the built-in one, in the machine's order.
+    pub elsewhere: Vec<String>,
+    /// The profiles a conversation went to by the operator's word before, by
+    /// id: going there again asks nothing.
+    pub known: Vec<String>,
+    /// The other agents' profiles work went to by the operator's word before,
+    /// `<agent kind>/<profile id>` each: going there again asks nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_agents: Vec<String>,
+    /// The last move from here that did not happen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<AgentSwitchFailedSnapshot>,
+    /// Its conversation moves to another account now, the operator's pick or
+    /// the next one by itself (`auto_switch.rs`), or its work to another agent
+    /// by the operator's pick. The row reads as at work meanwhile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moving: Option<AccountMoveSnapshot>,
+    /// Every account it may go on in by itself was at its limit too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spent: bool,
+}
+
+/// Settings › Agents' `자동 계정 전환`: the agents it is on for, by adapter id,
+/// on every machine, and the profiles the operator kept out of it. Off for
+/// every agent at first.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AutoSwitchSettings"))]
+pub struct AutoSwitchSettings {
+    #[serde(default)]
+    pub agents: BTreeSet<String>,
+    /// `<adapter id>/<profile id>` each: a profile's id is one machine's
+    /// alone, and the built-in default's is every machine's.
+    #[serde(default)]
+    pub skipped: BTreeSet<String>,
+}
+
+impl AutoSwitchSettings {
+    pub(crate) fn key(agent: &str, profile: &str) -> String {
+        format!("{agent}/{profile}")
+    }
+
+    pub(crate) fn skips(&self, agent: &str, profile: &str) -> bool {
+        self.skipped.contains(&Self::key(agent, profile))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.agents.is_empty() && self.skipped.is_empty()
+    }
+}
+
+/// A new account of an agent, signed in by the agent itself in the browser
+/// (`runtime/account_sign_in.rs`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AccountSignIn"))]
+pub struct AccountSignInSnapshot {
+    pub request_id: String,
+    pub device_id: String,
+    /// The agent, by its adapter's id.
+    pub agent: String,
+    pub state: AccountSignInState,
+    /// While it waits: the page it signs in on, once the agent named one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// The operator sits at another machine than the one that signs in: they
+    /// open the page themselves, and a code goes between the two.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elsewhere: Option<SignInElsewhere>,
+    /// The code the page asks for, once the agent said it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_code: Option<String>,
+    /// Signed in: the account's folder, which the add of its profile names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The email it was signed in with, when the agent says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
+    /// The same account: the profile that runs in it already, by id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Failed: why, as a code the web words; while it waits: why the last
+    /// pasted code was not taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+/// Which way the code of a sign-in elsewhere goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SignInElsewhere {
+    /// The page shows it, and the operator pastes it in Hide.
+    PasteCode,
+    /// Hide shows it, and the operator types it in the page.
+    TypeCode,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSignInState {
+    /// The operator signs in in the browser.
+    Waiting,
+    /// The pasted code is with the agent.
+    Checking,
+    /// It waits for its name.
+    SignedIn,
+    /// The machine has the account already; nothing was kept.
+    SameAccount,
+    Failed,
+}
+
+/// Where a conversation, or the work in it, moves to.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentAccountMove"))]
+pub struct AccountMoveSnapshot {
+    /// The other agent that takes the work over; `None` for a move to another
+    /// account of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The profile's name; `None` for the agent's built-in default.
+    pub to: Option<String>,
+}
+
+/// A move to another account that did not happen: where it was to go, and why
+/// not, as the code `hide agent switch` answers, which the web words.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "AgentSwitchFailed"))]
+pub struct AgentSwitchFailedSnapshot {
+    /// The other agent that was to take the work over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The profile's name; `None` for the agent's built-in default.
+    pub to: Option<String>,
+    pub code: String,
 }
 
 /// Whether the pane menu's Sleep agent can run now, and why not (PRD B15).
@@ -5367,8 +5581,10 @@ pub struct ProjectMemorySnapshot {
     #[serde(serialize_with = "serialize_memory_rows")]
     #[cfg_attr(test, schemars(with = "Vec<MemoryRowSnapshot>"))]
     pub rows: Arc<Vec<MemoryRowSnapshot>>,
-    /// What the operator is asked about (B28): cards suggested for a
-    /// repository file, then promotions that ended without a pull request.
+    /// The cards the 제안 tab draws from (B28): the next bundle for the
+    /// Project's documents, and the attempts that failed. Memory itself asks
+    /// the operator nothing (operator decision 2026-12-29).
+    #[serde(skip)]
     pub questions: Vec<MemoryQuestionSnapshot>,
     pub analysis: MemoryAnalysisState,
     /// Only the card admitted by the running check, never the whole backlog.
@@ -5430,6 +5646,8 @@ pub struct MemoryRowSnapshot {
     /// Reads with `hide memory show`.
     pub pull_count: u64,
     pub updated_at_unix_ms: u64,
+    /// When Memory made the card, which its text's corrections do not move.
+    pub learned_at_unix_ms: u64,
     /// The card waits to be checked against the repository again and is not
     /// given to agents meanwhile (`확인 중`).
     pub verifying: bool,
@@ -5441,6 +5659,13 @@ pub struct MemoryRowSnapshot {
     pub promotion: Option<MemoryPromotionSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document_comparison: Option<MemoryDocumentSnapshot>,
+    /// In how many sessions the operator asked for what the card says, once
+    /// those are enough that every session starts with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked_sessions: Option<u64>,
+    /// Present for a [`MemoryCardKind::Habit`] card alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub habit: Option<MemoryHabitSnapshot>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -5488,9 +5713,6 @@ pub enum MemoryPromotionState {
     /// The card's decision is not built yet and another branch builds it:
     /// that branch's pull request carries the card into its file.
     Building,
-    /// The card's decision is not built and no branch builds it; the card is
-    /// asked about once.
-    Unbuilt,
     /// The card is committed on its batch's branch, which waits for the
     /// operator's decision (PRD hide-ai-branch-first-apply D-13).
     Ready,
@@ -5550,68 +5772,42 @@ impl From<&hide_memory::DocumentComparison> for MemoryDocumentSnapshot {
     }
 }
 
-/// One thing the Memory tab asks the operator (B28-B32).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[cfg_attr(test, derive(JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[cfg_attr(test, schemars(rename = "MemoryQuestion"))]
+/// One card of a 제안 row that is not on its way into the documents (B28-B32).
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MemoryQuestionSnapshot {
-    DocsDisagree {
-        number: u64,
-        title: String,
-        document: MemoryDocumentSnapshot,
-    },
-    /// "저장소 문서로 올릴까요?" with the counts that crossed the bar.
-    Promote {
-        number: u64,
-        title: String,
-        /// Distinct sessions that carried the operator's own words.
-        human_session_count: usize,
-        pulled_session_count: usize,
-    },
-    /// The attempt ended with no pull request, try again: "PR 없이 끝남", or,
-    /// when its agent never started, why.
+    /// The card is in the Project's next bundle.
+    Promote { number: u64, title: String },
+    /// Its attempt failed: it ended with nothing done or, when its agent
+    /// never started, why.
     Failed {
         number: u64,
         title: String,
         start_failure: Option<MemoryStartFailure>,
-    },
-    /// The card's decision is not built and no branch builds it: "아직 안
-    /// 만든 결정", with what the agent saw, until the operator leaves it.
-    Unbuilt {
-        number: u64,
-        title: String,
-        reason: Option<String>,
+        /// Hide may still start it again by itself, which it does where it
+        /// fixes ahead; where the operator pressed, the failure is theirs.
+        retries: bool,
     },
 }
 
 impl MemoryQuestionSnapshot {
-    /// Whether the Memory tab asks it: a card against a document is
-    /// Memory's; a card's way into the documents is the 제안 tab's (PRD
-    /// hide-ai-suggestions D-02).
-    pub fn memory_tab_owns(&self) -> bool {
+    pub fn number(&self) -> u64 {
         match self {
-            Self::DocsDisagree { .. } => true,
-            Self::Promote { .. } | Self::Failed { .. } | Self::Unbuilt { .. } => false,
+            Self::Promote { number, .. } | Self::Failed { number, .. } => *number,
         }
     }
 }
 
 /// Why a failed promotion's agent never started, as its spawn answered.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[cfg_attr(test, derive(JsonSchema))]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemoryStartFailure {
     pub code: MemoryStartFailureCode,
     /// The last line the new pane's shell showed for `shell_starting`, at
-    /// most [`MemoryStartFailure::DETAIL_CHARS`] characters, or the reason
-    /// a worker could not process a card; the other
+    /// most [`MemoryStartFailure::DETAIL_CHARS`] characters; the other
     /// answers' words are the diagnostic log's (`promotion.start_failed`).
     pub detail: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[cfg_attr(test, derive(JsonSchema))]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MemoryStartFailureCode {
     /// The new pane's shell stopped in its startup files (a question).
     ShellStarting,
@@ -5620,7 +5816,6 @@ pub enum MemoryStartFailureCode {
     /// Hide's hook for the agent is not in place where it would run; that
     /// machine's row in Settings says why.
     AgentHookNotReady,
-    CardNotProcessed,
     /// Any other answer: the device, the lock, the engine's refusal.
     Other,
 }
@@ -5638,10 +5833,6 @@ impl MemoryStartFailure {
         match crate::coordination::split_refusal(failure) {
             (crate::agent_start::SHELL_STARTING, detail) => Self {
                 code: MemoryStartFailureCode::ShellStarting,
-                detail: detail.and_then(short),
-            },
-            ("card_not_processed", detail) => Self {
-                code: MemoryStartFailureCode::CardNotProcessed,
                 detail: detail.and_then(short),
             },
             (code, _) => Self {
@@ -5669,6 +5860,22 @@ pub enum MemoryCardKind {
     Lesson,
     Fact,
     Preference,
+    /// What agents here keep getting wrong; its row carries `habit`.
+    Habit,
+}
+
+/// How a mistake agents kept making went since sessions are told of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "MemoryHabit"))]
+pub struct MemoryHabitSnapshot {
+    /// The sessions it was seen in.
+    pub sessions: u64,
+    /// Every new session starts with it now; only so many do.
+    pub given: bool,
+    /// Sessions that began with it and made it all the same.
+    pub repeated: u64,
+    /// Told, and not seen again for longer than it used to take.
+    pub quiet: bool,
 }
 
 /// One card in full, as a row expanded in place shows it (B19, B21).
@@ -5780,6 +5987,10 @@ pub struct MemorySourceSnapshot {
     pub at_unix_ms: Option<u64>,
     /// The operator's own words.
     pub human: bool,
+    /// Where an agent lost time, as the end of its turn named it: a habit's
+    /// source alone has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -5829,8 +6040,8 @@ pub enum MemoryAction {
     Promote,
     /// "안 올림": not until the card changes (B29).
     Dismiss,
+    /// The card holds over the document Hide went by.
     CardRight,
-    DocRight,
     /// Bring an archived card back (B22).
     Revive,
     /// Hold the card out of the hooks until it is checked again (B27).
@@ -5850,7 +6061,6 @@ impl MemoryAction {
             Self::Promote => "promote",
             Self::Dismiss => "dismiss",
             Self::CardRight => "card_right",
-            Self::DocRight => "doc_right",
             Self::Revive => "revive",
             Self::Recheck => "recheck",
             Self::UndoChange => "undo_change",
@@ -6689,6 +6899,9 @@ pub struct UiStateSnapshot {
     /// hours, or `None` for Off.
     #[serde(default = "default_sleep_after_hours")]
     pub agent_sleep_after_hours: Option<u32>,
+    /// Which agents go on in another account by themselves at a usage limit.
+    #[serde(default)]
+    pub auto_switch: AutoSwitchSettings,
     /// Each local project's chosen issue source, `github` or `local`, by the
     /// project's path; a project without an entry reads its default source
     /// (`tasks::source_kind`). Set in Settings › Issues.
@@ -7737,6 +7950,7 @@ impl Default for UiStateSnapshot {
             device_switch_opens: BTreeSet::new(),
             request_verbs: BTreeMap::new(),
             agent_sleep_after_hours: default_sleep_after_hours(),
+            auto_switch: AutoSwitchSettings::default(),
             project_issue_sources: BTreeMap::new(),
             issue_settings: IssueSettingsSnapshot::default(),
             conductor_settings: crate::missions::ConductorSettings::default(),
@@ -8671,7 +8885,7 @@ pub struct PullRequestWork {
     pub review_requests: Vec<ReviewRequest>,
     pub asked_of_me: ReviewAsk,
     /// The checks of an open pull request that failed, by name, and how many
-    /// are still running: the second line's `✗ <name>` and `CI · N`.
+    /// are still running: the second line's failed check and `CI · N`.
     pub failed_checks: Vec<PrFailedCheck>,
     pub pending_checks: u32,
     /// The open head's complete GitHub rollup; absent when it was not read.
@@ -9767,6 +9981,9 @@ pub struct StatusSnapshot {
     /// agent-profiles B2-B13); absent until one was made.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_profile_answer: Option<crate::agent_profiles::ProfileAnswer>,
+    /// The new account Settings › Agents signs in; absent while none is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_sign_in: Option<AccountSignInSnapshot>,
     /// Each machine that asked to copy its settings onto this one, by its
     /// key, while it is connected (mission-121, `settings_copy`): its
     /// preview, how each chosen item ended and what is left to do here.
@@ -10231,6 +10448,14 @@ pub struct BackgroundAiSnapshot {
     /// background request moves to the next agent of the order. `None` is
     /// No limit (PRD hide-ai-usage-limit D-01).
     pub usage_limit: Option<u8>,
+    /// Memory for every project (Settings › Hide AI › Memory).
+    pub memory: bool,
+    /// The operator has yet to be told that Memory is on for every project;
+    /// until they answer, none is turned on by itself.
+    pub memory_notice: bool,
+    /// The operator picked `model`; not picked, Hide picks by the work and
+    /// `model` is what the rest of Hide AI is asked for.
+    pub model_picked: bool,
 }
 
 impl BackgroundAiSnapshot {
@@ -10246,6 +10471,7 @@ impl BackgroundAiSnapshot {
                 .collect(),
             agent_summary: true,
             usage_limit: Some(hide_ai::DEFAULT_LIMIT_PERCENT),
+            memory: true,
             ..Self::default()
         }
     }
@@ -10872,6 +11098,7 @@ impl Snapshot {
                 ssh_hosts: SshHostsSnapshot::default(),
                 machine_profiles: MachineProfilesSnapshot::default(),
                 agent_profile_answer: None,
+                account_sign_in: None,
                 settings_copy: BTreeMap::new(),
                 store_answers: Vec::new(),
                 store_asks: Vec::new(),
@@ -11224,13 +11451,6 @@ mod memory_start_failure_tests {
             MemoryStartFailure {
                 code: MemoryStartFailureCode::Other,
                 detail: None,
-            }
-        );
-        assert_eq!(
-            MemoryStartFailure::of("card_not_processed\u{1f}The owning guide is unavailable"),
-            MemoryStartFailure {
-                code: MemoryStartFailureCode::CardNotProcessed,
-                detail: Some("The owning guide is unavailable".to_owned()),
             }
         );
     }

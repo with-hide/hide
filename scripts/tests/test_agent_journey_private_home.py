@@ -238,13 +238,23 @@ class PrivateHome(unittest.TestCase):
                          ['providers']['journey']['apiKey'], '${JOURNEY_FAKE_KEY}')
         self.assertIn('env_key = "JOURNEY_FAKE_KEY"', (self.root / 'grok/.grok/config.toml').read_text())
 
+    def test_every_agent_the_contract_gives_a_profile_gets_an_account_made(self):
+        contract = json.loads((Path(__file__).resolve().parents[2] / 'contracts/agent-journey.json').read_text())
+        for row in contract:
+            if row['cells']['profile']:
+                kind = row['agent_cli']
+                with self.subTest(kind=kind):
+                    home = self.root / ('account-' + kind)
+                    account = fake_lane.profile_account(kind, home, 'http://127.0.0.1:12345', home / 'project')
+                    self.assertTrue(any(Path(account['folder']).rglob('*')), 'the account has the files its agent needs')
+
     def test_a_profile_account_gets_the_update_policy_its_agent_keeps_in_a_file(self):
         # Codex's update notice in a profile account stood in front of its
         # resume (run 42586901056): the switch was only in the default one.
         contract = json.loads((Path(__file__).resolve().parents[2] / 'contracts/agent-journey.json').read_text())
         kept_in_file = [row for row in contract
                         if row['fake_home']['status'] == 'proven' and row['fake_home']['auto_update']['kind'] == 'config']
-        self.assertEqual(sorted(row['agent_cli'] for row in kept_in_file), ['codex', 'omp'])
+        self.assertEqual(sorted(row['agent_cli'] for row in kept_in_file), ['codex', 'omp', 'opencode'])
         for row in kept_in_file:
             kind = row['agent_cli']
             with self.subTest(kind=kind):

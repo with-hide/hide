@@ -85,8 +85,9 @@ pub(crate) fn record_questions(input: &Value) -> Option<Vec<RecordQuestion<'_>>>
                 id: question.get("id").and_then(Value::as_str),
                 text,
                 choices,
-                // Claude Code's `multiSelect`, Antigravity's `is_multi_select`.
-                several: ["multiSelect", "is_multi_select"]
+                // Claude Code's `multiSelect`, Antigravity's `is_multi_select`,
+                // OpenCode's `multiple`.
+                several: ["multiSelect", "is_multi_select", "multiple"]
                     .iter()
                     .any(|key| question.get(key).and_then(Value::as_bool) == Some(true)),
             })

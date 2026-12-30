@@ -6,6 +6,7 @@
 //! [`worker`]'s job.
 
 mod antigravity;
+mod typed;
 pub(crate) mod worker;
 
 use hide_agent_adapter::AgentAdapter;

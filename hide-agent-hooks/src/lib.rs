@@ -33,6 +33,7 @@ pub mod install;
 mod lossless_json;
 pub mod mcp;
 pub mod memory;
+pub mod opencode_plugin;
 pub mod opener_guard;
 pub mod owed;
 pub mod pane;

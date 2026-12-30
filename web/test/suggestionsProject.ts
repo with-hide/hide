@@ -15,9 +15,9 @@ export function suggestionsProject(overrides: Partial<ProjectSuggestions> = {}):
     status: "idle",
     ai: "ready",
     github: "connected",
-    settings: { suggestions_enabled: true, quantity: "normal", apply_mode: "confirm", signals: SIGNALS.map((signal) => ({ signal, enabled: true, unavailable: null })), dismissed: [] },
+    settings: { suggestions_enabled: true, quantity: "few", apply_mode: "confirm", signals: SIGNALS.map((signal) => ({ signal, enabled: true, unavailable: null })), dismissed: [] },
     rows: [],
-    counts: { suggestions: 0, rail: 0 },
+    counts: { suggestions: 0 },
     global: null, ...overrides,
   };
 }
@@ -37,9 +37,9 @@ export function suggestionRow(id: string, overrides: Partial<SuggestionRow> = {}
     hold: null,
     escalated: null,
     returned_after_skip: false,
-    evidence: [],
+    evidence: [], sessions: 0,
     attempt: null,
     watch: null,
-    plan: null, local: null, evidence_unconfirmed: false, memory_cards: [], memory: null, ...overrides,
+    plan: null, local: null, evidence_unconfirmed: false, cards: [], ...overrides,
   };
 }

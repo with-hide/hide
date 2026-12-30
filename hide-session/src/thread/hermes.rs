@@ -66,7 +66,7 @@ fn assistant(id: &str, item: &Value, thread: &mut Thread) {
         thread.named_model(model);
     }
     match item["kind"].as_str() {
-        Some("failed_turn") => return thread.turn_cut(TurnCut::Error, id),
+        Some("failed_turn") => return thread.turn_cut(refusal(item), id),
         // Hermes's word about the turn, or a reply it holds back.
         Some(_) => thread.skip("program_notice"),
         None => {
@@ -83,6 +83,17 @@ fn assistant(id: &str, item: &Value, thread: &mut Thread) {
     }
     if item["finish_reason"] == "interrupted" {
         thread.turn_cut(TurnCut::Interrupted, id);
+    }
+}
+
+/// Why the provider refused a turn, as Hermes names it (`agent/error_surface.py`):
+/// every billing word is an account or a plan at its end, and a provider's or
+/// the free plan's rate is a limit too.
+fn refusal(item: &Value) -> TurnCut {
+    let surface = &item["metadata"]["error_surface"];
+    match (surface["layer"].as_str(), surface["code"].as_str()) {
+        (Some("billing"), _) | (_, Some("rate_limit" | "free_plan_limit")) => TurnCut::Limit,
+        _ => TurnCut::Error,
     }
 }
 

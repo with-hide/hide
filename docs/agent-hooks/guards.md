@@ -33,11 +33,11 @@ A heredoc inside `$(...)` is read as text to its delimiter line, so a quote or a
 An opening chained behind another command (`npm run build && open dist/index.html`) is refused as a whole and nothing in the chain runs, since the hook sees the tool call and not one command of it; the reason says to run the other commands separately.
 
 The registered-checkout test is the hook's own `registration` request, the proof `hide workspace bootstrap` and `SessionStart` give, needing no renderer and starting no program, and it is asked only for a call about to be refused.
-Only the daemon's own "this caller is not in a Hide checkout" answers (`checkout_not_registered`, `caller_unavailable`, `pane_not_connected`, `pane_unavailable`, `pane_changed`, `caller_not_in_pane`) mean the call is not Hide's to guide, and it runs silently.
+Only the daemon's own "this caller is not in a Hide checkout" answers (`checkout_not_registered`, `caller_unavailable`, `pane_not_connected`, `pane_unavailable`, `pane_changed`, `caller_not_in_pane`, `pane_opening`) mean the call is not Hide's to guide, and it runs silently.
 Any other outcome, a daemon that is not running, a bridge to a device that is gone, an answer that does not come within the guard's 2.5 second budget, an unreadable answer and a reason this build does not know, lets the call run and appends one `daemon.unreachable` line with its cause to the hooks' log, throttled to one per ten minutes through the delivery diagnostics' store (cause `guard`), because a refusal Hide cannot explain would be worse than a result shown outside Hide.
 The line goes to the log only: a hook's standard error reaches nobody the operator or the agent could act on.
 Outside a pane Hide manages (no `HIDE_PANE_ID`) and a Hide Bot seat the call runs without asking anything; a seat's agent is guarded as a pane's, its refusal naming the `hide` commands that open in its thread's tab panel ([ADR 0068](../adr/0068-hide-bot-seat-hooks.md)).
-Inside a Grok session Claude Code's hook says nothing at all and Grok's own hook guards in its own answer shape ([Grok's own hooks](native-agent-hooks.md#groks-own-hooks)); inside OpenCode, which Hide no longer supports, it ends silently as well.
+Inside a Grok session Claude Code's hook says nothing at all and Grok's own hook guards in its own answer shape ([Grok's own hooks](native-agent-hooks.md#groks-own-hooks)); inside OpenCode it ends silently as well.
 Claude Code and Codex share one deny envelope, `hookSpecificOutput.permissionDecision = "deny"` with `permissionDecisionReason`; a call that runs in a turn whose prompt hook had no time for its letter is answered with that letter as `additionalContext`, which decides nothing about the call ([delivery.md](../delivery/letters-while-working.md#a-letter-its-prompt-hook-did-not-bring)), every other path prints nothing, and all of them exit 0, and the whole entry runs inside `catch_unwind`, so a defect allows the call rather than refusing an ordinary one; a failed owner handshake in the environment ends the outer hook with 0 as well, since exit 2 from a pre-tool hook would refuse the call.
 
 Each refusal appends one `opener.refused` line to the hooks' log, `spawn-guard.log` in the records folder of its daemon ([Where the hooks keep their records](hook-records.md#where-the-hooks-keep-their-records); private, capped at 256 KiB with one rotation, and named for the guard that first wrote it), and echoes it on standard error, with the pane, the runtime, the openers and the kinds of their targets (`html`, `image`, `url` and so on); neither the command nor a path is written, since either can hold a name the operator keeps private.
@@ -108,7 +108,23 @@ How it fails (D-27):
 - A payload past the helper's 256 KiB read is judged by the tool name and the paths that arrived, a patch's file lines included; a shell command cut short is not judged.
 - agy sorts its payload's keys, so a long file write is cut inside its new text, before the tool's name and target; such a write is refused in a project where a protection judges writes, since its target may be one the protection guards.
 
-The payload each runtime sends, observed on the versions Hide installs into (`hide_agent_hooks::guardrails::payload`):
+### What the guards judge
+
+The project guardrails, the pane's plan, the Hide global instruction's guard and the opener guard judge a call by what it is read as, by one rule for every agent.
+`hide_agent_hooks::guardrails::payload` reads it for all of them but one: the opener guard of an agent with a command hook reads the shell call through `pre_tool::read_call`.
+
+- A shell tool's command, by its words, in [the syntax of the shell that runs it](#which-shell-reads-a-call).
+- Code a call carries as text, run inline (`python3 -c`, `node -e`) or by a tool for it (Hermes's `execute_code` and `browser_exec`, the `eval` of omp and omo), as the shell command that runs the same text inline.
+  The guards read no programming language: such code that writes a protected file, pushes to the base branch or opens a page by its own calls runs, and is refused only for naming the Hide global instruction beside its folder, or a protected file by a text that is that file's path.
+  What the code does through the agent's own tools is a call of that tool, and is judged as one.
+- A write or a read of the files the call names.
+  A script's write whose files Hide cannot read is refused where a guard judges writes; a command hook's with no path it knows runs.
+- Nothing else, in any agent: search, the web and its pages, questions, plans, messages, the agent's own memory, notes, skills and jobs, and the tools of an MCP server or of another extension or plugin.
+
+An agent with a script of Hide's gets these lists written into it by the kit, and they hold every built-in tool of the version its guide names, judged or not: a tool in neither part is one nobody has decided on.
+Which of its tools is read as what is in the agent's guide: [Pi and omp](pi-omp.md#the-tools-the-guards-judge), [Hermes](hermes.md#the-tools-the-guards-judge), [OpenCode](opencode.md#the-tools-the-guards-judge).
+
+The payload each runtime sends, observed on the versions Hide installs into:
 
 | Runtime | Reads | Writes | Shell |
 |---|---|---|---|
@@ -117,9 +133,10 @@ The payload each runtime sends, observed on the versions Hide installs into (`hi
 | Grok 1.0.52 | `read_file`, `Read` | `search_replace`, `write`, `Edit`, `Write` | `Bash` |
 | Pi 1.9.1, omp 19.4.11, omo 5.1.193 | `read` | `edit`, `write` (`path`; omp lists several files of one `edit` in `paths`, and its patch form's file lines are in `input`), omp's `ast_edit` and `lsp` ([The tools the guards judge](pi-omp.md#the-tools-the-guards-judge)) | `bash`, and `powershell` where a start names it (read as PowerShell); the `eval` of omp and omo by its text |
 | Hermes 1.1.1 | `read_file`, `vision_analyze`, `video_analyze` | `write_file`, `patch`, `text_to_speech` | `terminal`, `process_manage`, `execute_code`, `browser_exec` ([The tools the guards judge](hermes.md#the-tools-the-guards-judge)) |
+| OpenCode 2.6.7 | `read` | `write`, `edit`, `patch` (the patch's file lines, in `patchText`), `opencode_worktree_remove` | `shell` ([The tools the guards judge](opencode.md#the-tools-the-guards-judge)) |
 
 A key another version renames reads as no path, and the call runs.
-The guards read a shell command's words and no programming language, in every agent: code run inline (`python3 -c`, `node -e`) or by a tool for it (Hermes's `execute_code` and `browser_exec`, the `eval` of omp and omo) that writes a protected file, pushes to the base branch or opens a page by its own calls runs, and is refused only for naming the Hide global instruction beside its folder, or a protected file by a text that is that file's path.
+Every agent whose row declares `guard` has a shell call and a file write in the lists, or `every_guarded_agents_shell_and_file_tool_are_read_and_refused` fails for it.
 Claude Code's and Codex's hooks select the file tools from matcher version eight (`hide-subagents@8`) and Grok's from `hide-guidance@5` (from `@6` their entries carry no matcher at all, so every tool call reaches the hook for the letters due while the agent works); the Pi and omp extension sends a call of the guards' own list (`guardrails::payload::script_tools`) to the helper only while some project of the machine has a protection on, read again when the policy file changes, or the pane's plan bounds it ([The pane's plan record](#the-panes-plan-record)), so a machine with neither starts no helper for a file tool (B27); a write whose file it cannot read is judged as one Hide could not read; a missing or unreadable policy sends the call in a pane, where the helper records why, and starts nothing outside one.
 A session outside a pane, or an agent started in another agent's shell, says so (`guard_only`), and the helper then runs the guardrails alone, whatever pane variables the shell inherited.
 A command hook pays one policy read per call and parses the payload only when some protection is on ([PERFORMANCE_TESTING.md](../PERFORMANCE_TESTING.md#the-guardrails-on-a-pre-tool-call)).
@@ -150,7 +167,7 @@ The refusal names the change request in its host's words, a pull request on GitH
 
 The prompt hook and the pre-tool hook know a pane's plan and mission work from one small file, `plans/<pane>.json` in the hooks' records folder (`hide_agent_hooks::plan_record`), written whole and private to the account: `{"version":1,"session":<native session>,"bounds":{"write":<true while a plan waits for review>,"shell":<that, or a mission node binds the agent>},"context":<plan_context>}`, under 16 KiB (PRD hide-plan D-14, D-15, D-30).
 `plan_context` is the summary the core sends ([delivery.md: Plans](../delivery.md#plans)), fixed in `contracts/delivery-envelope.json`; the prompt hook writes it from its letter pull's answer, which already asks the core, and every `hide task` command writes it from its own answer, so an approval lets the next write through in the same turn.
-A script (Pi, omp, Hermes) reads `bounds` alone, before it asks the helper about a call of that kind, and only when the file changed since; a record that does not read, or whose place no answer told it yet, is asked about.
+A script (Pi, omp, Hermes, OpenCode) reads `bounds` alone, before it asks the helper about a call of that kind, and only when the file changed since; a record that does not read, or whose place no answer told it yet, is asked about.
 A pane with no record, and a record of another session than the call's, gives neither a line nor a refusal, so a new session in a reused pane starts clean.
 A record written before node criteria still reads: a mission's missing `role` is a worker's, and missing `line`, `criteria` and `unmet` are empty, so it gives the lines it gave before.
 The other way round, a hook from before node criteria reads its records with unknown fields refused, so a record a newer core wrote reads as no record there: that hook gives no plan or mission line and refuses nothing until the kit installs the hook of the running Hide, which a Hide update does.
@@ -172,7 +189,7 @@ It refuses three things and lets everything else run, reading and searching incl
 - `git push` with `--force`, `--force-with-lease`, a short flag holding `f` or a `+` refspec, and `git rebase` other than `--abort` or `--quit`, by an agent of a mission node, worker or checker, so the commit a node was checked on stays the one checked (`history_rewrite`); outside a mission a rebase or a force push is the operator's call, and only the [project guardrails](#project-guardrails) judge it.
 
 The shell words are read the way the opener guard reads them (`hide_shell::shell_line`), each command of a line on its own, so `cd repo && git commit` is seen; a write a script or `bash -c` makes is not, as the guardrails say of theirs.
-Pi's and omp's extension and Hermes's plugin start the helper only for a call a guard could refuse, so they read the record's `bounds` themselves before each write and command, again only when the file changed; the helper names the file in its answer to each prompt (`plan_record`).
+Pi's and omp's extension and Hermes's and OpenCode's plugins start the helper only for a call a guard could refuse, so they read the record's `bounds` themselves before each write and command, again only when the file changed; the helper names the file in its answer to each prompt (`plan_record`).
 A plan put up or approved in the middle of a turn therefore counts from the next call there too, as it does for a command hook, which reads the record at every call.
 No record is no plan; one that is half written, does not say `bounds`, as an older `hide` writes it, or whose place no prompt's answer named yet is asked about, never let pass.
 `tests/it/plan_record.rs` runs the compiled hook beside a stand-in `hide` that records every call: the prompt hook's one letter pull writes the record, and the pre-tool hook then refuses a write and a commit and lets `git status` and a read run with no further call.

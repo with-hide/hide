@@ -10,6 +10,11 @@ registered as a fork only after it. Hide then shows a new row whose
 Herdr's integration reported and in which Hide's reader finds the answer, and
 `hide agent list` registers the fork as a root (no parent) whose origin is
 the source (docs/status-model.md, Where a parent comes from).
+
+The fork leaves the source its own: while the fork's pane stands, the source
+sleeps, wakes and answers in its session once more. An agent that held the
+source's conversation from the fork's pane would be refused here, as Hermes
+was when its fork was opened on the source (2026-12-28).
 """
 
 from agent_live_check.processes import ProcessError
@@ -57,6 +62,14 @@ def verdict(row, source_session, engine_session, listed, source_agent):
                             f"{listed.get('origin')}, not as a root from {source_agent}")
     return cells.PASS, (f"forked from {row['forked_from']['pane_id']} into its own session {session}, a root "
                         f"whose origin is {source_agent}")
+
+
+def source_again(journey, record):
+    """The source slept, woken and answering once more beside its fork."""
+    verdict = journey.sleep_and_wake(record)
+    if verdict[0] == cells.PASS:
+        verdict = journey.resumed(record, record["session_before"].get("value"))
+    return cells.Verdict(verdict[0], "the source beside its fork: " + verdict[1], cells.kind(verdict))
 
 
 def measure(journey):
@@ -116,4 +129,9 @@ def measure(journey):
         # provider's refusal of its turn explains (journey.settle).
         settled = (settled[0], settled[1] + "; " + answer[1]) if answer[0] == cells.PASS else \
             cells.Verdict(answer[0], "the fork's answer: " + answer[1], cells.kind(answer))
-    journey.settle(CELL, settled, journey.evidence(CELL, record), pane=opened[0])
+    shown = opened[0]
+    if settled[0] == cells.PASS and journey.table[journey.id]["sleep_wake"]["status"] == cells.PASS:
+        again = source_again(journey, record.setdefault("source_again", {}))
+        settled = (cells.PASS, settled[1] + "; " + again[1]) if again[0] == cells.PASS else again
+        shown = journey.pane
+    journey.settle(CELL, settled, journey.evidence(CELL, record), pane=shown)

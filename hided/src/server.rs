@@ -1808,7 +1808,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             hide_core::missions::next_action(code)
         }
         "agent_pane_required" => {
-            "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon"
+            "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon, and an agent whose sessions share one background process needs that process started again when it is older than Hide's part in it, with the command Settings > Agents names"
         }
         "native_identity_required" => hide_core::delivery::NATIVE_IDENTITY_NEXT_ACTION,
         "machine_unknown" => {
@@ -1884,7 +1884,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Hide could not read the recipient's input as empty (a menu or dialog may be open), so nothing was typed or recorded; send it again without --force"
         }
         "force_target_asleep" => {
-            "The recipient is asleep; send it again without --force, and a request, a block or a reply to its own letter wakes it"
+            "The recipient has no input box to read (it is asleep, a Hide Bot thread or on another machine); send it again without --force, and any letter but a progress wakes it"
         }
         "machine_not_permitted" => hide_core::access::MACHINE_NOT_PERMITTED_NEXT,
         "recipient_not_agent" => {
@@ -2078,6 +2078,18 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         }
         "beside_with_parent" => {
             "An agent opened with --beside is the operator's to watch and has no parent; leave out --parent to open it beside you, or leave out --beside to supervise it in a new tab"
+        }
+        "group_with_beside" => {
+            "--group puts the agent's own tab in a sidebar group, and --beside opens it in your tab instead; leave out one of them"
+        }
+        "group_with_parent" => {
+            "--group puts an agent the operator watches in a sidebar group, and a child with --parent is drawn under its parent instead; leave out --parent to hand it to the operator in that group, or leave out --group to supervise it"
+        }
+        "invalid_group_name" => {
+            "--group takes a group name of 1 to 80 characters without line breaks or control characters"
+        }
+        "group_limit" => {
+            "The checkout the agent would work in has 32 groups, as many as it can hold; name one of them with --group, ask the operator to ungroup one, or leave out --group"
         }
         // A spawn's agent profile (docs/ARCHITECTURE.md, Starting an agent
         // with a profile): only an unanswered machine is worth the same
@@ -2341,6 +2353,15 @@ enum ScopedRequest {
         id: String,
         actor: Option<String>,
     },
+    /// `hide agent switch <id> --profile <name> [--actor <id>]`: the runtime's
+    /// own move of a registered agent to another profile of its agent, or,
+    /// with `check`, how the caller's move stands (with-hide/hide#3359).
+    AgentSwitch {
+        id: String,
+        actor: Option<String>,
+        profile: String,
+        check: bool,
+    },
     /// `hide device`: the core's own device registrations.
     Device(hide_core::device_command::DeviceCommand),
     /// `hide pane`, `hide agent read` and `hide checkout purpose`: run
@@ -2381,6 +2402,7 @@ impl ScopedRequest {
                 | Self::Store(..)
                 | Self::Ps { .. }
                 | Self::AgentSleep { .. }
+                | Self::AgentSwitch { .. }
                 | Self::AgentArchive { .. }
                 | Self::Device(..)
                 | Self::Pane(..)
@@ -2415,6 +2437,7 @@ impl ScopedRequest {
             // profiles, automations and opening a project are local work.
             Self::Ps { .. }
             | Self::AgentSleep { .. }
+            | Self::AgentSwitch { .. }
             | Self::AgentArchive { .. }
             | Self::AgentCatalog(..)
             | Self::Query(..)
@@ -2660,6 +2683,33 @@ async fn scoped_client_loop(
                                     ScopedRequest::AgentArchive { id, actor }
                                 }
                             })
+                        }
+                        Some("agent_switch") => {
+                            let text = |value: &Value| -> Option<String> {
+                                value
+                                    .as_str()
+                                    .filter(|text| {
+                                        !text.is_empty()
+                                            && text.len() <= 256
+                                            && !text.chars().any(char::is_control)
+                                    })
+                                    .map(str::to_owned)
+                            };
+                            let actor = match &value["actor"] {
+                                Value::Null => Some(None),
+                                given => text(given).map(Some),
+                            };
+                            match (text(&value["id"]), actor, text(&value["profile"])) {
+                                (Some(id), Some(actor), Some(profile)) => {
+                                    Some(ScopedRequest::AgentSwitch {
+                                        id,
+                                        actor,
+                                        profile,
+                                        check: value["check"] == true,
+                                    })
+                                }
+                                _ => None,
+                            }
                         }
                         Some("device") => serde_json::from_value::<
                             hide_core::device_command::DeviceCommand,
@@ -3114,6 +3164,26 @@ async fn scoped_client_loop(
                                         .map_err(|code| {
                                             let next =
                                                 hide_core::coordination::sleep_next_action(&code);
+                                            (code, next)
+                                        })?,
+                                    ScopedRequest::AgentSwitch {
+                                        id,
+                                        actor,
+                                        profile,
+                                        check,
+                                    } => core
+                                        .agent_switch(
+                                            &cap.context.device_id,
+                                            &cap.pane_id,
+                                            &cap.context,
+                                            id,
+                                            actor,
+                                            profile,
+                                            check,
+                                        )
+                                        .map_err(|code| {
+                                            let next =
+                                                hide_core::coordination::switch_next_action(&code);
                                             (code, next)
                                         })?,
                                     ScopedRequest::AgentArchive { id, actor } => core
@@ -3773,7 +3843,13 @@ fn handle_client_text(
                 state, &event,
             )));
         }
-        Some("thread_input" | "session_thread_switch" | "session_thread_interrupt") => {
+        Some(
+            "thread_input"
+            | "session_asks_answer"
+            | "session_asks_take_back"
+            | "session_thread_switch"
+            | "session_thread_interrupt",
+        ) => {
             return Ok(ClientAction::ThreadInput(event));
         }
         Some("path_import") => {
@@ -5092,8 +5168,12 @@ fn handle_thread_input(
     if !attachments::valid_request_id(&request_id) {
         return refuse("invalid_request_id");
     }
-    if let Some(kind @ ("session_thread_switch" | "session_thread_interrupt")) =
-        event.get("kind").and_then(Value::as_str)
+    if let Some(
+        kind @ ("session_asks_answer"
+        | "session_asks_take_back"
+        | "session_thread_switch"
+        | "session_thread_interrupt"),
+    ) = event.get("kind").and_then(Value::as_str)
     {
         if let Err(error) =
             state
@@ -5847,8 +5927,8 @@ fn file_bytes_error(request_id: &str, path: &str, reason: &str) -> Message {
 }
 
 /// The boundary's refusal for a device's answer about a path: a file that is
-/// not there, or a path its root does not hold. Anything else is a read that
-/// failed.
+/// not there, a folder where a file was asked for, or a path its root does not
+/// hold. Anything else is a read that failed.
 pub(crate) fn device_refusal(error: &hide_core::node_access::LinkError) -> Option<Refusal> {
     use hide_node_link::ErrorCode;
     let hide_core::node_access::LinkError::Refused(error) = error else {
@@ -5856,6 +5936,7 @@ pub(crate) fn device_refusal(error: &hide_core::node_access::LinkError) -> Optio
     };
     match error.code {
         ErrorCode::NotFound => Some(Refusal::NotFound),
+        ErrorCode::NotAFile => Some(Refusal::NotAFile),
         ErrorCode::OutsideRoot | ErrorCode::InvalidPath => Some(Refusal::OutsideCheckout),
         _ => None,
     }
@@ -7592,6 +7673,15 @@ pub(crate) fn mime_for(path: &std::path::Path) -> &'static str {
         Some("webmanifest") => "application/manifest+json",
         Some("woff") => "font/woff",
         Some("woff2") => "font/woff2",
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("mp3") => "audio/mpeg",
+        Some("m4a") => "audio/mp4",
+        Some("aac") => "audio/aac",
+        Some("wav") => "audio/wav",
+        Some("flac") => "audio/flac",
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
         _ => "application/octet-stream",
     }
 }
@@ -7875,6 +7965,7 @@ mod tests {
                     launch: Default::default(),
                     task: None,
                     beside: false,
+                    group: None,
                     profile: None,
                 },
             }),
@@ -8461,6 +8552,10 @@ mod tests {
             "beside_tab_busy",
             "beside_with_parent",
             "beside_pane_unavailable",
+            "group_with_beside",
+            "group_with_parent",
+            "invalid_group_name",
+            "group_limit",
             "spawn_incomplete",
         ] {
             let (reason, next) = refusal_answer(code.to_owned(), delivery_next_action(code));

@@ -2395,6 +2395,24 @@ mod tests {
         ledger.validate().unwrap();
     }
 
+    /// Puts `count` letters like `like`, one that was sent, into `ledger` as
+    /// its store holds them: each with an id and an intent of its own, in the
+    /// order they were sent. Sending them instead takes a slow runner minutes to
+    /// reach a cap: each send looks for the answer to every open letter among
+    /// all the others (`link_answers`).
+    fn fill(ledger: &mut Ledger, like: &Letter, count: usize) {
+        for _ in 0..count {
+            let id = format!("letter-{}", ledger.next_id);
+            ledger.next_id += 1;
+            ledger.letters.push(Letter {
+                intent: format!("{}-{id}", like.intent),
+                id,
+                ..like.clone()
+            });
+        }
+        ledger.validate().unwrap();
+    }
+
     fn pending_for(ledger: &mut Ledger, recipient: &Actor, count: usize) -> Vec<String> {
         (0..count)
             .map(|index| {
@@ -3685,19 +3703,18 @@ mod tests {
         )
         .unwrap();
         acknowledged_without_receipt(&mut ledger, 0);
-        for index in 1..OPEN_LIMIT {
-            send(
-                &mut ledger,
-                &child,
-                &other,
-                &format!("pending-{index}"),
-                "body",
-                "report",
-                None,
-                2,
-            )
-            .unwrap();
-        }
+        let pending = send(
+            &mut ledger,
+            &child,
+            &other,
+            "pending",
+            "body",
+            "report",
+            None,
+            2,
+        )
+        .unwrap();
+        fill(&mut ledger, &pending, OPEN_LIMIT - 2);
         super::super::store::save(&path, &ledger).unwrap();
         let mut restored = super::super::store::load(&path).unwrap();
         let now = 3;
@@ -3838,8 +3855,7 @@ mod tests {
         let mut ledger = Ledger::default();
         let sender = actor("sender");
         let recipient = actor("recipient");
-        for index in 0..OPEN_LIMIT {
-            let kind = if index == 0 { "block" } else { "report" };
+        for (index, kind) in ["block", "report"].into_iter().enumerate() {
             send(
                 &mut ledger,
                 &sender,
@@ -3853,6 +3869,8 @@ mod tests {
             .unwrap();
             acknowledged_without_receipt(&mut ledger, index);
         }
+        let report = ledger.letters[1].clone();
+        fill(&mut ledger, &report, OPEN_LIMIT - 2);
         let mut restored: Ledger = serde_json::from_slice(&ledger.bytes().unwrap()).unwrap();
         let deadline = 10;
         assert_eq!(
@@ -3962,19 +3980,8 @@ mod tests {
         let mut ledger = Ledger::default();
         let a = actor("a");
         let b = actor("b");
-        for index in 0..OPEN_LIMIT {
-            send(
-                &mut ledger,
-                &a,
-                &b,
-                &format!("open-{index}"),
-                "body",
-                "request",
-                None,
-                1,
-            )
-            .unwrap();
-        }
+        let open = send(&mut ledger, &a, &b, "open", "body", "request", None, 1).unwrap();
+        fill(&mut ledger, &open, OPEN_LIMIT - 1);
         assert_eq!(
             send(&mut ledger, &a, &b, "overflow", "body", "request", None, 1).unwrap_err(),
             "capacity"
@@ -4050,33 +4057,21 @@ mod tests {
     fn a_full_total_drops_the_oldest_finished_letter_and_keeps_every_open_one() {
         let (a, b) = (actor("a"), actor("b"));
         let mut ledger = Ledger::default();
-        let open: Vec<String> = (0..100)
-            .map(|index| {
-                send(
-                    &mut ledger,
-                    &a,
-                    &b,
-                    &format!("open-{index}"),
-                    "body",
-                    "request",
-                    None,
-                    1,
-                )
-                .unwrap()
-                .id
-            })
-            .collect();
+        let first = send(&mut ledger, &a, &b, "open", "body", "request", None, 1).unwrap();
+        fill(&mut ledger, &first, 99);
+        let ids = |letters: &[Letter]| -> Vec<String> {
+            letters.iter().map(|letter| letter.id.clone()).collect()
+        };
+        let open = ids(&ledger.letters);
+        finished_report(&mut ledger, "done", 100_000);
+        let done = ledger.letters[open.len()].clone();
+        fill(&mut ledger, &done, LETTER_LIMIT - open.len() - 1);
         // Later letters finished earlier, so the order is the finish time's,
         // not the position's.
-        let finished: Vec<String> = (0..LETTER_LIMIT - open.len())
-            .map(|index| {
-                finished_report(
-                    &mut ledger,
-                    &format!("done-{index}"),
-                    100_000 - index as u64,
-                )
-            })
-            .collect();
+        for (index, letter) in ledger.letters[open.len()..].iter_mut().enumerate() {
+            letter.finished_at_unix_ms = Some(100_000 - index as u64);
+        }
+        let finished = ids(&ledger.letters[open.len()..]);
         assert_eq!(ledger.letters.len(), LETTER_LIMIT);
         let sequence = ledger.next_id;
         let sent = send(
@@ -4138,22 +4133,11 @@ mod tests {
 
         // The open cap holds although finished letters could be dropped.
         let mut ledger = Ledger::default();
-        for index in OPEN_LIMIT..LETTER_LIMIT {
-            finished_report(&mut ledger, &format!("done-{index}"), 1);
-        }
-        for index in 0..OPEN_LIMIT {
-            send(
-                &mut ledger,
-                &a,
-                &b,
-                &format!("open-{index}"),
-                "body",
-                "request",
-                None,
-                1,
-            )
-            .unwrap();
-        }
+        finished_report(&mut ledger, "done", 1);
+        let done = ledger.letters[0].clone();
+        fill(&mut ledger, &done, LETTER_LIMIT - OPEN_LIMIT - 1);
+        let open = send(&mut ledger, &a, &b, "open", "body", "request", None, 1).unwrap();
+        fill(&mut ledger, &open, OPEN_LIMIT - 1);
         let before = ledger.clone();
         let record = refuse(&mut ledger, secret);
         assert_eq!(record["kind"], "letter.capacity_refused");
@@ -4512,9 +4496,8 @@ mod tests {
     fn a_full_mailbox_accepts_a_letter_again_once_the_waits_end() {
         let (a, b, c) = (actor("a"), actor("b"), actor("c"));
         let mut ledger = Ledger::default();
-        for index in 0..OPEN_LIMIT {
-            awaiting_reply(&mut ledger, &a, &b, &format!("open-{index}"), 1);
-        }
+        let open = awaiting_reply(&mut ledger, &a, &b, "open", 1);
+        fill(&mut ledger, &open, OPEN_LIMIT - 1);
         let refused = |ledger: &mut Ledger, intent: &str| {
             send(ledger, &a, &c, intent, "body", "request", None, 2)
         };
@@ -4522,9 +4505,9 @@ mod tests {
         ledger.end_answer_waits_of(&b, 2);
         assert!(refused(&mut ledger, "second").is_ok());
         // The cap itself is unchanged: filling it again is refused again.
-        for index in 1..OPEN_LIMIT {
-            refused(&mut ledger, &format!("again-{index}")).unwrap();
-        }
+        let second = ledger.letters.last().unwrap().clone();
+        fill(&mut ledger, &second, OPEN_LIMIT - 2);
+        refused(&mut ledger, "again").unwrap();
         assert_eq!(refused(&mut ledger, "last").unwrap_err(), "capacity");
     }
 

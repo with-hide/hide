@@ -159,7 +159,7 @@ it("shows one success line, each failed item with Retry, and what is left to do 
       { kind: "code_host_sign_in", host: "github", command: "gh auth login" },
     ],
   });
-  expect(view.q("[data-settings-copy-copied]")?.textContent).toBe("✓4개 복사됨화면, 미션, 에이전트, 프로필");
+  expect(view.q("[data-settings-copy-copied]")?.textContent).toBe("4개 복사됨화면, 미션, 에이전트, 프로필");
   expect(view.q("[data-settings-copy-failed-item='labs']")?.textContent).toContain("복사하지 못했어요");
   await view.press("[data-settings-copy-retry='labs']");
   expect(view.events.at(-1)).toMatchObject({ kind: "settings_copy_apply", payload: { items: ["labs"] } });

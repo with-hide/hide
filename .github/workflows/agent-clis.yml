@@ -26,7 +26,7 @@ jobs:
   install:
     name: agent CLIs (${{ matrix.system }})
     runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-15","windows":"windows-latest"}')[matrix.system] }}
-    timeout-minutes: 30
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -56,5 +56,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install every pinned agent CLI
-        timeout-minutes: 10
+        # Hermes's own installer takes 2 to 6 minutes (Windows, 2026-12-27).
+        timeout-minutes: 15
         run: '"$PYTHON" scripts/install-agent-clis.py --all'

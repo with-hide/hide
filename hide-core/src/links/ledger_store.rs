@@ -242,6 +242,14 @@ pub(super) const ASK_QUOTE_SCHEMA: &str = "
 ALTER TABLE ledger_missed ADD COLUMN quote TEXT;
 ";
 
+/// When a later answer asked a question again in the sentence it keeps now
+/// (`quote`): `at` stays when it was first asked. It came after stores of
+/// version 20 were released, so it is added by its column, not by the
+/// version, and an earlier build reads past it.
+pub(super) const ASK_QUOTE_TIME_SCHEMA: &str = "
+ALTER TABLE ledger_missed ADD COLUMN quote_at INTEGER;
+";
+
 /// The inverse of [`FLOW_SCHEMA`], for tests that open a version 6 record.
 #[cfg(test)]
 pub(super) const UNDO_FLOW_SCHEMA: &str = "
@@ -370,10 +378,10 @@ fn ledger_missed_rows(
     connection: &rusqlite::Connection,
     session: &SessionIdentity,
 ) -> Result<Vec<MissedWork>, String> {
-    let mut missed_items = Vec::new();
+    let (mut missed_items, mut closed_by) = (Vec::new(), Vec::new());
     let mut statement=connection.prepare("SELECT missed,kind,text,status,at,turn_offset,issue_repo,issue_number, \
         EXISTS(SELECT 1 FROM ledger_issue_attempts a WHERE a.device=m.device AND a.agent=m.agent AND a.id=m.id \
-        AND a.missed=m.missed AND a.state='creating'),turn_witness,backlog_key,reason,reopened,given_at IS NOT NULL,quote \
+        AND a.missed=m.missed AND a.state='creating'),turn_witness,backlog_key,reason,reopened,given_at IS NOT NULL,quote,operator_only,resolved_turn_offset,quote_at \
         FROM ledger_missed m WHERE device=?1 AND agent=?2 AND id=?3 ORDER BY at DESC").map_err(failed)?;
     let missed = statement
         .query_map(
@@ -395,6 +403,9 @@ fn ledger_missed_rows(
                     r.get::<_, bool>(12)?,
                     r.get::<_, bool>(13)?,
                     r.get::<_, Option<String>>(14)?,
+                    r.get::<_, Option<bool>>(15)?,
+                    r.get::<_, Option<u64>>(16)?,
+                    r.get::<_, Option<u64>>(17)?,
                 ))
             },
         )
@@ -416,7 +427,11 @@ fn ledger_missed_rows(
             reopened,
             given,
             quote,
+            operator_only,
+            closed,
+            quoted_at,
         ) = missed.map_err(failed)?;
+        closed_by.push(closed);
         missed_items.push(MissedWork {
             id,
             kind: decoded(kind)?,
@@ -431,11 +446,39 @@ fn ledger_missed_rows(
             creating,
             reason,
             reopened,
+            operator_only,
             given,
             quote,
+            quoted_at_unix_ms: quoted_at,
+            first: None,
         });
     }
+    name_first_lines(&mut missed_items, &closed_by);
     Ok(missed_items)
+}
+
+/// Tells each open question of `rows` the line it was first asked in
+/// ([`MissedWork::first`]): a message that names no question closes them all,
+/// and the same turn lists the ones still waiting again, each a new line in
+/// the same words. `closed_by` is the turn that closed each row.
+fn name_first_lines(rows: &mut [MissedWork], closed_by: &[Option<u64>]) {
+    for at in 0..rows.len() {
+        if rows[at].kind != MissedKind::Ask || rows[at].status != MissedStatus::Open {
+            continue;
+        }
+        let mut first = at;
+        while let Some(before) = (0..rows.len()).find(|before| {
+            rows[*before].kind == MissedKind::Ask
+                && closed_by[*before] == Some(rows[first].turn_offset)
+                && rows[*before].turn_offset < rows[first].turn_offset
+                && rows[*before].text.trim() == rows[first].text.trim()
+        }) {
+            first = before;
+        }
+        if first != at {
+            rows[at].first = Some(rows[first].id.clone());
+        }
+    }
 }
 
 pub(super) fn apply_reader(
@@ -1303,7 +1346,7 @@ impl LinkStore {
                 end,
                 line,
                 work_author,
-                asks_answered,
+                answers,
                 turn_witness,
                 judgment,
             } => {
@@ -1343,6 +1386,22 @@ impl LinkStore {
                     );
                     return Ok(());
                 }
+                // The answers since the turn recorded last; a conversation
+                // written anew counts its offsets from its start again.
+                let recorded: Option<u64> = tx
+                    .query_row(
+                        "SELECT offset FROM ledger_turns WHERE device=?1 AND agent=?2 AND id=?3 \
+                        ORDER BY end_at DESC,rowid DESC LIMIT 1",
+                        params![session.device_id, session.agent, session.session_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(failed)?
+                    .filter(|recorded| recorded < offset);
+                let answers: Vec<_> = answers
+                    .iter()
+                    .filter(|answer| recorded.is_none_or(|recorded| recorded < answer.offset))
+                    .collect();
                 // A turn with no request of its own starts at the input that
                 // woke it (D-03).
                 let start_at = start.unwrap_or(*started_at_unix_ms).min(*at_unix_ms);
@@ -1375,30 +1434,45 @@ impl LinkStore {
                     ],
                 )
                 .map_err(failed)?;
-                // A reply answers what was asked before it (B12): an ask the
-                // agent still waits on is listed again by this turn. A
-                // parent's letter cannot take the operator's own step, nor
-                // answer a question the operator opened again, so only the
-                // operator's answer settles one of those.
-                let operator_answered = *asks_answered == Some(AsksAnswered::Operator);
-                if asks_answered.is_some() {
-                    tx.execute(
-                        "UPDATE ledger_missed SET status=?4,resolved_turn_offset=?5 \
-                        WHERE device=?1 AND agent=?2 AND id=?3 AND kind=?6 AND status=?7 AND turn_offset<?5 \
-                        AND (?8 OR (COALESCE(operator_only,0)=0 AND reopened=0))",
-                        params![
-                            session.device_id,
-                            session.agent,
-                            session.session_id,
-                            encoded(&MissedStatus::Resolved)?,
-                            *offset as i64,
-                            encoded(&MissedKind::Ask)?,
-                            encoded(&MissedStatus::Open)?,
-                            operator_answered
-                        ],
-                    )
-                    .map_err(failed)?;
+                // A reply answers what was asked before it (B12), or of it
+                // the questions it names: an ask the agent still waits on is
+                // listed again by this turn. A parent's letter cannot take
+                // the operator's own step, nor answer a question the operator
+                // opened again, so only the operator's answer settles one of
+                // those.
+                let open: Vec<_> = ledger_missed_rows(&tx, session)?
+                    .into_iter()
+                    .filter(|ask| ask.kind == MissedKind::Ask && ask.status == MissedStatus::Open)
+                    .collect();
+                for ask in open {
+                    let answered = answers.iter().any(|answer| {
+                        ask.turn_offset < answer.offset
+                            && (answer.by == AsksAnswered::Operator
+                                || (ask.operator_only != Some(true) && !ask.reopened))
+                            && crate::session_answer::settles(&answer.named, &ask.text)
+                    });
+                    if answered {
+                        tx.execute(
+                            "UPDATE ledger_missed SET status=?5,resolved_turn_offset=?6 \
+                            WHERE device=?1 AND agent=?2 AND id=?3 AND missed=?4",
+                            params![
+                                session.device_id,
+                                session.agent,
+                                session.session_id,
+                                ask.id,
+                                encoded(&MissedStatus::Resolved)?,
+                                *offset as i64
+                            ],
+                        )
+                        .map_err(failed)?;
+                    }
                 }
+                // For a question no message named, a turn that answered only
+                // named ones is one no answer came in.
+                let answered = answers.iter().any(|answer| answer.named.is_empty());
+                let operator_answered = answers
+                    .iter()
+                    .any(|answer| answer.named.is_empty() && answer.by == AsksAnswered::Operator);
                 for (index, missed) in judgment.missed.iter().enumerate() {
                     if missed.text.trim().is_empty() || missed.text.chars().count() > MISSED_CHARS {
                         return Err("ledger_missed_invalid".to_owned());
@@ -1409,13 +1483,16 @@ impl LinkStore {
                         .filter(|_| missed.kind == MissedKind::Ask);
                     // A question the turn names as one still open stays that
                     // one line, however the turn worded it, and takes the
-                    // sentence this answer asks it in. One a reply just
-                    // closed above is not open, so it is listed anew.
+                    // sentence this answer asks it in, with its time. One a
+                    // reply just closed above is not open, so it is listed
+                    // anew.
                     if missed.kind == MissedKind::Ask
                         && let Some(same_as) = &missed.same_as
                         && tx
                             .execute(
-                                "UPDATE ledger_missed SET quote=COALESCE(?7,quote) WHERE device=?1 AND agent=?2 AND id=?3 \
+                                "UPDATE ledger_missed SET quote=COALESCE(?7,quote), \
+                                quote_at=CASE WHEN ?7 IS NULL THEN quote_at ELSE ?8 END \
+                                WHERE device=?1 AND agent=?2 AND id=?3 \
                                 AND missed=?4 AND kind=?5 AND status=?6",
                                 params![
                                     session.device_id,
@@ -1424,7 +1501,8 @@ impl LinkStore {
                                     same_as,
                                     encoded(&MissedKind::Ask)?,
                                     encoded(&MissedStatus::Open)?,
-                                    missed.quote
+                                    missed.quote,
+                                    *at_unix_ms as i64
                                 ],
                             )
                             .map_err(failed)?
@@ -1531,7 +1609,7 @@ impl LinkStore {
                             *offset as i64,
                             encoded(&MissedKind::Ask)?,
                             operator_answered,
-                            asks_answered.is_some()
+                            answered
                         ],
                     )
                     .map_err(failed)?;
@@ -1547,7 +1625,7 @@ impl LinkStore {
                         .filter(|reason| !reason.is_empty());
                     if let Some(reason) = reason
                         && closed == 0
-                        && asks_answered.is_none()
+                        && !answered
                     {
                         if reason.chars().count() > MISSED_CHARS {
                             return Err("ledger_missed_invalid".to_owned());

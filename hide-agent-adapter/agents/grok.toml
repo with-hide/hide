@@ -54,6 +54,16 @@ by = "folder"
 at = "login"
 any = ["/*/key", "/*/access_token", "/*/refresh_token"]
 
+# Its sign-in, measured with 1.0.122 without a terminal (2026-12-30): a page
+# that asks to confirm the code it prints, and it asks by itself whether that
+# was done. A usage limit is one team's, and one person can be in several.
+[account.sign_in.elsewhere]
+run = ["login", "--device-auth"]
+
+[account.sign_in.who]
+id = ["/*/user_id", "/*/team_id"]
+name = "/*/email"
+
 [account.vars]
 GROK_HOME = { default = "~/.grok", profile = "{account}" }
 
@@ -71,9 +81,24 @@ usage = false
 mcp = "{GROK_HOME}/config.toml"
 mcp_format = "grok"
 [screen]
-version = "2026.10.05.1"
+version = "2026.12.30.1"
 min_engine_version = 3
-updated_at = "2026-10-05T00:00:00Z"
+updated_at = "2026-12-30T00:00:00Z"
+
+# Added by Hide: the dialog Grok puts over its composer when the account has
+# used up its plan (`You hit your free usage limit.` with its offers of a
+# larger plan, 1.0.52, captured 2026-12-30 on a stand-in's
+# `subscription:free-usage-exhausted`; the weekly, credit and spending words
+# are the same dialog's in the program). Only the dialog at the foot of the
+# screen counts, its key line last, so an answer that quotes it does not.
+[[screen.rules]]
+id = "usage_limit_dialog"
+state = "blocked"
+asks = "usage_limit"
+priority = 1310
+region = "whole_recent"
+visible_blocker = true
+regex = ['(?m)^\s*┃\s+You(?:[’\x{27}]ve)? hit (?:your|the) [\w -]*(?:limit|cap)\b[^\n]*(?:\n\s*┃[^\n]*)*\n\s*(?:Tab:[^\n]*)?Shift\+x:dismiss\s*\z']
 
 [[screen.rules]]
 id = "osc_title_blocked"
@@ -245,6 +270,10 @@ reports_path = false
 # Its `plan_mode.json`, and a question call with no result yet.
 waits_while_working = true
 background_ends = true
+# `sessions/<folder>/<id>/`, whose `updates.jsonl` is only added to and whose
+# other files are rewritten; a copy of it resumed by its id in another account
+# goes on with the whole conversation (1.0.52, 2026-12-30).
+carries = "folder"
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).

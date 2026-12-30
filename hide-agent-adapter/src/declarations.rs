@@ -13,12 +13,33 @@ const RETIRED_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
     would_change: "Restore active support with hooks Hide installs and measured context and title contracts.",
 };
 
-/// What Hide does not do with Hermes yet: it starts none, so it draws none.
-const HERMES_UNSTARTED: CapabilityAbsence = CapabilityAbsence {
-    reason: "Hide reads Hermes Agent's conversations and has a plugin for it, and starts none yet.",
-    evidence: "docs/agent-hooks/other-agents.md#adding-an-agent",
-    would_change: "Hermes's start and scenes are built and proven on the real agent.",
+/// Hide AI's calls are proven read-only, and Hermes's one-question run takes
+/// its tools from the account's settings.
+const HERMES_NO_READ_ONLY_RUN: CapabilityAbsence = CapabilityAbsence {
+    reason: "Hermes answers one question (`chat -Q`) through its background process, with the account's own tools, plugins and memory, and keeps the question as a conversation of the person's; no option gives it no tools and keeps nothing.",
+    evidence: "docs/ai-providers/providers.md#providers",
+    would_change: "A Hermes option that answers one question with no tool, no plugin and no conversation kept, proven on every system as the other providers' is.",
 };
+
+const HERMES_NO_LIMITS: Support<LimitSource> = absent(
+    AbsenceKind::NoSuchData,
+    "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+    "The agent exposes its own subscription limits.",
+);
+
+/// OpenCode 2 answers one question with `opencode run`, which runs in the
+/// account's own server.
+const OPENCODE_NO_READ_ONLY_RUN: CapabilityAbsence = CapabilityAbsence {
+    reason: "OpenCode answers one question (`opencode run`) in the server every conversation of the account shares, with the account's own tools, plugins and agents, and keeps the question as a conversation of the person's; no option gives it no tools and keeps nothing.",
+    evidence: "docs/ai-providers/providers.md#providers",
+    would_change: "An OpenCode option that answers one question with no tool, no plugin and no conversation kept, proven on every system as the other providers' is.",
+};
+
+const OPENCODE_NO_LIMITS: Support<LimitSource> = absent(
+    AbsenceKind::NoSuchData,
+    "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
+    "The agent exposes its own subscription limits.",
+);
 
 /// Hermes keeps the effort of a subagent's run and none of the session's own.
 const HERMES_NO_EFFORT: CapabilityAbsence = CapabilityAbsence {
@@ -260,7 +281,25 @@ const ANTIGRAVITY_UPDATES: &[UpdateRoute] = &[
     },
 ];
 
-/// The supported order is also the stable Settings order.
+const HERMES_INSTALL: &str =
+    "https://hermes-agent.nousresearch.com/docs/getting-started/installation";
+const HERMES_UPDATES: &[UpdateRoute] = &[
+    // The install script writes its launcher to `~/.local/bin/hermes`, and on
+    // Windows to `%LOCALAPPDATA%\hermes\bin\hermes.exe`; "`hermes update`" is
+    // its one documented update.
+    UpdateRoute {
+        method: InstallMethod::Installer(&[
+            ".local/bin/hermes",
+            "AppData/Local/hermes/bin/hermes.exe",
+        ]),
+        systems: Systems::Every,
+        command: "hermes update",
+        source: HERMES_INSTALL,
+    },
+];
+
+/// The supported order is also the stable Settings order, the three most used
+/// first (operator, 2026-12-30).
 pub const ADAPTERS: &[AgentAdapter] = &[
     AgentAdapter {
         key: AgentId::ClaudeCode,
@@ -374,6 +413,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             key_env: "JOURNEY_FAKE_KEY",
             auto_update: journey::AutoUpdate::Config {
                 path: ".codex/config.toml",
+                windows_path: None,
                 key: "check_for_update_on_startup",
                 value: "false",
             },
@@ -463,6 +503,140 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         install_url: "https://learn.chatgpt.com/docs/codex/cli",
         updates: CODEX_UPDATES,
         logo_id: "codex",
+    },
+    AgentAdapter {
+        key: AgentId::Antigravity,
+        fake_home: journey::FakeHome::Exception {
+            auto_update: Some(journey::AutoUpdate::Environment {
+                name: ANTIGRAVITY_UPDATE_OFF.0,
+                value: ANTIGRAVITY_UPDATE_OFF.1,
+            }),
+            reason: "The API-key environment has not been proven.",
+        },
+        id: defs::ANTIGRAVITY.id,
+        definition: &defs::ANTIGRAVITY,
+        label: defs::ANTIGRAVITY.name,
+        picker_label: "Antigravity",
+        sidebar_label: Some("Antigravity"),
+        aliases: defs::ANTIGRAVITY.aliases,
+        executables: defs::ANTIGRAVITY.executables,
+        minimum: Some(MinimumVersion {
+            // The Windows guard was proven on 1.4.2; 1.4.0 on macOS only.
+            version: "1.4.2",
+            evidence: "docs/agent-hooks.md#the-oldest-version-of-each-agent",
+        }),
+        skill_location: SkillLocation::Antigravity,
+        skill_also_reads: &[],
+        hook: HookInstall::Guidance(GuidanceDialect::Antigravity),
+        guidance: Support::Supported(ContextRoute::GuidanceHook(GuidanceDialect::Antigravity)),
+        engine_kind: "agy",
+        ai: Support::Supported(AiProvider { id: "antigravity" }),
+        // On by default like Claude Code and Codex: the operator's amendment
+        // to PRD antigravity-first-class B1/D-14 (2026-10-16).
+        default_on: true,
+        prompt_hook: Some(PromptHook {
+            dialect: HookDialect::Antigravity,
+            context: true,
+        }),
+        guard: Some(HookDialect::Antigravity),
+        subagent_counts: Some(HookDialect::Antigravity),
+        memory: Support::Supported(ContextRoute::GuidanceHook(GuidanceDialect::Antigravity)),
+        // Rung only at rest, and only once the screen read right before the
+        // bell shows agy's empty prompt: its composer between the rules with
+        // nothing but its mode hint, and nothing under it but its status
+        // line. Every question, picker and dialog agy draws either replaces
+        // the rules (the folder-trust question, the first start) or is drawn
+        // under the composer (a permission or ask question, `/resume`,
+        // `/model`), so none reads as that prompt (`docs/delivery.md`, Safe
+        // intake and manual fallback; with-hide/hide#2580). While it works,
+        // letters reach it on a later model call of the turn, which its
+        // `PreInvocation` hook runs before and Hide answers with the letters
+        // due as an injected system message (`tool_letters`).
+        bell: Some(Bell {
+            covered_unseen: false,
+            names_inbox: false,
+            echoes_glyph: true,
+            chrome: &['●', '⎿', '┃'],
+        }),
+        scenes: scene_declarations::ANTIGRAVITY,
+        turn_end_letters: None,
+        tool_letters: Some(HookDialect::Antigravity),
+        session: Some(SessionFormat::Antigravity),
+        conversation: Some(SessionFormat::Antigravity),
+        titles: Support::Supported(SessionFormat::Antigravity),
+        thread: Support::Supported(ThreadReading {
+            format: SessionFormat::Antigravity,
+            absent: &[(ThreadPart::Effort, ANTIGRAVITY_EFFORT_IN_MODEL)],
+        }),
+        composer: Support::Supported(Composer {
+            region: Region::BetweenRules,
+            marker: &[">"],
+            // Its status line, `? for shortcuts` and on its right the mode
+            // and the model; a picker, the shortcuts list, a question or any
+            // other row drawn there is not its empty prompt
+            // (`tests/fixtures/composer/agy-1.5.11-*`).
+            under: Some(&["? for shortcuts"]),
+            // Its mode hint, such as `Auto mode: edits & safe commands
+            // auto-approved (shift+tab to cycle)`, whose words change with
+            // the mode, in palette grey; typed text and the paste mark are
+            // drawn in the default colour.
+            empty: &[Placeholder {
+                text: "",
+                style: Style::Palette(8),
+                cut: false,
+                suggests: false,
+            }],
+            // (`tests/fixtures/composer/agy-3-pasted.ansi`)
+            pasted: Some(PasteMark {
+                words: "[Pasted text #{n} +{count} lines]",
+                count: LineCount::Lines,
+            }),
+            unmarked_suggestion: false,
+            pickers_measured: false,
+        }),
+        // Typed, never launched: agy 1.5.19 runs an `-i` prompt behind its
+        // folder trust question instead of holding it, so the conversation
+        // starts before the folder is trusted and agy keeps no folder for it
+        // (an empty `workspace_uris`, a hook payload with no `cwd`, and "no
+        // active workspace" in its own prompt), which no answer later puts
+        // back (measured 2026-11-29; agy 1.4.12 held it, 2026-11-01). Typed,
+        // the first input waits on the trust question like every other
+        // question on screen. Its running TUI is also a language server on a
+        // loopback port that takes a message, but only with a token set by
+        // a hidden start flag and a port read from its log: not declared.
+        input: TYPED_ONLY,
+        start: Some(defs::ANTIGRAVITY.launch()),
+        usage: UsageDeclaration {
+            limits: LimitDeclaration {
+                five_hour: Support::Supported(LimitSource::AntigravityUsage),
+                weekly: Support::Supported(LimitSource::AntigravityUsage),
+                scoped: Support::Supported(LimitSource::AntigravityUsage),
+                monthly: absent(
+                    AbsenceKind::NoSuchData,
+                    "The agent has no independent subscription window.",
+                    "The agent exposes its own subscription limits.",
+                ),
+            },
+            tokens: Support::Supported(TokenSource::AntigravityTranscript),
+            cost: absent(
+                AbsenceKind::NoSuchData,
+                "Google publishes no price table for the agent's models.",
+                "A public price table for the agent's models.",
+            ),
+            models: absent(
+                AbsenceKind::NoSuchData,
+                "The transcript does not name the model of a call.",
+                "The agent records the model beside each call's tokens.",
+            ),
+            attribution: Attribution {
+                session: Support::Supported(AttributionFrom::UsageRecord),
+                project: Support::Supported(AttributionFrom::UsageRecord),
+            },
+        },
+        doc_url: "https://antigravity.google/docs/skills/",
+        install_url: "https://antigravity.google/docs/install?tab=cli",
+        updates: ANTIGRAVITY_UPDATES,
+        logo_id: "antigravity",
     },
     AgentAdapter {
         key: AgentId::Grok,
@@ -707,6 +881,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             key_env: "JOURNEY_FAKE_KEY",
             auto_update: journey::AutoUpdate::Config {
                 path: ".omp/agent/config.yml",
+                windows_path: None,
                 key: "startup",
                 value: "{\"checkUpdate\":false}",
             },
@@ -820,157 +995,15 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         logo_id: "omp",
     },
     AgentAdapter {
-        key: AgentId::Antigravity,
-        fake_home: journey::FakeHome::Exception {
-            auto_update: Some(journey::AutoUpdate::Environment {
-                name: ANTIGRAVITY_UPDATE_OFF.0,
-                value: ANTIGRAVITY_UPDATE_OFF.1,
-            }),
-            reason: "The API-key environment has not been proven.",
-        },
-        id: defs::ANTIGRAVITY.id,
-        definition: &defs::ANTIGRAVITY,
-        label: defs::ANTIGRAVITY.name,
-        picker_label: "Antigravity",
-        sidebar_label: Some("Antigravity"),
-        aliases: defs::ANTIGRAVITY.aliases,
-        executables: defs::ANTIGRAVITY.executables,
-        minimum: Some(MinimumVersion {
-            // The Windows guard was proven on 1.4.2; 1.4.0 on macOS only.
-            version: "1.4.2",
-            evidence: "docs/agent-hooks.md#the-oldest-version-of-each-agent",
-        }),
-        skill_location: SkillLocation::Antigravity,
-        skill_also_reads: &[],
-        hook: HookInstall::Guidance(GuidanceDialect::Antigravity),
-        guidance: Support::Supported(ContextRoute::GuidanceHook(GuidanceDialect::Antigravity)),
-        engine_kind: "agy",
-        ai: Support::Supported(AiProvider { id: "antigravity" }),
-        // On by default like Claude Code and Codex: the operator's amendment
-        // to PRD antigravity-first-class B1/D-14 (2026-10-16).
-        default_on: true,
-        prompt_hook: Some(PromptHook {
-            dialect: HookDialect::Antigravity,
-            context: true,
-        }),
-        guard: Some(HookDialect::Antigravity),
-        subagent_counts: Some(HookDialect::Antigravity),
-        memory: Support::Supported(ContextRoute::GuidanceHook(GuidanceDialect::Antigravity)),
-        // Rung only at rest, and only once the screen read right before the
-        // bell shows agy's empty prompt: its composer between the rules with
-        // nothing but its mode hint, and nothing under it but its status
-        // line. Every question, picker and dialog agy draws either replaces
-        // the rules (the folder-trust question, the first start) or is drawn
-        // under the composer (a permission or ask question, `/resume`,
-        // `/model`), so none reads as that prompt (`docs/delivery.md`, Safe
-        // intake and manual fallback; with-hide/hide#2580). While it works,
-        // letters reach it on a later model call of the turn, which its
-        // `PreInvocation` hook runs before and Hide answers with the letters
-        // due as an injected system message (`tool_letters`).
-        bell: Some(Bell {
-            covered_unseen: false,
-            names_inbox: false,
-            echoes_glyph: true,
-            chrome: &['●', '⎿', '┃'],
-        }),
-        scenes: scene_declarations::ANTIGRAVITY,
-        turn_end_letters: None,
-        tool_letters: Some(HookDialect::Antigravity),
-        session: Some(SessionFormat::Antigravity),
-        conversation: Some(SessionFormat::Antigravity),
-        titles: Support::Supported(SessionFormat::Antigravity),
-        thread: Support::Supported(ThreadReading {
-            format: SessionFormat::Antigravity,
-            absent: &[(ThreadPart::Effort, ANTIGRAVITY_EFFORT_IN_MODEL)],
-        }),
-        composer: Support::Supported(Composer {
-            region: Region::BetweenRules,
-            marker: &[">"],
-            // Its status line, `? for shortcuts` and on its right the mode
-            // and the model; a picker, the shortcuts list, a question or any
-            // other row drawn there is not its empty prompt
-            // (`tests/fixtures/composer/agy-1.5.11-*`).
-            under: Some(&["? for shortcuts"]),
-            // Its mode hint, such as `Auto mode: edits & safe commands
-            // auto-approved (shift+tab to cycle)`, whose words change with
-            // the mode, in palette grey; typed text and the paste mark are
-            // drawn in the default colour.
-            empty: &[Placeholder {
-                text: "",
-                style: Style::Palette(8),
-                cut: false,
-                suggests: false,
-            }],
-            // (`tests/fixtures/composer/agy-3-pasted.ansi`)
-            pasted: Some(PasteMark {
-                words: "[Pasted text #{n} +{count} lines]",
-                count: LineCount::Lines,
-            }),
-            unmarked_suggestion: false,
-            pickers_measured: false,
-        }),
-        // Typed, never launched: agy 1.5.19 runs an `-i` prompt behind its
-        // folder trust question instead of holding it, so the conversation
-        // starts before the folder is trusted and agy keeps no folder for it
-        // (an empty `workspace_uris`, a hook payload with no `cwd`, and "no
-        // active workspace" in its own prompt), which no answer later puts
-        // back (measured 2026-11-29; agy 1.4.12 held it, 2026-11-01). Typed,
-        // the first input waits on the trust question like every other
-        // question on screen. Its running TUI is also a language server on a
-        // loopback port that takes a message, but only with a token set by
-        // a hidden start flag and a port read from its log: not declared.
-        input: TYPED_ONLY,
-        start: Some(defs::ANTIGRAVITY.launch()),
-        usage: UsageDeclaration {
-            limits: LimitDeclaration {
-                five_hour: Support::Supported(LimitSource::AntigravityUsage),
-                weekly: Support::Supported(LimitSource::AntigravityUsage),
-                scoped: Support::Supported(LimitSource::AntigravityUsage),
-                monthly: absent(
-                    AbsenceKind::NoSuchData,
-                    "The agent has no independent subscription window.",
-                    "The agent exposes its own subscription limits.",
-                ),
-            },
-            tokens: Support::Supported(TokenSource::AntigravityTranscript),
-            cost: absent(
-                AbsenceKind::NoSuchData,
-                "Google publishes no price table for the agent's models.",
-                "A public price table for the agent's models.",
-            ),
-            models: absent(
-                AbsenceKind::NoSuchData,
-                "The transcript does not name the model of a call.",
-                "The agent records the model beside each call's tokens.",
-            ),
-            attribution: Attribution {
-                session: Support::Supported(AttributionFrom::UsageRecord),
-                project: Support::Supported(AttributionFrom::UsageRecord),
-            },
-        },
-        doc_url: "https://antigravity.google/docs/skills/",
-        install_url: "https://antigravity.google/docs/install?tab=cli",
-        updates: ANTIGRAVITY_UPDATES,
-        logo_id: "antigravity",
-    },
-];
-
-/// Hermes Agent, whose conversations Hide reads and whose plugin it has, and
-/// which it does not start yet. The row
-/// stays out of `ADAPTERS`, so no listing, picker or setting names it until
-/// Hide can start it; the change that gives it its start moves it there, in
-/// the place its `AgentId` has.
-pub(super) const HERMES: AgentAdapter = {
-    const NO_LIMITS: Support<LimitSource> = absent(
-        AbsenceKind::NoSuchData,
-        "The agent has no subscription window of its own: it runs on the model provider the operator chose.",
-        "The agent exposes its own subscription limits.",
-    );
-    AgentAdapter {
         key: AgentId::Hermes,
         fake_home: journey::FakeHome::Exception {
-            auto_update: None,
-            reason: "The agent journey does not run Hermes yet.",
+            auto_update: Some(journey::AutoUpdate::Config {
+                path: ".hermes/config.yaml",
+                windows_path: Some("AppData/Local/hermes/config.yaml"),
+                key: "updates",
+                value: "{\"check\":false}",
+            }),
+            reason: "The key is a value of its settings file, which the process every conversation runs in reads; no start's environment carries it.",
         },
         id: defs::HERMES.id,
         definition: &defs::HERMES,
@@ -979,13 +1012,16 @@ pub(super) const HERMES: AgentAdapter = {
         sidebar_label: None,
         aliases: defs::HERMES.aliases,
         executables: defs::HERMES.executables,
-        minimum: None,
+        minimum: Some(MinimumVersion {
+            version: "0.23.4",
+            evidence: "docs/agent-hooks.md#the-oldest-version-of-each-agent",
+        }),
         skill_location: SkillLocation::Hermes,
         skill_also_reads: &[],
         hook: HookInstall::Plugin(PluginDialect::Hermes),
         guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Hermes)),
         engine_kind: "hermes",
-        ai: Support::Unsupported(HERMES_UNSTARTED),
+        ai: Support::Unsupported(HERMES_NO_READ_ONLY_RUN),
         default_on: false,
         prompt_hook: Some(PromptHook {
             dialect: HookDialect::Hermes,
@@ -994,10 +1030,19 @@ pub(super) const HERMES: AgentAdapter = {
         guard: Some(HookDialect::Hermes),
         subagent_counts: Some(HookDialect::Hermes),
         memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Hermes)),
-        // Its menus are not measured yet, so its letters come with its next
-        // prompt or tool result.
-        bell: None,
-        scenes: no_scenes(HERMES_UNSTARTED),
+        // Rung at rest, once the screen read right before the bell shows its
+        // empty prompt by all four of its marks. Four panels take the keys
+        // while that prompt stays on show, and only the screen tells them: a
+        // panel's border stands above the prompt or the status line under it
+        // is gone (`tests/fixtures/composer/scenes/hermes-1.1.1.json`), so
+        // none covers it unseen.
+        bell: Some(Bell {
+            covered_unseen: false,
+            names_inbox: true,
+            echoes_glyph: true,
+            chrome: &['─'],
+        }),
+        scenes: scene_declarations::HERMES,
         turn_end_letters: None,
         tool_letters: Some(HookDialect::Hermes),
         session: Some(SessionFormat::Hermes),
@@ -1007,15 +1052,42 @@ pub(super) const HERMES: AgentAdapter = {
             format: SessionFormat::Hermes,
             absent: &[(ThreadPart::Effort, HERMES_NO_EFFORT)],
         }),
-        composer: Support::Unsupported(HERMES_UNSTARTED),
-        input: TYPED_ONLY,
-        start: None,
+        composer: Support::Supported(Composer {
+            region: Region::AboveStatus {
+                status: " ☤",
+                covers: &['╰', '│'],
+            },
+            marker: &["❯"],
+            under: None,
+            // A hint whose words change with the session and the drafts it
+            // keeps aside, always italic; typed text is upright.
+            empty: &[Placeholder {
+                text: "",
+                style: Style::Italic,
+                cut: false,
+                suggests: false,
+            }],
+            // It names a paste of many lines by a file it wrote it to, over
+            // as many rows as the path takes, which no count ties to the text
+            // (`tests/fixtures/composer/hermes-1.1.1-3-pasted.ansi`).
+            pasted: None,
+            unmarked_suggestion: false,
+            pickers_measured: true,
+        }),
+        // Hermes 0.23.4 and 1.1.1 hold `--query=<prompt>` through the
+        // questions they ask before the chat and send it once those are
+        // answered (measured 2026-12-27).
+        input: &[
+            InputRung::AgentApi(AgentApi::LaunchPrompt),
+            InputRung::Typed,
+        ],
+        start: Some(defs::HERMES.launch()),
         usage: UsageDeclaration {
             limits: LimitDeclaration {
-                five_hour: NO_LIMITS,
-                weekly: NO_LIMITS,
-                scoped: NO_LIMITS,
-                monthly: NO_LIMITS,
+                five_hour: HERMES_NO_LIMITS,
+                weekly: HERMES_NO_LIMITS,
+                scoped: HERMES_NO_LIMITS,
+                monthly: HERMES_NO_LIMITS,
             },
             tokens: Support::Supported(TokenSource::HermesHook),
             cost: absent(
@@ -1031,10 +1103,180 @@ pub(super) const HERMES: AgentAdapter = {
         },
         doc_url: "https://hermes-agent.nousresearch.com/docs/user-guide/features/skills",
         install_url: "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
-        updates: &[],
+        updates: HERMES_UPDATES,
         logo_id: "hermes",
-    }
-};
+    },
+    AgentAdapter {
+        key: AgentId::OpenCode,
+        fake_home: journey::FakeHome::Proven {
+            key_env: "JOURNEY_FAKE_KEY",
+            auto_update: journey::AutoUpdate::Config {
+                path: ".config/opencode/opencode.json",
+                windows_path: None,
+                key: "autoupdate",
+                value: "false",
+            },
+            evidence: "https://opencode.ai/v2/docs/config/",
+        },
+        id: defs::OPENCODE.id,
+        definition: &defs::OPENCODE,
+        label: defs::OPENCODE.name,
+        picker_label: "OpenCode",
+        sidebar_label: None,
+        aliases: defs::OPENCODE.aliases,
+        executables: defs::OPENCODE.executables,
+        minimum: Some(MinimumVersion {
+            version: "2.1.0",
+            evidence: "docs/adr/0076-opencode-2-alone.md",
+        }),
+        skill_location: SkillLocation::Shared,
+        // Read of 2.6.7 on 2026-12-28, in its own request to the model.
+        skill_also_reads: &[SkillLocation::Claude],
+        hook: HookInstall::Plugin(PluginDialect::OpenCode),
+        guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::OpenCode)),
+        engine_kind: "opencode",
+        ai: Support::Unsupported(OPENCODE_NO_READ_ONLY_RUN),
+        default_on: false,
+        prompt_hook: Some(PromptHook {
+            dialect: HookDialect::OpenCode,
+            context: true,
+        }),
+        guard: Some(HookDialect::OpenCode),
+        subagent_counts: Some(HookDialect::OpenCode),
+        memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::OpenCode)),
+        // Rung at rest, once the screen read right before the bell shows its
+        // empty prompt and the plugin's terminal half said that nothing
+        // stands over it: sixteen windows leave that prompt on show under
+        // them, in no colour of the terminal's own
+        // (`docs/agent-hooks/opencode.md`, What covers the prompt).
+        bell: Some(Bell {
+            covered_unseen: true,
+            names_inbox: true,
+            echoes_glyph: false,
+            chrome: &['┃'],
+        }),
+        scenes: scene_declarations::OPENCODE,
+        turn_end_letters: None,
+        tool_letters: Some(HookDialect::OpenCode),
+        session: Some(SessionFormat::OpenCode),
+        conversation: Some(SessionFormat::OpenCode),
+        titles: Support::Supported(SessionFormat::OpenCode),
+        thread: Support::Supported(ThreadReading {
+            format: SessionFormat::OpenCode,
+            absent: &[],
+        }),
+        composer: Support::Supported(Composer {
+            // The last line inside the bar is the agent and the model, never
+            // input; it says `Shell` alone while Enter runs a command.
+            region: Region::Bar {
+                side: '┃',
+                close: '╹',
+                elsewhere: "Shell",
+            },
+            marker: &[],
+            under: None,
+            // Its hint, on the start screen alone, in a colour of the theme.
+            empty: &[Placeholder {
+                text: "Ask anything…",
+                style: Style::Any,
+                cut: false,
+                suggests: false,
+            }],
+            // (`tests/fixtures/composer/opencode-2.6.7-3-pasted.ansi`)
+            pasted: Some(PasteMark {
+                words: "[Pasted ~{count} lines]",
+                count: LineCount::Lines,
+            }),
+            unmarked_suggestion: false,
+            // Its pickers do leave the empty prompt on show; the plugin says
+            // that the agent waits meanwhile, and no composer is read then.
+            pickers_measured: true,
+        }),
+        // OpenCode 2.1.0 and 2.6.7 hold `--prompt=<prompt>` until their models
+        // are there and send it as typed (measured 2026-12-28); one typed
+        // after the start is lost under the notice of a new version.
+        input: &[
+            InputRung::AgentApi(AgentApi::LaunchPrompt),
+            InputRung::Typed,
+        ],
+        start: Some(defs::OPENCODE.launch()),
+        usage: UsageDeclaration {
+            limits: LimitDeclaration {
+                five_hour: OPENCODE_NO_LIMITS,
+                weekly: OPENCODE_NO_LIMITS,
+                scoped: OPENCODE_NO_LIMITS,
+                monthly: OPENCODE_NO_LIMITS,
+            },
+            tokens: Support::Supported(TokenSource::OpenCodeMessages),
+            cost: Support::Supported(CostBasis::Recorded),
+            models: Support::Supported(ModelFrom::UsageRecord),
+            attribution: Attribution {
+                session: Support::Supported(AttributionFrom::UsageRecord),
+                project: Support::Supported(AttributionFrom::UsageRecord),
+            },
+        },
+        doc_url: "https://opencode.ai/v2/docs/skills/",
+        install_url: "https://opencode.ai/v2/docs/",
+        updates: OPENCODE_UPDATES,
+        logo_id: "opencode",
+    },
+];
+
+/// "OpenCode 1 now offers the upgrade to OpenCode 2.0"; its option is in
+/// `opencode upgrade --help` (1.19.6): "upgrade to OpenCode 2 and remove
+/// OpenCode 1".
+const OPENCODE_MAJOR: &str = "https://github.com/anomalyco/opencode/releases/tag/v1.19.6";
+/// The page names no update beside `opencode upgrade`'s own help, so each way
+/// of installing is run again.
+const OPENCODE_INSTALL: &str = "https://opencode.ai/v2/docs/";
+const OPENCODE_UPDATES: &[UpdateRoute] = &[
+    // The package of OpenCode 1 alone.
+    UpdateRoute {
+        method: InstallMethod::Npm("opencode-ai"),
+        systems: Systems::Every,
+        command: "opencode upgrade --major",
+        source: OPENCODE_MAJOR,
+    },
+    UpdateRoute {
+        method: InstallMethod::Bun("opencode-ai"),
+        systems: Systems::Every,
+        command: "opencode upgrade --major",
+        source: OPENCODE_MAJOR,
+    },
+    UpdateRoute {
+        method: InstallMethod::Npm("@opencode/cli"),
+        systems: Systems::Every,
+        command: "npm install -g @opencode/cli",
+        source: OPENCODE_INSTALL,
+    },
+    UpdateRoute {
+        method: InstallMethod::Bun("@opencode/cli"),
+        systems: Systems::Every,
+        command: "bun install -g @opencode/cli",
+        source: OPENCODE_INSTALL,
+    },
+    // Both versions' installers put the program here, and the one that installs
+    // 2 is the update of either.
+    UpdateRoute {
+        method: InstallMethod::Installer(&[".opencode/bin/opencode"]),
+        systems: Systems::MacOsAndLinux,
+        command: "curl -fsSL https://opencode.ai/v2/install | bash",
+        source: OPENCODE_INSTALL,
+    },
+    UpdateRoute {
+        method: InstallMethod::Homebrew("opencode-v2"),
+        systems: Systems::MacOsAndLinux,
+        command: "brew upgrade anomalyco/tap/opencode-v2",
+        source: "https://opencode.ai/v2/docs/ https://docs.brew.sh/Manpage#upgrade-options-installed_formulainstalled_cask-",
+    },
+    // Homebrew's own formula, which installs 2 since 2.5.1.
+    UpdateRoute {
+        method: InstallMethod::Homebrew("opencode"),
+        systems: Systems::MacOsAndLinux,
+        command: "brew upgrade opencode",
+        source: "https://formulae.brew.sh/formula/opencode https://docs.brew.sh/Manpage#upgrade-options-installed_formulainstalled_cask-",
+    },
+];
 
 /// Historical descriptor retained for stored Cursor conversations and retirement only.
 /// Active support and installation always iterate `ADAPTERS`.

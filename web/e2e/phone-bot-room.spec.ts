@@ -9,7 +9,7 @@
 
 import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
-import { atRest, pairRelay, relayTest as test } from "./phone-relay-fixture";
+import { atRest, fromEnd, pairRelay, relayTest as test } from "./phone-relay-fixture";
 import { screenshot } from "./wire";
 import { openHead, pressHeadRow } from "./phone-head";
 
@@ -41,6 +41,17 @@ test("a bot's room and thread are the desktop's parts, and the box's agent bar p
   const roomChip = page.locator('[data-phone-bot-box="bot:hide"] [data-desk-agent-bar="true"] [data-desk-bar="agent"]');
   await expect(roomChip).toHaveAttribute("aria-label", /^Claude Code, /);
   await expect(roomChip).toContainText("Opus 5.5");
+  // The words have the box's whole width, and its controls a row under them (operator 2026-12-28).
+  const [frame, words, chip] = await Promise.all([page.locator('[data-phone-bot-box="bot:hide"] [data-phone-composer]'), page.locator('[data-phone-bot-input="bot:hide"]'), roomChip].map(async (one) => (await one.boundingBox())!));
+  expect(words!.width).toBeGreaterThan(frame!.width * 0.9);
+  expect(chip!.y).toBeGreaterThan(words!.y + words!.height - chip!.height / 2);
+  expect(chip!.y + chip!.height).toBeLessThan(frame!.y + frame!.height);
+  // Where the row is short, as with ■ and 🎤 on a common phone, the effort leaves and the model is read whole.
+  await page.setViewportSize({ width: 250, height: 844 });
+  const model = roomChip.getByText("Opus 5.5", { exact: true });
+  await expect(roomChip.getByText("· High")).not.toBeInViewport();
+  expect(await model.evaluate((words) => words.scrollWidth <= words.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
   await screenshot(page, "phone-bot-room");
 
   // A pick in the room's chip is the bot's own: the computer keeps it and the next frame draws it.
@@ -205,14 +216,14 @@ test.describe("a short screen", () => {
     const scroller = room.locator(":scope > div.overflow-auto");
     await expect.poll(() => scroller.evaluate((box) => box.scrollHeight - box.clientHeight)).toBeGreaterThan(100);
     await expect(room.locator('[data-desk-line="48"]')).toBeInViewport();
-    const foot = () => scroller.evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop);
+    const foot = () => fromEnd(scroller);
     await expect.poll(foot).toBe(0);
     await page.setViewportSize({ width: 402, height: 360 });
     await expect.poll(foot).toBe(0);
     await page.setViewportSize({ width: 402, height: 420 });
     await expect.poll(foot).toBe(0);
     // Actually leave the end with a finger gesture. scrollIntoView alone is layout/programmatic movement,
-    // so it cannot stand in for the operator's scroll that releases useConversationFoot's hold.
+    // so it cannot stand in for the operator's own.
     const bounds = await scroller.boundingBox();
     expect(bounds).not.toBeNull();
     const start = { x: bounds!.x + bounds!.width / 2, y: bounds!.y + 24 };
@@ -239,7 +250,7 @@ test.describe("a short screen", () => {
     await room.locator('[data-desk-line="41"]').evaluate((row) => row.scrollIntoView({ block: "start" }));
     await room.locator('[data-desk-line="42"] [data-desk-line-open]').scrollIntoViewIfNeeded();
     const read = await scroller.evaluate((box) => box.scrollTop);
-    expect(read).toBeLessThan(await scroller.evaluate((box) => box.scrollHeight - box.clientHeight) - 48);
+    expect(await foot()).toBeGreaterThan(48);
     await room.locator('[data-desk-line="42"] [data-desk-line-open]').tap();
     await expect(page.locator('[data-phone-bot-page="ok"]')).toBeVisible();
     await page.locator('[data-phone-back="thread"]').tap();

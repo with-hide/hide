@@ -7,6 +7,8 @@
 
 `bash scripts/build-relay-wasm.sh` builds `hide-relay-protocol` for `wasm32-unknown-unknown` from source.
 The compiler comes from the root `rust-toolchain.toml`; the script installs that toolchain's WASM standard library and the exact `wasm-bindgen-cli` version matching `Cargo.lock`, with `--locked` CLI dependencies.
+The script writes what the package was built from beside it (`pkg/built-from`: the crate's sources, the manifests, the lockfile, the toolchain file and the script itself) and stops at once, with no Cargo call, while that is still so; every web test, typecheck and dev server runs it first.
+Before 2026-12-29 each of those ran Cargo to find out there was nothing to do.
 Compiler output, binding tools and their build output all stay inside this worktree's `target/`.
 In CI the installed tool, `target/relay-tools`, comes from `.github/actions/relay-tools`, keyed by that `wasm-bindgen` version and the system and saved on main by one job per system, so a web job skips the minute the install compiles for.
 `scripts/tests/test_relay_tools_cache.py` reads every workflow: a job that builds the web shell, compiles the desktop package or calls `build-relay-wasm.sh` (or a script that does) must restore the tool before its first such step, and only the two `web-e2e.yml` jobs save it.
@@ -62,6 +64,7 @@ The scripts neither create the project nor configure its domain or secrets.
 ### Retention and confirmation
 
 Every candidate's phone job holds the same `phone-production` concurrency group, with cancellation disabled, across reading the old site, upload and confirmation.
+The host's edge can serve the site before for a while after the upload reports itself live, so the confirmation reads the site's two lists again, every 3 seconds up to 40 times, until they name this release, and only then checks every file (with-hide/hide#3440).
 It reads the project's current production deployment through Vercel's API, then downloads from that deployment's fixed URL rather than a moving custom-domain alias.
 `phone-site.json` records the source commit and every static file's size and SHA-256.
 Every old `p/<n>/` and root `assets/` file is checked against that inventory and copied into the new deployment.

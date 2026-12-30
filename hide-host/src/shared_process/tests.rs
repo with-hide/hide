@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
+use hide_agent_adapter::definition::builtins;
 use serde_json::json;
 
 use super::*;
@@ -99,7 +100,7 @@ fn wait_for<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
 struct Account {
     home: tempfile::TempDir,
     accounts: hide_session::Accounts,
-    folder: PathBuf,
+    process: PathBuf,
     shared: &'static Shared,
     held: std::cell::RefCell<Vec<std::fs::File>>,
     /// The test binary under the names of agents' programs, beside itself,
@@ -109,7 +110,9 @@ struct Account {
 
 /// The one agent that declares a shared process.
 fn the_agent(definition: &Definition) -> bool {
-    definition.shared.is_some()
+    hide_agent_adapter::ADAPTERS
+        .iter()
+        .any(|row| row.id == definition.id && row.definition.shared.is_some())
 }
 
 fn another_agent(definition: &Definition) -> bool {
@@ -120,18 +123,18 @@ impl Account {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
         let accounts = hide_session::Accounts::new(home.path());
-        let (folder, shared) = accounts
+        let (process, shared) = accounts
             .resolved()
             .find_map(|(agent, account)| {
-                let shared = builtin(agent.adapter().id)?.shared.as_ref()?;
-                Some((account.path(AccountPath::State)?.to_path_buf(), shared))
+                let shared = agent.adapter().definition.shared.as_ref()?;
+                Some((account.path(AccountPath::Process)?.to_path_buf(), shared))
             })
             .expect("an agent declares a shared process");
-        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(process.parent().unwrap()).unwrap();
         Self {
             home,
             accounts,
-            folder,
+            process,
             shared,
             held: std::cell::RefCell::default(),
             programs: tempfile::tempdir_in(std::env::current_exe().unwrap().parent().unwrap())
@@ -139,24 +142,16 @@ impl Account {
         }
     }
 
-    fn write(&self, name: &str, value: &serde_json::Value) {
-        let file = self.folder.join(name);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, value.to_string()).unwrap();
-    }
-
     /// The process `pid` takes the file an earlier one left, and keeps it
     /// open for as long as it runs, as it does for its lock.
     fn served_by(&self, pid: u32) {
-        let path = self.folder.join(&self.shared.process);
+        let path = &self.process;
         if !path.exists() {
-            self.write(
-                &self.shared.process,
-                &json!({ "pid": 0, "kind": "an earlier one" }),
-            );
+            let earlier = json!({ "pid": 0, "kind": "an earlier one" });
+            std::fs::write(path, earlier.to_string()).unwrap();
             self.written(SystemTime::now() - Duration::from_secs(3600));
         }
-        let mut file = std::fs::File::options().write(true).open(&path).unwrap();
+        let mut file = std::fs::File::options().write(true).open(path).unwrap();
         file.set_len(0).unwrap();
         file.write_all(json!({ "pid": pid, "kind": "any" }).to_string().as_bytes())
             .unwrap();
@@ -165,8 +160,10 @@ impl Account {
 
     /// The shared process's file was last written at `at`.
     fn written(&self, at: SystemTime) {
-        let path = self.folder.join(&self.shared.process);
-        let file = std::fs::File::options().write(true).open(path).unwrap();
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&self.process)
+            .unwrap();
         file.set_modified(at).unwrap();
     }
 
@@ -174,8 +171,12 @@ impl Account {
     /// takes.
     fn program(&self, is: fn(&Definition) -> bool) -> PathBuf {
         let agent = builtins().iter().find(|definition| is(definition)).unwrap();
-        let suffix = std::env::consts::EXE_SUFFIX;
-        let name = format!("{}{suffix}", agent.executables[0]);
+        self.program_named(&agent.executables[0])
+    }
+
+    /// The test binary under `name`.
+    fn program_named(&self, name: &str) -> PathBuf {
+        let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
         let program = self.programs.path().join(name);
         if !program.exists() {
             let test = std::env::current_exe().unwrap();
@@ -198,9 +199,25 @@ impl Account {
     }
 
     fn judge(&self, peer: u32, conversation: &str, panes: &[&Pane]) -> Caller {
-        judge(&self.accounts, peer as i32, None, conversation, || {
-            panes.iter().map(|pane| pane.running()).collect()
-        })
+        self.judge_among(builtins(), peer, conversation, panes)
+    }
+
+    /// The same on a machine that knows `agents`.
+    fn judge_among(
+        &self,
+        agents: &[Definition],
+        peer: u32,
+        conversation: &str,
+        panes: &[&Pane],
+    ) -> Caller {
+        judge(
+            &self.accounts,
+            agents,
+            peer as i32,
+            None,
+            conversation,
+            || panes.iter().map(|pane| pane.running()).collect(),
+        )
     }
 }
 
@@ -275,7 +292,13 @@ impl Pane {
     /// `peer` says that the pane, which it is known to run in, shows
     /// `conversation`.
     fn told_by(&self, peer: u32, conversation: &str) {
-        if let Some(shown) = said_to_show(peer as i32, self.shell as i32, conversation) {
+        self.told_among(builtins(), peer, conversation);
+    }
+
+    /// The same on a machine that knows `agents`.
+    fn told_among(&self, agents: &[Definition], peer: u32, conversation: &str) {
+        let shown = said_to_show(agents, peer as i32, self.shell as i32, conversation);
+        if let Some(shown) = shown {
             *self.shown.borrow_mut() = Some(shown);
         }
     }
@@ -354,7 +377,10 @@ fn a_caller_speaks_for_the_pane_that_shows_its_conversation() {
     account.served_by(server.root.id());
     let (a, b) = (account.client("w1:p1"), account.client("w1:p2"));
     let judge = |conversation| account.judge(caller, conversation, &[&a, &b]);
-    assert_eq!(judge("one"), Caller::Nowhere, "neither said anything yet");
+    // Both just opened, and either may come to say it.
+    assert_eq!(judge("one"), Caller::Opening);
+    a.shows("two", 1);
+    assert_eq!(judge("one"), Caller::Opening);
     a.shows("one", 1);
     b.shows("two", 1);
     assert_eq!(judge("one"), speaks_for("w1:p1"));
@@ -368,6 +394,47 @@ fn a_caller_speaks_for_the_pane_that_shows_its_conversation() {
     b.shows("three", 4);
     assert_eq!(judge("three"), speaks_for("w1:p2"));
     assert_eq!(judge("one"), Caller::Nowhere);
+}
+
+/// A copy of such an agent (`based_on`) runs a program of its own name in an
+/// account of its own, and its shared process and its panes are told as the
+/// copied agent's are.
+#[test]
+fn a_copys_own_process_speaks_for_the_panes_of_the_copy() {
+    let mut account = Account::new();
+    let folder = hide_kit::layout::agent_definitions(account.home.path());
+    std::fs::create_dir_all(&folder).unwrap();
+    let base = builtins().iter().find(|agent| the_agent(agent)).unwrap();
+    std::fs::write(
+        folder.join("copied.toml"),
+        format!(
+            "schema = 1\nid = \"copied\"\nname = \"Copied\"\nbased_on = \"{}\"\n\
+             executables = [\"copied-agent\"]\nhome = \"~/.copied\"\n",
+            base.id
+        ),
+    )
+    .unwrap();
+    let (accounts, agents) = crate::profiles::machine(None, account.home.path());
+    account.accounts = accounts.as_ref().clone();
+    account.process = account
+        .accounts
+        .resolved()
+        .filter_map(|(_, account)| account.path(AccountPath::Process))
+        .find(|path| path.components().any(|part| part.as_os_str() == ".copied"))
+        .expect("the copy keeps an account of its own")
+        .to_path_buf();
+    std::fs::create_dir_all(account.process.parent().unwrap()).unwrap();
+    let program = account.program_named("copied-agent");
+    let (server, caller) = server_of(&program);
+    account.served_by(server.root.id());
+    let pane = Pane::client_of("w1:p1", &program);
+    pane.told_among(&agents, pane.under, "one");
+    assert_eq!(
+        account.judge_among(&agents, caller, "one", &[&pane]),
+        speaks_for("w1:p1")
+    );
+    // Its program is nobody's on a machine that knows no such copy.
+    assert_eq!(account.judge(caller, "one", &[&pane]), Caller::Outside);
 }
 
 #[test]
@@ -406,7 +473,8 @@ fn a_word_of_a_program_that_is_no_longer_in_front_says_nothing() {
         (said.pid, account.judge(caller, "one", &[&pane])),
         (pane.front, speaks_for("w1:p1"))
     );
-    // Another client since, in this pane or under a pid used again.
+    // Another client since, in this pane or under a pid used again, which has
+    // said nothing itself.
     for since in [
         Shown {
             pid: pane.under,
@@ -418,7 +486,7 @@ fn a_word_of_a_program_that_is_no_longer_in_front_says_nothing() {
         },
     ] {
         *pane.shown.borrow_mut() = Some(since);
-        assert_eq!(account.judge(caller, "one", &[&pane]), Caller::Nowhere);
+        assert_eq!(account.judge(caller, "one", &[&pane]), Caller::Opening);
     }
     *pane.shown.borrow_mut() = Some(said);
     pane.tree.end();
@@ -450,6 +518,9 @@ fn only_the_agents_client_in_a_pane_says_what_it_shows() {
         pid: another.front,
         started: process::start_time(another.front).unwrap(),
     });
+    assert_eq!(account.judge(caller, "one", &[&another]), Caller::Nowhere);
+    // Nor is one waited for, before it said anything.
+    *another.shown.borrow_mut() = None;
     assert_eq!(account.judge(caller, "one", &[&another]), Caller::Nowhere);
 }
 
@@ -505,12 +576,12 @@ fn the_daemon_and_a_node_place_a_caller_by_what_they_kept() {
     };
     let refused = Err("caller_not_in_pane");
     assert_eq!(place(pane.under, None, Ok("w1:p1")), Ok("w1:p1"));
-    assert_eq!(place(caller, Some("one"), Ok("w9:p9")), refused);
+    assert_eq!(place(caller, Some("one"), Ok("w9:p9")), Err(PANE_OPENING));
     // A word that could not be kept is not taken for one that was.
     full.set(true);
     let unkept = Err("pane_unavailable");
     assert_eq!(place(pane.under, Some("one"), Ok("w1:p1")), unkept);
-    assert_eq!(place(caller, Some("one"), Ok("w9:p9")), refused);
+    assert_eq!(place(caller, Some("one"), Ok("w9:p9")), Err(PANE_OPENING));
     full.set(false);
     assert_eq!(place(pane.under, Some("one"), Ok("w1:p1")), Ok("w1:p1"));
     assert_eq!(place(caller, Some("one"), Ok("w9:p9")), Ok("found"));
@@ -572,8 +643,12 @@ fn another_users_process_is_no_shared_process() {
         let argv = process::argv_of(pid).unwrap_or_default();
         agent.executables = vec![program::name(&system, &argv)];
         account.served_by(pid);
-        let file = account.folder.join(&account.shared.process);
-        serving(std::slice::from_ref(&agent), &agent, account.shared, &file)
+        serving(
+            std::slice::from_ref(&agent),
+            &agent,
+            account.shared,
+            &account.process,
+        )
     };
     let here = std::process::id();
     assert_eq!(named(here), Some(here));
@@ -591,6 +666,7 @@ fn a_caller_in_a_pane_is_that_panes_unless_the_shared_process_runs_there() {
     let within = |shell: u32| {
         judge(
             &account.accounts,
+            builtins(),
             caller as i32,
             Some(shell as i32),
             "one",

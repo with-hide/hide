@@ -267,10 +267,13 @@ fn refuse(reason: &str, next: &str) -> Result<(), String> {
 /// The pane whose record the summary goes in: the one the caller's environment
 /// names or, for a caller that names a conversation of an agent's shared
 /// process (ADR 0009), the one the core found to show it, never the name such
-/// a caller carries. A core that does not say names none.
+/// a caller carries, by the id it has on the machine it runs on, which is the
+/// one the hook there knows. A core that does not say names none.
 fn record_pane(get: impl Fn(&str) -> Option<String>, result: &Value) -> Option<String> {
     match get(pane::HIDE_SESSION).filter(|session| !session.is_empty()) {
-        Some(_) => result["pane_id"].as_str().map(str::to_owned),
+        Some(_) => hide_node_link::address::PaneAddress::parse(result["pane_id"].as_str()?)
+            .ok()
+            .map(|pane| pane.device_pane_id().to_owned()),
         None => pane::named_by(get),
     }
 }
@@ -388,6 +391,9 @@ mod tests {
         };
         let found = json!({"pane_id": "h3:p1"});
         assert_eq!(record_pane(caller("one"), &found).as_deref(), Some("h3:p1"));
+        // A device's pane, whose core names it with the device.
+        let away = json!({"pane_id": "remote:mini:pane:h3:p1"});
+        assert_eq!(record_pane(caller("one"), &away).as_deref(), Some("h3:p1"));
         // A core before the answer named the pane.
         assert_eq!(record_pane(caller("one"), &json!({})), None);
         // An agent that runs in its pane, whatever the answer says.

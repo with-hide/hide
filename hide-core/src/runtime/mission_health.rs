@@ -1438,7 +1438,16 @@ pub(super) fn stopped_on(
         since_unix_ms: refused
             .map(|refused| refused.at_unix_ms)
             .or(row.changed_at_unix_ms)?,
-        cause: refused.map(|refused| crate::missions::StopCause::of(&refused.refusal)),
+        // A limit the agent shows on its screen alone gave no line.
+        cause: refused
+            .map(|refused| crate::missions::StopCause::of(&refused.refusal))
+            .or_else(|| {
+                crate::agent_state::stopped_at_limit(row).then(|| {
+                    crate::missions::StopCause::Limit {
+                        line: String::new(),
+                    }
+                })
+            }),
         refused_unix_ms: refused.map(|refused| refused.at_unix_ms),
     })
 }

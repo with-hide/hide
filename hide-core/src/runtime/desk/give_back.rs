@@ -239,8 +239,7 @@ impl Runtime {
                         body.conversation.remove(reply);
                         // Nothing is left there to read.
                         line.last_reply = line.last_reply.filter(|last| *last != reply);
-                        line.last_reply_to_read =
-                            line.last_reply_to_read.filter(|last| *last != reply);
+                        line.last_answer = line.last_answer.filter(|last| *last != reply);
                     }
                     if let Some(session) = session {
                         let mut took = line

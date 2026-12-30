@@ -34,11 +34,12 @@ pub const CONTROL_CONCURRENCY: usize = 4;
 
 /// Background work (`Call::is_background`: a device's Git watch, which is
 /// held for as long as a window is open, a session watch, held while a
-/// stopped turn waits for its record, and a background fetch, held up to a
-/// minute) the helper works on at once, on workers of their own, so it never
+/// stopped turn waits for its record, a background fetch, held up to a
+/// minute, and an account's sign-in, held while the operator signs in) the
+/// helper works on at once, on workers of their own, so it never
 /// takes a machine call's worker; the core runs at most one of each per
 /// device and admits as many.
-pub const BACKGROUND_CONCURRENCY: usize = 3;
+pub const BACKGROUND_CONCURRENCY: usize = 4;
 
 /// The core's engine asking the node's pane holders (`Call::is_pane`: a
 /// start, which waits for its holder, and the pane watch, held for as long
@@ -960,13 +961,6 @@ fn antigravity_folder(path: &str) -> Option<PathBuf> {
     crate::root::native_absolute(path)
 }
 
-/// The checkout an agy fork is looked for in, as agy's index names it.
-fn antigravity_fork_cwd(cwd: &str) -> HostResult<PathBuf> {
-    antigravity_folder(cwd)
-        .and_then(|cwd| hide_platform::fs::identity::canonical(&cwd).ok())
-        .ok_or_else(|| HostError::new(ErrorCode::InvalidPath, "session_route_cwd_unconfirmed"))
-}
-
 fn session_file_agent(
     accounts: &hide_session::Accounts,
     path: &Path,
@@ -1026,22 +1020,14 @@ fn session_refusal(refusal: hide_session::ReadRefusal) -> HostError {
         hide_session::ReadRefusal::Refused(reason) => match reason.as_str() {
             "session_file_missing" => ErrorCode::NotFound,
             hide_session::account::ACCOUNT_UNREGISTERED => ErrorCode::OutsideRoot,
-            "session_kind_unsupported"
-            | "thread_unsupported"
-            | hide_session::hermes::SCHEMA_UNKNOWN => ErrorCode::Unsupported,
+            hide_session::session_carry::MISSING => ErrorCode::NotFound,
+            hide_session::session_carry::UNSUPPORTED => ErrorCode::Unsupported,
+            hide_session::session_carry::TOO_LARGE => ErrorCode::TooLarge,
+            "session_kind_unsupported" | "thread_unsupported" => ErrorCode::Unsupported,
+            _ if refusal.is_unread_form() => ErrorCode::Unsupported,
             reason if reason.starts_with("session_capacity:") => ErrorCode::TooLarge,
             _ => ErrorCode::Io,
         },
-    };
-    HostError::new(code, refusal.reason())
-}
-
-/// An agy fork's index read refused: busy while it met agy writing its
-/// index, which the fork reads again, and otherwise the fork's reason.
-fn antigravity_fork_refusal(refusal: hide_session::ReadRefusal) -> HostError {
-    let code = match refusal {
-        hide_session::ReadRefusal::InMotion(_) => ErrorCode::Busy,
-        hide_session::ReadRefusal::Refused(_) => ErrorCode::Io,
     };
     HostError::new(code, refusal.reason())
 }
@@ -1293,7 +1279,7 @@ impl Env {
         }
     }
 
-    fn home(&self, missing: &str) -> HostResult<PathBuf> {
+    pub(crate) fn home(&self, missing: &str) -> HostResult<PathBuf> {
         self.home
             .clone()
             .ok_or_else(|| HostError::new(ErrorCode::Unsupported, missing))
@@ -1585,6 +1571,18 @@ pub fn handle_with_progress(
             &ours,
             std::time::Duration::from_millis(wait_ms),
         )),
+        Call::AccountSignIn { kind, elsewhere } => to_value(crate::account_sign_in::sign_in(
+            env,
+            &kind,
+            elsewhere,
+            &mut |report| serde_json::to_value(report).is_ok_and(&mut *progress),
+        )?),
+        Call::AccountSignInCode { kind, code } => {
+            to_value(crate::account_sign_in::take_code(&kind, code))
+        }
+        Call::AccountSignInDiscard { kind, folder } => {
+            to_value(crate::account_sign_in::discard(env, &kind, &folder)?)
+        }
         Call::RepositoryClone { source, parent } => {
             let parent = absolute(&parent)?;
             let home = env.home("HOME is not set, so no clone can be made under it")?;
@@ -1746,34 +1744,19 @@ pub fn handle_with_progress(
                 .map(|()| Value::Null)
                 .map_err(|reason| HostError::new(ErrorCode::Io, reason))
         }
-        Call::AntigravityForkMark { source, cwd } => {
-            let home = env.home("antigravity_fork_home_unavailable")?;
-            let cwd = antigravity_fork_cwd(&cwd)?;
-            // A pane agy resumes in a folder it does not trust opens on its
-            // trust question, which the screen rules read as idle; `/fork` and Enter
-            // would answer it.
-            if !hide_ai::antigravity_trusts(Path::new(&home), &cwd) {
-                return Err(HostError::new(ErrorCode::Io, "antigravity_fork_untrusted"));
-            }
-            let mark = hide_session::antigravity::fork_mark(Path::new(&home), &source, &cwd)
-                .map_err(antigravity_fork_refusal)?;
-            to_value(crate::protocol::AntigravityForkMark {
-                known: mark.known,
-                steps: mark.steps,
-            })
-        }
-        Call::AntigravityFork { source, cwd, mark } => {
-            let home = env.home("antigravity_fork_home_unavailable")?;
-            let cwd = antigravity_fork_cwd(&cwd)?;
-            let mark = hide_session::antigravity::ForkMark {
-                known: mark.known,
-                steps: mark.steps,
-            };
-            to_value(
-                hide_session::antigravity::forked(Path::new(&home), &source, &cwd, &mark)
-                    .map_err(antigravity_fork_refusal)?,
-            )
-        }
+        Call::AntigravityForkMark {
+            account,
+            source,
+            cwd,
+        } => to_value(crate::antigravity::fork_mark(env, &account, &source, &cwd)?),
+        Call::AntigravityFork {
+            account,
+            source,
+            cwd,
+            mark,
+        } => to_value(crate::antigravity::forked(
+            env, &account, &source, &cwd, mark,
+        )?),
         Call::AgentTrust {
             agent: kind,
             path,
@@ -2056,6 +2039,12 @@ pub fn handle_with_progress(
                 .map_err(session_refusal)?;
             to_value(account)
         }
+        Call::SessionCarry { request } => {
+            let accounts = accounts(env, "session_carry_home_unavailable")?;
+            let carried =
+                hide_session::session_carry::carry(&accounts, &request).map_err(session_refusal)?;
+            to_value(carried)
+        }
         Call::SessionThread { request } => {
             let accounts = accounts(env, "session_thread_home_unavailable")?;
             session_thread(&accounts, &request)
@@ -2067,7 +2056,14 @@ pub fn handle_with_progress(
             let accounts = accounts(env, "links_home_unavailable")?;
             let listed = hide_session::links::candidates(&accounts, since_unix_ms, until_unix_ms)
                 .map_err(|code| HostError::new(ErrorCode::Io, code))?;
-            to_value(listed)
+            let mut rows = Vec::with_capacity(listed.files.len() + listed.refused.len());
+            for file in listed.files {
+                rows.push(to_value(file)?);
+            }
+            for store in listed.refused {
+                rows.push(to_value(store)?);
+            }
+            Ok(Value::Array(rows))
         }
         Call::UsageFiles {
             agent,
@@ -2148,9 +2144,16 @@ pub fn handle_with_progress(
                         &scope,
                         checkpoint,
                     )
-                    .map_err(|_| "session_conversation_read_failed".to_owned())
+                    .map_err(|error| {
+                        match hide_session::ReadRefusal::from(error) {
+                            motion @ hide_session::ReadRefusal::InMotion(_) => motion,
+                            hide_session::ReadRefusal::Refused(_) => {
+                                "session_conversation_read_failed".into()
+                            }
+                        }
+                    })
                 })
-                .map_err(|reason| HostError::new(ErrorCode::Io, reason))?;
+                .map_err(session_refusal)?;
             to_value(page)
         }
         Call::LinkRead { requests } => {
@@ -2467,6 +2470,24 @@ mod tests {
             session_activity(&hide_session::Accounts::new(home.path()), &request).unwrap_err();
         assert_eq!(error.code, ErrorCode::Unsupported);
         assert_eq!(error.message, "session_kind_unsupported");
+    }
+
+    /// A database of a form no read knows is a record Hide does not support,
+    /// which the window says in those words; one it could not open is a read
+    /// that failed, and one its agent is writing is asked again.
+    #[test]
+    fn a_database_of_an_unknown_form_is_an_unsupported_record() {
+        for (reason, code) in [
+            ("hermes_db_schema_unknown", ErrorCode::Unsupported),
+            ("opencode_db_schema_unknown", ErrorCode::Unsupported),
+            ("opencode_db_version_1", ErrorCode::Unsupported),
+            ("opencode_db_unreadable", ErrorCode::Io),
+        ] {
+            let error = session_refusal(hide_session::ReadRefusal::from(reason));
+            assert_eq!((error.code, error.message.as_str()), (code, reason));
+        }
+        let writing = hide_session::ReadRefusal::InMotion("opencode_db_busy");
+        assert_eq!(session_refusal(writing).code, ErrorCode::Busy);
     }
 
     /// A session read names a file the core found in the agents' session

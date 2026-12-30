@@ -302,7 +302,7 @@ function paneStateWords(mission: Mission): { state: PaneChipState; key: MessageK
  * answers and the session beside Desk read: a planning mission and a
  * cancelled one say their word with no cells; a running one has its cells and
  * `k/n`; a merge wait and a finished one keep both and add their word. The
- * operator's turn, when it waits, says `! 내 차례` in place of the word.
+ * operator's turn, when it waits, says `내 차례` in place of the word.
  */
 export function chipLine(status: Mission["status"], { done, total }: { done: number; total: number }, turn: boolean): { cells: boolean; counts: string | null; word: MessageKey | null } {
   const word = turn ? "agents.mark.turn" : null;
@@ -1125,7 +1125,7 @@ export function nodeWorkWords(work: MissionNodeWork, t: TFunction<"translation">
  */
 export function stopCauseWords(cause: MissionStopCause | null | undefined, t: TFunction<"translation">, full = false): string {
   if (!cause) return t("mission.work.stop.none");
-  if (cause.kind === "limit") return t("mission.work.stop.limit", { line: cause.line });
+  if (cause.kind === "limit") return cause.line ? t("mission.work.stop.limit", { line: cause.line }) : t("agents.screen.usage_limit");
   return full ? t("mission.work.stop.errorLine", { line: cause.line }) : t("mission.work.stop.error");
 }
 

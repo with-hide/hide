@@ -365,8 +365,7 @@ test("what a told result asks stands once, on the bot's card, and a question put
     nextTurn(held.seat, { ask: "그림을 올리는 곳에 로그인해 주시겠어요?", choices: ["로그인했어요", "나중에"] });
     await told(page, list);
     await expect(page.locator(`[data-desk-find-scope="room"] [data-desk-result-thread="${away}"]`), "put away, it told nothing").toHaveCount(0);
-    const note = page.locator('[data-desk-find-scope="room"] [data-letter-note]').first();
-    await expect(note).toHaveText("목록을 그렸어요. 그림을 올리려면 로그인해 주세요.");
+    await expect(page.locator('[data-desk-find-scope="room"] [data-desk-item="letter"]'), "what brought it is not drawn beside the message that tells it").toHaveCount(0);
     await expect(page.locator(`${CHECKS} [data-desk-check]`)).toHaveCount(1);
 
     held.daemon = await held.daemon.restart((stateDir) => readAsQuestion(stateDir, [list], "그림을 올리게 로그인해 주세요"));

@@ -69,7 +69,7 @@ pub fn fetch(
             LimitFetch { result, fallback }
         }
         LimitSource::AntigravityUsage => LimitFetch {
-            result: antigravity_usage(root, report),
+            result: antigravity_usage(root, account, report),
             fallback: None,
         },
     }
@@ -374,6 +374,22 @@ pub(crate) fn claude_keychain_service(account: &AccountKey) -> String {
     }
 }
 
+/// Removes Claude Code's keychain item `service` for the login account, with
+/// the program that wrote it.
+#[cfg(target_os = "macos")]
+pub(crate) fn claude_keychain_remove(service: &str) -> Result<(), &'static str> {
+    let account = std::env::var_os("USER").ok_or("user_unknown")?;
+    let mut command = std::process::Command::new("/usr/bin/security");
+    command
+        .args(["delete-generic-password", "-s", service, "-a"])
+        .arg(account);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    match hide_platform::process::run_to_end(&mut command, Duration::from_secs(5), &stop) {
+        Ok(finished) if finished.succeeded() => Ok(()),
+        _ => Err("keychain_not_removed"),
+    }
+}
+
 /// Claude Code's keychain item `service` for the login account, read
 /// through `/usr/bin/security`: Claude Code writes the item with that
 /// program, and its access list lets only that program read it without
@@ -486,7 +502,7 @@ fn claude_usage_text(
 ) -> Result<String, LimitFailure> {
     let backend = ClaudeCliBackend::new(ClaudeConfig {
         binary: PathBuf::from(CLAUDE_BINARY),
-        cwd: cwd.to_path_buf(),
+        cwd: Some(cwd.to_path_buf()),
         ..ClaudeConfig::default()
     });
     // The account's own variables, set on the CLI alone.
@@ -520,9 +536,22 @@ fn claude_usage_text(
 
 /// agy's `/usage`, run by the backend that keeps an agy child from opening a
 /// sign-in page or updating itself, on a worker that ends with the read.
-fn antigravity_usage(cwd: &Path, report: &mut dyn FnMut() -> bool) -> Result<String, LimitFailure> {
+fn antigravity_usage(
+    cwd: &Path,
+    account: Option<&Account>,
+    report: &mut dyn FnMut() -> bool,
+) -> Result<String, LimitFailure> {
+    let run = match account {
+        None => hide_ai::ItemRun::default(),
+        Some(account) => {
+            let program = crate::profiles::account_program("antigravity", None, account)
+                .map_err(|_| LimitFailure::cli(hide_ai::UsageError::NotInstalled))?;
+            crate::profiles::item_run(account.clone(), program)
+        }
+    };
     let backend = hide_ai::AntigravityCliBackend::new(hide_ai::TextCliConfig {
-        cwd: cwd.to_path_buf(),
+        cwd: Some(cwd.to_path_buf()),
+        run,
         ..hide_ai::TextCliConfig::new(hide_ai::CLI_DEFAULT_MODEL)
     });
     let cancel = CancelToken::new();

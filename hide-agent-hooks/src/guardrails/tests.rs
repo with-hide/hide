@@ -1613,11 +1613,92 @@ fn a_hermes_tool_that_runs_or_names_a_file_is_read_as_the_call_that_does_the_sam
                 payload::HERMES_UNJUDGED.as_slice(),
                 &payload::PI_UNJUDGED,
                 &payload::OMP_UNJUDGED,
+                &payload::OPENCODE_UNJUDGED,
             ] {
                 assert!(!unjudged.contains(&tool), "{tool}");
             }
         }
     }
+}
+
+/// Every agent whose row says its calls are guarded has its shell call and its
+/// file write read here, and a protected file is refused in both: a new row
+/// with `guard` and no tools in the lists fails this before it guards nothing.
+#[test]
+fn every_guarded_agents_shell_and_file_tool_are_read_and_refused() {
+    let fixture = Fixture::new();
+    fixture.policy(rules(|rules| rules.files = true), None);
+    let shells = payload::every_runtimes_shell_call("cat .env")
+        .into_iter()
+        .map(|(runtime, action)| (runtime, Some(action)));
+    let writes = payload::every_runtimes_file_write(".env");
+    assert_eq!(writes.len(), payload::guarded_rows().count());
+    for (runtime, action) in shells.chain(writes) {
+        let action = action.unwrap_or_else(|| panic!("{runtime}: no list of the guards holds it"));
+        assert_eq!(
+            refused(fixture.decide_in(&fixture.repo, action, Some(false))),
+            Some(Rule::Files),
+            "{runtime}"
+        );
+    }
+}
+
+/// OpenCode 2.6.7's tools, each as its hook hands it on: `patch` names its
+/// files in its text, and a worktree that goes takes every file in it, so its
+/// folder is judged as a change to them.
+#[test]
+fn opencodes_tools_are_read_by_the_files_and_folders_they_name() {
+    let opencode =
+        |tool: &str, args: serde_json::Value| payload::action(HookDialect::OpenCode, tool, &args);
+    let one = |path: &str| vec![path.to_owned()];
+    for (tool, args, expected) in [
+        (
+            "edit",
+            serde_json::json!({"path": ".env", "oldString": "a", "newString": "b"}),
+            Some(Action::Write(one(".env"))),
+        ),
+        (
+            "patch",
+            serde_json::json!({"patchText": "*** Begin Patch\n*** Update File: .env\n+x\n*** End Patch"}),
+            Some(Action::Write(one(".env"))),
+        ),
+        (
+            "patch",
+            serde_json::json!({"text": "?"}),
+            Some(Action::UnreadWrite),
+        ),
+        (
+            "read",
+            serde_json::json!({"path": ".env"}),
+            Some(Action::Read(one(".env"))),
+        ),
+        (
+            "opencode_worktree_remove",
+            serde_json::json!({"directory": "/w/one", "force": true}),
+            Some(Action::Rewrite(one("/w/one"))),
+        ),
+        (
+            "execute",
+            serde_json::json!({"code": "await tools.shell({command: 'cat .env'})"}),
+            None,
+        ),
+        ("subagent", serde_json::json!({"prompt": "read .env"}), None),
+    ] {
+        assert_eq!(opencode(tool, args.clone()), expected, "{tool} {args}");
+    }
+    let fixture = Fixture::new();
+    let remove = |cwd: &Path, folder: &Path| {
+        let args = serde_json::json!({ "directory": folder });
+        let action = opencode("opencode_worktree_remove", args).unwrap();
+        refused(fixture.decide_in(cwd, action, Some(false)))
+    };
+    fixture.policy(rules(|rules| rules.worktree_folder = true), None);
+    assert_eq!(
+        remove(&fixture.repo, &fixture.worktree),
+        Some(Rule::WorktreeFolder),
+        "another agent's checkout"
+    );
+    assert_eq!(remove(&fixture.worktree, &fixture.worktree), None);
 }
 
 /// A tool that changes the files it finds itself names a folder or a pattern:

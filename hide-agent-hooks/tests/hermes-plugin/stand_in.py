@@ -7,12 +7,33 @@ import sys
 import time
 
 folder = os.path.dirname(os.path.abspath(__file__))
+
+
+def hold(seconds):
+    """Hangs this long, or until the test that hangs it is over."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until and not os.path.exists(os.path.join(folder, "let-go")):
+        time.sleep(0.05)
+
+
+def answers_file():
+    """The answers, which Windows refuses while the test puts others in their place."""
+    until = time.monotonic() + 10
+    while True:
+        try:
+            with open(os.path.join(folder, "answers.json"), encoding="utf-8") as file:
+                return json.load(file)
+        except PermissionError:
+            if time.monotonic() > until:
+                raise
+            time.sleep(0.02)
+
+
 _, agent, operation, *route = sys.argv
 if os.path.exists(os.path.join(folder, "deaf")):
-    time.sleep(25)
+    hold(25)
 question = json.loads(sys.stdin.read())
-with open(os.path.join(folder, "answers.json"), encoding="utf-8") as file:
-    answers = json.load(file)
+answers = answers_file()
 answer = answers.get(question["session_id"], answers).get(operation, {})
 record = {
     "agent": agent,
@@ -27,7 +48,7 @@ os.makedirs(os.path.dirname(call), exist_ok=True)
 with open(call + ".new", "w", encoding="utf-8") as file:
     json.dump(record, file)
 os.replace(call + ".new", call + ".json")
-time.sleep(answer.get("hold", 0))
+hold(answer.get("hold", 0))
 sys.stdout.write(answer.get("said", "{}"))
 sys.stdout.flush()
 if answer.get("crash"):

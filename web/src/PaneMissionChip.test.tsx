@@ -100,7 +100,7 @@ it("reads each state in words with a cell per node, in the plan chip's place, an
     [{ status: "planning", nodes: [] }, "planning", "M1 · Planning", undefined],
     [{}, "running", "M1 · 1/3", "done working waiting"],
     // A decision keeps the progress and adds `!` in its colour (needs-you-cleanup B6).
-    [{ decision: "Which base for the screen PR?" }, "turn", "! M1 · 1/3", "done working waiting"],
+    [{ decision: "Which base for the screen PR?" }, "turn", "M1 · 1/3", "done working waiting"],
     [{ status: "merge_wait" }, "merge_wait", "M1 · Waiting to merge", "done working waiting"],
     [{ status: "done", nodes: allDone, closed_at_unix_ms: 9 }, "done", "M1 · 3/3", "done done done"],
     [{ status: "cancelled", closed_at_unix_ms: 9 }, "cancelled", "M1 · Cancelled", "done cancelled cancelled"],

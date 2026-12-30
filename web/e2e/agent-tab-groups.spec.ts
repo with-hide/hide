@@ -7,7 +7,7 @@ import { closePane, focusTab, newTab, sendKeys, tabPanes, tabsOf, withControl } 
 import { spawnChild } from "./fixture-agents";
 import { waitForTerminal } from "./group-start-helper";
 import { startHided, type Daemon } from "./hided-fixture";
-import { countSent, enterWorkspace, hideExplorer, screenshot, showExplorer, showTool } from "./wire";
+import { connection, countSent, enterWorkspace, hideExplorer, screenshot, showExplorer, showTool } from "./wire";
 import { chord } from "./chords";
 import { quietFor } from "./wait";
 
@@ -353,7 +353,7 @@ test("New tab and Reopen use the requested area and Rename works in either bar",
     await tab(page, createdId).getByRole("button", { name: /^Close tab/ }).click();
     await expect(tab(page, createdId)).toHaveCount(0);
     await tab(page, secondId).click();
-    await expect(page.locator("[data-connection]")).toHaveCount(0);
+    await expect.poll(() => connection(page)).toBe("live");
     await page.keyboard.press(chord("reopen_closed_tab"));
     await expect(left.locator('[role="tab"]')).toHaveCount(2);
     await expect(left).toHaveAttribute("data-active-area", "true");
@@ -365,8 +365,8 @@ test("New tab and Reopen use the requested area and Rename works in either bar",
     // reconnect is deliberately dropped, so prove recovery before sending
     // this new intent; never replay the key or relax the placement assertion.
     await page.evaluate(() => window.__hideProbe!.dropSocket());
-    await expect(page.locator("[data-connection]")).toHaveAttribute("data-connection", "reconnecting");
-    await expect(page.locator("[data-connection]")).toHaveCount(0);
+    await expect.poll(() => connection(page)).toBe("reconnecting");
+    await expect.poll(() => connection(page)).toBe("live");
     await page.keyboard.press(chord("reopen_closed_tab"));
     await expect(left.locator('[role="tab"]')).toHaveCount(3);
     expect(sent.get("reopen_closed")).toBe(2);

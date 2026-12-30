@@ -1,0 +1,8 @@
+How do you want to power Hermes?
+  ↑↓ navigate  ENTER/SPACE select  ESC cancel
+
+ → (●) Free, start now — no account, no API key
+   (○) Sign in to Nous Portal — 300+ models + web, image, browser tools
+   (○) Use my own API key or a subscription (ChatGPT, OpenCode Go, …)
+   (○) Full setup — walk through every provider, tool & option yourself
+   (○) Blank Slate — everything off except the bare minimum; opt in to each capability

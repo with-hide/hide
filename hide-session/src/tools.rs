@@ -711,6 +711,33 @@ pub(crate) fn hermes(item: &Value) -> Vec<ToolStep> {
         .collect()
 }
 
+/// OpenCode: each call of a message with the result it has.
+pub(crate) fn opencode(item: &Value) -> Vec<ToolStep> {
+    if item["open"] == true {
+        return Vec::new();
+    }
+    let mut steps = Vec::new();
+    for item in crate::opencode::calls(item) {
+        let (Some(call), Some(name)) = (call_id(item.get("id")), item["name"].as_str()) else {
+            continue;
+        };
+        let input = &item["state"]["input"];
+        let syntax = call_shell::syntax(HookDialect::OpenCode, name);
+        steps.push(ToolStep::Call {
+            call: call.clone(),
+            head: head(name, command_of(input).as_deref(), syntax),
+            uses: uses(name, Some(input), syntax),
+        });
+        if crate::opencode::ended(item) {
+            steps.push(ToolStep::Result {
+                call,
+                failed: crate::opencode::failed(item),
+            });
+        }
+    }
+    steps
+}
+
 /// Grok: a `tool_call` update names the call, and its terminal update says
 /// `completed` or `failed`.
 pub(crate) fn grok(item: &Value) -> Vec<ToolStep> {

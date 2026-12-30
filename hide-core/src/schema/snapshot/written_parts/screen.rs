@@ -341,6 +341,10 @@ fn ui_state_snapshot() -> UiStateSnapshot {
         device_switch_opens: Default::default(),
         request_verbs: Default::default(),
         agent_sleep_after_hours: Some(1),
+        auto_switch: crate::model::AutoSwitchSettings {
+            agents: BTreeSet::from([text("agents")]),
+            skipped: BTreeSet::from([text("skipped")]),
+        },
         project_issue_sources: BTreeMap::from([(
             text("project_issue_sources"),
             text("project_issue_sources"),

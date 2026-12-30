@@ -1475,8 +1475,8 @@ fn a_question_hide_ai_reads_in_a_run_s_reply_stands_for_the_operator() {
     assert!(
         runtime.desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
             number: 1,
-            reply: Some(reply),
-            verdict: Some(("Which board first?".into(), true)),
+            reply: Some((reply, crate::labels::analysis::LabelEnd::Question)),
+            line: Some("Which board first?".into()),
             ..Default::default()
         }])
     );
@@ -1555,7 +1555,7 @@ fn a_run_that_waits_on_its_session_stands_among_the_working() {
         (
             crate::model::DeskThreadState::Working,
             crate::agent_state::RowMark::Waiting,
-            true
+            false
         )
     );
     assert_eq!(
@@ -1886,7 +1886,8 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
     assert_eq!(ask["choices"], json!(["Done", "Again in 30 minutes"]));
     thread_call(
         &mut runtime,
-        json!({"send": {"thread": 1, "text": "Again in 30 minutes", "ask": ask["item"], "way": "choice"}}),
+        json!({"send": {"thread": 1, "text": "Again in 30 minutes", "ask": ask["item"], "way": "choice",
+            "from_conversation": true}}),
     )
     .unwrap();
     assert!(
@@ -1895,6 +1896,10 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
             super::worker::Order::Seat(_, super::seat::SeatOrder::Send(_))
         )),
         "no agent wakes"
+    );
+    assert!(
+        !runtime.desk.threads.line(1).unwrap().reporting,
+        "answered over the main box, its own setting still keeps it quiet there"
     );
     let again = show(&mut runtime, &id)["again_at_unix_ms"]
         .as_u64()
@@ -2771,7 +2776,7 @@ fn a_bot_automation_takes_an_agent_a_definition_file_adds_and_no_kind_hide_bot_d
     assert_eq!(
         automations(
             &mut runtime,
-            json!({"call": "edit", "id": id, "bot": pick("opencode")})
+            json!({"call": "edit", "id": id, "bot": pick("goose")})
         ),
         Err("automation_agent_unknown".to_owned())
     );

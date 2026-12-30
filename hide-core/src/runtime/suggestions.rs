@@ -424,25 +424,45 @@ impl Runtime {
             });
             return false;
         }
-        let memory_on = self.memory_shown_on(&payload.workspace_id);
         self.send_suggestions(Command::Settings {
             project,
-            change: SettingsChange::HideAiOff { memory_on },
+            change: SettingsChange::HideAiOff,
         });
-        if memory_on {
-            return self.set_memory_enabled(payload.workspace_id, false);
-        }
-        false
+        // Whether Memory was on is its store's to say, not the screen's: the
+        // read this tool shows may not have landed, and a pass may be turning
+        // the Project on right now (`memory_turned_off_with_hide_ai`).
+        self.turn_memory_off_with_hide_ai(payload.workspace_id)
     }
 
-    /// Whether the Memory tab shows this Project's Memory on; the head switch
-    /// is pressed from that same tool, so it is the Project in hand.
-    fn memory_shown_on(&self, workspace_id: &str) -> bool {
-        self.snapshot
-            .memory
-            .as_ref()
-            .and_then(|memory| memory.project.as_ref())
-            .is_some_and(|memory| memory.workspace_id == workspace_id && memory.enabled)
+    /// Memory's store turned a Project's switch off with the whole of its
+    /// Hide AI: `was` is what the switch said, none for a Project the store
+    /// never held, whose Memory is on when it would turn on by itself.
+    pub(super) fn memory_turned_off_with_hide_ai(
+        &mut self,
+        workspace_id: String,
+        was: Option<bool>,
+    ) {
+        if !was.unwrap_or_else(|| self.memory_defaults_on(&workspace_id)) {
+            return;
+        }
+        if let Some(project) = self.suggestion_target(&workspace_id, "hide_ai_switch") {
+            self.send_suggestions(Command::Settings {
+                project,
+                change: SettingsChange::MemoryWasOn { workspace_id },
+            });
+        }
+    }
+
+    /// Whether the opened Project's own Memory switch is on, for what its
+    /// suggestions can read.
+    fn memory_switch_on(&self, workspace_id: &str) -> bool {
+        self.project_memory.row_on
+            && self
+                .snapshot
+                .memory
+                .as_ref()
+                .and_then(|memory| memory.project.as_ref())
+                .is_some_and(|memory| memory.workspace_id == workspace_id)
     }
 
     fn set_memory_enabled(&mut self, workspace_id: String, on: bool) -> bool {
@@ -671,7 +691,8 @@ impl Runtime {
             .suggestions_work
             .opened
             .as_ref()
-            .is_some_and(|opened| self.memory_shown_on(&opened.workspace_id));
+            .is_some_and(|opened| self.memory_switch_on(&opened.workspace_id))
+            && self.memory_on();
         let branches = self.branch_overlay();
         let agents = self.attempt_agent_panes();
         self.suggestions_work.laid_agents = agents.clone();
@@ -702,7 +723,7 @@ impl Runtime {
                     &mut project,
                     &self.suggestions_work.evidence,
                 );
-                project.counts = self.suggestion_counts(&project);
+                project.counts = Self::suggestion_counts(&project);
                 project
             });
         if let (Some(opened), Some(project)) = (self.suggestions_work.opened.clone(), &project)
@@ -800,10 +821,9 @@ impl Runtime {
         }
     }
 
-    /// The tab's number and the rail's (D-01): the rows that wait on the
-    /// operator here, plus the Memory tab's own, and none at all while the
-    /// head switch is off (B3).
-    fn suggestion_counts(&self, project: &ProjectSuggestionsSnapshot) -> SuggestionCountsSnapshot {
+    /// The tab's number, which the rail shows too (D-01): the rows that wait
+    /// on the operator, none while the head switch is off (B3).
+    fn suggestion_counts(project: &ProjectSuggestionsSnapshot) -> SuggestionCountsSnapshot {
         if !project.enabled {
             return SuggestionCountsSnapshot::default();
         }
@@ -815,23 +835,7 @@ impl Runtime {
                     && matches!(row.state, SuggestionState::New | SuggestionState::MyTurn)
             })
             .count();
-        let memory = self
-            .snapshot
-            .memory
-            .as_ref()
-            .and_then(|memory| memory.project.as_ref())
-            .filter(|memory| memory.enabled && memory.workspace_id == project.workspace_id)
-            .map_or(0, |memory| {
-                memory
-                    .questions
-                    .iter()
-                    .filter(|question| question.memory_tab_owns())
-                    .count()
-            });
-        SuggestionCountsSnapshot {
-            suggestions,
-            rail: suggestions + memory,
-        }
+        SuggestionCountsSnapshot { suggestions }
     }
 }
 
@@ -1064,8 +1068,11 @@ impl Sink for RuntimeSink {
         &self,
         attempts: Vec<crate::suggestions::apply::FollowedAttempt>,
         watches: Vec<crate::suggestions::watch::WatchedLine>,
+        last_fix_unix_ms: u64,
     ) {
-        self.apply(move |runtime| runtime.follow_suggestion_attempts(attempts, watches));
+        self.apply(move |runtime| {
+            runtime.follow_suggestion_attempts(attempts, watches, last_fix_unix_ms)
+        });
     }
 
     fn can_apply(&self, location: &ProjectLocation, outcome: Outcome) -> bool {
@@ -1076,6 +1083,9 @@ impl Sink for RuntimeSink {
             return false;
         };
         let guard = lock(&runtime);
+        if !guard.may_fix_ahead() {
+            return false;
+        }
         match outcome {
             // A document fix needs a git repository for its branch (PRD
             // hide-ai-branch-first-apply D-09).

@@ -14,6 +14,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { beforeAll, vi } from "vitest";
 import type { StateCreator } from "zustand";
 import type { PairingQr } from "../../../hide-relay-protocol/web";
+import { FIRST_LISTS_PING } from "./keptList";
 
 /**
  * How long a test file's import of the phone app may take: it transforms the app's whole module graph, which on a Windows runner
@@ -30,6 +31,18 @@ const starts: (() => void)[] = [];
 let heard: (() => void)[] = [];
 let shown: { root: Root; container: HTMLElement }[] = [];
 let pages = 0;
+
+/**
+ * Every computer answers a `ping`, and the phone counts on it for all it sends (`outgoing.ts`): a socket's stand-in calls this with
+ * what it was sent, and keeps what is no such `ping` for its test. The one behind the first lists (`FIRST_LISTS_PING`) is the test's to
+ * answer, once it said them.
+ */
+export function answersPing(socket: { onmessage: ((event: { data: string }) => void) | null }, data: string): boolean {
+  const message = JSON.parse(data) as { type: string; id?: number };
+  if (message.type !== "ping" || message.id === FIRST_LISTS_PING) return false;
+  queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify({ type: "pong", id: message.id }) }));
+  return true;
+}
 
 /** The computer this test's page pairs with. */
 export function pageQr(): PairingQr {
@@ -51,6 +64,8 @@ export function importAppFirst(load: () => Promise<unknown> = () => import("./Ap
       };
       return { ...zustand, create: <T>(init?: StateCreator<T>) => (init ? made(init) : made) };
     });
+    // jsdom has none, and a conversation and a sheet watch what they hold.
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
     await load();
     for (const target of [window, document]) {
       const add = target.addEventListener.bind(target);
@@ -79,8 +94,6 @@ export function importPhoneApp(load?: () => Promise<unknown>): void {
 
 /** Presses the title of the conversation's page in `page`, and gives the sheet it opens, whose rows a test presses (`TalkHead`). */
 export async function openHead(page: ParentNode = document): Promise<HTMLElement> {
-  // jsdom has none, and the sheet measures the side it shows.
-  if (!("ResizeObserver" in globalThis)) vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   await act(async () => page.querySelector<HTMLElement>("[data-phone-head-press]")!.click());
   return document.querySelector<HTMLElement>('[data-phone-head-sheet][data-state="open"]')!;
 }

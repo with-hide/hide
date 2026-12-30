@@ -79,7 +79,6 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | crate::access::DESK_NO_PROMPT
             | crate::agent_start::SHELL_STARTING
             | hide_node_link::holders::HOLDER_CAP_REFUSAL
-            | "card_not_processed"
             | "mission_cap_reached"
             | "mission_profile_unknown"
             | "mission_conducted"
@@ -344,6 +343,13 @@ pub enum Command {
         /// on the caller's own device. Part of the intent like `brief`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         beside: bool,
+        /// The operator's sidebar group, by its name, the child's tab is put
+        /// in (`hide agent spawn --group`, with-hide/hide#4265): the group of
+        /// that name in the child's checkout, made when missing. Only the
+        /// operator's own agent in a tab of its own takes one, so never with
+        /// `beside` or a parent. Part of the intent like `beside`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
         /// The mission this spawn starts a worker of, and its cap (PRD
         /// software-factory-conductor D-45). Only the core sets it, from the
         /// caller's mission; no command names it.
@@ -938,6 +944,16 @@ pub struct SpawnRecord {
     /// child of such a spawn in the caller's tab.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub beside: bool,
+    /// The operator's sidebar group the spawn named for its tab
+    /// (`Command::Spawn::group`), part of the intent; none on a spawn that
+    /// named none and every earlier record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The pane whose tab went in `group`, or that the operator put
+    /// somewhere first: from then on the tab is theirs to move. The group is
+    /// owed again only when the start takes another pane (`owes_group`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grouped: Option<String>,
     /// When the spawn was reserved; a record written before it existed has
     /// 0.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -1027,6 +1043,13 @@ impl SpawnRecord {
         self.path.is_some() && self.pane.is_some()
     }
 
+    /// Whether the tab of the pane the start took still goes in the group it
+    /// named (`Runtime::place_grouped_spawns`). A start that has not
+    /// recorded its place may still replace the pane it names.
+    pub(crate) fn owes_group(&self) -> bool {
+        self.group.is_some() && self.placed() && self.grouped != self.pane
+    }
+
     /// Whether the start is still going while it has no child: the core
     /// still carries it, as the run that holds the start line now
     /// (`running`, [`executor::running`]) or as a wait that owes its
@@ -1040,6 +1063,34 @@ impl SpawnRecord {
         !self.completed
             && self.child.is_none()
             && (running == Some(self.id.as_str()) || identity_wait::owes(ledger, &self.id))
+    }
+
+    /// The spawn this record was reserved for, asked again by its parent: the
+    /// same intent, so a start that failed goes on from what the record
+    /// holds. The mission's and the plan's admissions, which only the core
+    /// sets, are left out, as they are of a command read back from a file.
+    pub(crate) fn command(&self) -> Command {
+        Command::Spawn {
+            parent: self.mode.responsibility(&self.parent),
+            machine: self.machine.clone(),
+            name: self.name.clone(),
+            intent: self.intent.clone(),
+            kind: self.kind.clone(),
+            repo: Some(self.repo.clone()),
+            branch: self.branch().map(str::to_owned),
+            path: self.requested_path.clone(),
+            args: self.args.clone(),
+            launch: self.launch.clone(),
+            profile: self.profile.clone(),
+            task: self.task.clone(),
+            brief: self.brief.clone(),
+            beside: self.beside,
+            group: self.group.clone(),
+            mission: None,
+            plan_node: None,
+            plan: None,
+            pick: None,
+        }
     }
 
     /// The branch the child's worktree has out; none when the child works
@@ -1305,6 +1356,13 @@ pub(crate) enum Mutation {
     /// The pane [`Mutation::Place`] named never ran: the record names no
     /// pane again, unless it names another one by now.
     Withdraw {
+        id: String,
+        pane: String,
+    },
+    /// The tab of the spawn's pane `pane` is in the group the spawn named,
+    /// or the operator put it somewhere first (`SpawnRecord::grouped`). Only
+    /// Hide's own identity says it, from the step that places it.
+    Grouped {
         id: String,
         pane: String,
     },
@@ -1657,6 +1715,87 @@ pub fn sleep_next_action(code: &str) -> &'static str {
     }
 }
 
+/// What a caller does about each refusal `hide agent switch` gives
+/// (with-hide/hide#3359): its own codes, a profile's, and the codes for who
+/// may ask and for which registration.
+pub fn switch_next_action(code: &str) -> &'static str {
+    match code {
+        "agent_switch_unsupported" => {
+            "Hide carries only Claude Code and Codex conversations between profiles; start a new agent on the other profile instead"
+        }
+        "agent_switch_working" => {
+            "The agent is working or was just written to, so nothing was moved; run the command again once it rests"
+        }
+        "agent_switch_waiting_for_you" => {
+            "The agent asks the operator something, so nothing was moved; have that answered first"
+        }
+        "agent_switch_activity_unknown" => {
+            "Hide cannot tell whether the agent works; check it with hide agent show <id> and retry in a moment"
+        }
+        "agent_switch_no_conversation" => {
+            "The agent has no conversation to carry yet; start a new agent on the other profile instead"
+        }
+        "agent_switch_unsent_text" => {
+            "Text stands unsent in the agent's input box, so nothing was moved; have it sent or cleared, then retry"
+        }
+        "agent_switch_not_ended" => {
+            "The agent did not quit and runs on where it was; look at it with hide agent read <id>, then retry"
+        }
+        "agent_switch_not_resumed" => {
+            "The agent did not open its conversation on the profile; look at its pane with hide agent read <id>. Retry, or name the profile it came from to go back"
+        }
+        "agent_switch_not_copied" => {
+            "The conversation could not be copied to the profile's account, so the agent stays where it was; the reason is in Hide's diagnostic log"
+        }
+        "agent_switch_diverged" => {
+            "The profile's account already holds this conversation with turns of its own, so nothing was overwritten and the agent stays where it was; name another profile, or start a new agent there"
+        }
+        "agent_switch_not_opened" => {
+            "The agent was started on the profile but did not open its conversation; look at it with hide agent read <id>"
+        }
+        "agent_switch_folder_trust" => {
+            "The conversation was moved; the agent now asks whether to trust its folder in the new account. Tell the operator to answer in its pane"
+        }
+        "agent_switch_sign_in" => {
+            "The conversation was moved, but the profile's account is not signed in; tell the operator to sign in in its pane"
+        }
+        "agent_switch_question" => {
+            "The conversation was moved; the agent now waits at a question on its screen. Look at it with hide agent read <id> and tell the operator"
+        }
+        "agent_switch_waking" => "The agent is waking; ask again once it is awake",
+        "agent_switch_running" => {
+            "The agent is already moving to another profile; ask again once that is done"
+        }
+        "agent_switch_not_started" => {
+            "No move to that profile runs now; check the agent with hide agent show <id>, then run the command again"
+        }
+        "agent_switch_busy" => "The agent's pane is moving or reopening; ask again in a moment",
+        "agent_switch_unreachable" => "The agent's machine is not connected; retry once it is",
+        crate::agent_profiles::GONE => {
+            "No profile of the agent has that name on its machine; list them with hide agent profile list"
+        }
+        crate::agent_profiles::REFUSED => {
+            "The profile cannot be started now, so the agent stays where it was; check it with hide agent profile list"
+        }
+        crate::agent_profiles::SIGNED_OUT => {
+            "The profile's account is signed out, so nothing was moved; tell the operator to sign in to it in Settings, Agents"
+        }
+        crate::agent_profiles::UNREAD | crate::agent_profiles::UNANSWERED => {
+            "Hide has not read the machine's profiles yet; retry in a moment"
+        }
+        crate::agent_profiles::UNSUPPORTED => {
+            "The agent's machine keeps no profiles; update Hide there"
+        }
+        crate::agent_profiles::INVALID => "This kind of agent keeps no profiles",
+        "agent_ended" => "The registration has ended; there is no agent to move",
+        "agent_unavailable" => "Check the id with hide agent list",
+        "parent_authority_required" => "Only the agent's parent can move it; ask its parent",
+        "actor_identity_conflict" => "--actor must name your own registration; leave it out",
+        "agent_pane_required" => "Run hide agent switch from an agent's own Hide pane",
+        _ => "Retry; the reason is in Hide's diagnostic log",
+    }
+}
+
 /// What a caller does about each refusal `hide agent archive` gives: the
 /// screen's `archive.*` error kinds written with an underscore for the dot,
 /// then the codes for who may ask and for which registration.
@@ -1974,6 +2113,7 @@ pub(crate) fn agent_view(
         origin_tool: origin_tool(record, ledger),
         project: record.project.clone(),
         profile: sleeping.profiles.get(&record.id).cloned(),
+        group_unplaced: None,
         runtime,
         // Only a running agent has a connection; a sleeping one has none
         // until it wakes, and one in its background none while its
@@ -2255,6 +2395,7 @@ pub(crate) fn apply_with(
                 task,
                 brief,
                 beside,
+                group,
                 mission,
                 plan,
                 ..
@@ -2355,6 +2496,7 @@ pub(crate) fn apply_with(
                     || record.profile != *profile
                     || !record.asked_with(brief.as_deref())
                     || record.beside != *beside
+                    || record.group != *group
                     || !task_agrees
                 {
                     return Err("intent_conflict".into());
@@ -2407,6 +2549,8 @@ pub(crate) fn apply_with(
                 brief_input: None,
                 launch_words: Vec::new(),
                 beside: *beside,
+                group: group.clone(),
+                grouped: None,
                 reserved_at_unix_ms: now,
                 profile: profile.clone(),
                 started_profile: None,
@@ -2707,6 +2851,18 @@ pub(crate) fn apply_with(
                 .iter()
                 .find(|record| &record.id == id)
                 .ok_or("spawn_unavailable")?;
+            Ok(json!(record))
+        }
+        Mutation::Grouped { id, pane } => {
+            if !caller.hide_itself() {
+                return Err("caller_identity_conflict".into());
+            }
+            let record = ledger
+                .spawns
+                .iter_mut()
+                .find(|record| &record.id == id)
+                .ok_or("spawn_unavailable")?;
+            record.grouped = Some(pane.clone());
             Ok(json!(record))
         }
         Mutation::Typed { id, profile } => {
@@ -4009,6 +4165,9 @@ pub(crate) struct Rebind {
     /// The engine's own id of the woken pane, which a local actor spells the same.
     pub(crate) pane: String,
     pub(crate) terminal_id: Option<String>,
+    /// The session as the engine names it now, where that changed: a
+    /// conversation named by its file has another path in another account.
+    pub(crate) session: Option<String>,
 }
 
 /// Points each registration at the pane that woke it, with the letters,
@@ -4043,6 +4202,9 @@ pub(crate) fn rebind(
         }
         let old_pane = std::mem::replace(&mut record.pane, rebind.pane.clone());
         record.terminal_id.clone_from(&rebind.terminal_id);
+        if let Some(session) = &rebind.session {
+            record.session.clone_from(session);
+        }
         record.actor = rebind.to.clone();
         for letter in &mut ledger.letters {
             if names(letter.to.as_deref(), &letter.recipient, id, &rebind.from) {
@@ -4581,6 +4743,7 @@ mod tests {
             task: None,
             brief: None,
             beside: false,
+            group: None,
             profile: None,
         }
     }
@@ -7796,6 +7959,7 @@ mod tests {
             },
             pane: pane.into(),
             terminal_id: None,
+            session: None,
         }
     }
 
@@ -8434,6 +8598,8 @@ mod tests {
             brief_input: None,
             launch_words: Vec::new(),
             beside: false,
+            group: None,
+            grouped: None,
             reserved_at_unix_ms: 1,
             profile: None,
             started_profile: None,

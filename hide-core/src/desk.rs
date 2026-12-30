@@ -1832,7 +1832,9 @@ pub(crate) enum QueuedState {
     Starting,
     Cancelled,
     /// Its start failed, whether it came from the queue or Desk's own
-    /// spawn; `다시 시도` puts it back in the queue (B22).
+    /// spawn; `다시 시도` puts it back in the queue (B22). Once the ledger
+    /// holds the start, its record says that it failed and this job only
+    /// keeps why.
     Failed,
 }
 
@@ -2314,15 +2316,15 @@ mod tests {
 
     /// An agent's kind is the id of a definition file, which is read after
     /// this store and can be gone the next start (mission-164): a store
-    /// naming a kind this build lists no agent for (OpenCode, which 1.3.0
+    /// naming a kind this build lists no agent for (Goose, which Hide
     /// stopped supporting, or an operator's file since removed) reads whole
     /// and is written back naming it, so the agent is there again when its
     /// file is. Only an item of a kind this build does not make (the switch
     /// to it) is passed by, and nothing else with it.
     #[test]
     fn a_store_naming_a_kind_no_agent_is_listed_for_reads_and_writes_back_as_written() {
-        let opencode = AdapterId::named("opencode").expect("a well-formed kind");
-        assert!(!opencode.listed());
+        let goose = AdapterId::named("goose").expect("a well-formed kind");
+        assert!(!goose.listed());
         let mut stored = Stored::default();
         stored.conversation.push(user(1, "kept"));
         stored.conversation.push(reply(2, Vec::new()));
@@ -2331,41 +2333,41 @@ mod tests {
             .push((AdapterId::CLAUDE, "claude-session".into()));
         let mut value: serde_json::Value =
             serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
-        value["selection"]["agent"] = "opencode".into();
-        value["settings"]["default_agent"] = "opencode".into();
+        value["selection"]["agent"] = "goose".into();
+        value["settings"]["default_agent"] = "goose".into();
         value["sessions"]
             .as_array_mut()
             .unwrap()
-            .push(serde_json::json!(["opencode", "ses_1"]));
+            .push(serde_json::json!(["goose", "ses_1"]));
         value["choices"]
             .as_array_mut()
             .unwrap()
-            .push(serde_json::json!(["opencode", {
+            .push(serde_json::json!(["goose", {
                 "model_config": null, "models": [], "effort_config": null, "efforts": []
             }]));
         let items = value["conversation"]["items"].as_array_mut().unwrap();
         let mut theirs = items[1].clone();
         theirs["id"] = 3.into();
-        theirs["agent"] = "opencode".into();
+        theirs["agent"] = "goose".into();
         items.push(theirs);
         items.push(serde_json::json!({
-            "kind": "switch", "id": 4, "from": "claude", "to": "opencode", "carried": "none"
+            "kind": "switch", "id": 4, "from": "claude", "to": "goose", "carried": "none"
         }));
 
         let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the store reads");
 
-        assert_eq!(read.selection.agent, Some(opencode));
-        assert_eq!(read.settings.default_agent, Some(opencode));
+        assert_eq!(read.selection.agent, Some(goose));
+        assert_eq!(read.settings.default_agent, Some(goose));
         assert_eq!(
             read.sessions,
             [
                 (AdapterId::CLAUDE, "claude-session".to_owned()),
-                (opencode, "ses_1".to_owned())
+                (goose, "ses_1".to_owned())
             ]
         );
         assert_eq!(
             read.choices.iter().map(|one| one.0).collect::<Vec<_>>(),
-            [opencode]
+            [goose]
         );
         let agents: Vec<_> = read
             .conversation
@@ -2377,17 +2379,17 @@ mod tests {
                 other => panic!("an item the store did not hold: {other:?}"),
             })
             .collect();
-        assert_eq!(agents, ["operator", "claude", "opencode"]);
+        assert_eq!(agents, ["operator", "claude", "goose"]);
 
         let written: serde_json::Value = serde_json::from_slice(&encode(&read).unwrap()).unwrap();
-        assert_eq!(written["selection"]["agent"], "opencode");
-        assert_eq!(written["settings"]["default_agent"], "opencode");
+        assert_eq!(written["selection"]["agent"], "goose");
+        assert_eq!(written["settings"]["default_agent"], "goose");
         assert_eq!(
             written["sessions"][1],
-            serde_json::json!(["opencode", "ses_1"])
+            serde_json::json!(["goose", "ses_1"])
         );
-        assert_eq!(written["choices"][0][0], "opencode");
-        assert_eq!(written["conversation"]["items"][2]["agent"], "opencode");
+        assert_eq!(written["choices"][0][0], "goose");
+        assert_eq!(written["conversation"]["items"][2]["agent"], "goose");
     }
 
     /// Review round 1 of mission-164: a text that is no kind at all (a later
@@ -2711,6 +2713,7 @@ mod tests {
                 task: None,
                 brief: Some("go".into()),
                 beside: false,
+                group: None,
                 mission: None,
                 plan_node: None,
                 plan: None,
@@ -3505,7 +3508,7 @@ mod tests {
             lines,
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3764,7 +3767,7 @@ mod tests {
             }],
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3808,7 +3811,7 @@ mod tests {
             ],
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3852,7 +3855,7 @@ mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3917,6 +3920,7 @@ mod tests {
             task: None,
             brief: Some("go".into()),
             beside: false,
+            group: None,
             mission: None,
             plan_node: None,
             plan: None,
@@ -4304,6 +4308,7 @@ mod tests {
                 task: None,
                 brief: Some("go".into()),
                 beside: false,
+                group: None,
                 mission: None,
                 plan_node: None,
                 plan: None,
@@ -4363,6 +4368,7 @@ mod restart_tests {
                 task: None,
                 brief: None,
                 beside: false,
+                group: None,
                 mission: None,
                 plan_node: None,
                 plan: None,

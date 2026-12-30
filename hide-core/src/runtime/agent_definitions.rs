@@ -11,9 +11,9 @@
 //!
 //! Settings › Agents' 직접 추가 (mission-164) lists from here each agent a
 //! definition file adds beside the catalog's: every one of the operator's
-//! files, and a file that ships with Hide (Hermes) once it names `[acp]` and
-//! its program was found on this machine, so no row names an agent nobody
-//! put here. Each row says how its test went, the answer `hide agent
+//! files, and a file that ships with Hide once it names `[acp]`, its program
+//! was found on this machine and the catalog has no row for it, so no row names
+//! an agent nobody put here and none stands twice (Hermes). Each row says how its test went, the answer `hide agent
 //! catalog` gives, recomposed as Hide Bot's reads move. 빼기 and 되돌리기
 //! move a file aside and back on a worker, as a read runs, and each read
 //! after them.
@@ -205,8 +205,12 @@ impl Runtime {
                 let file = match &definition.source {
                     Source::User(file) => Some(file.clone()),
                     // A file that ships with Hide is listed once it names
-                    // `[acp]` and its program was found here.
-                    Source::Builtin if agent.is_some_and(|agent| self.desk_agent_found(agent)) => {
+                    // `[acp]` and its program was found here, unless the
+                    // agent has a row of the catalog's.
+                    Source::Builtin
+                        if hide_agent_adapter::builtin_adapter(&definition.id).is_none()
+                            && agent.is_some_and(|agent| self.desk_agent_found(agent)) =>
+                    {
                         None
                     }
                     Source::Builtin => return None,

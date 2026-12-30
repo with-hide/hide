@@ -1,0 +1,26 @@
+  Use /resume <number>, /resume <session id>, or /
+resume <session title> to continue.
+  Example: /resume 2
+
+
+⚙️  /new
+╭──────────────────────────────────────────────╮
+│ ⚠️  /new — destroys conversation state        │
+│                                              │
+│ This starts a fresh session.                 │
+│ The current conversation history will be     │
+│ discarded.                                   │
+│                                              │
+│ ❯ [1] Approve Once — proceed this time only  │
+│   [2] Always Approve — proceed and silence   │
+│     this prompt permanently                  │
+│   [3] Cancel — keep current conversation     │
+│                                              │
+│ Type 1/2/3 or use ↑/↓ then Enter. ESC/Ctrl+C can
+cels. │
+╰──────────────────────────────────────────────╯
+
+  type 1/2/3, or ↑/↓ to select, Enter to confirm
+────────────────────────── 로그인 카드 만들기 #4 ─
+⚠ type 1/2/3, or use ↑/↓ then Enter
+ ☤ journey-model · 4m · …ojects/measured (main)

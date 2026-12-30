@@ -19,7 +19,8 @@ FAKE_ENV_FILE the account and gateway variables a model list read received
 (the `ENV_SEEN` names, null for one unset),
 FAKE_THINKING_FILE the MAX_THINKING_TOKENS value the child received ("unset"
 when it had none), and FAKE_CACHE_TTL_FILE the CLAUDE_CODE_PROMPT_CACHE_TTL
-value it received the same way. FAKE_STARTED_FILE is created once a slow turn has started
+value it received the same way. FAKE_CWD_FILE gets one line per start: the
+folder the child ran in and the names in it. FAKE_STARTED_FILE is created once a slow turn has started
 waiting.
 
 A `/usage` run receives a whitelisted environment, so it reads no FAKE_*
@@ -43,6 +44,10 @@ VERBOSE_ARRAY = MODE == "verbose_array"
 if path := os.environ.get("FAKE_ARGS_FILE"):
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(ARGS, handle)
+
+if path := os.environ.get("FAKE_CWD_FILE"):
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"cwd": os.getcwd(), "names": os.listdir()}) + "\n")
 
 if path := os.environ.get("FAKE_THINKING_FILE"):
     with open(path, "w", encoding="utf-8") as handle:

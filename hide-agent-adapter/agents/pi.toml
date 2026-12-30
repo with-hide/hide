@@ -54,6 +54,10 @@ by = "folder"
 at = "login"
 any = ["/*/key", "/*/env", "/*/access", "/*/refresh"]
 
+# It says `Use /login` once its opening page is closed (1.9.1, 2026-12-30).
+[account.new]
+types = "/login"
+
 [account.vars]
 PI_CODING_AGENT_DIR = { default = "~/.pi/agent", profile = "{account}" }
 
@@ -147,6 +151,9 @@ proof_reference = "path"
 # Pi 1.0.4 hands the extension `sessionManager.getSessionFile()`
 # (`hide-agent-hooks/src/pi_extension/extension.js`).
 reports_path = true
+# Its dated file: a copy resumed by its id in another account goes on with the
+# whole conversation (1.9.1, 2026-12-30).
+carries = "file"
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).

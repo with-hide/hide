@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { importAppFirst } from "./testPage";
+import { answersPing, importAppFirst } from "./testPage";
 
 // The page inside the app with only what the app's host provides substituted: Capacitor's bridge with a stand-in of
 // the Android app's `HidePush` and `HideKeychain`, and the encrypted socket to the computer (the Noise relay is proved
@@ -21,7 +21,7 @@ class FakeSocket {
     FakeSocket.all.push(this);
   }
   send(data: string): void {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close(): void {
     this.closed = true;

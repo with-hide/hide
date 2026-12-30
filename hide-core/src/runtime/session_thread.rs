@@ -2535,7 +2535,7 @@ pub fn page_parts(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::model::{ChoiceFrom, ChoiceValue};
 
@@ -2632,10 +2632,10 @@ mod tests {
     /// to grant once `hold` is set, and remembers how many bytes each asked
     /// for.
     #[derive(Default)]
-    struct GrantingTerminals {
+    pub(in crate::runtime) struct GrantingTerminals {
         permits: Mutex<Vec<(String, usize)>>,
-        hold: AtomicBool,
-        held: Mutex<Option<hide_node_link::terminal::InputPermitReply>>,
+        pub(in crate::runtime) hold: AtomicBool,
+        pub(in crate::runtime) held: Mutex<Option<hide_node_link::terminal::InputPermitReply>>,
     }
 
     impl hide_node_link::terminal::TerminalNode for GrantingTerminals {
@@ -2833,7 +2833,15 @@ mod tests {
     #[test]
     fn reader_capability_and_identity_follow_the_reported_session() {
         use crate::model::ThreadCapability::{None, Pending, Ready};
-        for name in ["claude", "codex", "pi", "omp", "grok", "antigravity"] {
+        for name in [
+            "claude",
+            "codex",
+            "pi",
+            "omp",
+            "grok",
+            "antigravity",
+            "hermes",
+        ] {
             let mut agent: crate::sidebar::SessionAgentPayload =
                 serde_json::from_value(json!({"id":"worker", "pane_id":"w1:p1", "agent":name}))
                     .unwrap();
@@ -4304,6 +4312,8 @@ mod tests {
             (None, Some("turbo"), "invalid_effort"),
             (Some("opus"), Some("high"), "invalid_request"),
             (Some("opus; rm"), None, "invalid_model"),
+            // One a start takes, and a composer reads as a file to name.
+            (Some("opus@1"), None, "invalid_model"),
         ] {
             runtime.switch_session_thread(ThreadSwitchPayload {
                 generation,

@@ -31,6 +31,9 @@ function SelectValue(props: ComponentProps<typeof SelectPrimitive.Value>) {
  * `ghost` drops the field's frame for a quiet word that lights on hover, for a
  * menu that sits among words in a composer's row (the start panel's agent and model).
  */
+const triggerLook =
+  "flex w-(--size-settings-control-w) max-w-full items-center justify-between gap-xs whitespace-nowrap rounded-sm border border-input bg-background px-sm text-body text-foreground outline-none data-[variant=ghost]:border-transparent data-[variant=ghost]:bg-transparent data-[variant=ghost]:px-xs data-[variant=ghost]:text-subtle-foreground data-[variant=ghost]:hover:bg-accent data-[variant=ghost]:hover:text-accent-foreground data-[variant=ghost]:data-[state=open]:bg-accent transition-colors focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-(--opacity-disabled) aria-invalid:border-destructive data-[placeholder]:text-muted-foreground data-[size=default]:h-(--size-control) data-[size=sm]:h-(--size-control-sm) *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-xs [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--size-icon) [&_svg:not([class*='text-'])]:text-muted-foreground";
+
 function SelectTrigger({ className, size = "default", variant = "default", children, ...props }: ComponentProps<typeof SelectPrimitive.Trigger> & { size?: "sm" | "default"; variant?: "default" | "ghost" }) {
   const layer = useContext(SelectLayerContext);
   return (
@@ -40,7 +43,7 @@ function SelectTrigger({ className, size = "default", variant = "default", child
       data-size={size}
       data-variant={variant}
       className={cn(
-        "flex w-(--size-settings-control-w) max-w-full items-center justify-between gap-xs whitespace-nowrap rounded-sm border border-input bg-background px-sm text-body text-foreground outline-none data-[variant=ghost]:border-transparent data-[variant=ghost]:bg-transparent data-[variant=ghost]:px-xs data-[variant=ghost]:text-subtle-foreground data-[variant=ghost]:hover:bg-accent data-[variant=ghost]:hover:text-accent-foreground data-[variant=ghost]:data-[state=open]:bg-accent transition-colors focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-(--opacity-disabled) aria-invalid:border-destructive data-[placeholder]:text-muted-foreground data-[size=default]:h-(--size-control) data-[size=sm]:h-(--size-control-sm) *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-xs [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--size-icon) [&_svg:not([class*='text-'])]:text-muted-foreground",
+        triggerLook,
         className,
       )}
       {...props}
@@ -50,6 +53,19 @@ function SelectTrigger({ className, size = "default", variant = "default", child
         <ChevronDownIcon />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
+  );
+}
+
+/**
+ * The closed look of a Select on a button that opens something other than a list, such as a popover with one line to type in
+ * (`ModelNameSelect`). `empty` dims its words as a Select's are with nothing chosen.
+ */
+function SelectButton({ className, size = "default", variant = "default", empty = false, children, ...props }: ComponentProps<"button"> & { size?: "sm" | "default"; variant?: "default" | "ghost"; empty?: boolean }) {
+  return (
+    <button type="button" data-slot="select-trigger" data-size={size} data-variant={variant} data-placeholder={empty ? "" : undefined} className={cn(triggerLook, className)} {...props}>
+      <span data-slot="select-value"><span className="min-w-0 truncate">{children}</span></span>
+      <ChevronDownIcon />
+    </button>
   );
 }
 
@@ -146,4 +162,4 @@ function SelectSeparator({ className, ...props }: ComponentProps<typeof SelectPr
   return <SelectPrimitive.Separator data-slot="select-separator" className={cn(menuSeparator, className)} {...props} />;
 }
 
-export { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue };
+export { Select, SelectButton, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue };

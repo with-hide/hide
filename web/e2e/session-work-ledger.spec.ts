@@ -7,7 +7,7 @@ import { setAgentState } from "./fixture-agents";
 import { claudeProjects, continueFixtureTranscript, labelMarker, type FixtureLabel } from "./pane-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { FIRST_GOAL, MISSED, NEXT_GOAL, nextWork, reseedWork, seedFirstWork, startWork, workFixture, workRepositoryReady } from "./session-work-fixture";
-import { closeFrontCard, enterWorkspace, projectOpener, showProjectRow, taskRow } from "./wire";
+import { closeFrontCard, enterWorkspace, openHideAiDetails, projectOpener, showProjectRow, taskRow } from "./wire";
 import { chord } from "./chords";
 import { openOverview } from "./overview-entry";
 
@@ -138,6 +138,7 @@ test("@platform a native session's record groups its requests by goal flow and k
     await expect(record).toContainText(FIRST_GOAL);
     await page.keyboard.press(chord("settings"));
     await page.locator('[data-settings-tab="hideAi"]').click();
+    await openHideAiDetails(page);
     await page.locator('[data-ai-agent-summary="true"]').click();
     await page.keyboard.press("Escape");
     // Summaries off: every request as sent in time order, no flow or ask; the issue, GitHub's fact, stays (B28).

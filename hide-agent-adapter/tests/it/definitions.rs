@@ -26,6 +26,11 @@ fn credential_paths_are_declared_for_every_agent_whose_login_is_read() {
             Login,
             &["/*/key", "/*/access_token", "/*/refresh_token"],
         ),
+        (
+            "antigravity",
+            Login,
+            &["/token/refresh_token", "/token/access_token"],
+        ),
     ];
     for adapter in ADAPTERS {
         let actual = adapter.account_rule().and_then(|rule| rule.login.as_ref());
@@ -186,6 +191,7 @@ fn the_built_in_definitions_are_herdrs_twenty_two_and_omp() {
             "maki",
             "muse",
             "omp",
+            "opencode",
             "pi",
             "qodercli",
             "qwen",
@@ -213,12 +219,13 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
         (AgentId::Omp, Hooks::Omp),
         (AgentId::Antigravity, Hooks::Agy),
         (AgentId::Hermes, Hooks::Hermes),
+        (AgentId::OpenCode, Hooks::OpenCode),
         (AgentId::Cursor, Hooks::None),
     ];
     assert_eq!(
         dialects.len(),
-        ADAPTERS.len() + 2,
-        "every adapter, Hermes and retired Cursor"
+        ADAPTERS.len() + 1,
+        "every adapter and retired Cursor"
     );
     for (key, hooks) in dialects {
         let adapter = key.adapter();
@@ -241,18 +248,20 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
             assert!(definition.account.is_none());
             continue;
         }
-        // On Windows Hermes keeps its folder in another place, which its
-        // account alone says (`windows_default`).
-        if !(cfg!(windows) && key == AgentId::Hermes) {
-            assert_eq!(
-                definition.home,
-                definition.account.as_ref().and_then(|rule| {
-                    hide_agent_adapter::default_folder(rule, hide_agent_adapter::AccountPath::State)
-                }),
-                "{}",
-                adapter.id
-            );
-        }
+        // One that keeps its folder in another place on Windows (Hermes) says
+        // so in its account alone (`windows_default`).
+        assert_eq!(
+            definition.home,
+            definition.account.as_ref().and_then(|rule| {
+                hide_agent_adapter::default_folder(
+                    rule,
+                    hide_agent_adapter::AccountPath::State,
+                    hide_agent_adapter::Os::Unix,
+                )
+            }),
+            "{}",
+            adapter.id
+        );
         if let Some(start) = adapter.start {
             let session = definition
                 .resume_session
@@ -261,6 +270,36 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
             assert_eq!(session, [start.resume_flag(), "{session}"]);
         }
     }
+}
+
+/// A person who kept OpenCode by a file of their own while Hide had no row for
+/// it has a file for a built-in agent now: Hide's own is the agent, and theirs
+/// is refused in words that say what it may still change.
+#[test]
+fn a_persons_own_opencode_file_gives_way_to_the_agent_hide_has() {
+    let catalog = Catalog::read(vec![text(
+        "opencode.toml",
+        "schema = 1\nid = \"opencode\"\nname = \"My OpenCode\"\nexecutables = [\"opencode\"]\nhooks = \"none\"\n",
+    )]);
+    let own: Vec<_> = catalog
+        .definitions
+        .iter()
+        .filter(|definition| definition.id == "opencode")
+        .collect();
+    let [own] = own.as_slice() else {
+        panic!("one definition of it, not {}", own.len())
+    };
+    assert_eq!(
+        (own.name.as_str(), &own.source),
+        ("OpenCode", &Source::Builtin)
+    );
+    let [refused] = catalog.rejected.as_slice() else {
+        panic!("{:?}", catalog.rejected)
+    };
+    assert!(
+        refused.reason.contains("may change [screen] only"),
+        "{refused:?}"
+    );
 }
 
 #[test]

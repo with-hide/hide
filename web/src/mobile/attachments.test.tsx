@@ -6,7 +6,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, pageRoot, pairOn } from "./testPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -32,7 +32,7 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close() {}
 }
@@ -140,6 +140,88 @@ it("sends the words and the files as one input once every file is in, and draws 
   }
 });
 
+/** Every upload frame is answered, as a computer does and a lost link makes no more of them, for a test that says only what its files come to. */
+async function freed(of: (type: string) => Record<string, unknown>[], serve: (frame: ServerFrame) => Promise<unknown>): Promise<void> {
+  for (const { stage } of of("attach_begin")) await serve({ type: "attach_ack", stage, begun: true } as ServerFrame);
+  for (const { stage, seq } of of("attach_chunk")) await serve({ type: "attach_ack", stage, seq } as ServerFrame);
+  for (const { stage } of of("attach_end")) await serve({ type: "attach_ack", stage, done: true } as ServerFrame);
+}
+
+it("keeps a message with files in its place while the link is out and while they go up again, says how many are in, and gives it back whole", async () => {
+  const { container, serve, type, submit, of, send, uploads, unmount } = await openDetail({ attachments: true });
+  const { patch, usePhone } = await import("./store");
+  const row = () => container.querySelector("[data-sent-asks]");
+  const press = (selector: string) => act(async () => container.querySelector<HTMLElement>(selector)!.click());
+  try {
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "어느 쪽으로 할까요?", truncated: false, at_ms: 1_000 }], before: null, running: null });
+    for (const name of ["a.log", "b.log"]) await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, name, "file")!, { name, bytes: new Uint8Array(3), kind: "file", thumb: null }));
+    // The link goes with both on their way, and the phone holds them: they can be sent.
+    await act(async () => { uploads.uploadsLost(null); patch({ connected: false, away: "retrying" }); });
+    await freed(of, serve);
+    await type("이걸로요");
+    expect(send().disabled).toBe(false);
+    await submit();
+    // A loss that may end at once draws the ring alone.
+    expect([container.querySelector('[data-sending="true"]') !== null, row()]).toEqual([true, null]);
+    await act(async () => patch({ away: "reconnecting" }));
+    expect([row()?.getAttribute("data-sent-asks"), row()?.textContent]).toEqual(["waits", "Take back"]);
+    await act(async () => { patch({ connected: true, away: "retrying" }); uploads.uploadsConnected(); });
+    expect(row()?.textContent).toBe("Uploading files (0/2)Take back");
+    await serve({ type: "attach_ack", stage: (of("attach_begin").at(-1) as { stage: string }).stage, done: true });
+    expect([row()?.textContent, container.querySelector('[data-sending="true"]') !== null]).toEqual(["Uploading files (1/2)Take back", true]);
+    // The computer may hold one that was on its way as the link went: until it says so, taking it back may make two of it.
+    const { sent } = usePhone.getState();
+    await act(async () => patch({ sent: sent.map((one) => ({ ...one, wrote: "memory" })) }));
+    expect(row()?.textContent).toBe("May already have arrivedUploading files (1/2)Take back");
+    await act(async () => patch({ sent }));
+    await press("[data-sent-back]");
+    expect([row(), container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.value, usePhone.getState().files.map((file) => [file.name, file.box, file.state])]).toEqual([null, "이걸로요", [["a.log", "reply", "ready"], ["b.log", "reply", "uploading"]]]);
+  } finally {
+    await unmount();
+  }
+});
+
+it("says under the box how many files are in while the others go up again after a lost link, and that they stopped after the third", async () => {
+  const { container, serve, of, uploads, unmount } = await openDetail({ attachments: true });
+  const { patch } = await import("./store");
+  const lines = () => [...container.querySelectorAll("[data-phone-attach-notice]")].map((line) => line.textContent);
+  const drawn = () => [...container.querySelectorAll<HTMLElement>("[data-phone-attached]")].map((file) => file.dataset.phoneAttached);
+  const front = () => (of("attach_begin") as { stage: string }[]).at(-1)!.stage;
+  const lose = async () => { await act(async () => { uploads.uploadsLost(null); patch({ connected: false, away: "retrying" }); }); await freed(of, serve); };
+  const back = () => act(async () => { patch({ connected: true }); uploads.uploadsConnected(); });
+  try {
+    for (const name of ["a.log", "b.log", "c.log"]) await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, name, "file")!, { name, bytes: new Uint8Array(uploads.CHUNK * 8), kind: "file", thumb: null }));
+    await serve({ type: "attach_ack", stage: front(), done: true });
+    await lose();
+    expect(drawn()).toEqual(["ready", "uploading", "uploading"]);
+    await back();
+    expect(lines()).toEqual(["Connection lost. Uploading again (1/3)"]);
+    for (let at = 0; at < 2; at += 1) {
+      await serve({ type: "attach_ack", stage: front(), done: true });
+      await lose();
+      await back();
+    }
+    expect(lines()).toEqual(["The connection kept dropping, so uploading stopped. Tap a file to upload it again."]);
+    expect(drawn()).toEqual(["ready", "failed", "failed"]);
+  } finally {
+    await unmount();
+  }
+});
+
+it("names the red file and the computer's reason under the box, and beside it what was left out of the pick", async () => {
+  const { container, serve, of, uploads, unmount } = await openDetail({ attachments: true });
+  const lines = () => [...container.querySelectorAll("[data-phone-attach-notice]")].map((line) => line.textContent);
+  try {
+    for (const [name, size] of [["a.log", 3], ["trace.json", uploads.FILE_BYTES + 1]] as const) await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, name, "file")!, { name, bytes: new Uint8Array(size), kind: "file", thumb: null }));
+    await serve({ type: "attach_ack", stage: (of("attach_begin")[0] as { stage: string }).stage, failed: "staging_full" });
+    expect(lines()).toEqual(["The computer is holding too many files right now, so a.log didn't upload. Tap it again in a little while.", "trace.json (10 MB): over 10 MB, so not added"]);
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-attached="failed"] button')!.click());
+    expect(lines()).toEqual(["trace.json (10 MB): over 10 MB, so not added"]);
+  } finally {
+    await unmount();
+  }
+});
+
 it("offers the same + on a page the agent opened, sending a photo and a log with the page's name in front (Doop 11)", async () => {
   const { container, serve, type, submit, of, uploads, unmount } = await openDetail({ attachments: true });
   try {
@@ -156,6 +238,7 @@ it("offers the same + on a page the agent opened, sending a photo and a log with
     await act(async () => uploads.addFile(log, { name: "build.log", bytes: new TextEncoder().encode("ok"), kind: "file", thumb: null }));
     expect(container.querySelectorAll("[data-phone-attached]")).toHaveLength(2);
     const shot = (of("attach_begin")[0] as { stage: string }).stage;
+    await serve({ type: "attach_ack", stage: shot, begun: true });
     await serve({ type: "attach_ack", stage: shot, done: true });
     const logStage = (of("attach_begin")[1] as { stage: string }).stage;
     await serve({ type: "attach_ack", stage: logStage, done: true });
@@ -339,6 +422,7 @@ it("starts an agent with the files picked in the start sheet once they are in, k
     expect(submit().disabled).toBe(true);
     const stages = () => (of("attach_begin") as { stage: string }[]).map((frame) => frame.stage);
     await serve({ type: "attach_ack", stage: stages()[0]!, done: true });
+    await freed(of, serve);
     // The file alone is an instruction, as it is a reply.
     expect(submit().disabled).toBe(false);
     await act(async () => connection.editStartSheet({ text: "이 화면처럼 고쳐 줘" }));

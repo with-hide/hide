@@ -225,14 +225,103 @@ impl HookRefusal {
             .as_deref()
             .and_then(|message| message.lines().map(str::trim).find(|line| !line.is_empty()))
             .unwrap_or(error.as_str());
-        let mut end = shown.len().min(REFUSAL_LINE_LIMIT);
-        while !shown.is_char_boundary(end) {
-            end -= 1;
-        }
         Some(Self {
             kind,
-            line: shown[..end].to_owned(),
+            line: cut_line(shown),
         })
+    }
+}
+
+/// `line`, cut to [`REFUSAL_LINE_LIMIT`].
+fn cut_line(line: &str) -> String {
+    let mut end = line.len().min(REFUSAL_LINE_LIMIT);
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    line[..end].to_owned()
+}
+
+/// Why the turn a script saw end failed, as its host said it: `kind`, the
+/// host's own name for the failure where it has one, and its message.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct TurnFailure {
+    pub kind: Option<String>,
+    pub message: String,
+    /// It was told before: the turn is said again because something that
+    /// stood over it closed, and nothing failed anew.
+    pub again: bool,
+}
+
+/// The names a host has for an account that has used up what it may use:
+/// OpenCode's error, Hermes's failure class, and the providers' own types,
+/// which Hermes passes on beside it.
+const USED_UP_KINDS: [&str; 4] = [
+    "provider.quota",
+    "billing",
+    "usage_limit_reached",
+    "insufficient_quota",
+];
+
+/// The words by which the providers behind Pi, omp, Hermes and OpenCode say
+/// the same in a message: a plan's window (OpenAI's, Anthropic's refusals for
+/// a subscription), a quota, or credits that ran out. A bare `quota` or
+/// `billing` is none of them: a limit of the minute names both.
+const USED_UP: [&str; 11] = [
+    "usage limit",
+    "usage_limit",
+    "insufficient_quota",
+    "exceeded your current quota",
+    "quota reached",
+    "account's rate limit",
+    "out of credits",
+    "out of extra usage",
+    "credit balance",
+    "insufficient credits",
+    "insufficient balance",
+];
+
+/// A limit of the minute, which passes by itself, whatever else it says.
+const PASSING: [&str; 7] = [
+    "per minute",
+    "per-minute",
+    "perminute",
+    "per min",
+    "per second",
+    "(rpm)",
+    "(tpm)",
+];
+
+impl From<TurnFailure> for HookRefusal {
+    fn from(failed: TurnFailure) -> Self {
+        let said = failed.message.trim();
+        let words = said.to_lowercase();
+        let has = |any: &[&str]| any.iter().any(|word| words.contains(word));
+        let named = failed.kind.as_deref().unwrap_or_default();
+        let named = named
+            .split_whitespace()
+            .any(|kind| USED_UP_KINDS.contains(&kind));
+        let kind = if (named || has(&USED_UP)) && !has(&PASSING) {
+            RefusalKind::Limit
+        } else {
+            RefusalKind::Error
+        };
+        // Pi passes on the provider's answer as it came: its message is the
+        // line a person reads.
+        let answered = said
+            .find('{')
+            .and_then(|at| serde_json::from_str::<serde_json::Value>(&said[at..]).ok())
+            .and_then(|answer| {
+                ["/message", "/error/message"]
+                    .iter()
+                    .find_map(|at| answer.pointer(at)?.as_str().map(str::to_owned))
+            });
+        let line = answered.as_deref().unwrap_or(said);
+        let line = line.lines().map(str::trim).find(|line| !line.is_empty());
+        Self {
+            kind,
+            line: cut_line(line.or(failed.kind.as_deref()).unwrap_or("error")),
+        }
     }
 }
 
@@ -420,7 +509,9 @@ impl Outcome {
 /// whose failure `doctor`, a node and the journey find.
 ///
 /// A failure replaces the last one and a success clears it, so the file
-/// describes the hook's current state rather than its history.
+/// describes the hook's current state rather than its history. One kept as
+/// [`SHARED_PROCESS`] is not about one report: only
+/// [`shared_process_answers`] ends it.
 pub fn record_outcome(
     home: &Path,
     pane_id: &str,
@@ -448,6 +539,9 @@ pub fn record_outcome_at(
 ) -> io::Result<()> {
     let path = records.join("last-report-failure.json");
     let Some(error) = outcome.message() else {
+        if matches!(last_failure_at(records), Ok(Some(kept)) if kept.event == SHARED_PROCESS) {
+            return Ok(());
+        }
         return match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -522,6 +616,47 @@ pub fn record_and_say(home: &Path, pane_id: &str, agent: &str, event: &str, outc
     }
 }
 
+/// The event a failure is kept under when an agent's one shared process runs
+/// without Hide's script. It says how that process stands, so no other
+/// report's success ends it, another agent's or another pane's.
+pub const SHARED_PROCESS: &str = "shared process";
+
+/// Notes that Hide's script answers in the process every conversation of
+/// `agent` runs in, whichever build wrote it, and ends the failure that said
+/// it does not.
+pub fn shared_process_answers(home: &Path, agent: &str) -> io::Result<()> {
+    let records = crate::route::pane_records(home)?;
+    hide_platform::fs::private::create_dir_all(&records)?;
+    fs::write(heard_file(&records, agent), b"")?;
+    if last_failure_at(&records)?
+        .is_some_and(|kept| kept.event == SHARED_PROCESS && kept.agent == agent)
+    {
+        fs::remove_file(records.join("last-report-failure.json"))?;
+    }
+    Ok(())
+}
+
+/// Whether Hide's script answered in `agent`'s shared process since `started`,
+/// which is when that process began: one that began earlier than the script's
+/// file was written still answers with the script before it.
+pub fn shared_process_answered_since(
+    home: &Path,
+    agent: &str,
+    started: SystemTime,
+) -> io::Result<bool> {
+    match fs::metadata(heard_file(&crate::route::pane_records(home)?, agent)) {
+        Ok(heard) => Ok(heard.modified()? >= started),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Written each time the script in `agent`'s shared process asks for a
+/// conversation; its time is the answer.
+fn heard_file(records: &Path, agent: &str) -> std::path::PathBuf {
+    records.join(format!("{agent}-shared-process.heard"))
+}
+
 /// The last recorded failure for the pane this process runs in, from the
 /// folder that pane's hook wrote to ([`crate::route::pane_records`]), or
 /// none when the last report succeeded or no report has run.
@@ -568,6 +703,62 @@ pub fn last_failure_at(records: &Path) -> io::Result<Option<ReportFailure>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The words each host handed its script when a stand-in refused it as a
+    /// used-up account is refused (Pi 1.9.1, omp 19.4.11, OpenCode 2.6.7 and
+    /// Hermes, 2026-12-30), beside failures that say nothing of the account.
+    #[test]
+    fn a_failed_turn_is_a_limit_where_the_account_is_used_up() {
+        let read = |kind: Option<&str>, message: &str| {
+            let refused = HookRefusal::from(TurnFailure {
+                kind: kind.map(str::to_owned),
+                message: message.to_owned(),
+                again: false,
+            });
+            (refused.kind, refused.line)
+        };
+        let reached = "The usage limit has been reached";
+        let exceeded =
+            "You exceeded your current quota, please check your plan and billing details.";
+        for (kind, message, line) in [
+            (
+                None,
+                format!(r#"429: {{"type":"usage_limit_reached","message":"{reached}","resets_in_seconds":7200}}"#),
+                reached.to_owned(),
+            ),
+            (
+                None,
+                format!("429 {reached} (type=usage_limit_reached param=usage_limit_reached)"),
+                format!("429 {reached} (type=usage_limit_reached param=usage_limit_reached)"),
+            ),
+            (Some("provider.quota"), exceeded.to_owned(), exceeded.to_owned()),
+            (Some("billing"), "HTTP 402".to_owned(), "HTTP 402".to_owned()),
+            (
+                None,
+                r#"429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit."}}"#.to_owned(),
+                "This request would exceed your account's rate limit.".to_owned(),
+            ),
+        ] {
+            assert_eq!(read(kind, &message), (RefusalKind::Limit, line));
+        }
+        for (message, line) in [
+            (
+                "503 upstream connect error\nretry",
+                "503 upstream connect error",
+            ),
+            (
+                "Rate limit reached for requests per min (RPM): Limit 3. Visit /account/billing",
+                "Rate limit reached for requests per min (RPM): Limit 3. Visit /account/billing",
+            ),
+            (
+                "Resource has been exhausted (e.g. check quota).",
+                "Resource has been exhausted (e.g. check quota).",
+            ),
+            ("", "error"),
+        ] {
+            assert_eq!(read(None, message), (RefusalKind::Error, line.to_owned()));
+        }
+    }
 
     #[test]
     fn a_refusal_is_a_limit_only_for_rate_limit_and_keeps_one_cut_line() {

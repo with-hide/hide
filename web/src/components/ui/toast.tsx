@@ -1,4 +1,4 @@
-import { CircleAlertIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { Button } from "./button";
@@ -18,14 +18,15 @@ export const TOAST_INFO_MS = 10_000;
  * The window's corner where notices stand, newest nearest the corner. It takes
  * no press itself, so the screen under its empty space stays usable. `floor`
  * lifts it above the input boxes a screen keeps at the window's foot, in CSS
- * pixels (`noticeFloor.ts`).
+ * pixels (`noticeFloor.ts`), and `shift` moves it left of the browser pages
+ * drawn over the shell (`noticeShift` in `browserViews.ts`).
  */
-export function ToastStack({ floor = 0, children }: { floor?: number; children: ReactNode }) {
+export function ToastStack({ floor = 0, shift = 0, children }: { floor?: number; shift?: number; children: ReactNode }) {
   return (
     <div
       data-toast-stack="true"
-      style={{ "--toast-floor": `${floor}px` } as CSSProperties}
-      className="pointer-events-none absolute bottom-[calc(var(--spacing-lg)+var(--toast-floor))] right-lg z-40 flex w-(--size-toast-w) max-w-[calc(100%-var(--spacing-xxl))] flex-col justify-end gap-sm"
+      style={{ "--toast-floor": `${floor}px`, "--toast-shift": `${shift}px` } as CSSProperties}
+      className="pointer-events-none absolute bottom-[calc(var(--spacing-lg)+var(--toast-floor))] right-[calc(var(--spacing-lg)+var(--toast-shift))] z-40 flex w-(--size-toast-w) max-w-[calc(100%-var(--spacing-xxl))] flex-col justify-end gap-sm"
     >
       {children}
     </div>
@@ -34,6 +35,8 @@ export function ToastStack({ floor = 0, children }: { floor?: number; children: 
 
 type ToastProps = Omit<ComponentProps<"div">, "role"> & {
   level: ToastLevel;
+  /** Something under way that ends by itself, told by a turning ring where an important notice has its mark. */
+  busy?: boolean;
   /** Words or links that act on the notice, under its text. */
   actions?: ReactNode;
   /** Draws the close button; also what `timeout` calls. */
@@ -48,7 +51,7 @@ type ToastProps = Omit<ComponentProps<"div">, "role"> & {
 };
 
 /** One notice in the corner stack. */
-export function Toast({ level, actions, onDismiss, dismissLabel, timeout, className, children, ...props }: ToastProps) {
+export function Toast({ level, busy, actions, onDismiss, dismissLabel, timeout, className, children, ...props }: ToastProps) {
   const [held, setHeld] = useState(false);
   const dismiss = useRef(onDismiss);
   const left = useRef(timeout ?? 0);
@@ -82,7 +85,8 @@ export function Toast({ level, actions, onDismiss, dismissLabel, timeout, classN
       )}
       {...props}
     >
-      {level === "important" ? <CircleAlertIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0 text-warning" /> : null}
+      {level === "important" ? <CircleAlertIcon aria-hidden="true" className="mt-xs size-(--size-icon-sm) shrink-0 text-warning" /> : null}
+      {busy ? <LoaderCircleIcon aria-hidden="true" className="mt-xs size-(--size-icon-sm) shrink-0 text-muted-foreground motion-safe:animate-spin" /> : null}
       <div className="flex min-w-0 flex-1 flex-col gap-xs py-xxs">
         <div className="break-keep">{children}</div>
         {actions ? <div className="flex flex-wrap items-center gap-md">{actions}</div> : null}

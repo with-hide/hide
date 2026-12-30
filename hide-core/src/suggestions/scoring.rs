@@ -25,6 +25,20 @@ pub struct Score {
     pub ignored: usize,
 }
 
+impl Score {
+    /// Which of two problems is told first, before their points: one agents
+    /// repeat although they were told, which nothing but a fix ends; one
+    /// that took a session's time; one only pull requests show (operator
+    /// decision 2026-12-29).
+    fn rank(&self) -> u8 {
+        if self.ignored >= policy::IGNORED_SESSIONS {
+            2
+        } else {
+            u8::from(self.sessions > 0 || self.ignored > 0 || self.repeat)
+        }
+    }
+}
+
 /// Counts `line` over its records at `now` (D-12): a distinct session one
 /// point, three when the operator corrected an agent in it, a half when the
 /// session's only records here are a label's remaining problems,
@@ -194,7 +208,8 @@ pub fn rises(line: &Line, score: &Score, quantity: Quantity) -> bool {
         && (score.always || score.points >= threshold || score.ignored >= policy::IGNORED_SESSIONS)
 }
 
-/// The lines to raise now (D-10, D-42), strongest first: as many as the open
+/// The lines to raise now (D-10, D-42), by [`Score::rank`] and then the
+/// strongest first: as many as the open
 /// cap, the stored cap and the week's cap leave, of the lines that rose. A
 /// Normal Project that raised nothing for [`policy::QUIET_SPAN_MS`] since
 /// `quiet_since` (its first look at what rose, then its last raise) raises
@@ -227,6 +242,7 @@ pub fn choose(
         b_score
             .always
             .cmp(&a_score.always)
+            .then(b_score.rank().cmp(&a_score.rank()))
             .then(b_score.points.total_cmp(&a_score.points))
             .then(a.id.cmp(&b.id))
     });
@@ -591,6 +607,29 @@ mod tests {
                 ignored: 0,
             },
         )
+    }
+
+    /// Operator decision 2026-12-29: with one place, a mistake agents repeat
+    /// although they were told comes before a stronger one they were not
+    /// told of, and either before what only pull requests show.
+    #[test]
+    fn what_agents_repeat_though_told_comes_first_and_pull_requests_last() {
+        let (checks, mut only_prs) = scored(1, 9.0);
+        (only_prs.sessions, only_prs.prs) = (0, 9);
+        let lost_time = scored(2, 4.0);
+        let (told, mut ignored) = scored(3, 0.0);
+        (ignored.sessions, ignored.ignored) = (0, 2);
+        let mut candidates = vec![
+            (&checks, only_prs),
+            (&lost_time.0, lost_time.1),
+            (&told, ignored),
+        ];
+        let mut next = || {
+            let first = choose(&candidates, 0, &[], NOW, Quantity::Few, NOW)[0];
+            candidates.retain(|(line, _)| line.id != first);
+            first
+        };
+        assert_eq!([next(), next(), next()], [LineId(3), LineId(2), LineId(1)]);
     }
 
     #[test]

@@ -2122,6 +2122,7 @@ impl Runtime {
                 target: Some(automation.id.clone()),
             }),
             beside: false,
+            group: None,
             profile: agent.profile.clone(),
         };
         let worktree = folder.worktree.then_some(branch).flatten();
@@ -2525,14 +2526,25 @@ impl Runtime {
         // going and skip the times after it (with-hide/hide#3854). Its
         // terminal still waits for the reply (`close_hold`).
         match crate::agent_state::rest_refusal(&row) {
-            Some(_) if !(row.completed && crate::agent_state::rests_on_a_reply(&row)) => {
+            // A used-up limit ends the run below, whatever it asks of a person.
+            Some(_)
+                if !crate::agent_state::stopped_at_limit(&row)
+                    && !(row.completed && crate::agent_state::rests_on_a_reply(&row)) =>
+            {
                 return changed;
             }
             None if row.blocked => return changed,
             _ => {}
         }
-        if let Some(refused) = row.refused.as_ref() {
-            return match refused.refusal.kind {
+        // A limit the agent shows on its screen alone (Codex CLI) reports no
+        // refusal, and its turn reads as finished.
+        let refusal = if crate::agent_state::stopped_at_limit(&row) {
+            Some(hide_node_link::panes::RefusalKind::Limit)
+        } else {
+            row.refused.as_ref().map(|refused| refused.refusal.kind)
+        };
+        if let Some(refusal) = refusal {
+            return match refusal {
                 // The account's limit: trying again before it resets would
                 // be refused the same (D-16).
                 // A once automation's run stays a run, failed for the limit,
@@ -2751,14 +2763,18 @@ impl Runtime {
         key: &RunKey,
         row: &crate::model::SidebarAgentSnapshot,
     ) -> Option<&'static str> {
-        if crate::agent_state::rest_refusal(row).is_some() {
-            return Some("refusal");
-        }
-        if row.blocked {
-            return Some("blocked");
-        }
-        if row.group == crate::agent_state::AgentGroup::NeedsYou.name() {
-            return Some("needs_you");
+        // A run a used-up limit ended is told in its record: its terminal
+        // holds nothing for a person.
+        if !crate::agent_state::stopped_at_limit(row) {
+            if crate::agent_state::rest_refusal(row).is_some() {
+                return Some("refusal");
+            }
+            if row.blocked {
+                return Some("blocked");
+            }
+            if row.group == crate::agent_state::AgentGroup::NeedsYou.name() {
+                return Some("needs_you");
+            }
         }
         if self.automations.viewing.contains_key(key) {
             return Some("viewing");
@@ -3039,6 +3055,7 @@ impl Runtime {
                 target: Some(automation.id.clone()),
             }),
             beside: false,
+            group: None,
             profile: agent.profile.clone(),
         })
     }

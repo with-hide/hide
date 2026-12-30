@@ -1,0 +1,26 @@
+
+
+────────────────────────────────────────
+❯ APPROVE it
+────────────────────────────────────────
+╭───────────────────────────────────────────────────────────────╮
+│ ⚠️  Dangerous Command                                          │
+│                                                               │
+│ rm -rf ./hs-old-folder                                        │
+│                                                               │
+│ ❯ 1. Allow once                                               │
+│   2. Allow for this session                                   │
+│   3. Add to permanent allowlist                               │
+│   4. Deny                                                     │
+│                                                               │
+│ recursive delete                                              │
+│ Asked because approvals are set to Manual and no saved        │
+│ approval for this chat or profile covers this. A session      │
+│ approval covers only the chat it was given in.                │
+╰───────────────────────────────────────────────────────────────╯
+
+  ↑/↓ to select, Enter to confirm  (298s)
+── ⠇ 💻 rm -rf ./hs-old-folder · 2s · ↓ 50 tok ───────────────────────────────────────────────── 로그인 카드 만들기 #3 ─
+⚠ ❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☤ journey-model · 1K/200K · [░░░░░░░░░░] 0% · ◎ 20.0% · ◷ 10.0s · ↑ 5 t/s · 6m · ⏱ 2s · ~/projects/measured (main)

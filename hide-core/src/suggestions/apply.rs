@@ -456,12 +456,12 @@ pub(crate) fn next_auto(notebook: &Notebook, lives: &BTreeMap<LineId, LineLife>)
     notebook
         .lines
         .iter()
-        // A global instruction line waits for the operator's press whatever
-        // the mode (D-33), so it never holds up the pull requests behind it.
+        // Only a document fix, which stays on a branch of this machine until
+        // the operator merges it. A global instruction line (D-33) and an
+        // issue, which others read on GitHub at once, wait for a press
+        // whatever the mode, and hold up nothing behind them.
         .filter(|line| {
-            line.stage == Stage::Suggested
-                && line.struck.is_none()
-                && line.outcome != Some(Outcome::Local)
+            line.stage == Stage::Suggested && line.struck.is_none() && line.is_document_fix()
         })
         .min_by_key(|line| {
             (
@@ -812,13 +812,17 @@ mod tests {
     }
 
     /// memory-self-improve D-33: a global instruction line raised first
-    /// waits for the operator's press and the automatic mode takes the pull
-    /// request behind it.
+    /// waits for the operator's press, as an issue does, and the automatic
+    /// mode takes the document fix behind them.
     #[test]
-    fn the_automatic_mode_passes_over_a_global_instruction_line() {
+    fn the_automatic_mode_passes_over_what_waits_for_a_press() {
         let mut notebook = Notebook::default();
         let mut lives = BTreeMap::new();
-        for (id, raised, outcome) in [(1, 100, Outcome::Local), (2, 200, Outcome::Pr)] {
+        for (id, raised, outcome) in [
+            (1, 100, Outcome::Local),
+            (3, 150, Outcome::Issue),
+            (2, 200, Outcome::Pr),
+        ] {
             let mut suggested = line(Stage::Suggested);
             suggested.id = LineId(id);
             suggested.outcome = Some(outcome);

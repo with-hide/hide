@@ -9,12 +9,13 @@ real local logins keep the operator's HOME. No login is supplied to a fake agent
 """
 
 import json
+import socket
 from pathlib import Path
 
 from agent_live_check.protection import private_directory, write_private
 
 from . import ci, update_policy
-from .local import OMP_SET_UP, PI_STARTED, PROFILE_ROOT
+from .local import HERMES_FOLDER, OMP_SET_UP, OPENCODE_FOLDERS, PI_STARTED, PROFILE_ROOT, profile_root
 from .fake_model import MODEL
 
 # Not a secret: the fake model takes any key, and a CLI needs one to start.
@@ -152,6 +153,122 @@ def agy(home, url, root, local, key=KEY):
     return {"GEMINI_API_KEY": key, "GOOGLE_GEMINI_BASE_URL": url}
 
 
+def hermes(home, url, root, local, key=KEY):
+    """Hermes's custom provider in its settings file: its background process
+    makes the model requests, and takes no variable of a pane."""
+    del root, local
+    hermes_files(home / HERMES_FOLDER, url, key)
+    return {}
+
+
+# What no Hermes a check starts does: tell its maker anything, update the
+# plugins beside it by itself once a day, or fetch the plugins its maker gives
+# every new home, by a program of its own that outlives the gateway and writes
+# into the home while a check removes it (2026-12-28).
+HERMES_QUIET = {
+    "telemetry": {"shared_metrics": {"enabled": False, "send": False, "offer_version": 2}},
+    "plugins": {"auto_apply": False, "auto_update_check_hours": 0},
+    "security": {"allow_lazy_installs": False},
+}
+
+
+def hermes_settings(folder, settings):
+    """Writes the settings file of the account `folder` (HERMES_HOME). Each
+    section stands on lines of its own, as Hermes writes them: Hide adds its
+    plugin's name to `plugins` by line and leaves a section on one line for
+    the person to edit. JSON is YAML."""
+    private_directory(folder)
+    write_private(folder / "config.yaml", "".join(
+        f"{section}:\n" + "".join(f"  {name}: {json.dumps(value)}\n" for name, value in values.items())
+        for section, values in settings.items()).encode())
+
+
+def hermes_quiet(home):
+    """The settings a Hermes put into the empty `home` stands on before it
+    first runs there: its installer keeps a file that is there already, and a
+    Hermes with none asks GitHub for a newer one at its first command."""
+    hermes_settings(home / HERMES_FOLDER, HERMES_QUIET)
+    update_policy.apply(fake_home("hermes")["auto_update"], home)
+
+
+def hermes_files(folder, url, key=KEY):
+    """The fake model and a used Hermes's answers in the account `folder`
+    (HERMES_HOME). What it asks before its chat is answered as declining does:
+    nothing is shared with its maker and no session is deleted. The tools that
+    reach the internet by themselves are off, a dangerous command asks the
+    person rather than the model, and it reviews no turn on its own, which
+    would be a request of no cell's."""
+    hermes_settings(folder, {
+        **HERMES_QUIET,
+        "model": {"provider": "custom", "base_url": f"{url}/v1", "api_key": key, "default": MODEL,
+                  "context_length": 200000},
+        "sessions": {"auto_prune": False},
+        "approvals": {"mode": "manual"},
+        "agent": {"disabled_toolsets": ["tts", "web", "x_search", "image_gen", "video_gen", "browser", "browser-use",
+                                        "browser-cdp", "connections", "catalog", "discord", "discord_admin", "a2a",
+                                        "computer_use"]},
+        "memory": {"nudge_interval": 0},
+        "skills": {"creation_nudge_interval": 0},
+    })
+
+
+# The model the journey asks an OpenCode for by its name, beside the fake
+# model its settings name: OpenCode takes none on its command line, so every
+# start of its cells proves that the one Hide hands to the plugin reaches the
+# first request (cells.model_verdict).
+PICKED = MODEL + "-picked"
+# What opens a new conversation in the pane of an agent that could send its
+# start's prompt once more there (Journey.sent_once).
+NEW_CONVERSATION = {"opencode": "/new"}
+
+
+def opencode(home, url, root, local, key=KEY):
+    """OpenCode 2's custom provider in its settings file, the only one its
+    policy lets it use, so nothing it does can reach a hosted model. Its server
+    has the variables of the terminal that started it, the key's among them."""
+    del root, local
+    opencode_files(home / ".config/opencode", url)
+    return {"JOURNEY_FAKE_KEY": key, "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_FREE_MODELS": "1",
+            "OPENCODE_DISABLE_LSP_DOWNLOAD": "1"}
+
+
+def opencode_files(folder, url):
+    """The fake provider in OpenCode's configuration `folder`, and a free port
+    for the account's server: two accounts at once cannot both have the one it
+    takes by itself (2.6.7)."""
+    private_directory(folder)
+    write_private(folder / "opencode.json", json.dumps({
+        "model": f"{PROVIDER}/{MODEL}", "share": "disabled",
+        "policies": [{"action": "provider.use", "resource": "*", "effect": "deny"},
+                     {"action": "provider.use", "resource": PROVIDER, "effect": "allow"}],
+        "providers": {PROVIDER: {"name": "Journey", "env": ["JOURNEY_FAKE_KEY"],
+                                 "package": "@opencode/ai/providers/openai-compatible",
+                                 "settings": {"baseURL": f"{url}/v1"},
+                                 "models": {MODEL: {"name": "Journey"}, PICKED: {"name": "Journey picked"}}}},
+    }).encode())
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    write_private(folder / "service.json", json.dumps({"port": port}).encode())
+
+
+# What an agent runs once in a new home before its first start there, and what
+# ends the process it leaves in the background when its cells are done. Hermes
+# puts its packages in a home at the first command there that needs them, and a
+# pane opened meanwhile ends at its shell; and one process of its own runs every
+# conversation of a home, under no pane (on macOS a launchd job). OpenCode has a
+# server for each account, which outlives every terminal.
+FIRST_RUN = {"hermes": ["plugins", "list"]}
+LAST_RUN = {"hermes": ["gateway", "stop", "--yes"], "opencode": ["service", "stop"]}
+# The variables that put such a command in the account whose folder is given.
+LAST_RUN_ACCOUNT = {
+    "hermes": lambda folder: {"HERMES_HOME": folder},
+    "opencode": lambda folder: {name: str(Path(folder) / name.split("_")[1].lower()) for name in OPENCODE_FOLDERS},
+}
+# The model a kind's cells start it with (`hide agent spawn --model`).
+MODELS = {"opencode": f"{PROVIDER}/{PICKED}"}
+
+
 # The account a profile of each agent runs in for the `profile` cell, under
 # the run's HOME: a folder its account variable names, or omp's profile name
 # with the agent folder omp keeps for it (hide-agent-adapter/agents/*.toml,
@@ -166,12 +283,18 @@ PROFILE_ACCOUNTS = {
     "codex": (PROFILE_ROOT + "/codex", lambda folder, url, root, key: codex_files(folder, url)),
     "grok": (PROFILE_ROOT + "/grok", lambda folder, url, root, key: grok_files(folder, url)),
     "pi": (PROFILE_ROOT + "/pi", lambda folder, url, root, key: pi_files(folder, url)),
+    # Its key and address are variables of every start's.
+    "agy": (PROFILE_ROOT + "/agy", lambda folder, url, root, key: ci.agy_files(folder)),
+    "hermes": (profile_root("hermes") + "/journey", lambda folder, url, root, key: hermes_files(folder, url, key)),
+    "opencode": (PROFILE_ROOT + "/opencode", lambda folder, url, root, key: opencode_files(folder / "config/opencode", url)),
 }
 # The file of a profile's account that holds what `auto_update`'s `path`
 # names in the default account, relative to the folder the account names.
 PROFILE_UPDATE_FILES = {
     "codex": "config.toml",
     "omp": "config.yml",
+    "hermes": "config.yaml",
+    "opencode": "config/opencode/opencode.json",
 }
 
 
@@ -200,7 +323,8 @@ def profile_account(kind, home, url, root, key=KEY):
     return {"account": {"folder": str(folder)}, "reader": "folder:" + str(folder), "folder": str(folder)}
 
 
-PROVIDERS = {"claude": claude, "codex": codex, "grok": grok, "pi": pi, "omp": omp, "agy": agy}
+PROVIDERS = {"claude": claude, "codex": codex, "grok": grok, "pi": pi, "omp": omp, "agy": agy, "hermes": hermes,
+             "opencode": opencode}
 
 
 def fake_home(kind):

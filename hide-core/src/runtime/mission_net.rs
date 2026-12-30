@@ -23,10 +23,9 @@
 //! the one rule above brings it to the operator then.
 //!
 //! The letter is a `report` from Hide's own `hide:safety-net` identity: it
-//! rings an awake pane agent, wakes a Hide Bot thread at rest
-//! (`desk/parent.rs`), and owes no answer, so it never raises the parent
-//! itself the way an unanswered `request` would; a pane agent Hide put to
-//! sleep reads it at its next wake, and the operator is asked 20 minutes
+//! rings an awake pane agent, wakes one Hide put to sleep and a Hide Bot
+//! thread at rest, and owes no answer, so it never raises the parent itself
+//! the way an unanswered `request` would; the operator is asked 20 minutes
 //! later either way.
 
 #[cfg(test)]

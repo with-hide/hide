@@ -15,8 +15,12 @@ const handlers = vi.hoisted(() => new Map<string, (event: unknown, value?: unkno
 const copied = vi.hoisted(() => [] as string[]);
 /** What each `new WebContentsView()` gave the host, newest last. */
 const views = vi.hoisted(() => [] as { webContents: { send: (channel: string, value: unknown) => void; loaded: string[]; closed: boolean; focused: boolean; handlers: Map<string, (...args: unknown[]) => void>; openHandler: null | ((details: { url: string }) => { action: string }) } }[]);
+/** Electron's whole user agent in a build named hide. */
+const OWN_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) hide/1.5.4 Chrome/152.0.7977.167 Electron/44.9.3 Safari/537.36";
 /** Each session partition the host asked for, in order. */
 const partitions = vi.hoisted(() => [] as string[]);
+/** The user agent each isolated session was given, by partition. */
+const agents = vi.hoisted(() => new Map<string, string>());
 /** What the host sent the shell's own window, in order. */
 const shellSent = vi.hoisted(() => [] as { channel: string; value: unknown }[]);
 /** What the window's own shell listens for, by event name. */
@@ -48,6 +52,7 @@ vi.mock("electron", () => {
           ...fakeSession,
           setPermissionRequestHandler: (handler: typeof held.request) => (held.request = handler),
           setPermissionCheckHandler: (handler: typeof held.check) => (held.check = handler),
+          setUserAgent: (agent: string) => agents.set(partition, agent),
           protocol: { handle: (_scheme: string, handler: (request: { url: string }) => Promise<Response>) => pageLoads.set(partition, handler) },
         };
       },
@@ -131,6 +136,7 @@ afterEach(async () => {
   ipc.clear();
   views.length = 0;
   partitions.length = 0;
+  agents.clear();
   loads.length = 0;
   pageLoads.clear();
   shellSent.length = 0;
@@ -157,6 +163,7 @@ function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?:
     background: "#000000",
     language,
     log: log as unknown as HostLog,
+    ownAgent: OWN_AGENT,
     now,
     platform: frame.platform,
   });
@@ -370,6 +377,8 @@ describe("a remote screen's socket", () => {
     expect(earlier.webContents.closed).toBe(true);
     expect(later.webContents.loaded).toEqual([pageAddress(DEVICE)]);
     expect(new Set(partitions).size).toBe(2);
+    // Hide's own page of that machine says Electron's whole user agent, as this window's shell does, not a web page's.
+    expect([...new Set(partitions)].map((partition) => agents.get(partition))).toEqual([OWN_AGENT, OWN_AGENT]);
     expect(log.event).toHaveBeenCalledWith("remote.key_changed", { device: DEVICE });
 
     // The earlier page asks for a socket again and reaches nothing; the later page's names its own key.
@@ -793,6 +802,7 @@ function screensWith(now: () => number) {
     background: "#000000",
     language: () => "ko",
     log: log as unknown as HostLog,
+    ownAgent: OWN_AGENT,
     now,
     browsers: () => browsers as never,
     egress: egress as never,

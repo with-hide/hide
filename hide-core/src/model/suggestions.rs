@@ -184,16 +184,13 @@ pub struct SuggestionBasisSnapshot {
     pub tag: String,
 }
 
-/// The tab's number and the rail's (D-01).
+/// The tab's number, which the rail shows too (D-01).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 pub struct SuggestionCountsSnapshot {
     /// What the operator has to do in the 제안 tab: new suggestions and
     /// rows that are the operator's turn.
     pub suggestions: usize,
-    /// The 제안 tab's number plus the Memory tab's own; none while the head
-    /// switch is off.
-    pub rail: usize,
 }
 
 /// Which of the tab's three groups a row is in (D-07).
@@ -293,6 +290,9 @@ pub struct SuggestionRowSnapshot {
     /// The problem came back after its fix merged (`문서로는 안 됐어요`).
     pub escalated: Option<SuggestionEscalationSnapshot>,
     pub evidence: Vec<SuggestionEvidenceSnapshot>,
+    /// The sessions the problem was seen in, each once: all of them, where
+    /// `evidence` holds the newest records alone.
+    pub sessions: usize,
     pub attempt: Option<SuggestionAttemptSnapshot>,
     pub watch: Option<SuggestionWatchSnapshot>,
     /// A global instruction line's own state; none for other rows.
@@ -300,13 +300,9 @@ pub struct SuggestionRowSnapshot {
     /// The row's evidence was opened and none of its words could be read,
     /// so it cannot be applied (B7).
     pub evidence_unconfirmed: bool,
-    /// The Memory cards a promotion batch's row carries, which the row
-    /// names `정정 N개 문서에 반영` (PRD hide-ai-branch-first-apply B20);
-    /// empty for a notebook line.
-    pub memory_cards: Vec<u64>,
-    /// A Memory card offered for the documents: what it says and how much
-    /// the operator leaned on it; none for other rows.
-    pub memory: Option<SuggestionMemorySnapshot>,
+    /// The Memory cards a bundle's row puts into the documents, which the
+    /// row counts in its title and lists; empty for a notebook line.
+    pub cards: Vec<SuggestionMemoryCard>,
 }
 
 impl SuggestionRowSnapshot {
@@ -323,18 +319,13 @@ impl SuggestionRowSnapshot {
     }
 }
 
-/// A Memory card offered for the documents, as its row opens: the card's
-/// text and its evidence. The document it goes into is the agent's choice,
-/// shown as a branch before it merges.
+/// One Memory card of a bundle, as its row lists it. The document it goes
+/// into is the agent's choice, shown as a branch before it merges.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[cfg_attr(test, derive(JsonSchema), schemars(rename = "SuggestionMemory"))]
-pub struct SuggestionMemorySnapshot {
-    /// The card's text, cut as the Memory list cuts it.
-    pub body: Option<String>,
-    /// Sessions that carried the operator's own words for it.
-    pub human_sessions: usize,
-    /// Sessions whose agent read it in full.
-    pub pulled_sessions: usize,
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct SuggestionMemoryCard {
+    pub number: u64,
+    pub title: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

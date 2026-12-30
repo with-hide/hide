@@ -11,15 +11,15 @@
 //! that the plugin in the pane's own chat last told Hide of. It tells the helper its
 //! version, so a script the helper cannot answer does nothing.
 
-use hide_agent_adapter::AgentId;
+use hide_agent_adapter::{AgentId, PluginDialect};
 
 use crate::plugin::{Language, Listing, Plugin, PluginFile};
 use crate::yaml_list::ListAt;
 
 /// The plugin's version: the markers', the manifest's and the one the module
 /// tells the helper. Raise it when a text or the helper protocol changes.
-pub const VERSION: u32 = 3;
-const VERSION_TEXT: &str = "3";
+pub const VERSION: u32 = 6;
+const VERSION_TEXT: &str = "6";
 
 /// The oldest plugin the helper still answers, by the rule of
 /// [`crate::pi_extension::OLDEST_ANSWERED`]: Hermes's background process keeps
@@ -31,7 +31,7 @@ pub const SOURCE_NAME: &str = "hide-hermes-plugin";
 
 const MODULE: PluginFile = PluginFile {
     agent: "Hermes",
-    noun: "plugin",
+    noun: PluginDialect::Hermes.noun(),
     language: Language::Python,
     own_folder: Some("hide"),
     source_name: SOURCE_NAME,
@@ -63,6 +63,7 @@ pub const PLUGIN: Plugin = Plugin {
             list: "disabled",
         },
     }),
+    replaces: None,
 };
 
 #[cfg(test)]
@@ -76,7 +77,7 @@ mod tests {
         let module = MODULE.text(helper);
         // The module as this version writes it. Another text is another version:
         // raise `VERSION` with it, or a copy this one wrote reads as edited.
-        let pinned = "a52511d70d515cf7de2dc1505b4375533629d6ef6d7d9b812342cb742f8efe43";
+        let pinned = "1b64ea47c6cde81df6c6e130899a78a3f7ec56abe53cd9dd50988c59aee9385a";
         assert_eq!(
             module.lines().next(),
             Some(format!("# {SOURCE_NAME}@{VERSION} sha256={pinned}").as_str())

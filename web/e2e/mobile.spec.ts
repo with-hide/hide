@@ -387,7 +387,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(detail).toHaveAttribute("data-phone-detail", new RegExp(`\\|${one}$`));
     await expect(detail).toContainText("Agent one");
     const conversation = phone.locator("[data-phone-conversation]");
-    // The desktop's conversation (`ThreadView`) draws the rows near its viewport, in its own scroll box.
+    // The desktop's conversation (`ThreadView`) in its own scroll box.
     const scroller = conversation.locator("[data-desk-thread-conversation]");
     const said = conversation.locator('[data-desk-thread-line="user"], [data-desk-thread-line="agent"]');
     await expect(conversation).toHaveAttribute("data-phone-conversation", "30", { timeout: 20_000 });
@@ -399,21 +399,17 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(newest).toContainText("항목 둘");
     await expect(newest).toContainText("code line");
     await expect(newest).not.toContainText("**");
-    // Pulling to the top brings the older pages, down to the first turn: the reader's own pull at the top, as a finger's or a
-    // wheel's (the conversation keeps the place it holds through its own scrolls).
+    // Pulling to the top brings the older pages, down to the first turn. The conversation's box counts from its end.
     const pull = () => scroller.evaluate((element) => {
-      element.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
-      element.scrollTop = 0;
+      element.scrollTop = -element.scrollHeight;
     });
-    await pull();
-    await expect(conversation).toHaveAttribute("data-phone-conversation", "60", { timeout: 20_000 });
-    await pull();
-    await expect(conversation).toHaveAttribute("data-phone-conversation", "70", { timeout: 20_000 });
+    // A pull reaches the top of the rows drawn so far, more of which come in over it until the page before is asked for.
+    await expect.poll(async () => { await pull(); return conversation.getAttribute("data-phone-conversation"); }, { timeout: 20_000 }).toBe("70");
     await expect(phone.locator("[data-phone-older]")).toHaveCount(0);
     await expect.poll(async () => { await pull(); return said.first().textContent(); }).toContain("turn 00");
     // What the agent writes next arrives on its own, and a reader at the end is taken to it.
     await scroller.evaluate((element) => {
-      element.scrollTop = element.scrollHeight;
+      element.scrollTop = 0;
     });
     fs.appendFileSync(transcript, `${turn("assistant", "turn 70 arrived", 70)}\n`);
     await expect(said.last()).toContainText("turn 70 arrived", { timeout: 20_000 });
@@ -421,7 +417,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     expect((await phoneFrames(phone)).some((frame) => frame.includes("SECRET-TOOL-OUTPUT") || frame.includes("INJECTED-CONTEXT"))).toBe(false);
     expect(await scroller.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     await scroller.evaluate((element) => {
-      element.scrollTop = element.scrollHeight;
+      element.scrollTop = 0;
     });
     await screenshot(phone, "mobile-phone-conversation");
 

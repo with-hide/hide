@@ -35,7 +35,7 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
         return;
     }
     // Where Pi or omp compacted; its summary stays out.
-    if crate::native_file::pi_compaction(record) {
+    if crate::pi::pi_compaction(record) {
         thread.compacted();
         return;
     }

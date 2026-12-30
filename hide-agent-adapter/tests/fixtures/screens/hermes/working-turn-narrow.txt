@@ -1,0 +1,26 @@
+  local-5d10c259267577705a4ed281207ed1e487bdf773f4
+480dfd1acccfa66ed91a6a
+  2   로그인 카드 만들기 #2                    PLA
+IN first                              4m ago
+  local-18073ff2e074979ccfd115a9c8f126727879ecf726
+6ae409b5a6639111895f49
+  3   로그인 카드 만들기                       PLA
+IN first                              4m ago
+  local-2b4217cc160805641f52fdd1923801f4b2cc4f520c
+de61c15c7e8ee2068ee3d2
+
+  Use /resume <number>, /resume <session id>, or /
+resume <session title> to continue.
+  Example: /resume 2
+
+
+⚙️  /new
+🟡 /new cancelled. Conversation unchanged.
+
+
+────────────────────────────────────────
+❯ HOLD please
+────────────────────────────────────────
+── ⠇ (◔_◔) mulling... · 3s ───────────────────────
+☤ type to redirect this turn · Tab queues it for a
+ ☤ journey-model · 4m · …ojects/measured (main)

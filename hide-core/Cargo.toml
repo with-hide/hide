@@ -46,6 +46,8 @@ hex = "=0.4.3"
 # Holds the snapshot types' contract to values serde wrote (src/schema.rs).
 jsonschema = { version = "=0.58.6", default-features = false }
 md5 = "=0.8.1"
+# Writes a compressed `Codex` rollout for the Memory walk's tests.
+zstd = { version = "=0.13.6", default-features = false }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

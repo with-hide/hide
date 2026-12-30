@@ -517,7 +517,30 @@ use crate::error::HostError;
 /// covers its prompt (`panes::HookStatusReport::tells_cover`), without which
 /// a letter's bell does not ring a Pi or omp; a core on 114 refuses a report
 /// with a field it does not know, so a helper upgrades with its core.
-pub const PROTOCOL_VERSION: u32 = 115;
+/// 116: a node carries a sleeping agent's conversation from one of its
+/// accounts to another of the same agent (`SessionCarry`,
+/// with-hide/hide#3359), so the agent wakes on another profile with its
+/// history; a node on 115 does not know the call, so it is refused at Hello
+/// and upgraded with its core.
+/// 117: a node signs a new account of an agent in with the agent's own
+/// sign-in and says who it is (`AccountSignIn`, `AccountSignInDiscard`); a
+/// node on 116 does not know the calls, so it is refused at Hello and
+/// upgraded with its core.
+/// 118: that sign-in can be one of an operator who sits at another machine
+/// (`AccountSignIn::elsewhere`), with the code its page gives
+/// (`AccountSignInCode`) or asks for; a node on 117 would open a browser
+/// nobody sits at, so it is refused at Hello and upgraded with its core.
+/// 119: a profile's account shares the default one's rules, skills and
+/// commands (`ProfileOp::Share`, `ProfileOp::Add::shares`); a node on 118
+/// would leave them out unsaid, so it is refused at Hello and upgraded.
+/// 120: agy keeps accounts of its own (`[account] arguments`), and a fork of
+/// one names the account its conversation is in (`AntigravityForkMark`,
+/// `AntigravityFork`); a node on 119 would start it in the default account
+/// and look for its fork there, so it is refused at Hello and upgraded.
+/// 121: a node makes the place of a new account (`ProfileOp::Add::new_account`);
+/// a node on 120 would add the profile in the default account instead, so it
+/// is refused at Hello and upgraded with its core.
+pub const PROTOCOL_VERSION: u32 = 121;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -1105,6 +1128,29 @@ pub enum Call {
         ours: Vec<String>,
         wait_ms: u64,
     },
+    /// Signs a new account of the agent `kind` in with the agent's own
+    /// sign-in (`account_sign_in::SignInAnswer`), reporting while it waits
+    /// (`account_sign_in::SignInReport`); a report answered with false ends
+    /// it and leaves nothing behind.
+    ///
+    /// `elsewhere` when the operator sits at another machine: nothing opens
+    /// here, and a code goes between the page and the agent.
+    AccountSignIn {
+        kind: String,
+        elsewhere: bool,
+    },
+    /// Hands the code the page gave to the sign-in that runs; answers whether
+    /// one of `kind` waits for it.
+    AccountSignInCode {
+        kind: String,
+        code: String,
+    },
+    /// Removes the account an `AccountSignIn` left in `folder`, with its
+    /// sign-in, unless a profile runs in it by now.
+    AccountSignInDiscard {
+        kind: String,
+        folder: String,
+    },
     /// Clones `source` into `parent/<name>` (`clone::CloneAnswer`),
     /// reporting while Git runs (`clone::CloneReport`); a report answered
     /// with false cancels the clone.
@@ -1246,10 +1292,11 @@ pub enum Call {
     PromptFileRemove {
         start: String,
     },
-    /// What agy's index holds in `cwd` before Hide types `/fork` into a
-    /// pane that resumed `source`, an [`AntigravityForkMark`]
+    /// What agy's index in `account` holds in `cwd` before Hide types `/fork`
+    /// into a pane that resumed `source`, an [`AntigravityForkMark`]
     /// (`hide_session::antigravity::fork_mark`).
     AntigravityForkMark {
+        account: hide_agent_adapter::AccountKey,
         source: String,
         cwd: String,
     },
@@ -1257,6 +1304,7 @@ pub enum Call {
     /// `mark`, as an id, or `null` while agy has not written it
     /// (`hide_session::antigravity::forked`).
     AntigravityFork {
+        account: hide_agent_adapter::AccountKey,
         source: String,
         cwd: String,
         mark: AntigravityForkMark,
@@ -1379,6 +1427,13 @@ pub enum Call {
     /// names by its file or id alone (`hide_session::session_account::read`).
     SessionAccount {
         request: hide_session::session_account::SessionAccountRequest,
+    },
+    /// Copies a session's conversation from one account the node registered
+    /// to another of the same agent, so the agent resumes it there by id
+    /// (`hide_session::session_carry::carry`); nothing but the conversation
+    /// crosses accounts.
+    SessionCarry {
+        request: hide_session::session_carry::SessionCarryRequest,
     },
     /// The device's session files changed since a time and, for a later
     /// page, up to one, newest first and capped
@@ -1550,12 +1605,16 @@ pub enum Call {
 
 impl Call {
     /// Whether this request reports until it is told to stop rather than
-    /// finish (the Git watch). A link that drains stops these; any other
+    /// finish (the Git watch), or waits on an operator who is gone with the
+    /// link (an account's sign-in). A link that drains stops these; any other
     /// call, a clone included, settles to its own result.
     pub fn runs_until_stopped(&self) -> bool {
         matches!(
             self,
-            Self::GitWatch { .. } | Self::SessionWatch { .. } | Self::PaneWatch
+            Self::GitWatch { .. }
+                | Self::SessionWatch { .. }
+                | Self::PaneWatch
+                | Self::AccountSignIn { .. }
         )
     }
 
@@ -1572,8 +1631,9 @@ impl Call {
     }
 
     /// Whether this request is link control rather than machine work: a
-    /// greeting, a pane's proof answer or stream, or the stop of a run
-    /// (`RunStop`), which must not wait behind runs. Each is short on the
+    /// greeting, a pane's proof answer or stream, the stop of a run
+    /// (`RunStop`), which must not wait behind runs, or the code a sign-in
+    /// under way waits for. Each is short on the
     /// node, so both ends run them in a lane of their own, and four slow
     /// machine calls (a port scan, a disk walk) never hold a pane's reply or
     /// a stream write behind them.
@@ -1585,17 +1645,22 @@ impl Call {
                 | Self::StreamWrite { .. }
                 | Self::StreamClose { .. }
                 | Self::RunStop { .. }
+                | Self::AccountSignInCode { .. }
         )
     }
 
     /// Background work a core keeps out on a link for long: a device's Git
-    /// watch, a session watch and a background fetch. It runs on a lane of
+    /// watch, a session watch, a background fetch and an account's sign-in,
+    /// which waits for the operator. It runs on a lane of
     /// its own at both ends, so it never takes a worker an ordinary call
     /// needs.
     pub fn is_background(&self) -> bool {
         matches!(
             self,
-            Self::GitWatch { .. } | Self::SessionWatch { .. } | Self::FetchRemote { .. }
+            Self::GitWatch { .. }
+                | Self::SessionWatch { .. }
+                | Self::FetchRemote { .. }
+                | Self::AccountSignIn { .. }
         )
     }
 
@@ -1658,6 +1723,9 @@ impl Call {
             | Self::ProfileApply { .. }
             | Self::ProfileInstall { .. }
             | Self::ProfileLaunch { .. }
+            | Self::AccountSignIn { .. }
+            | Self::AccountSignInCode { .. }
+            | Self::AccountSignInDiscard { .. }
             | Self::HookDiagnosis
             | Self::OwedConfirmations { .. }
             | Self::HerdrSave
@@ -1696,6 +1764,7 @@ impl Call {
             | Self::SessionWorkTurn { .. }
             | Self::SessionActivity { .. }
             | Self::SessionAccount { .. }
+            | Self::SessionCarry { .. }
             | Self::LinkFiles { .. }
             | Self::LinkRead { .. }
             | Self::UsageFiles { .. }
@@ -2145,6 +2214,15 @@ mod tests {
                     program: Some("claude-gw".into()),
                     env: vec![("ANTHROPIC_BASE_URL".into(), "https://gw.example".into())],
                     default: true,
+                    shares: true,
+                    new_account: true,
+                },
+                expected_version: 3,
+            },
+            Call::ProfileApply {
+                change: ProfileOp::Share {
+                    id: ProfileId("p-1".into()),
+                    on: false,
                 },
                 expected_version: 3,
             },

@@ -7,7 +7,7 @@ import { StartPanelHost } from "./StartPanel";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
-import { useStartPanel } from "./startDraft";
+import { useStartPanel, type StartPreset } from "./startDraft";
 import { HANDED_ANSWER_MS } from "./computerWork";
 import type { RemoteWorkResult } from "./remoteView";
 import { checkoutKey } from "./startTargets";
@@ -205,7 +205,7 @@ function profileSnapshot(profiles: unknown, automatic: Record<string, string>, p
 
 const weeklyLimits = (used: number) => ({ state: "reading", freshness: "fresh", observed_at_ms: Date.now(), value: { windows: [{ kind: "weekly", scope: { kind: "all" }, outcome: { state: "open", used_percent: used, resets_at_s: Date.now() / 1000 + 3600 } }] } });
 
-async function withPanel(run: (panel: { render: (rest: SnapshotRest, project?: string) => Promise<void>; events: { kind: string; payload: Record<string, unknown> }[]; q: (selector: string) => HTMLElement | null; openItems: () => Promise<void>; pickItem: (key: string) => Promise<void>; root: ReturnType<typeof createRoot> }) => Promise<void>) {
+async function withPanel(run: (panel: { render: (rest: SnapshotRest, project?: string, agent?: StartPreset["agent"]) => Promise<void>; events: { kind: string; payload: Record<string, unknown> }[]; q: (selector: string) => HTMLElement | null; openItems: () => Promise<void>; pickItem: (key: string) => Promise<void>; root: ReturnType<typeof createRoot> }) => Promise<void>) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView = () => {};
@@ -226,12 +226,12 @@ async function withPanel(run: (panel: { render: (rest: SnapshotRest, project?: s
       root,
       events,
       q,
-      render: async (rest, project = "blog") => {
+      render: async (rest, project = "blog", agent = undefined) => {
         await act(async () => {
           useShellStore.setState({ rest, connection: "live" });
           useUiStore.setState({ screen: { kind: "main" }, overlay: "none", workspaceDialog: null });
           useStartPanel.setState(panel, true);
-          useStartPanel.getState().open(false, { projectId: project, kind: "claude" });
+          useStartPanel.getState().open(false, { projectId: project, kind: "claude", agent });
           root.render(<TooltipProvider><StartPanelHost actions={createActions((event) => { events.push(event as never); return true; })} /></TooltipProvider>);
         });
       },
@@ -286,6 +286,14 @@ it("lists each agent with its profiles as items, shows the core's choice chosen 
     expect(q("[data-agent-item]")?.getAttribute("data-agent-item")).toBe("claude/default");
     await act(async () => q("[data-start-submit]")!.click());
     expect(started().at(-1)).toMatchObject({ provider: "claude", profile: "default" });
+    await act(async () => root.render(<></>));
+
+    // Asked for an account, such as one just added, it opens on that one; on another device it says nothing of it.
+    for (const [deviceId, shown] of [["core-machine", "claude/p-side"], ["elsewhere", "claude/p-work"]] as const) {
+      await render(profileSnapshot(profiles, { blog: "p-work" }, "p-work"), "blog", { kind: "claude", profile: "p-side", deviceId });
+      expect(q("[data-agent-item]")?.getAttribute("data-agent-item")).toBe(shown);
+      await act(async () => root.render(<></>));
+    }
   });
 });
 
@@ -392,6 +400,43 @@ it("opens a profile item on its own default model when the remembered model is n
   });
 });
 
+it("types the model of an agent that has no list, sent trimmed as one name, and an empty line sends none", async () => {
+  await withPanel(async ({ render, events, q, openItems, pickItem, root }) => {
+    const rest = profileSnapshot({ state: "listed", version: 2, profiles: [], defaults: {} }, {}) as unknown as { ui_state: { agent_start: unknown }; status: Record<string, unknown> };
+    rest.ui_state.agent_start = { kind: "hermes", models: { hermes: "kept/model" } };
+    rest.status.background_ai = { providers: [] };
+    const started = () => events.filter((event) => event.kind === "agent_start_in_checkout").map((event) => event.payload);
+    const type = async (name: string) => {
+      await act(async () => q("[data-agent-model-kind]")!.click());
+      const line = q("[data-agent-model-name]") as HTMLInputElement;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(line, name);
+        line.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const why = q("[data-agent-model-reason]")!.textContent;
+      await act(async () => { line.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+      expect(q("[data-agent-model-name]")).toBeNull();
+      return why;
+    };
+    await render(rest as unknown as SnapshotRest);
+    await openItems();
+    await pickItem("hermes/default");
+    expect(q("[data-agent-model-kind]")?.textContent).toBe("kept/model");
+    expect(await type("  vendor/new-model:2 ")).toBe("There is no model list to choose from.");
+    expect(q("[data-agent-model-kind]")?.textContent).toBe("vendor/new-model:2");
+    await act(async () => q("[data-start-submit]")!.click());
+    expect(started().at(-1)).toMatchObject({ provider: "hermes", model: "vendor/new-model:2" });
+    await act(async () => root.render(<></>));
+    await render(rest as unknown as SnapshotRest);
+    await openItems();
+    await pickItem("hermes/default");
+    await type("  ");
+    expect(q("[data-agent-model-kind]")?.textContent).toBe("Default model");
+    await act(async () => q("[data-start-submit]")!.click());
+    expect(started()).toHaveLength(2);
+    expect(started().at(-1)).not.toHaveProperty("model");
+  });
+});
 
 it("names what the default runs, marks it in the menu, and a press on it chooses nothing again, by the remembered choice of each agent (S2-S4)", async () => {
   await withPanel(async ({ render, events, q, openItems, pickItem, root }) => {

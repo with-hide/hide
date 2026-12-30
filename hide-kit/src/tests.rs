@@ -126,6 +126,16 @@ fn program_file(folder: &Path, name: &str) -> PathBuf {
     })
 }
 
+/// The folder `agent`'s adapter puts `place` in below the fixture's home,
+/// which differs by system for some.
+fn adapter_place(
+    fixture: &Fixture,
+    agent: hide_agent_adapter::AgentId,
+    place: hide_agent_adapter::AccountPath,
+) -> PathBuf {
+    agent.adapter().place_in(fixture.home(), place)
+}
+
 /// A program named `name` in `folder` that does nothing: a shell script on
 /// Unix, a batch file on Windows.
 fn installed(folder: &Path, name: &str) {

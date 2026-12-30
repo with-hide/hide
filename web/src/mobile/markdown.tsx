@@ -30,8 +30,13 @@
 import type { SyntaxNode } from "@lezer/common";
 import { createContext, Fragment, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { CodeBlock, INLINE_CODE } from "../components/code-block";
-import { bareAddress, enclosingLink, fenceLanguage, linkAddress } from "../editor/markdownLive";
+import { Checkbox } from "../components/ui/checkbox";
+import { CopyWords } from "../components/copy-words";
+import type { CopyText } from "../components/human-turn-copy";
+import { lights, LitStretch, type MarkdownMark } from "../components/lit-stretch";
+import { bareAddress, enclosingLink, fenceLanguage, linkAddress, linkDefinitions, linkHref } from "../editor/markdownLive";
 import { useInterfaceTranslation } from "../i18n/translator";
+import { cn } from "../lib/utils";
 import { LinkOpenContext } from "../linkOpen";
 import { drawMermaid, isMermaidInfo, showMermaidSvg, watchPalette, type MermaidDrawing } from "../markdownMermaid";
 import { markdownSyntax } from "../markdownSyntax";
@@ -39,6 +44,9 @@ import { appHost } from "./appHost";
 
 /** The syntax the drawing stands in for: `**`, `#`, `-`, `>`, backticks, brackets, pipes, a fence's language. */
 const MARKS = new Set(["EmphasisMark", "CodeMark", "HeaderMark", "ListMark", "QuoteMark", "LinkMark", "StrikethroughMark", "TableDelimiter", "CodeInfo"]);
+
+/** What words in brackets that name no address leave out: they are no link, and stay as written. */
+const AS_WRITTEN = new Set([...MARKS].filter((mark) => mark !== "LinkMark"));
 
 /** What a link or an image carries besides its text. */
 const TARGETS = new Set(["URL", "LinkTitle", "LinkLabel"]);
@@ -50,21 +58,47 @@ const HEADINGS = /^(ATXHeading[1-6]|SetextHeading[12])$/;
 /** Which address a link may carry, or null when it stays its text. */
 export type LinkRule = (raw: string) => string | null;
 
-/** A token of the text drawn as a part instead of its letters, such as a session Desk names (`MarkdownText`'s chips). */
-export type InlinePart = { token: string; node: ReactNode };
+/**
+ * A token of the text drawn as a part instead of its letters, such as a session Desk names (`MarkdownText`'s chips): everywhere
+ * it stands but in code, or only at the offsets `at` names, inline code's own included.
+ */
+export type InlinePart = { token: string; node: ReactNode; at?: readonly number[] };
 
-const NO_PARTS: readonly InlinePart[] = [];
+/** A part where it stands in the text; `index` is its own in the list given. */
+export type PlacedPart = { from: number; to: number; index: number; part: InlinePart };
 
-/** One parse: the source, whether its HTML is drawn, the link rule, the parts its words carry, and whether the run is a table cell's. */
-type Source = { text: string; html: boolean; link: LinkRule; parts: readonly InlinePart[]; cell?: boolean };
+/** Every place the parts stand in the text, in order; where two would cover the same letters, the one that starts first, then the earlier part, wins. */
+export function placeParts(text: string, parts: readonly InlinePart[]): PlacedPart[] {
+  const found: PlacedPart[] = [];
+  parts.forEach((part, index) => {
+    const { token } = part;
+    if (!token) return;
+    const add = (from: number) => found.push({ from, to: from + token.length, index, part });
+    if (part.at) part.at.filter((at) => text.startsWith(token, at)).forEach(add);
+    else for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + token.length)) add(at);
+  });
+  found.sort((a, b) => a.from - b.from || a.index - b.index);
+  let end = 0;
+  return found.filter(({ from, to }) => {
+    if (from < end) return false;
+    end = to;
+    return true;
+  });
+}
+
+/** One parse: the source, what reads it and the links it defines, whether its HTML is drawn, the link rule, the parts in its words, the stretch lit, what copies its code, and whether the run is a table cell's. */
+type Source = { text: string; doc: Parameters<typeof linkHref>[1]; definitions: ReadonlyMap<string, string>; html: boolean; link: LinkRule; placed: readonly PlacedPart[]; mark: MarkdownMark | null; copy: CopyText | undefined; cell?: boolean };
 
 /**
  * `link` says which addresses a drawn link keeps: the web's by default (the
  * phone and the pull request card); the document view's Live mode gives its
  * own rule, which keeps a relative file for its modifier-click to open.
+ * `copy` puts `복사` in every code block's head row; `mark` lights a stretch of the words.
  */
-export function renderMarkdown(text: string, options: { html?: boolean; link?: LinkRule; parts?: readonly InlinePart[] } = {}): ReactNode {
-  return blocks(markdownSyntax.parse(text).topNode, { text, html: options.html === true, link: options.link ?? webAddress, parts: options.parts ?? NO_PARTS });
+export function renderMarkdown(text: string, { html = false, link = webAddress, parts = [], mark = null, copy }: { html?: boolean; link?: LinkRule; parts?: readonly InlinePart[]; mark?: MarkdownMark | null; copy?: CopyText } = {}): ReactNode {
+  const tree = markdownSyntax.parse(text);
+  const doc = { sliceString: (from: number, to?: number) => text.slice(from, to) };
+  return blocks(tree.topNode, { text, doc, definitions: linkDefinitions(tree, doc), html, link, placed: placeParts(text, parts), mark, copy });
 }
 
 /** A web address in words that are no Markdown, by its offsets in them, and the address a press opens. */
@@ -91,23 +125,29 @@ export function wordsLinks(text: string): WordsLink[] {
   return found;
 }
 
-/** A run of plain words, each part's token in it drawn as the part; `at` is where the run starts in the text, which keys each part. */
-function withParts(run: string, at: number, parts: readonly InlinePart[]): ReactNode[] {
+/** Whether a part stands over the letters from `from` to `to`: in code only one placed there by its offsets. */
+const covers = ({ part, from, to }: PlacedPart, code: boolean, start: number, end: number) => (!code || part.at !== undefined) && from < end && to > start;
+
+/**
+ * The words from `from` to `to`: a part that starts there in the place of its letters, wherever those end, and the lit stretch
+ * lit. Letters of a part that started before them are drawn already.
+ */
+function words(from: number, to: number, { text, placed, mark }: Source, code: boolean): ReactNode[] {
   const out: ReactNode[] = [];
-  let rest = 0;
-  for (;;) {
-    let next: { index: number; part: InlinePart } | null = null;
-    for (const part of parts) {
-      if (!part.token) continue;
-      const index = run.indexOf(part.token, rest);
-      if (index >= 0 && (next === null || index < next.index)) next = { index, part };
-    }
-    if (next === null) break;
-    if (next.index > rest) out.push(run.slice(rest, next.index));
-    out.push(<Fragment key={`part-${at + next.index}`}>{next.part.node}</Fragment>);
-    rest = next.index + next.part.token.length;
+  let at = from;
+  const say = (end: number) => {
+    if (end <= at) return;
+    const run = text.slice(at, end);
+    out.push(lights(mark, at, end) ? <LitStretch key={`lit-${at}`} text={run} mark={{ from: mark.from - at, to: mark.to - at }} /> : run);
+  };
+  for (const one of placed) {
+    if (one.from >= to) break;
+    if (!covers(one, code, at, to)) continue;
+    say(one.from);
+    if (one.from >= from) out.push(<Fragment key={`part-${one.from}`}>{one.part.node}</Fragment>);
+    at = one.to;
   }
-  if (rest < run.length) out.push(run.slice(rest));
+  say(to);
   return out;
 }
 
@@ -158,7 +198,7 @@ function block(node: SyntaxNode, source: Source, key: number): ReactNode {
     }
     case "ListItem":
       return (
-        <li key={key} className="space-y-xs">
+        <li key={key} className={cn("space-y-xs", node.getChild("Task") && "list-none")}>
           {blocks(node, source)}
         </li>
       );
@@ -173,7 +213,7 @@ function block(node: SyntaxNode, source: Source, key: number): ReactNode {
       const code = codeOf(node, text);
       const info = node.getChild("CodeInfo");
       if (info && isMermaidInfo(text.slice(info.from, info.to)) && code.trim() !== "") return <MermaidBlock key={key} source={code} />;
-      return <CodeBlock key={key} code={code} language={info ? fenceLanguage(text.slice(info.from, info.to)) : null} />;
+      return <CodeBlock key={key} code={code} language={info ? fenceLanguage(text.slice(info.from, info.to)) : null} action={source.copy && code ? <CopyWords quiet text={code} what="code block" copy={source.copy} /> : undefined} />;
     }
     case "HorizontalRule":
       return <hr key={key} className="border-border" />;
@@ -183,7 +223,7 @@ function block(node: SyntaxNode, source: Source, key: number): ReactNode {
       // A paragraph, a task, and anything the grammar knows that has no drawing of its own (raw HTML, a link reference).
       return (
         <p key={key} className="whitespace-pre-line">
-          {inline(node, source)}
+          {inline(node, source, name === "LinkReference" ? AS_WRITTEN : MARKS)}
         </p>
       );
   }
@@ -332,22 +372,21 @@ function inline(node: SyntaxNode, source: Source, skip: ReadonlySet<string> = MA
   const tree = source.html ? new HtmlTree(source.link) : null;
   const out: ReactNode[] = [];
   const add = (part: ReactNode) => (tree ? tree.add(part) : out.push(part));
-  // Code keeps its letters; every other run of words draws its parts.
-  const parts = node.name === "InlineCode" ? NO_PARTS : source.parts;
-  const words = (from: number, to: number) => {
-    for (const part of parts.length ? withParts(text.slice(from, to), from, parts) : [text.slice(from, to)]) add(part);
-  };
+  const code = node.name === "InlineCode";
+  const say = (from: number, to: number) => words(from, to, source, code).forEach(add);
   // A link's words keep a bare address they hold (`[address](address)`): it is their text, not a link inside a link.
   const target = node.name === "Link" ? linkAddress(node) : null;
   let at = node.from;
   for (const child of childrenOf(node)) {
     if (node.name === "Link" && child.name === "URL" && child.from !== target?.from) continue;
-    if (child.from > at) words(at, child.from);
-    if (tree && (child.name === "HTMLTag" || child.name === "Comment")) tree.html(text.slice(child.from, child.to), false);
-    else if (!skip.has(child.name) && !MARKS.has(child.name)) add(span(child, source, tree ? tree.key() : out.length));
+    if (child.from > at) say(at, child.from);
+    // A part over the whole of it, its marks too, stands in its place.
+    if (source.placed.some((one) => covers(one, code, child.from, child.to) && one.from <= child.from && one.to >= child.to)) say(child.from, child.to);
+    else if (tree && (child.name === "HTMLTag" || child.name === "Comment")) tree.html(text.slice(child.from, child.to), false);
+    else if (!skip.has(child.name)) add(span(child, source, tree ? tree.key() : out.length));
     at = child.to;
   }
-  if (node.to > at) words(at, node.to);
+  if (node.to > at) say(at, node.to);
   return tree ? tree.done() : out;
 }
 
@@ -378,12 +417,18 @@ function span(node: SyntaxNode, source: Source, key: number): ReactNode {
     case "Link":
     case "Image": {
       // A picture is drawn only with HTML on (a pull request's body); a link wherever its address passes the rule.
-      const url = node.name === "Link" ? linkAddress(node) : node.getChild("URL");
-      const href = url && (node.name === "Link" || source.html) ? (node.name === "Image" ? imageAddress : source.link)(text.slice(url.from, url.to)) : null;
-      const words = inline(node, source, LINK_PARTS);
-      if (href && node.name === "Image") return <Picture key={key} src={href} alt={words.map((part) => (typeof part === "string" ? part : "")).join("")} />;
-      if (href) return <WebLink key={key} href={href}>{words}</WebLink>;
-      return <span key={key}>{words}</span>;
+      const url = node.getChild("URL");
+      const address = node.name === "Link" ? linkHref(node, source.doc, source.definitions) : url && text.slice(url.from, url.to);
+      if (address === null) return <Fragment key={key}>{inline(node, source, AS_WRITTEN)}</Fragment>;
+      const shown = inline(node, source, LINK_PARTS);
+      if (node.name === "Link") {
+        const href = source.link(address);
+        return href ? <WebLink key={key} href={href}>{shown}</WebLink> : <span key={key}>{shown}</span>;
+      }
+      const src = source.html ? imageAddress(address) : null;
+      const alt = shown.map((part) => (typeof part === "string" ? part : "")).join("");
+      // A picture not drawn is its description, or its file's name.
+      return src ? <Picture key={key} src={src} alt={alt} /> : <span key={key}>{shown.length ? shown : address.split("/").at(-1)}</span>;
     }
     case "Autolink":
       return <span key={key}>{inline(node, source)}</span>;
@@ -391,21 +436,34 @@ function span(node: SyntaxNode, source: Source, key: number): ReactNode {
       // A bare address, or an autolink's between its `<` and `>`, which a table cell lets break anywhere; inside a
       // link's words (`enclosingLink`) it is words of that link, never a link inside a link.
       const href = enclosingLink(node) === node || enclosingLink(node)?.name === "Autolink" ? source.link(bareAddress(text.slice(node.from, node.to))) : null;
-      if (href) return <WebLink key={key} href={href}>{text.slice(node.from, node.to)}</WebLink>;
+      const address = words(node.from, node.to, source, false);
+      if (href) return <WebLink key={key} href={href}>{address}</WebLink>;
       return (
         <span key={key} data-markdown-url="true">
-          {text.slice(node.from, node.to)}
+          {address}
         </span>
       );
     }
+    case "TaskMarker":
+      // It stands where the item's mark would.
+      return <TaskBox key={key} done={/x/i.test(text.slice(node.from, node.to))} />;
     case "HardBreak":
       return <br key={key} />;
     case "Escape":
-      return text.slice(node.from + 1, node.to);
+      return <Fragment key={key}>{words(node.from + 1, node.to, source, false)}</Fragment>;
+    case "HTMLTag":
+      // A row has no other line break.
+      return source.cell && /^<br\s*\/?>$/i.test(text.slice(node.from, node.to)) ? <br key={key} /> : text.slice(node.from, node.to);
     default:
-      // A bare URL, an HTML tag, an entity, a task's box: as written.
+      // An entity: as written.
       return text.slice(node.from, node.to);
   }
+}
+
+/** A task's box, which only says whether it is done: the words are the agent's, not the reader's to change. */
+function TaskBox({ done }: { done: boolean }) {
+  const { t } = useInterfaceTranslation();
+  return <Checkbox checked={done} aria-readonly="true" tabIndex={-1} aria-label={t(done ? "documents.completedTask" : "documents.openTask")} className="pointer-events-none -ml-lg mr-xxs align-middle" />;
 }
 
 /** A heading without the space after its `#` or the line before its underline. */

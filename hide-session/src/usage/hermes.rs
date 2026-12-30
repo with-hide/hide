@@ -38,7 +38,8 @@ struct Usage {
     cache_write_tokens: u64,
     cache_write_by_ttl: Vec<(String, u64)>,
     reasoning_tokens: u64,
-    prompt_reported: bool,
+    /// Unsaid by a Hermes before it had the word (0.23.4).
+    prompt_reported: Option<bool>,
 }
 
 /// The call the plugin told, normalized; a call whose provider did not say
@@ -54,12 +55,20 @@ pub fn event(call: serde_json::Value) -> Result<Event, &'static str> {
         required(Some(call.session), 128)?
     };
     // The provider's whole prompt, cached or not, is what Hermes vouches for
-    // with `prompt_reported`; a cache counter unsaid beside it only leaves the
-    // cached part among the input, as it does for every agent.
-    let incomplete = call
-        .usage
-        .as_ref()
-        .is_none_or(|usage| !usage.prompt_reported);
+    // with `prompt_reported`, and an older one that has no such word by giving
+    // any of it; a cache counter unsaid beside it only leaves the cached part
+    // among the input, as it does for every agent.
+    let incomplete = call.usage.as_ref().is_none_or(|usage| {
+        !usage.prompt_reported.unwrap_or_else(|| {
+            [
+                usage.input_tokens,
+                usage.cache_read_tokens,
+                usage.cache_write_tokens,
+            ]
+            .iter()
+            .any(|tokens| *tokens > 0)
+        })
+    });
     let tokens = call.usage.map_or_else(Tokens::default, |usage| Tokens {
         input: usage.input_tokens,
         output: usage.output_tokens,

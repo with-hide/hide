@@ -1,8 +1,10 @@
+import type { TFunction } from "i18next";
 import { ChevronDownIcon, PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Actions } from "../actions";
 import { AgentMark } from "../AgentMark";
 import { ChoiceSelect } from "../components/agent-picker";
+import { ModelNameSelect, noListReason } from "../components/model-name";
 import { agentAdapter, agentProductName } from "../agentAdapters";
 import { catalogFor, defaultEffort, defaultModelId, effortsWithSaved, modelLabel, providerLabel, takesModel, type ModelCatalog, type ProviderKind } from "../agentPicker";
 import { itemName, missingItemName, type AgentItem } from "../agentProfiles";
@@ -256,13 +258,13 @@ function PurposePresets({ onPick }: { onPick: (text: string) => void }) {
 }
 
 /** The start panel's models of an item whose agent takes one (its profile's own list, B7), with why it cannot list them; null for an agent that takes none. */
-function modelCatalog(catalog: ModelCatalog | null, t: (key: string, values?: Record<string, string>) => string) {
+function modelCatalog(catalog: ModelCatalog | null, t: TFunction<"translation">) {
   if (!catalog) return null;
   return {
     models: catalog.state === "ready" ? catalog.models : [],
     label: (model: string) => modelLabel(catalog, model),
     byDefault: defaultModelId(catalog),
-    reason: catalog.state === "unavailable" ? t("conductor.modelsUnavailable", { reason: catalog.reason ?? "-" }) : null,
+    reason: catalog.state === "unavailable" ? noListReason(catalog, t) : null,
     loading: catalog.state === "loading",
   };
 }
@@ -284,22 +286,26 @@ function EffortChoice({ efforts, value, byDefault, onChange, ...data }: { effort
   );
 }
 
-/** The start panel's model list for the item (B49), each model by the name its agent shows for it, disabled with why when it cannot be read. */
+/** The start panel's model list for the item (B49), each model by the name its agent shows for it; with no list, its line to type a name, kept once it closes. */
 function ModelMenu({ kind, value, models, label, byDefault, reason, loading, onChange }: { kind: ProviderKind; value: string | null; models: readonly string[]; label: (model: string) => string; byDefault: string | null; reason: string | null; loading: boolean; onChange: (model: string | null) => void }) {
   const { t } = useInterfaceTranslation();
+  const [typed, setTyped] = useState(value);
+  useEffect(() => setTyped(value), [value]);
+  if (reason !== null) {
+    return <ModelNameSelect label={t("conductor.column.model")} model={typed} reason={reason} onChange={setTyped} onClose={() => typed !== value && onChange(typed)} className="w-full" data-candidate-model={value ?? ""} data-candidate-model-kind={kind} />;
+  }
   const listed = value && !models.includes(value) ? [value, ...models] : models;
-  const menu = (
+  return (
     <ChoiceSelect
       label={t("conductor.column.model")}
       value={value}
       byDefault={byDefault}
       options={listed.map((id) => ({ id, label: label(id) }))}
-      disabled={reason !== null || loading}
+      disabled={loading}
       onChange={onChange}
       className="w-full"
       data-candidate-model={value ?? ""}
       data-candidate-model-kind={kind}
     />
   );
-  return reason ? <Hint label={reason}><span className="min-w-0" data-candidate-models-unavailable="true">{menu}</span></Hint> : menu;
 }

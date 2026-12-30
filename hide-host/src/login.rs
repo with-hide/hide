@@ -55,6 +55,21 @@ pub(crate) fn login(kind: &str, account: &Account) -> Option<ProfileLogin> {
     Some(answer)
 }
 
+/// Takes away what `account`'s sign-in keeps outside its folder, for a folder
+/// about to be removed. The agent's own sign-out is not asked: it ends the
+/// sign-in at the provider too, which may end another of the same account.
+pub(crate) fn forget(kind: &str, account: &Account) -> Result<(), &'static str> {
+    answers().remove(&(kind.to_owned(), account.key.clone()));
+    let adapter = hide_agent_adapter::adapter(kind).ok_or("agent_unknown")?;
+    claude::forget(adapter, account)
+}
+
+/// [`login`] as it is now, read again whatever it answered before.
+pub(crate) fn now(kind: &str, account: &Account) -> Option<ProfileLogin> {
+    answers().remove(&(kind.to_owned(), account.key.clone()));
+    login(kind, account)
+}
+
 fn answers() -> std::sync::MutexGuard<
     'static,
     BTreeMap<(String, hide_agent_adapter::AccountKey), (Instant, ProfileLogin)>,
@@ -249,12 +264,10 @@ mod tests {
 
     #[test]
     fn only_agents_whose_sign_in_hide_can_look_at_have_a_check() {
-        for kind in ["claude-code", "codex", "pi", "grok"] {
+        for kind in ["claude-code", "codex", "pi", "grok", "antigravity"] {
             assert!(check_of(kind).is_some(), "{kind}");
         }
-        for kind in ["omp", "antigravity"] {
-            assert!(check_of(kind).is_none(), "{kind}");
-        }
+        assert!(check_of("omp").is_none());
     }
 
     #[test]

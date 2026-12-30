@@ -95,6 +95,44 @@ describe("renderMarkdown", () => {
     expect(out).toContain("<span>파일</span>");
   });
 
+  it("draws a part over the letters of its token whatever marks they hold, once, and loses no word beside it", () => {
+    const drawn = (text: string, token: string, at?: number[]) => renderToStaticMarkup(<>{renderMarkdown(text, { parts: [{ token, at, node: <b>part</b> }] })}</>);
+    const words = (out: string) => out.replace(/<[^>]*>/g, "");
+    // Its own marks, a mark of what it stands in, a link's address, a mark that pairs with one outside it.
+    expect(words(drawn("앞 `a.md` 뒤", "`a.md`", [2]))).toBe("앞 part 뒤");
+    expect(words(drawn("**`a.md` 뒤**", "**`a.md`", [0]))).toBe("part 뒤");
+    expect(words(drawn("앞 https://a.example/x 뒤", "https://a.example/x", [2]))).toBe("앞 part 뒤");
+    expect(words(drawn("앞 @m(1 *a) 가* 뒤", "@m(1 *a)"))).toBe("앞 part 가 뒤");
+    // In code a token is code, unless its place there was given.
+    expect(words(drawn("`x a.md` 뒤", "a.md"))).toBe("x a.md 뒤");
+    expect(words(drawn("`x a.md` 뒤", "a.md", [3]))).toBe("x part 뒤");
+  });
+
+  it("lights a stretch across the marks inside it", () => {
+    const out = renderToStaticMarkup(<>{renderMarkdown("답은 **자정**이에요.", { mark: { from: 1, to: 9 } })}</>);
+    expect([...out.matchAll(/<mark[^>]*>([^<]*)<\/mark>/g)].map(([, lit]) => lit)).toEqual(["은 ", "자정", ""].filter(Boolean));
+    expect(out.replace(/<[^>]*>/g, "")).toBe("답은 자정이에요.");
+  });
+
+  // Review 2026-12-29: brackets and tags an agent names in prose went from the phone's messages with the editor.
+  it("keeps brackets that name no address and tags as written, and opens a link by its definition", () => {
+    const words = (text: string) => html(text).replace(/<[^>]*>/g, "").replaceAll("&lt;", "<").replaceAll("&gt;", ">");
+    for (const text of ["args[0] 와 [TODO] 그리고 [Image #1] 확인", "[a][b] 또는 ![c]", "Vec<i> 는 <details> 로 감싸요", "<!-- 메모 -->"]) expect(words(text)).toBe(text);
+    const linked = html("[문서][1] 와 [둘]\n\n[1]: https://a.example/doc\n[둘]: https://b.example/");
+    expect(linked).toMatch(/<a href="https:\/\/a.example\/doc"[^>]*>문서<\/a>/);
+    expect(linked).toMatch(/<a href="https:\/\/b.example\/"[^>]*>둘<\/a>/);
+    expect(words("![](docs/shot.png)")).toBe("shot.png");
+    expect(html("| a |\n|---|\n| 하나<br>둘 |")).toMatch(/하나<br\/>둘/);
+    expect(renderToStaticMarkup(<>{renderMarkdown("앞 \\@QZ 뒤", { parts: [{ token: "@QZ", node: <b>part</b> }] })}</>)).toContain("앞 <b>part</b> 뒤");
+  });
+
+  it("draws a task's box in the place of its mark", () => {
+    const out = html("- [x] 끝난 일\n- [ ] 남은 일");
+    expect([...out.matchAll(/role="checkbox" aria-checked="(true|false)"/g)].map(([, done]) => done)).toEqual(["true", "false"]);
+    expect(out.replace(/<[^>]*>/g, "")).toBe(" 끝난 일 남은 일");
+    expect(out.match(/list-none/g)).toHaveLength(2);
+  });
+
   it("draws a table as rows of cells and escapes raw HTML", () => {
     const out = html("| 이름 | 값 |\n| --- | --- |\n| a | **1** |\n\n<script>alert(1)</script>");
     expect(out).toMatch(/<th[^>]*>이름<\/th><th[^>]*>값<\/th>/);

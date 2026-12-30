@@ -5,7 +5,7 @@
 import type { TFunction } from "i18next";
 import { pullName } from "./codeHost";
 import type { MessageKey } from "./i18n/catalogs";
-import type { GlobalInstructionUnusable, ProjectSuggestions, SuggestionBranch, SuggestionLocalFailure, SuggestionRow, SuggestionState } from "./snapshot";
+import type { GlobalInstructionUnusable, SuggestionBranch, SuggestionLocalFailure, SuggestionRow, SuggestionState } from "./snapshot";
 
 export type SuggestionGroups = { choose: SuggestionRow[]; applying: SuggestionRow[]; applied: SuggestionRow[] };
 
@@ -36,14 +36,30 @@ export function suggestionMark(state: SuggestionState): SuggestionMark {
 }
 
 /**
- * A row's title: a Memory batch's `정정 N개 문서에 반영`, a document fix's
+ * A row's title: a Memory bundle's `자주 하신 말 N개 문서에 넣기`, a document fix's
  * result (what its press changes), else the discomfort in a person's words,
  * else the signal and tag the grouping wrote it from.
  */
-export function suggestionTitle(t: TFunction<"translation">, row: Pick<SuggestionRow, "id" | "discomfort" | "basis"> & Partial<Pick<SuggestionRow, "memory_cards" | "plan">>): string {
-  if (row.memory_cards && row.memory_cards.length > 0) return t("suggestions.memoryBatch", { count: row.memory_cards.length });
+export function suggestionTitle(t: TFunction<"translation">, row: Pick<SuggestionRow, "id" | "discomfort" | "basis"> & Partial<Pick<SuggestionRow, "cards" | "plan">>): string {
+  if (row.cards && row.cards.length > 0) return t("suggestions.memoryBundle", { count: row.cards.length });
   if (row.plan) return row.plan.title;
   return reasonText(t, row) ?? row.id;
+}
+
+/**
+ * The one suggestion drawn as the card (operator decision 2026-12-29): what
+ * waits for the operator, then what Hide AI is fixing, so a fix keeps the
+ * card from its press to its merge whatever is offered meanwhile, then the
+ * first new one, then what waits elsewhere, such as an open pull request.
+ */
+export function leadSuggestion({ choose, applying }: { choose: SuggestionRow[]; applying: SuggestionRow[] }): SuggestionRow | null {
+  return choose.find((row) => row.state !== "new") ?? applying.find((row) => row.state === "hide_ai_working") ?? choose[0] ?? applying[0] ?? null;
+}
+
+/** What a suggestion is about, as the card's title: the problem before what a press changes, which stands under it. */
+export function suggestionProblem(t: TFunction<"translation">, row: SuggestionRow): string {
+  if (row.cards && row.cards.length > 0) return suggestionTitle(t, row);
+  return reasonText(t, row) ?? suggestionTitle(t, row);
 }
 
 /** Why a row is there: the discomfort in a person's words, else the signal and tag the grouping wrote it from. */
@@ -134,8 +150,6 @@ const FAILURE_KEYS: Record<string, MessageKey> = {
   shell_starting: "suggestions.failure.shell_starting",
   start_failed: "suggestions.failure.start_failed",
   not_started: "suggestions.failure.not_started",
-  card_not_processed: "suggestions.failure.card_not_processed",
-  unbuilt: "suggestions.failure.unbuilt",
   issue_failed: "suggestions.failure.issue_failed",
   no_change: "suggestions.failure.no_change",
 };
@@ -213,11 +227,6 @@ function refusalWords(t: TFunction<"translation">, refusal: Refusal, branch: Sug
 /** The fold's line: how many rows are under 반영됨 and how many of them worked (B15). */
 export function appliedSummary(applied: readonly SuggestionRow[]): { count: number; effective: number } {
   return { count: applied.length, effective: applied.filter((row) => row.state === "effective").length };
-}
-
-/** The Memory tab's own number: the rail's, less the 제안 tab's (D-01). */
-export function memoryTabCount(project: Pick<ProjectSuggestions, "counts">): number {
-  return Math.max(0, project.counts.rail - project.counts.suggestions);
 }
 
 /**

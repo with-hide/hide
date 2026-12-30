@@ -24,7 +24,7 @@
     "example": "hide contract --json"
   },
   "letter send": {
-    "line": "Sends a letter from an agent's pane to another agent and keeps its reply; sending again with the same --intent retries that letter without delivering it twice, and a new letter needs a new --intent.",
+    "line": "Sends a letter from an agent's pane to another agent and keeps its reply; sending again with the same --intent retries that letter without delivering it twice, and a new letter needs a new --intent. When the letter does not wake a sleeping recipient, the answer says so in waits, with what reads it.",
     "example": "hide letter send parent-name --kind progress --intent task-plan-1 --body 'Plan: core first, then web.'"
   },
   "letter reply": {
@@ -40,7 +40,7 @@
     "example": "hide letter cancel letter-1"
   },
   "letter show": {
-    "line": "Opens one letter in full, including a letter that an inbox bundle only lists by its id.",
+    "line": "Opens one letter in full, including a letter that an inbox bundle only lists by its id, and says in waits why one of yours that is still waiting does not wake its recipient.",
     "example": "hide letter show letter-1"
   },
   "inbox": {
@@ -91,8 +91,12 @@
     "example": "hide agent end agent-7"
   },
   "agent sleep": {
-    "line": "Puts a child of yours (or yourself) to sleep, its process ending and its conversation kept, so a request or block letter, or a reply to a letter it sent, wakes it again; it is refused while the agent works, waits for the operator or is on the operator's screen.",
+    "line": "Puts a child of yours (or yourself) to sleep, its process ending and its conversation kept, so any letter but a progress wakes it again; it is refused while the agent works, waits for the operator or is on the operator's screen.",
     "example": "hide agent sleep agent-7"
+  },
+  "agent switch": {
+    "line": "Moves a Claude Code or Codex child of yours to another profile of its agent and goes on there with the same conversation, id and pane, so an agent whose account reached its usage limit does not stop; it answers once the conversation is open, and refuses while the agent works, waits for the operator or holds unsent text.",
+    "example": "hide agent switch agent-7 --profile work"
   },
   "agent archive": {
     "line": "Saves an agent's conversation and closes its panes, so the operator can resume it later from the archive; a session that is working is refused, and only the operator confirms that, on Hide's screen.",
@@ -183,7 +187,7 @@
     "example": "hide mcp remove github"
   },
   "agent spawn": {
-    "line": "Starts a new agent in a tab of its own, or beside your pane with --beside (your own checkout only), and gives it a brief to start on; --device starts it on a device, and only the machine that runs Hide may do that.",
+    "line": "Starts a new agent in a tab of its own, or beside your pane with --beside (your own checkout only), and gives it a brief to start on; --group puts its tab in the sidebar group you name, made when missing; --device starts it on a device, and only the machine that runs Hide may do that.",
     "example": "hide agent spawn --parent here --name review-1 --intent review-1 --kind claude --repo ~/projects/app --branch review-1 --brief 'Review the diff and report.'"
   },
   "ps": {
@@ -287,8 +291,8 @@
     "example": "hide mission decide --line 'Ship the lens fix in this pull request?' --option yes --option no"
   },
   "mission delay": {
-    "line": "Records why new starts are held for a mission, such as usage near a limit; holding them is the Conductor's job, and --clear removes the reason.",
-    "example": "hide mission delay --line 'Usage is close to the limit.'"
+    "line": "Records why new starts are held for a mission, such as a machine that cannot take another build; holding them is the Conductor's job, and --clear removes the reason.",
+    "example": "hide mission delay --line 'This machine cannot take another build.' --for 1h"
   },
   "mission close": {
     "line": "Closes a mission as done, as waiting for merge, or as cancelled, with a report of what it did.",

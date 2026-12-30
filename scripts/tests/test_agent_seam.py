@@ -91,7 +91,7 @@ class AgentSeam(unittest.TestCase):
             "hide-core/src/codex_launch.rs": leak,
             "hide-host/src/login/codex.rs": leak,
             "hide-core/src/new_comer/start.rs": leak,
-            "hide-session/src/catalog.rs": leak,
+            "hide-session/src/store.rs": leak,
             "hide-core/src/schema/snapshot/written_parts/screen.rs": leak,
             "web/src/practice/world.ts": 'export const agent = "codex";\n',
         })

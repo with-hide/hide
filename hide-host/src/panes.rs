@@ -27,7 +27,7 @@ use std::thread::Scope;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use hide_agent_hooks::hook_request::install;
+use hide_agent_hooks::hook_request::{PANE_OPENING, install};
 use hide_node_link::panes::{
     MAX_CHUNK, MAX_STREAMS, NodeEvent, PROJECT_OPEN_ACCEPT, PROJECT_OPEN_ANSWER, PaneIdentity,
     PanesStarted, ProjectOpenLimit, ProofAnswer, StreamCaller,
@@ -553,6 +553,7 @@ impl Panes {
             }
             let proved = match self.prove(&started.holders, &request, peer) {
                 Ok((pane, identity)) => Proved::Pane(pane, identity),
+                Err(PANE_OPENING) => return Err(PANE_OPENING.to_owned()),
                 Err(_) if self.checkout_callers => {
                     Proved::Checkout(caller_directory(peer).ok_or("caller_unavailable")?)
                 }

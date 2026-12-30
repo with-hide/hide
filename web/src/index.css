@@ -842,6 +842,34 @@ html[data-view-drag="row-resize"] * {
   }
 }
 /*
+ * An agent's words drawn without an editor (`PlainText`, `MarkdownText.tsx`), at the sizes and gaps the editor's Markdown Live
+ * gives them (`liveTheme`): a line of the text between two blocks, the headings in the editor's sizes, a list's step the
+ * message's own (`--md-list-step`, `ThreadMessage`) and its items a line apart.
+ */
+.markdown-plain {
+  --markdown-line: calc(var(--text-body) * 1.5);
+  font-size: var(--text-body);
+  line-height: var(--markdown-line);
+}
+.markdown-plain-chat {
+  --markdown-line: calc(var(--text-subhead) + var(--spacing-md));
+  font-size: var(--text-subhead);
+}
+.markdown-plain > * + * { margin-top: var(--markdown-line); }
+.markdown-plain > p:not([data-markdown-heading]) + :is(ul, ol) { margin-top: calc(var(--markdown-line) / 4); }
+.markdown-plain :is(ul, ol) { padding-left: var(--md-list-step, 1.5em); }
+.markdown-plain :is(ul, ol, li) > * { margin-block: 0; }
+.markdown-plain ul ul { list-style-type: circle; }
+.markdown-plain ul > li::marker { color: var(--subtle-foreground); }
+.markdown-plain blockquote { padding-left: var(--spacing-sm); color: var(--subtle-foreground); }
+.markdown-plain table { line-height: 1.5; }
+.markdown-plain [data-markdown-heading] { line-height: 1.4; color: var(--foreground); }
+.markdown-plain [data-markdown-heading="1"] { font-size: var(--text-editor-heading-1); font-weight: 700; }
+.markdown-plain [data-markdown-heading="2"] { font-size: var(--text-editor-heading-2); padding-bottom: var(--spacing-xs); border-bottom: var(--size-hairline) solid var(--border); }
+.markdown-plain [data-markdown-heading="3"] { font-size: var(--text-editor-heading-3); }
+.markdown-plain [data-markdown-heading="4"] { font-size: var(--text-editor-heading-4); }
+
+/*
  * A step's title on a conversation's rail (`RailProgress`, Doop frame dqk_SRhC8M ②): its Markdown takes the title's
  * colour, the subtle grey or the newest step's text colour, never the editor chrome's own text colour.
  */
