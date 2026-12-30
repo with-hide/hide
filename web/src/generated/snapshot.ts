@@ -4799,7 +4799,7 @@ export interface AgentAccountWho {
    * The agent's profile listed before it that is signed in as the same
    * one, so the two spend one limit.
    */
-  same_as?: string | null;
+  same_as?: string;
 }
 /**
  * A Needs You row's second line: a verb and what to do, nothing else (PRD
@@ -9832,7 +9832,7 @@ export interface DeskAgent {
    * Whose sign-in its built-in account is, which names it beside the
    * profiles; absent with none, and where the machine cannot say.
    */
-  who?: string | null;
+  who?: string;
 }
 export interface DeskChoice {
   id: string;

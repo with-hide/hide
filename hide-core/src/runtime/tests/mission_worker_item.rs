@@ -580,10 +580,20 @@ fn at_its_limit(runtime: &mut Runtime, account: &str) {
 #[test]
 fn a_nodes_worker_starts_in_the_next_account_while_the_default_is_all_but_used_up() {
     for (plan, spent, args, started) in [
-        (json!({"agent": "codex"}), "default", None, Some("work")),
-        (json!({"agent": "codex"}), "default", Some("resume"), None),
         (
-            json!({"agent": "codex", "profile": "work"}),
+            json!({"agent": "codex", "model": CODEX_MODEL}),
+            "default",
+            None,
+            Some("work"),
+        ),
+        (
+            json!({"agent": "codex", "model": CODEX_MODEL}),
+            "default",
+            Some("resume"),
+            None,
+        ),
+        (
+            json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL}),
             "work",
             None,
             Some("work"),
