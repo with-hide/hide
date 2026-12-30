@@ -358,6 +358,8 @@ export function uploadsConnected(): void {
  * until the relay's day turns.
  */
 export function uploadsLost(reason: string | null): void {
+  // Its last answer may be what was lost: the computer can have it whole.
+  if (active && (active.ended || active.asking)) finished.set(active.id, active.stage);
   active = null;
   unanswered = 0;
   cancels.length = 0;

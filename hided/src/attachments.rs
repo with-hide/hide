@@ -943,6 +943,15 @@ impl Attachments {
             if !seen.insert(stage) {
                 return Err("unknown_stage");
             }
+            // A file its phone left is no one's to send until that phone
+            // takes it up again (`begin_phone`).
+            if state
+                .staged
+                .iter()
+                .any(|entry| entry.request_id == *stage && entry.left_at.is_some())
+            {
+                return Err("unknown_stage");
+            }
             let (path, bytes) = match state.uploads.get(stage) {
                 Some(upload) if upload.file.is_some() => return Err("stage_incomplete"),
                 Some(upload) if upload.clipboard => return Err("unknown_stage"),

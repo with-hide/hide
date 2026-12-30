@@ -186,6 +186,20 @@ it("uploads every unsent file again under new stages once a lost connection is b
   expect(ofType("attach_chunk").map((chunk) => [chunk.stage, chunk.seq])).toEqual([[half.stage, 0], [half.stage, 1]]);
 });
 
+it("asks about a file whose last answer was lost before it sends any byte of it again", () => {
+  const id = attach("a.log", CHUNK);
+  const first = ofType("attach_begin")[0]!.stage;
+  expect(ofType("attach_end")).toHaveLength(1);
+  patch({ connected: false });
+  uploadsLost(null);
+  sent = [];
+  patch({ connected: true });
+  uploadsConnected();
+  expect(sent).toEqual([{ type: "attach_begin", stage: first, name: "a.log", size: CHUNK }]);
+  onAttachAck({ stage: first, done: true });
+  expect(state(id)!.state).toBe("ready");
+});
+
 it("uploads a finished file again when the computer no longer holds it, or does not take its stage up", () => {
   const id = attach("a.log", CHUNK);
   const first = ofType("attach_begin")[0]!.stage;

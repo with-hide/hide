@@ -286,6 +286,11 @@ mod tests {
             .unwrap()
             .count();
         assert_eq!(left, 1, "the unfinished file went with the connection");
+        // Until its phone takes it up, no reply may name it.
+        assert_eq!(
+            store.commit_reply(2, &[STAGE.to_owned()]),
+            Err("unknown_stage")
+        );
         assert_eq!(
             begin(2, "other", STAGE, 2),
             failed(STAGE, "invalid_request_id")
