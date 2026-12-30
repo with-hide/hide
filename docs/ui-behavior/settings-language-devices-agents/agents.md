@@ -57,7 +57,7 @@ For a connected device, or this machine from a window on another one, the accoun
 A code goes between the two instead (`elsewhere` in the slot), one way or the other as the agent has it.
 
 - Claude Code's page gives a code, which the operator pastes under `코드`. One that is not whole is refused under the field and goes nowhere; a whole one is checked by the agent, and a wrong one ends the sign-in, so `다시 로그인` gets a new one. One that did not reach the machine stays in the field to send again.
-- Codex's page and Grok's ask for a code, which the dialog shows with `복사`; the sign-in goes on by itself once it is typed or confirmed there.
+- Codex's page and Grok's ask for a code, which the dialog shows with `복사`; the sign-in goes on by itself once it is typed or confirmed there. `로그인 주소 복사` stands below it too, for a private window.
 - The machine opens no browser of its own, but for Claude Code on Windows, which may open its page there too.
 Its fields follow the agent: an account folder with `선택…` (the folder chooser, only on the machine this window runs on), omp's profile name, or Antigravity's disabled account field with its reason; every agent has a program to run instead and extra environment variables, with the note that secrets belong in that program (B3).
 `추가` sends one `agent_profile_change`; a field the machine refuses shows its reason under that field in the screen's language, worded from the reason code the machine sends (`profile_reason`; a machine whose Hide sends none, or one this build does not know, reads `기기가 이 값을 받지 않았어요`), and keeps what was typed, any other refusal shows one line under the form, and the dialog closes once the core says the profile was added (B4, B5, B13).

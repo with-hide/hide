@@ -513,15 +513,27 @@ fn who(rule: &WhoRule, account: &Account) -> Option<Who> {
         let text = value?.as_str()?.trim();
         (!text.is_empty()).then(|| text.to_owned())
     };
-    let said = |pointer: &String| match pointer.strip_prefix("/*") {
-        Some(rest) => {
+    let (first, others) = rule.id.split_first()?;
+    // One of the file's values for all of them, so no two sign-ins mix.
+    let within = match first.strip_prefix("/*") {
+        Some(below) => {
             let mut each = kept.as_object()?.values();
-            each.find_map(|value| text(value.pointer(rest)))
+            each.find(|value| text(value.pointer(below)).is_some())?
         }
-        None => text(kept.pointer(pointer)),
+        None => &kept,
     };
+    let said = |pointer: &String| {
+        text(within.pointer(pointer.strip_prefix("/*").unwrap_or(pointer.as_str())))
+    };
+    let mut id = vec![said(first)?];
+    // An account may have no team or organization to name.
+    id.extend(
+        others
+            .iter()
+            .map(|pointer| said(pointer).unwrap_or_default()),
+    );
     Some(Who {
-        id: rule.id.iter().map(said).collect::<Option<_>>()?,
+        id,
         name: said(&rule.name)?,
     })
 }
@@ -904,23 +916,28 @@ go; exit 1"#;
 
     /// Grok's page asks to confirm a code wherever the operator sits, and its
     /// sign-in is kept under a name of its own: one person in two teams is two
-    /// accounts.
+    /// accounts, and one in none is known by the person alone.
     #[test]
     fn grok_is_known_by_its_person_and_team_under_any_scope() {
         let script = r#"[ "$*" = "login --device-auth" ]
 printf '\nTo sign in, open this URL in your browser:\n\n  https://sign.in/device?user_code=ABCD-EFGH\n\n'
 printf 'Confirm this code in your browser:\n\n  ABCD-EFGH\n\n\033[90mOnly continue with a code you requested.\033[0m\n'
 go; cp "$root/left/auth.json" "$GROK_HOME""#;
-        let auth = |team: &str| {
-            serde_json::json!({"https://sign.in::client": {
-                "key": "k", "user_id": "me", "team_id": team, "email": "me@example.invalid",
-            }})
+        // Another scope stands first, and is nobody's sign-in.
+        let auth = |team: Option<&str>| {
+            serde_json::json!({
+                "https://a.old::client": {"key": "k", "email": "old@example.invalid"},
+                "https://sign.in::client": {
+                    "key": "k", "user_id": "me", "team_id": team, "email": "me@example.invalid",
+                },
+            })
             .to_string()
         };
-        for (team, again) in [("one", true), ("other", false)] {
+        let (one, other) = (Some("one"), Some("other"));
+        for (new, team, again) in [(one, one, true), (one, other, false), (None, None, true)] {
             let fixture = Fixture::new("grok", script);
             assert!(fixture.agent.rule.run.is_none());
-            fixture.write("left/auth.json", &auth("one"));
+            fixture.write("left/auth.json", &auth(new));
             let there = fixture.root.join("there");
             std::fs::create_dir(&there).unwrap();
             fixture.write("there/auth.json", &auth(team));

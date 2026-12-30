@@ -1929,8 +1929,11 @@ const MAX_PASTED_CODE_BYTES: usize = 4096;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WhoRule {
-    /// JSON pointers into the account's `login` file; an initial `/*/` visits
-    /// each value of the file's object, and the first that says it is taken.
+    /// JSON pointers into the account's `login` file, to what together tells
+    /// two accounts apart: the first is always there, and an account may lack
+    /// the others. With an initial `/*/`, which all of them and `name` have or
+    /// none, they are read in the first value of the file's object that has
+    /// the first.
     pub id: Vec<String>,
     /// The pointer to what the operator knows it by, an email.
     pub name: String,
@@ -2332,6 +2335,16 @@ fn check_account_sign_in(rule: &SignInRule) -> Result<(), String> {
     let mut pointers = id.iter().chain(claims).chain([name]);
     if id.is_empty() || id.len() > 4 || !pointers.all(|pointer| is_pointer(pointer)) {
         return Err(".who names 1 to 4 JSON pointers in id, one in name and one in claims".into());
+    }
+    let mut read = id
+        .iter()
+        .chain([name])
+        .map(|pointer| pointer.starts_with("/*/"));
+    if read
+        .next()
+        .is_some_and(|first| read.any(|other| other != first))
+    {
+        return Err(".who reads id and name in one place: all of them under /*/ or none".into());
     }
     Ok(())
 }
