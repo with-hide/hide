@@ -49,6 +49,30 @@ describe("the conversation scene", () => {
 
 });
 
+describe("the limit scene", () => {
+  it("turns the switch on, goes on in the other account by itself, and hands the work to another agent once both are used up", async () => {
+    const beats = [];
+    for (const at of [0, 2_000, 3_500, 5_000, 7_000, 8_600, SCENES["limit-continue"].stillAt, 11_500, 12_800, 14_500]) {
+      const scene = await draw("limit-continue", at);
+      beats.push([
+        scene.dataset.sceneBeat, scene.querySelector("[data-auto-switch] button")?.getAttribute("aria-checked") ?? null,
+        scene.querySelector<HTMLElement>("[data-scene-runs-in]")?.dataset.sceneRunsIn ?? null, scene.querySelector("[data-scene-row]")?.textContent ?? null,
+        [...scene.querySelectorAll<HTMLElement>("[data-scene-line]")].map((line) => line.dataset.sceneLine).join(""),
+      ]);
+    }
+    // Five tests pass in the first account and four in the next, and the other agent ends with all twelve.
+    const ALL = "❯●✓✓✓✓✓■●✓✓✓✓■";
+    expect(beats).toEqual([
+      ["off", "false", null, null, ""], ["on", "true", null, null, ""],
+      ["working", null, "default", null, "❯●✓✓✓"], ["moving", null, "default", "Moving to Work", "❯●✓✓✓✓✓■"], ["moved", null, "work", null, "❯●✓✓✓✓✓■●✓✓"],
+      ["spent", null, "work", "BlockedEvery account is at its limitContinue", ALL], ["menu", null, "work", "BlockedEvery account is at its limitContinue", ALL],
+      ["handing", null, "work", "Handing over to Codex", ALL], ["taken", null, "codex", null, "●✓✓✓✓✓"], ["done", null, "codex", null, "●✓✓✓✓✓✓✓✓✓✓✓✓●"],
+    ]);
+    const menu = await draw("limit-continue", SCENES["limit-continue"].stillAt);
+    expect([...menu.querySelectorAll<HTMLElement>("[data-scene-continue-to]")].map((row) => row.textContent)).toEqual(["Codex82% left", "Antigravity64% left"]);
+  });
+});
+
 describe("the answer sheet scene", () => {
   it("opens the sheet from Reply, types one answer, leaves the other to the agent, and sends both as one message", async () => {
     const beats = [];

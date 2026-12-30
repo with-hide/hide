@@ -697,6 +697,7 @@ impl Runtime {
         let told_on_row = switch.began.is_some();
         switch.ended = Some(ended.map_err(str::to_owned));
         if told_on_row && ended.is_ok() {
+            self.note_feature_used(crate::product_analytics::Feature::LimitContinue);
             let hand_over = self
                 .agent_switches
                 .remove(pane)

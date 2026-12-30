@@ -2,6 +2,155 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.5.6",
+      "date": "2026-12-31",
+      "highlights": [
+        {
+          "drawing": "limit-continue",
+          "chapter": null,
+          "settings": "agents",
+          "measure": "hide_feature_used:limit_continue",
+          "text": {
+            "en": {
+              "title": "Work goes on past a usage limit",
+              "line": "Add an account in Settings › Agents and turn on its switch: at a limit the conversation goes on in the next one by itself. With none left, press Continue to hand the work to another agent."
+            },
+            "ko": {
+              "title": "사용 한도에 걸려도 일이 멈추지 않아요",
+              "line": "설정 › 에이전트에서 계정을 추가하고 '한도에 걸리면 다음 계정으로'를 켜면 대화 그대로 이어 가요. 남은 계정이 없으면 '이어하기'로 다른 에이전트에게 넘기세요."
+            },
+            "zh-CN": {
+              "title": "达到用量上限，工作也不会停",
+              "line": "在 设置 › 智能体 中添加账号并打开开关，达到上限时对话会自动在下一个账号中继续。没有可用账号时，按“继续”交给其他智能体。"
+            },
+            "ja": {
+              "title": "使用上限に達しても仕事は止まりません",
+              "line": "設定 › エージェントでアカウントを追加してスイッチを入れると、上限に達したとき会話が次のアカウントで続きます。残りがなければ「続ける」で別のエージェントに任せられます。"
+            }
+          }
+        }
+      ],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "Every agent can have several accounts. Add one by signing in, on a connected computer too.",
+            "ko": "모든 에이전트에 계정을 여러 개 둘 수 있어요. 로그인만 하면 추가되고, 연결된 컴퓨터에도 돼요.",
+            "zh-CN": "每个智能体都可以有多个账号。登录即可添加，已连接的电脑上也可以。",
+            "ja": "どのエージェントにも複数のアカウントを追加できます。ログインするだけで、接続したコンピュータにも追加できます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Accounts go by their email everywhere. With going on in the next account turned on, a new session starts there too while your default has 10% or less left.",
+            "ko": "계정이 어디서나 이메일로 보여요. 한도에 걸리면 다음 계정으로 가게 켜 두면, 기본 계정이 10% 이하로 남았을 때 새 세션도 다음 계정에서 시작해요.",
+            "zh-CN": "账号在各处都显示邮箱。开启达到上限时转到下一个账号后，默认账号剩余不超过 10% 时，新会话也会在下一个账号中开始。",
+            "ja": "アカウントはどこでもメールアドレスで表示されます。上限に達したら次のアカウントへ進む設定にすると、既定のアカウントの残りが 10% 以下のとき、新しいセッションも次のアカウントで始まります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "An agent stopped at its usage limit says so, whichever agent it is.",
+            "ko": "어느 에이전트든 사용 한도에 걸리면 바로 보여요.",
+            "zh-CN": "无论哪个智能体，达到用量上限时都会直接显示。",
+            "ja": "どのエージェントでも、使用上限に達するとすぐに分かります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Memory settles what it can by itself, and asks you with one bundle of suggestions a week in each project.",
+            "ko": "메모리가 스스로 정할 수 있는 건 묻지 않아요. 제안은 프로젝트마다 일주일에 한 묶음만 나와요.",
+            "zh-CN": "Memory 能自行判断的事情不再询问。每个项目每周只提出一组建议。",
+            "ja": "Memory は自分で判断できることを尋ねなくなりました。提案はプロジェクトごとに週に一度、まとめて出ます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Near a usage limit, a mission asks you how to go on instead of stopping.",
+            "ko": "사용 한도가 가까우면 미션이 멈추지 않고 어떻게 할지 물어봐요.",
+            "zh-CN": "接近用量上限时，任务不会停下，而是询问你如何继续。",
+            "ja": "使用上限が近づくと、ミッションは止まらずにどう進めるかを尋ねます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A bot's thread stays out of To read while its agents still work.",
+            "ko": "봇 스레드는 에이전트가 일하는 동안 읽을 것에 나오지 않아요.",
+            "zh-CN": "机器人的话题在智能体仍在工作时，不会出现在待读中。",
+            "ja": "ボットのスレッドは、エージェントが作業中の間は未読に出ません。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "hide agent spawn puts the new tab in a sidebar group you name with --group.",
+            "ko": "hide agent spawn에 --group을 붙이면 새 탭이 원하는 사이드바 그룹에 들어가요.",
+            "zh-CN": "hide agent spawn 加上 --group，新标签页会放进你指定的侧边栏分组。",
+            "ja": "hide agent spawn に --group を付けると、新しいタブが指定したサイドバーのグループに入ります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Photos and files sent from the phone no longer start over when the connection drops, and a file that fails says why. Needs phone app 1.5.6.",
+            "ko": "폰에서 보낸 사진과 파일이 연결이 끊겨도 처음부터 다시 올라가지 않아요. 못 올린 파일은 이유를 알려 줘요. 폰 앱 1.5.6부터 돼요.",
+            "zh-CN": "从手机发送的照片和文件在连接中断后不会重新上传，失败的文件会说明原因。需要手机应用 1.5.6。",
+            "ja": "スマホから送る写真やファイルは、接続が切れても最初からやり直しになりません。送れなかったファイルは理由が分かります。スマホアプリ 1.5.6 から使えます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Codex conversations older than a week open again.",
+            "ko": "일주일이 지난 Codex 대화도 다시 열려요.",
+            "zh-CN": "超过一周的 Codex 对话可以重新打开。",
+            "ja": "1 週間以上前の Codex の会話も開けるようになりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A bot's thread no longer stays at work after a start that failed.",
+            "ko": "시작에 실패한 일 때문에 봇 스레드가 계속 작업 중으로 남지 않아요.",
+            "zh-CN": "启动失败后，机器人的话题不会一直显示为工作中。",
+            "ja": "開始に失敗しても、ボットのスレッドが作業中のまま残りません。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A finished report wakes the sleeping agent it was sent to.",
+            "ko": "끝났다는 보고 편지가 자고 있는 에이전트를 깨워요.",
+            "zh-CN": "完成报告会唤醒正在休眠的收件智能体。",
+            "ja": "完了の報告が、休んでいる宛先のエージェントを起こします。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Pressing To check goes to the message that asked last.",
+            "ko": "확인할 것을 누르면 마지막으로 물어본 메시지로 가요.",
+            "zh-CN": "点按待确认会跳到最后一次提问的消息。",
+            "ja": "確認することを押すと、最後に尋ねたメッセージに移ります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Notices in the corner stand beside a web page instead of under it.",
+            "ko": "구석 알림이 웹 페이지 뒤에 가려지지 않아요.",
+            "zh-CN": "角落的通知不会再被网页遮住。",
+            "ja": "隅の通知がウェブページの下に隠れなくなりました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.5.5",
       "date": "2026-12-29",
       "highlights": [],
