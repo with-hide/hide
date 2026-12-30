@@ -159,7 +159,7 @@ it("draws each mission the app holds as its one-line chip in its name's place, i
     expect(item.textContent).toContain("머지 대기: ");
     // The item's line hangs its wrapped words under its first: its lead is a mark of one width, never the `- ` it was written with.
     expect([item.classList.contains("cm-md-list"), item.querySelector(".cm-md-list-mark")?.textContent, item.textContent?.startsWith("- ")]).toEqual([true, "•", false]);
-    expect([chips[1]!.getAttribute("data-mission-chip-turn"), chips[1]!.dataset.missionChipTone, chips[1]!.textContent?.includes("내 차례")]).toEqual(["decision", "hold", false]);
+    expect([chips[1]!.getAttribute("data-mission-chip-turn"), chips[1]!.getAttribute("data-mission-chip-tone"), chips[1]!.textContent?.includes("내 차례")]).toEqual(["decision", "hold", false]);
   } finally {
     useShellStore.setState(saved, true);
   }
