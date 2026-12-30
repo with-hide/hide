@@ -1,4 +1,4 @@
-// hide-extension@21 sha256=a25f818f850e7e4222b0239a8941ed412cc046f25c463fc0375dce84ae930d3e
+// hide-extension@22 sha256=4d8ac4d9dee86153c94c5b11027adf168e2586bc64c0339613d5dc66d209cf31
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -14,7 +14,7 @@ import path from "node:path";
 const HELPER = "/kit path/it's/hide-agent-hooks";
 const ROUTE = [];
 const AGENT = "omp";
-const VERSION = 21;
+const VERSION = 22;
 // A Hide Bot seat's agent, read once: the process keeps the environment the core started it with.
 const SEAT = seat(process.env);
 
@@ -22,6 +22,8 @@ const SEAT = seat(process.env);
 // a handler far longer (omp gives up at 30 s and then blocks the tool), so these are the limits.
 const BUDGETS = {"prompt":1850,"tool":2500,"letters":1500,"start":8000,"report":2000};
 const TURN_TRIES = 3;
+/** The longest failure a report carries, which the helper cuts to its first line. */
+const FAILURE_LIMIT = 2000;
 // The first omp whose extensions cannot leave its empty prompt on show under a panel of theirs (`ctx.ui.custom`): omp
 // reports no dialog or panel, so an earlier one's would take a letter's line.
 const OMP_COVERS = [19, 2, 0];
@@ -376,7 +378,7 @@ function tellTurn(state, ctx) {
   const session = sessionFile(ctx);
   const turn = state.dialog && !state.beside ? "waiting" : (state.turn ?? "idle");
   if (!session || (turn === state.told?.turn && session === state.told.session)) return;
-  state.told = { session, turn };
+  state.told = { session, turn, failed: turn === "done" ? (state.failed ?? undefined) : undefined };
   state.nextTurn = state.told;
   state.turning ??= (async () => {
     try {
@@ -387,7 +389,7 @@ function tellTurn(state, ctx) {
         let taken = false;
         // A report that was lost is made again: nothing after a dialog's opening or its close would name it.
         for (let tries = 0; !taken && tries < TURN_TRIES && !state.nextTurn; tries += 1) {
-          const answer = await helper(state, "turn", { session_id: next.session, turn: next.turn, tells_cover: state.tellsCover }, BUDGETS.report);
+          const answer = await helper(state, "turn", { session_id: next.session, turn: next.turn, failed: next.failed, tells_cover: state.tellsCover }, BUDGETS.report);
           taken = answer?.reported === true;
           // A helper that took no part in it, such as a later build's, answers nothing however often it is asked.
           if (answer && answer.reported === undefined) break;
@@ -436,6 +438,13 @@ function onDialog(state, ctx, open) {
 function aborted(event) {
   const messages = Array.isArray(event?.messages) ? event.messages : [];
   return messages.at(-1)?.stopReason === "aborted";
+}
+
+/** Why the run `agent_end` closes failed, in the words the host kept of it; null for one that did not. */
+function failure(event) {
+  const messages = Array.isArray(event?.messages) ? event.messages : [];
+  const last = messages.at(-1);
+  return last?.stopReason === "error" ? { message: String(last.errorMessage ?? "").slice(0, FAILURE_LIMIT) } : null;
 }
 
 /** One subagent's line: a spawn the parent dispatched, then its own session's turns. */
@@ -801,6 +810,7 @@ export default function hide(pi) {
     if (!root(ctx)) return;
     // A turn whose reply never came leaves its letters pending in Hide for the next prompt.
     state.written = [];
+    state.failed = failure(event);
     // An aborted run rests without being announced as finished. Pi may still retry, compact or take a queued
     // message after `agent_end`, so its turn ends at `agent_settled`; omp has no such event and ends it here.
     if (aborted(event)) setTurn(state, ctx, "idle");

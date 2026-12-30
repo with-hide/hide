@@ -345,7 +345,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 21 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 22 });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -583,6 +583,24 @@ test("the pane's session reports its turn: working from a run's start, done once
   assert.equal(turns.at(-1).input.turn, "idle");
 });
 
+// Pi 1.9.1 and omp 19.4.11 end a refused run with the provider's words in its last answer (2026-12-30).
+test("a turn that failed says why with its end, and the next one says nothing of it", async () => {
+  const host = await extension();
+  await started(host, "");
+  answer({ prompt: { context: "", letters: [] }, turn: { reported: true } });
+  const ended = async (messages) => {
+    await host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+    await host.emit("agent_end", { type: "agent_end", messages }, context("agent_end"));
+    await host.emit("agent_settled", { type: "agent_settled" }, context("agent_end"));
+  };
+  const errorMessage = "429 The usage limit has been reached (type=usage_limit_reached)";
+  await ended([{ role: "assistant", stopReason: "error", content: [], errorMessage }]);
+  await until("turn", 1, (input) => input.turn === "done" && input.failed?.message === errorMessage);
+  await ended([{ role: "assistant", stopReason: "stop", content: [] }]);
+  await until("turn", 1, (input) => input.turn === "done" && input.failed === undefined);
+  assert.ok(made("turn").every((call) => call.input.turn === "done" || call.input.failed === undefined));
+});
+
 // A dialog over the screen takes the keys while the empty composer stays on show under it, so only this report keeps a
 // letter's bell out of it (Pi's `ui_prompt_start`, `ui_prompt_end`).
 test("an open dialog is reported as waiting for the person, and its close brings back the turn under it", async () => {
@@ -803,7 +821,7 @@ test("a shell call that hands a result to the system opener is refused with the 
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
   const native_session = sample("session_start").ctx.sessionId;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: 21 });
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: 22 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -830,7 +848,7 @@ test("while a project has a protection on, file and shell calls ask the helper w
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
     const native_session = sample("session_start").ctx.sessionId;
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: 21 });
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: 22 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).

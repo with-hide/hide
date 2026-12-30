@@ -26,6 +26,8 @@ const CHILD_LIMIT = 64;
 // How long the start waits for OpenCode's server to read its settings and make its conversation, and how often it looks.
 const OPEN_BUDGET_MS = 20000;
 const OPEN_EVERY_MS = 50;
+// The longest failure a report carries, which the helper cuts to its first line.
+const FAILURE_LIMIT = 2000;
 // The prompt's file holds it as the start's own word would have.
 const PROMPT_OPTION = "--prompt=";
 
@@ -234,6 +236,8 @@ function watchPane(api) {
     // When it was last seen at work, and how OpenCode said that turn ended.
     ran: 0,
     ended: null,
+    // Why it failed, in OpenCode's words.
+    failed: undefined,
   };
   // OpenCode runs the server half once for each folder, and hands a call to the one of the folder it names.
   const folderOf = (root) => (root && api.data.session.get(root)?.location?.directory) || api.location?.directory || process.cwd();
@@ -267,7 +271,7 @@ function watchPane(api) {
   };
   const show = (root) => {
     leave();
-    Object.assign(state, { root, pane: null, counted: null, turn: "idle", rest: "idle", ran: 0, ended: null });
+    Object.assign(state, { root, pane: null, counted: null, turn: "idle", rest: "idle", ran: 0, ended: null, failed: undefined });
     state.children.clear();
     // First, so that the word says the guidance is on its way and not that there is none.
     void guide();
@@ -306,7 +310,8 @@ function watchPane(api) {
     const turn = turnOf(state, api, state.root, family);
     if (turn !== state.turn) {
       state.turn = turn;
-      reports.tell("turn", { session_id: state.root, turn, tells_cover: covered(api) !== undefined });
+      const failed = turn === "done" ? state.failed : undefined;
+      reports.tell("turn", { session_id: state.root, turn, failed, tells_cover: covered(api) !== undefined });
     }
   };
   // A throw in a terminal's timer would end the terminal.
@@ -323,6 +328,8 @@ function watchPane(api) {
       const [, execution] = /^session\.execution\.(.+)$/.exec(details?.type) ?? [];
       if (execution && data.sessionID === state.root) {
         state.ended = execution === "started" ? null : execution;
+        const { type, message } = (execution === "failed" && data.error) || {};
+        state.failed = type || message ? { kind: String(type ?? ""), message: String(message ?? "").slice(0, FAILURE_LIMIT) } : undefined;
         // A turn that fails at once is over before the next look.
         look();
       }

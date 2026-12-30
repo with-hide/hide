@@ -18,8 +18,8 @@ use crate::plugin::{Language, Plugin, PluginFile, RETIRED_OPENCODE};
 
 /// The plugin's version: the markers' and the one both halves tell the
 /// helper. Raise it when a text or the helper protocol changes.
-pub const VERSION: u32 = 1;
-const VERSION_TEXT: &str = "1";
+pub const VERSION: u32 = 2;
+const VERSION_TEXT: &str = "2";
 
 /// The oldest plugin the helper still answers, by the rule of
 /// [`crate::pi_extension::OLDEST_ANSWERED`]. OpenCode loads a changed file

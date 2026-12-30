@@ -225,14 +225,77 @@ impl HookRefusal {
             .as_deref()
             .and_then(|message| message.lines().map(str::trim).find(|line| !line.is_empty()))
             .unwrap_or(error.as_str());
-        let mut end = shown.len().min(REFUSAL_LINE_LIMIT);
-        while !shown.is_char_boundary(end) {
-            end -= 1;
-        }
         Some(Self {
             kind,
-            line: shown[..end].to_owned(),
+            line: cut_line(shown),
         })
+    }
+}
+
+/// `line`, cut to [`REFUSAL_LINE_LIMIT`].
+fn cut_line(line: &str) -> String {
+    let mut end = line.len().min(REFUSAL_LINE_LIMIT);
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    line[..end].to_owned()
+}
+
+/// Why the turn a script saw end failed, as its host said it: `kind`, the
+/// host's own name for the failure where it has one (OpenCode's
+/// `provider.quota`), and its message.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct TurnFailure {
+    pub kind: Option<String>,
+    pub message: String,
+}
+
+/// The words by which the providers behind Pi, omp, Hermes and OpenCode say
+/// that an account has used up what it may use, in a kind or a message: a
+/// plan's window (OpenAI's `usage_limit_reached`, Anthropic's refusal for a
+/// subscription), a quota, or credits that ran out.
+const USED_UP: [&str; 8] = [
+    "usage limit",
+    "usage_limit",
+    "quota",
+    "account's rate limit",
+    "out of credits",
+    "credit balance",
+    "insufficient credits",
+    "insufficient balance",
+];
+
+/// A limit of the minute, which passes by itself, says none of that.
+const PASSING: [&str; 3] = ["per minute", "per-minute", "per second"];
+
+impl From<TurnFailure> for HookRefusal {
+    fn from(failed: TurnFailure) -> Self {
+        let said = failed.message.trim();
+        let words = format!("{} {said}", failed.kind.as_deref().unwrap_or_default());
+        let words = words.to_lowercase();
+        let has = |any: &[&str]| any.iter().any(|word| words.contains(word));
+        let kind = if has(&USED_UP) && !has(&PASSING) {
+            RefusalKind::Limit
+        } else {
+            RefusalKind::Error
+        };
+        // Pi passes on the provider's answer as it came: its message is the
+        // line a person reads.
+        let answered = said
+            .find('{')
+            .and_then(|at| serde_json::from_str::<serde_json::Value>(&said[at..]).ok())
+            .and_then(|answer| {
+                ["/message", "/error/message"]
+                    .iter()
+                    .find_map(|at| answer.pointer(at)?.as_str().map(str::to_owned))
+            });
+        let line = answered.as_deref().unwrap_or(said);
+        let line = line.lines().map(str::trim).find(|line| !line.is_empty());
+        Self {
+            kind,
+            line: cut_line(line.or(failed.kind.as_deref()).unwrap_or("error")),
+        }
     }
 }
 
@@ -614,6 +677,56 @@ pub fn last_failure_at(records: &Path) -> io::Result<Option<ReportFailure>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The words each host handed its script when a stand-in refused it as a
+    /// used-up account is refused (Pi 1.9.1, omp 19.4.11, OpenCode 2.6.7,
+    /// 2026-12-30), beside failures that say nothing of the account.
+    #[test]
+    fn a_failed_turn_is_a_limit_where_the_account_is_used_up() {
+        let read = |kind: Option<&str>, message: &str| {
+            let refused = HookRefusal::from(TurnFailure {
+                kind: kind.map(str::to_owned),
+                message: message.to_owned(),
+            });
+            (refused.kind, refused.line)
+        };
+        let reached = "The usage limit has been reached";
+        let exceeded =
+            "You exceeded your current quota, please check your plan and billing details.";
+        for (kind, message, line) in [
+            (
+                None,
+                format!(r#"429: {{"type":"usage_limit_reached","message":"{reached}","resets_in_seconds":7200}}"#),
+                reached.to_owned(),
+            ),
+            (
+                None,
+                format!("429 {reached} (type=usage_limit_reached param=usage_limit_reached)"),
+                format!("429 {reached} (type=usage_limit_reached param=usage_limit_reached)"),
+            ),
+            (Some("provider.quota"), exceeded.to_owned(), exceeded.to_owned()),
+            (
+                None,
+                r#"429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit."}}"#.to_owned(),
+                "This request would exceed your account's rate limit.".to_owned(),
+            ),
+        ] {
+            assert_eq!(read(kind, &message), (RefusalKind::Limit, line));
+        }
+        for (message, line) in [
+            (
+                "503 upstream connect error\nretry",
+                "503 upstream connect error",
+            ),
+            (
+                "Quota exceeded for requests per minute",
+                "Quota exceeded for requests per minute",
+            ),
+            ("", "error"),
+        ] {
+            assert_eq!(read(None, message), (RefusalKind::Error, line.to_owned()));
+        }
+    }
 
     #[test]
     fn a_refusal_is_a_limit_only_for_rate_limit_and_keeps_one_cut_line() {
