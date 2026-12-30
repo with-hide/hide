@@ -89,6 +89,34 @@ fn every_captured_screen_reads_as_the_state_the_operator_saw() {
     assert!(checked >= 12, "the captured screens were found");
 }
 
+/// Grok's dialog says each limit of a plan in the words its program has, and
+/// one quoted in a conversation has the composer under it.
+#[test]
+fn groks_dialog_of_a_used_up_plan_is_read_by_any_of_its_titles_and_a_quoted_one_is_not() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/screens/grok/blocked-usage-limit.txt");
+    let shown = std::fs::read_to_string(path).unwrap();
+    let title = "You hit your free usage limit.";
+    assert!(shown.contains(title));
+    let rules = &builtin("grok").unwrap().screen.as_ref().unwrap().rules;
+    let read = |text: &str| {
+        let read = rules.evaluate(Input::screen(text));
+        read.is_some_and(|read| read.rule == "usage_limit_dialog")
+    };
+    for said in [
+        title,
+        "You hit your weekly limit.",
+        "You\u{2019}ve hit the credit limit for your plan.",
+        "You've hit your spending cap.",
+        "You hit your 5-hour limit.",
+    ] {
+        assert!(read(&shown.replace(title, said)), "{said}");
+    }
+    assert!(!read(&format!(
+        "{shown}  \u{256d}\u{2500}\u{2500}\u{256e}\n  \u{2502} \u{276f} \u{2502}\n  Shift+Tab:mode\n"
+    )));
+}
+
 /// The questions Hermes 1.1.1 asks before its chat that no run could open: an
 /// expensive model's, no provider's in the words of its settings, and a
 /// sandbox's old image, by the words of its source

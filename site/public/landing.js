@@ -41,6 +41,8 @@ for (const button of holds) {
 }
 
 // ---- The films, and the mission's chapters. A chapter pressed under reduced motion shows its frame and stays there. ----
+// The phone's film is upright, and so is the picture that stands until it plays.
+if (matchMedia("(max-width: 740px)").matches) for (const film of $$("video[data-tall-poster]")) film.poster = film.dataset.tallPoster;
 for (const film of $$("video[data-film]")) whileSeen(film, () => film.play().catch(() => {}), () => film.pause());
 const mission = $("#mission-film"), parts = $$(".parts button"), told = $("#mission-told"), notes = $$(".note");
 const startOf = part => Number(part.dataset.at);

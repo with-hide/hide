@@ -736,6 +736,22 @@ class Reporting(Case):
         self.end(interrupted=True)
         self.last("turn", lambda question: question["turn"] == "idle")
 
+    def test_a_turn_that_failed_says_why_with_its_end_and_the_next_one_nothing_of_it(self):
+        self.prompt()
+        # Hermes's own words for a used-up account, tried again and given up (2026-12-30).
+        answer = {"error": {"type": "usage_limit_reached", "message": "The usage limit has been reached"}}
+        error = {"type": "RateLimitError", "message": f"Error code: 429 - {answer}"}
+        for retried in range(3):
+            self.fire("api_request_error", session_id=ONE, status_code=429, retry_count=retried, error=error)
+        self.end(completed=False, failed=True, failure_class="rate_limit")
+        told = self.last("turn", lambda question: question["turn"] == "done")
+        said = {"kind": "rate_limit usage_limit_reached", "message": "The usage limit has been reached"}
+        self.assertEqual(told["failed"], said)
+        self.prompt(turn="t2")
+        self.end(completed=True, failed=False)
+        told = self.last("turn", lambda question: question["turn"] == "done" and "failed" not in question)
+        self.assertNotIn("failed", told)
+
     def test_subagents_count_for_the_conversation_that_asked_for_them_and_take_nothing_of_it(self):
         self.answer({"prompt": {"pane": "w1:p1", "context": "LETTER"}, "letters": {"context": "LATE", "letters": ["l"]}})
         self.spawn("child-a", "read app.js")

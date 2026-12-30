@@ -982,8 +982,11 @@ impl Runtime {
         else {
             return SleepStart::Skipped("not_listed");
         };
-        // Only the core's own machine gets here with one (`sleep_refusal`).
-        if crate::agent_sleep::closes_pane_when_sleeping(&agent.agent_kind) {
+        // Only the core's own machine gets here with one (`sleep_refusal`). A
+        // switch starts the next agent in this pane, so it closes none.
+        if crate::agent_sleep::closes_pane_when_sleeping(&agent.agent_kind)
+            && !self.agent_switch_runs(pane_id)
+        {
             return match self.admit_dormant_sleep(pane_id, cause, now_unix_ms) {
                 Ok(true) => SleepStart::Begun { changed: true },
                 Ok(false) => SleepStart::Skipped("closing"),

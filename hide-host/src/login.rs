@@ -264,12 +264,10 @@ mod tests {
 
     #[test]
     fn only_agents_whose_sign_in_hide_can_look_at_have_a_check() {
-        for kind in ["claude-code", "codex", "pi", "grok"] {
+        for kind in ["claude-code", "codex", "pi", "grok", "antigravity"] {
             assert!(check_of(kind).is_some(), "{kind}");
         }
-        for kind in ["omp", "antigravity"] {
-            assert!(check_of(kind).is_none(), "{kind}");
-        }
+        assert!(check_of("omp").is_none());
     }
 
     #[test]

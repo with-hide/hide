@@ -19,7 +19,8 @@ import type { AgentStartTarget } from "./agentLayout";
  * project row's `+` (PRD sidebar-titlebar-refresh D-04), and the agent kind
  * when the surface chose one, else the remembered one.
  */
-export type StartPreset = { projectId: string; kind?: ProviderKind };
+/** `agent` is the account a start was asked for: its agent, and its profile on the device that keeps it. */
+export type StartPreset = { projectId?: string; kind?: ProviderKind; agent?: { kind: ProviderKind; profile: string; deviceId: string } };
 
 /**
  * Why a start did not go: the core's own sentence, shown as sent, or a catalog

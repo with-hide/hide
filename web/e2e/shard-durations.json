@@ -264,7 +264,7 @@
   "mission-merge-owner.spec.ts › a node the plan leaves to the operator is done once its pull request is ready, and its merge is their turn": 16.3,
   "mission-presets.spec.ts › general nodes end in their preset's icon and name, a deploy node's start gate asks before it starts, and the phone draws the same (PRD node-presets B1-B3, B5, B10, B12)": 12.3,
   "mission-pull.spec.ts › a closed mission fast-forwards the checkout on its destination by its own fetch and retires its landed direct change's worktree": 10.0,
-  "mission-worker-sleep.spec.ts › a finished worker sleeps, a request letter wakes it into the same conversation, and its node's finish sleeps it again": 78.0,
+  "mission-worker-sleep.spec.ts › a finished worker sleeps, a report letter wakes it into the same conversation, and its node's finish sleeps it again": 78.0,
   "mobile-keys.spec.ts › the arrow row gives and takes its own room, keeps its state for every terminal and fits a narrow phone with larger text": 10.2,
   "mobile-keys.spec.ts › the terminal's keys reach the program as those keys, and keys tapped ahead of the answers arrive once each in order": 7.8,
   "mobile-keys.spec.ts › ■ goes ahead of the keys that wait, once and to the program it was pressed for": 7.7,

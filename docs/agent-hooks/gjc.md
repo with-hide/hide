@@ -20,7 +20,7 @@ The file has a version of its own, starting at 1.
   `/clear` keeps the session and empties what the model knows (`session_context_clear`), so the guidance and Memory's index are given again with the next prompt.
   `move_session` and `/move` put the session's file into another folder and say nothing: the first message after it does, and Hide is told the new file.
   Hide proves a session by the folder its pane started in, so a moved one keeps its state and loses its title and Sleep ([systems.md](../install/systems.md)).
-- **A turn's end.** `agent_end` ends it, as in omp.
+- **A turn's end.** `agent_end` ends it, as in omp, and gjc sends no `agent_settled`. A run the provider refused or failed ends, after gjc's own retries, with `stopReason` `error` and the provider's words in its last answer's `errorMessage`, which the extension tells as why the turn stopped; one Escape stopped ends `aborted` and rests without being announced (0.24.1, a scripted model answering 429 and 500, macOS, 2026-12-30: `tests/fixtures/pi-extension/gjc-0.24.1-stops.json`).
   One with `stopReason` `maintenance` is gjc making room in the context, and the same run goes on; a run that failed first says `agent_failed` alone.
 - **Questions.** gjc says nothing when a dialog opens.
   Its `ask` tool's question is read from the session file, where the call stands open until it is answered, and from the screen; an extension's dialog is seen on the screen alone, in the prompt's place.
@@ -68,7 +68,8 @@ The built-in tools of gjc 0.24.1; what being judged means and what no guard sees
   A reader's place carries a digest of the 4 KiB before it and the file's length (`source::window::Witness`), made of what the step read anyway and counted in its allowance, so a file written anew under the same header is read from its start; a change of older bytes alone is not seen.
   A file that ends before the place has changed too, whether it was found shorter or cut after its length was looked at, and is never one that cannot be read: a conversation open on it starts over from its newest page (`thread_cursor_stale`), on the computer and on the phone.
 
-A conversation is not carried to another profile of gjc (`hide agent switch`): its definition leaves out `[session] carries`, as Pi's and omp's do, since whether gjc opens one that was put into another account's folder was not measured.
+A conversation is not carried to another profile of gjc (`hide agent switch`): its definition leaves out `[session] carries`, since whether gjc opens one that was put into another account's folder was not measured, while Pi's and omp's were; it closes when a conversation copied alone is resumed in a second account.
+Its definition states no `[account.new]` either, since what gjc shows in a folder nobody signed in to was not measured: an account of gjc is added by naming its folder, not from the `새로 로그인` tile.
 
 A session is written by one process at a time.
 `--resume` of a session open elsewhere asks whether to fork it, or ends in a pane too narrow for the question; `--fork` works beside the open source, and a `--resume` right after its process ended opens it.

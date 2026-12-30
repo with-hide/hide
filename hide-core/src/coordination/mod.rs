@@ -343,6 +343,13 @@ pub enum Command {
         /// on the caller's own device. Part of the intent like `brief`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         beside: bool,
+        /// The operator's sidebar group, by its name, the child's tab is put
+        /// in (`hide agent spawn --group`, with-hide/hide#4265): the group of
+        /// that name in the child's checkout, made when missing. Only the
+        /// operator's own agent in a tab of its own takes one, so never with
+        /// `beside` or a parent. Part of the intent like `beside`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
         /// The mission this spawn starts a worker of, and its cap (PRD
         /// software-factory-conductor D-45). Only the core sets it, from the
         /// caller's mission; no command names it.
@@ -937,6 +944,16 @@ pub struct SpawnRecord {
     /// child of such a spawn in the caller's tab.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub beside: bool,
+    /// The operator's sidebar group the spawn named for its tab
+    /// (`Command::Spawn::group`), part of the intent; none on a spawn that
+    /// named none and every earlier record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The pane whose tab went in `group`, or that the operator put
+    /// somewhere first: from then on the tab is theirs to move. The group is
+    /// owed again only when the start takes another pane (`owes_group`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grouped: Option<String>,
     /// When the spawn was reserved; a record written before it existed has
     /// 0.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -1026,6 +1043,13 @@ impl SpawnRecord {
         self.path.is_some() && self.pane.is_some()
     }
 
+    /// Whether the tab of the pane the start took still goes in the group it
+    /// named (`Runtime::place_grouped_spawns`). A start that has not
+    /// recorded its place may still replace the pane it names.
+    pub(crate) fn owes_group(&self) -> bool {
+        self.group.is_some() && self.placed() && self.grouped != self.pane
+    }
+
     /// Whether the start is still going while it has no child: the core
     /// still carries it, as the run that holds the start line now
     /// (`running`, [`executor::running`]) or as a wait that owes its
@@ -1039,6 +1063,34 @@ impl SpawnRecord {
         !self.completed
             && self.child.is_none()
             && (running == Some(self.id.as_str()) || identity_wait::owes(ledger, &self.id))
+    }
+
+    /// The spawn this record was reserved for, asked again by its parent: the
+    /// same intent, so a start that failed goes on from what the record
+    /// holds. The mission's and the plan's admissions, which only the core
+    /// sets, are left out, as they are of a command read back from a file.
+    pub(crate) fn command(&self) -> Command {
+        Command::Spawn {
+            parent: self.mode.responsibility(&self.parent),
+            machine: self.machine.clone(),
+            name: self.name.clone(),
+            intent: self.intent.clone(),
+            kind: self.kind.clone(),
+            repo: Some(self.repo.clone()),
+            branch: self.branch().map(str::to_owned),
+            path: self.requested_path.clone(),
+            args: self.args.clone(),
+            launch: self.launch.clone(),
+            profile: self.profile.clone(),
+            task: self.task.clone(),
+            brief: self.brief.clone(),
+            beside: self.beside,
+            group: self.group.clone(),
+            mission: None,
+            plan_node: None,
+            plan: None,
+            pick: None,
+        }
     }
 
     /// The branch the child's worktree has out; none when the child works
@@ -1304,6 +1356,13 @@ pub(crate) enum Mutation {
     /// The pane [`Mutation::Place`] named never ran: the record names no
     /// pane again, unless it names another one by now.
     Withdraw {
+        id: String,
+        pane: String,
+    },
+    /// The tab of the spawn's pane `pane` is in the group the spawn named,
+    /// or the operator put it somewhere first (`SpawnRecord::grouped`). Only
+    /// Hide's own identity says it, from the step that places it.
+    Grouped {
         id: String,
         pane: String,
     },
@@ -2054,6 +2113,7 @@ pub(crate) fn agent_view(
         origin_tool: origin_tool(record, ledger),
         project: record.project.clone(),
         profile: sleeping.profiles.get(&record.id).cloned(),
+        group_unplaced: None,
         runtime,
         // Only a running agent has a connection; a sleeping one has none
         // until it wakes, and one in its background none while its
@@ -2335,6 +2395,7 @@ pub(crate) fn apply_with(
                 task,
                 brief,
                 beside,
+                group,
                 mission,
                 plan,
                 ..
@@ -2435,6 +2496,7 @@ pub(crate) fn apply_with(
                     || record.profile != *profile
                     || !record.asked_with(brief.as_deref())
                     || record.beside != *beside
+                    || record.group != *group
                     || !task_agrees
                 {
                     return Err("intent_conflict".into());
@@ -2487,6 +2549,8 @@ pub(crate) fn apply_with(
                 brief_input: None,
                 launch_words: Vec::new(),
                 beside: *beside,
+                group: group.clone(),
+                grouped: None,
                 reserved_at_unix_ms: now,
                 profile: profile.clone(),
                 started_profile: None,
@@ -2787,6 +2851,18 @@ pub(crate) fn apply_with(
                 .iter()
                 .find(|record| &record.id == id)
                 .ok_or("spawn_unavailable")?;
+            Ok(json!(record))
+        }
+        Mutation::Grouped { id, pane } => {
+            if !caller.hide_itself() {
+                return Err("caller_identity_conflict".into());
+            }
+            let record = ledger
+                .spawns
+                .iter_mut()
+                .find(|record| &record.id == id)
+                .ok_or("spawn_unavailable")?;
+            record.grouped = Some(pane.clone());
             Ok(json!(record))
         }
         Mutation::Typed { id, profile } => {
@@ -4089,6 +4165,9 @@ pub(crate) struct Rebind {
     /// The engine's own id of the woken pane, which a local actor spells the same.
     pub(crate) pane: String,
     pub(crate) terminal_id: Option<String>,
+    /// The session as the engine names it now, where that changed: a
+    /// conversation named by its file has another path in another account.
+    pub(crate) session: Option<String>,
 }
 
 /// Points each registration at the pane that woke it, with the letters,
@@ -4123,6 +4202,9 @@ pub(crate) fn rebind(
         }
         let old_pane = std::mem::replace(&mut record.pane, rebind.pane.clone());
         record.terminal_id.clone_from(&rebind.terminal_id);
+        if let Some(session) = &rebind.session {
+            record.session.clone_from(session);
+        }
         record.actor = rebind.to.clone();
         for letter in &mut ledger.letters {
             if names(letter.to.as_deref(), &letter.recipient, id, &rebind.from) {
@@ -4661,6 +4743,7 @@ mod tests {
             task: None,
             brief: None,
             beside: false,
+            group: None,
             profile: None,
         }
     }
@@ -7876,6 +7959,7 @@ mod tests {
             },
             pane: pane.into(),
             terminal_id: None,
+            session: None,
         }
     }
 
@@ -8514,6 +8598,8 @@ mod tests {
             brief_input: None,
             launch_words: Vec::new(),
             beside: false,
+            group: None,
+            grouped: None,
             reserved_at_unix_ms: 1,
             profile: None,
             started_profile: None,

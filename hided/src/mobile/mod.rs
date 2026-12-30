@@ -520,8 +520,18 @@ struct LivePhone {
     /// Its bundle shows the agents' usage.
     usage: bool,
     close: Arc<Notify>,
+    /// Why it ended, told as it goes (`Mobile::unregister`).
+    ended: phone::Ended,
     /// When it registered, so a phone's newest connection wins.
     since: u64,
+}
+
+impl LivePhone {
+    /// Asks its loop to close it, which tells the phone.
+    fn end(&self, reason: &'static str) {
+        self.ended.because(reason);
+        self.close.notify_one();
+    }
 }
 
 /// What the phones show now, as the core is told it (`phone_viewing`).
@@ -1674,6 +1684,9 @@ impl Mobile {
                 }
             }
             self.expire_pairing();
+            self.config
+                .attachments
+                .expire_left(std::time::Instant::now());
             if pending_pass
                 .as_ref()
                 .is_some_and(tokio::task::JoinHandle::is_finished)
@@ -2116,7 +2129,7 @@ impl Mobile {
                 .values()
                 .filter(|live| live.phone_id == phone_id)
             {
-                live.close.notify_one();
+                live.end("revoked");
             }
             self.roads_changed();
         }
@@ -2124,7 +2137,7 @@ impl Mobile {
         self.wake.notify_one();
     }
 
-    fn close_phones(&self, reason: &str) {
+    fn close_phones(&self, reason: &'static str) {
         let live = self.live();
         if !live.is_empty() {
             hide_core::diagnostic!(json!({
@@ -2132,7 +2145,7 @@ impl Mobile {
             }));
         }
         for phone in live.values() {
-            phone.close.notify_one();
+            phone.end(reason);
         }
     }
 
@@ -2240,7 +2253,13 @@ impl Mobile {
         self.lock().phones.get(id).cloned()
     }
 
-    pub fn register(&self, connection: u64, phone_id: &str, road: Road) -> Arc<Notify> {
+    fn register(
+        &self,
+        connection: u64,
+        phone_id: &str,
+        road: Road,
+        ended: phone::Ended,
+    ) -> Arc<Notify> {
         let close = Arc::new(Notify::new());
         {
             let mut live = self.live();
@@ -2256,7 +2275,7 @@ impl Mobile {
             while own.len() >= CONNECTIONS_PER_PHONE {
                 let (_, oldest) = own.remove(0);
                 if let Some(phone) = live.get(&oldest) {
-                    phone.close.notify_one();
+                    phone.end("replaced");
                 }
             }
             live.insert(
@@ -2268,6 +2287,7 @@ impl Mobile {
                     thread: None,
                     usage: false,
                     close: Arc::clone(&close),
+                    ended,
                     since: now_ms(),
                 },
             );
@@ -2285,7 +2305,7 @@ impl Mobile {
         self.set_start_sheet(connection, false);
         // The files a phone uploaded that no reply committed go with its
         // connection, as a desktop window's do.
-        self.config.attachments.release(connection);
+        let cut = self.config.attachments.release(connection);
         let removed = self.live().remove(&connection);
         if removed
             .as_ref()
@@ -2297,6 +2317,7 @@ impl Mobile {
             self.lock().phones.touch(&phone.phone_id, now_ms());
             hide_core::diagnostic!(json!({
                 "component": "mobile_phone", "kind": "phone.disconnected", "phone_id": phone.phone_id,
+                "road": phone.road.as_str(), "reason": phone.ended.reason(), "uploads_unfinished": cut,
             }));
         }
         self.publish();

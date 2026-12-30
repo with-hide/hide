@@ -22,12 +22,15 @@ The stages a reply attaches go in its `input` as `stages`, at most eight and eac
 Pacing keeps every hop inside its cap without a new limit:
 
 - A chunk frame is at most 16,128 bytes of JSON (12,000 bytes as 16,000 of base64 and 128 for the rest), under the 16 KiB phone message hided reads (`phone::MAX_FRAME`), and so one envelope.
-- The phone keeps at most four upload frames (`WINDOW`) out that hided has not answered, of every kind and whichever file they name, half the eight frames hided takes from one phone before it reads them (`relay::INBOUND_QUEUE`), so a ping and a request always fit beside them; a cancel waits for a place like any other frame, and the next file begins only once there is one, so a cancel never opens a second window beside the frames still out.
+- The phone keeps at most four upload frames (`WINDOW`) out that hided has not answered, of every kind and whichever file they name, half the eight frames hided takes from one phone before it reads them (`relay::INBOUND_QUEUE`), so a ping, a request and the phone's `ack`s, sent one for a burst ([Who paces what](routing.md#who-paces-what)), fit beside them (with a dictation's two frames beside an upload they may not); a cancel waits for a place like any other frame, and the next file begins only once there is one, so a cancel never opens a second window beside the frames still out.
 - Four frames are about 64 KiB in the phone's socket, far under the 1 MiB the phone's relay socket buffers before it refuses a send (`send_limit`, `web/src/mobile/relaySocket.ts`).
 - Every chunk is charged to the room's 1 GiB a day as any frame is; when it is spent the relay closes the phone with `daily_limit`, the phone marks every file not yet in as failed with one line that says the day's budget is used up, and it does not retry.
 
 One file uploads at a time, in the order it was picked.
-A lost connection releases the stages that phone uploaded and no reply committed, as a desktop window's are released (`Attachments::release`), so after the phone is back it uploads every file on its bar that was in or on its way again under new stages; a file whose upload failed waits for a press on it.
+A lost connection releases the stages still on their way, as a desktop window's are released (`Attachments::release`), so after the phone is back it uploads those again under new stages, those of a message that waits for the link too.
+A stage the phone had finished stays on the computer for ten minutes from the loss (`LEFT_KEPT`), within the staging caps, where what a phone left goes before any file that is held: the phone names it again with the same `attach_begin`, and hided answers `attach_ack {stage, done: true}` when it holds that stage from that phone with that name and size, so no byte of it crosses again (`Attachments::begin_phone`).
+The phone sends no chunk of such a stage until the answer: `begun` (a computer that no longer holds it, or one before this) uploads it as a new file, and `failed` uploads it under a new stage.
+Three links lost in a row under an upload, with no file up whole in between, stop the uploads (`MAX_CUTS` in `web/src/mobile/uploads.ts`), so a link that cannot carry a file does not spend the room's day on it; a file whose upload stopped or failed waits for a press on it.
 
 ## The sound a phone dictates
 

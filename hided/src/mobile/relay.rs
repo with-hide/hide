@@ -464,6 +464,14 @@ impl Drop for Published<'_> {
 struct Peer {
     inbound: mpsc::Sender<Vec<u8>>,
     task: AbortHandle,
+    ended: phone::Ended,
+}
+
+impl Peer {
+    fn end(self, reason: &'static str) {
+        self.ended.because(reason);
+        self.task.abort();
+    }
 }
 
 /// One relay link, made and then served until it fails, or until the relay is
@@ -583,13 +591,16 @@ async fn serve_link(
                                 Some(Message::Text(ClientMessage::Close { connection }.encode()?.into()))
                             } else {
                                 let (tx, rx) = mpsc::channel(INBOUND_QUEUE);
-                                let task = tasks.spawn(serve(Arc::clone(mobile), Arc::clone(&keys), connection, rx, outgoing.clone(), Road::Relay));
-                                peers.insert(connection, Peer { inbound: tx, task });
+                                let ended = phone::Ended::default();
+                                let task = tasks.spawn(serve(Arc::clone(mobile), Arc::clone(&keys), connection, rx, outgoing.clone(), Road::Relay, ended.clone()));
+                                peers.insert(connection, Peer { inbound: tx, task, ended });
                                 None
                             }
                         }
                         ServerMessage::PeerLeft { connection } => {
-                            if let Some(peer) = peers.remove(&connection) { peer.task.abort(); }
+                            // The phone closed it, its network went, or the
+                            // relay let it go: the relay says no more here.
+                            if let Some(peer) = peers.remove(&connection) { peer.end("phone_left"); }
                             None
                         }
                         // Answers an id this link sent; one it never sent, or
@@ -606,7 +617,7 @@ async fn serve_link(
                         if let Some(peer) = peers.get(&connection)
                             && peer.inbound.try_send(bytes.to_vec()).is_err() {
                             diagnostic(Some(connection), "receive_limit");
-                            if let Some(peer) = peers.remove(&connection) { peer.task.abort(); }
+                            if let Some(peer) = peers.remove(&connection) { peer.end("receive_limit"); }
                             Some(Message::Text(ClientMessage::Close { connection }.encode()?.into()))
                         } else { None }
                     }
@@ -656,7 +667,8 @@ async fn serve_link(
 
 /// One phone's session on `road`: the Noise responder handshake, the first
 /// credential message within one budget, then the phone loop. `connection`
-/// is the carrier's number for it, which the prologue binds.
+/// is the carrier's number for it, which the prologue binds, and `ended` is
+/// where the carrier says why it stops the session.
 pub(super) async fn serve(
     mobile: Arc<Mobile>,
     keys: Arc<Keys>,
@@ -664,6 +676,7 @@ pub(super) async fn serve(
     mut inbound: mpsc::Receiver<Vec<u8>>,
     outbound: mpsc::Sender<Output>,
     road: Road,
+    ended: phone::Ended,
 ) -> u32 {
     let authenticate_by = tokio::time::Instant::now() + PHONE_AUTH_DEADLINE;
     let result = async {
@@ -682,6 +695,7 @@ pub(super) async fn serve(
         .await
         .map_err(|_| Error::Timeout)??;
         let mut socket = phone::Socket::new(session, inbound, outbound.clone(), connection, road);
+        socket.ended = ended;
         let first = tokio::time::timeout_at(authenticate_by, socket.recv())
             .await
             .map_err(|_| Error::Timeout)?;

@@ -256,7 +256,9 @@ pub(super) fn edit_letter(runtime: &mut Runtime, id: &str, edit: impl FnOnce(&mu
 
 /// B1: a letter to a registered agent asleep in its pane is taken by the
 /// store, pending, by its registration id and by the pane it sleeps in,
-/// where it was refused `target_unavailable` before.
+/// where it was refused `target_unavailable` before. One that wakes no one
+/// says so to its sender, and what reads it, in the answer to the send and
+/// while it waits (with-hide/hide#4635); one that wakes it says nothing.
 #[test]
 fn a_letter_to_a_sleeping_agent_is_taken_and_waits() {
     let root = tempfile::tempdir().unwrap();
@@ -275,51 +277,72 @@ fn a_letter_to_a_sleeping_agent_is_taken_and_waits() {
     )
     .unwrap();
     runtime.lock().unwrap().install_delivery_client(client);
-    for (target, intent) in [("agent-2", "by-id"), (WORKER, "by-pane")] {
+    let run = |command| {
         let prepared = runtime
             .lock()
             .unwrap()
-            .prepare_delivery(
-                crate::node::TEST_NODE,
-                LEAD,
-                &context,
-                None,
-                crate::delivery::Command::Send {
-                    target: target.into(),
-                    intent: intent.into(),
-                    body: "Fix the next bug".into(),
-                    kind: "report".into(),
-                    now: false,
-                    force: false,
-                },
-            )
+            .prepare_delivery(crate::node::TEST_NODE, LEAD, &context, None, command)
             .unwrap();
-        let sent = prepared.run(std::time::Duration::from_secs(10)).unwrap();
+        prepared.run(std::time::Duration::from_secs(10)).unwrap()
+    };
+    let send = |target: &str, intent: &str, kind: &str| {
+        run(crate::delivery::Command::Send {
+            target: target.into(),
+            intent: intent.into(),
+            body: "Fix the next bug".into(),
+            kind: kind.into(),
+            now: false,
+            force: false,
+        })
+    };
+    for (target, intent) in [("agent-2", "by-id"), (WORKER, "by-pane")] {
+        let sent = send(target, intent, "progress");
         assert_eq!(sent["state"], "pending");
         assert_eq!(sent["recipient"]["pane_id"], WORKER);
+        let waits = sent["waits"].as_str().expect("what the sender is told");
+        assert!(
+            waits.contains("is asleep") && waits.contains("next wake"),
+            "{waits}"
+        );
+        let id = sent["id"].as_str().unwrap().to_owned();
+        let show = || run(crate::delivery::Command::Show { id: id.clone() });
+        assert_eq!(show()["waits"], waits);
+        run(crate::delivery::Command::Cancel { id: id.clone() });
+        assert!(show().get("waits").is_none(), "it waits no more");
     }
-    // A report wakes no one (B3).
-    let mut guard = runtime.lock().unwrap();
-    guard.drive_letter_wakes();
-    assert_eq!(phase(&guard, WORKER), Some(SleepPhase::Sleeping));
+    // A progress letter wakes no one (B3).
+    send("agent-2", "news", "progress");
+    runtime.lock().unwrap().drive_letter_wakes();
+    assert_eq!(
+        phase(&runtime.lock().unwrap(), WORKER),
+        Some(SleepPhase::Sleeping)
+    );
+    assert!(send("agent-2", "done", "report").get("waits").is_none());
+
+    let mut awake = live(session("w-order:t1", Some("idle")));
+    let news = letter(&mut awake, WORKER, "progress");
+    assert!(awake.letter_told(&news, &actor(LEAD)).is_none(), "awake");
 }
 
-/// B2, B3: a `report` or `progress` letter leaves its recipient asleep; a
-/// `request` wakes it with its conversation resumed, and more letters to it
-/// while it wakes start no second wake.
+/// B2, B3: a `progress` letter leaves its recipient asleep; a `report`,
+/// which says work is finished, wakes it with its conversation resumed as a
+/// `request` or a `block` does (operator decision 2026-12-30,
+/// with-hide/hide#4635), and more letters to it while it wakes start no
+/// second wake.
 #[test]
-fn a_request_wakes_a_sleeping_agent_and_a_report_waits() {
-    let mut runtime = sleepers(&[WORKER]);
-    letter(&mut runtime, WORKER, "report");
-    letter(&mut runtime, WORKER, "progress");
-    runtime.drive_letter_wakes();
-    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
-    letter(&mut runtime, WORKER, "request");
-    assert!(runtime.drive_letter_wakes());
-    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
-    letter(&mut runtime, WORKER, "block");
-    assert!(!runtime.drive_letter_wakes());
-    assert_eq!(runtime.letter_wakes_running(), 1);
+fn a_report_wakes_a_sleeping_agent_as_a_request_does_and_a_progress_waits() {
+    for kind in ["report", "request", "block"] {
+        let mut runtime = sleepers(&[WORKER]);
+        letter(&mut runtime, WORKER, "progress");
+        runtime.drive_letter_wakes();
+        assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
+        letter(&mut runtime, WORKER, kind);
+        assert!(runtime.drive_letter_wakes(), "{kind}");
+        assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking), "{kind}");
+        letter(&mut runtime, WORKER, "report");
+        assert!(!runtime.drive_letter_wakes());
+        assert_eq!(runtime.letter_wakes_running(), 1);
+    }
 }
 
 /// A request nobody takes in wakes its recipient once: after the agent
@@ -400,7 +423,7 @@ fn letter_wakes_run_four_at_a_time_in_the_order_the_letters_came() {
 #[test]
 fn a_failed_letter_wake_leaves_its_requests_pending_and_the_next_one_tries_again() {
     let mut runtime = sleepers(&[WORKER]);
-    let report = letter(&mut runtime, WORKER, "report");
+    let progress = letter(&mut runtime, WORKER, "progress");
     let request = letter(&mut runtime, WORKER, "request");
     runtime.drive_letter_wakes();
     runtime.ingest_agent_wake(
@@ -418,7 +441,7 @@ fn a_failed_letter_wake_leaves_its_requests_pending_and_the_next_one_tries_again
         failed.get(&request).map(String::as_str),
         Some(crate::agent_sleep_engine::WAKE_FOLDER_MISSING)
     );
-    assert!(!failed.contains_key(&report));
+    assert!(!failed.contains_key(&progress));
     let ledger = runtime.delivery_state().unwrap();
     let waiting = ledger
         .letters
@@ -1191,10 +1214,10 @@ fn a_reported_child_waits_for_its_own_working_child() {
     assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
 }
 
-/// The child's next letter to its parent that is not a report, or a
-/// `request` or `block` sent to it before it sleeps, drops its report's
+/// The child's next letter to its parent that is not a report, or a letter
+/// sent to it before it sleeps that would wake it asleep, drops its report's
 /// mark, and so does any letter of the parent's while the child waits on
-/// its answer; another letter to it (a report or a progress) leaves it.
+/// its answer; a progress letter to it otherwise leaves it.
 #[test]
 fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
     let mut runtime = live(session("w-order:t1", Some("working")));
@@ -1204,28 +1227,25 @@ fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
         letter_from(&mut runtime, WORKER, LEAD, kind);
         assert!(marks(&runtime).is_empty(), "its {kind} to its parent");
     }
-    for kind in ["request", "block"] {
+    for kind in ["request", "block", "report"] {
         letter_from(&mut runtime, WORKER, LEAD, "report");
         letter(&mut runtime, WORKER, kind);
         assert!(marks(&runtime).is_empty(), "a {kind} to it");
     }
     // The child's requests above still wait on its parent's answer, which
     // any letter of the parent's is (`Ledger::wakes`): a child that waits
-    // on no answer of its parent keeps its mark through a report or a
-    // progress letter, and loses it to the answer its request waits on.
+    // on no answer of its parent keeps its mark through a progress letter,
+    // and loses it to the answer its request waits on.
     let mut runtime = live(session("w-order:t1", Some("working")));
     letter_from(&mut runtime, WORKER, LEAD, "report");
-    let report = letter(&mut runtime, WORKER, "report");
     let progress = letter(&mut runtime, WORKER, "progress");
     assert_eq!(marks(&runtime), ["agent-2"]);
     // Taken in first: a letter still waiting for the child when it asks
     // would be its request's answer at once (`mailbox::link_answers`).
-    for id in [&report, &progress] {
-        edit_letter(&mut runtime, id, |letter| {
-            letter.state = State::Delivered;
-            letter.hook_confirmed = Some(true);
-        });
-    }
+    edit_letter(&mut runtime, &progress, |letter| {
+        letter.state = State::Delivered;
+        letter.hook_confirmed = Some(true);
+    });
     letter_from(&mut runtime, WORKER, LEAD, "request");
     letter_from(&mut runtime, WORKER, LEAD, "report");
     assert_eq!(marks(&runtime), ["agent-2"]);
@@ -1238,8 +1258,8 @@ fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
 
 /// The parent's `hide letter reply` to its child's report, which waited on
 /// no answer, wakes the child Hide put to sleep after that report, while a
-/// report of the parent's to it waits for the next wake (B3): a reply
-/// answers what its recipient said, so it reaches the child asleep as it
+/// progress letter to it waits for the next wake (B3): a reply answers what
+/// its recipient said, so it reaches the child asleep as it
 /// would awake (the incident of mission-174, 2026-12-21: a worker's report
 /// asked for a decision, it slept 26 seconds later, and its Conductor's
 /// reply waited four hours).
@@ -1250,12 +1270,12 @@ fn a_reply_to_its_report_wakes_the_child_that_report_put_to_sleep() {
     runtime.sleep_finished_mission_agents(unix_milliseconds());
     runtime.ingest_agent_sleep_end(WORKER, Ok(4));
     assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
-    letter(&mut runtime, WORKER, "report");
+    letter(&mut runtime, WORKER, "progress");
     runtime.drive_letter_wakes();
     assert_eq!(
         phase(&runtime, WORKER),
         Some(SleepPhase::Sleeping),
-        "a report to it"
+        "a progress letter to it"
     );
     reply(&mut runtime, LEAD, &report);
     assert!(runtime.drive_letter_wakes());
@@ -1263,14 +1283,14 @@ fn a_reply_to_its_report_wakes_the_child_that_report_put_to_sleep() {
 }
 
 /// The parent's reply to its child's report, landing before the child
-/// sleeps, drops the report's mark, so the child reads it awake; a report
-/// of the parent's to it leaves the mark.
+/// sleeps, drops the report's mark, so the child reads it awake; a progress
+/// letter to it leaves the mark.
 #[test]
 fn a_reply_to_its_report_before_the_child_sleeps_keeps_it_awake() {
     let mut runtime = live(session("w-order:t1", Some("working")));
     let report = letter_from(&mut runtime, WORKER, LEAD, "report");
-    letter(&mut runtime, WORKER, "report");
-    assert_eq!(marks(&runtime), ["agent-2"], "a report to it");
+    letter(&mut runtime, WORKER, "progress");
+    assert_eq!(marks(&runtime), ["agent-2"], "a progress letter to it");
     reply(&mut runtime, LEAD, &report);
     assert!(marks(&runtime).is_empty());
     show(&mut runtime, session("w-order:t1", Some("idle")));
@@ -1326,61 +1346,6 @@ fn letters_saved_together_are_read_in_the_order_they_were_sent() {
         &[(WORKER, LEAD, "progress"), (WORKER, LEAD, "report")],
     );
     assert_eq!(marks(&runtime), ["agent-2"]);
-}
-
-/// The operator's Done on a person's turn the child declared after its
-/// report would wake it asleep, so it drops the report's mark as a
-/// `request` does; another report of the operator's leaves it.
-#[test]
-fn the_operators_done_on_a_childs_turn_drops_its_reports_mark() {
-    use crate::coordination::human_turn::HumanKind;
-    let mut runtime = live(session("w-order:t1", Some("working")));
-    letter_from(&mut runtime, WORKER, LEAD, "report");
-    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
-    crate::coordination::apply(
-        &mut ledger,
-        &actor(WORKER),
-        &crate::coordination::Mutation::AskHuman {
-            turn: Some((HumanKind::Auth, "github.com/login".into())),
-        },
-        unix_milliseconds(),
-    )
-    .unwrap();
-    runtime.publish_delivery(Arc::new(ledger), true);
-    assert_eq!(marks(&runtime), ["agent-2"], "its turn alone drops nothing");
-    let operator = |runtime: &mut Runtime, intent: &str| {
-        let mut ledger = (*runtime.delivery_state().unwrap()).clone();
-        let letter = crate::delivery::mailbox::send(
-            &mut ledger,
-            &Actor::operator(crate::node::TEST_NODE),
-            &actor(WORKER),
-            intent,
-            "운영자가 처리함: 인증",
-            "report",
-            None,
-            unix_milliseconds(),
-        )
-        .unwrap();
-        runtime.publish_delivery(Arc::new(ledger), true);
-        letter
-    };
-    let comment = operator(&mut runtime, "view-feedback:1");
-    assert!(!comment.wakes_a_sleeper());
-    assert_eq!(marks(&runtime), ["agent-2"], "a View's comment");
-    let turn = runtime
-        .delivery_state()
-        .unwrap()
-        .human_turns
-        .values()
-        .next()
-        .unwrap()
-        .clone();
-    let done = operator(
-        &mut runtime,
-        &crate::coordination::human_turn::done_intent(&turn),
-    );
-    assert!(done.wakes_a_sleeper());
-    assert!(marks(&runtime).is_empty(), "the operator's Done");
 }
 
 /// A reported child whose pull request's checks still run is at work: it
@@ -1713,11 +1678,11 @@ fn hide_agent_sleep_takes_a_workers_successor_from_its_conductor() {
     );
 }
 
-/// PRD hide-plan-delegate B6: a `request` that would wake a sleeping plan
-/// child, or a reply to its `report` or `request`, while its main's plans
-/// already have three children awake is refused before the store keeps it;
-/// with a place free, as a `report` that wakes no one, or as a retry of a
-/// reply the store kept, the letter goes as before.
+/// PRD hide-plan-delegate B6: a letter that would wake a sleeping plan
+/// child (a `request`, a `report`, or a reply to its `report` or `request`)
+/// while its main's plans already have three children awake is refused before
+/// the store keeps it; with a place free, as a `progress` that wakes no one,
+/// or as a retry of a reply the store kept, the letter goes as before.
 #[test]
 fn a_letter_waking_a_sleeping_plan_child_past_its_mains_cap_is_refused() {
     let (mut runtime, _views) = views(sleepers(&[WORKER]));
@@ -1809,7 +1774,8 @@ fn a_letter_waking_a_sleeping_plan_child_past_its_mains_cap_is_refused() {
     assert_eq!(send(&mut runtime, "request"), full);
     assert_eq!(answer(&mut runtime, &report), full, "a reply to its report");
     assert_eq!(answer(&mut runtime, &asked), full, "a reply to its request");
-    assert_eq!(send(&mut runtime, "report"), "delivery_unavailable");
+    assert_eq!(send(&mut runtime, "report"), full);
+    assert_eq!(send(&mut runtime, "progress"), "delivery_unavailable");
     // The refused reply changed nothing, so the same command goes through
     // once a child ended.
     ledger.agents.last_mut().unwrap().ended = true;
@@ -3104,6 +3070,130 @@ fn exited(shown: &mut SessionSnapshotPayload) {
     for pane in panes.filter(|pane| pane.pane_id == WORKER) {
         pane.no_agent = Some(crate::session_sync::NoAgent::Exited);
     }
+}
+
+/// An agent whose sleep closes its pane (Pi, omp, Grok) moves in that pane as
+/// any other does, to another account of its own or its work to another
+/// agent: the pane never closes, and it wakes there with its conversation.
+#[test]
+fn an_agent_whose_sleep_closes_its_pane_moves_in_that_pane() {
+    for kind in ["pi", "omp", "grok"] {
+        for (profile, other) in [("p-spare", None), ("default", Some("codex"))] {
+            let (mut runtime, _views, mut shown) = worker_at_its_limit(false);
+            let node = runtime.node.to_string();
+            let mut kit = runtime.kit_state(&node);
+            kind.clone_into(&mut kit.profiles.as_mut().unwrap().profiles[0].kind);
+            runtime.set_kit_state(&node, kit);
+            let worker = worker_in(&mut shown);
+            worker.agent = Some(kind.to_owned());
+            worker.facts = Some(crate::request_view::RowFacts {
+                native_session_id: Some(native(WORKER)),
+                ..Default::default()
+            });
+            show(&mut runtime, shown);
+            let press = serde_json::json!({"pane_id": WORKER, "profile": profile, "agent": other});
+            assert!(runtime.request_agent_continue(serde_json::from_value(press).unwrap()));
+            assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending), "{kind}");
+            let sleeps = &runtime.snapshot.ui_state.agent_sleep;
+            assert!(sleeps.dormant.is_empty(), "{kind}: its pane stays");
+
+            runtime.ingest_agent_sleep_end(WORKER, Ok(4));
+            assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking), "{kind}");
+            let carried = &runtime.snapshot.ui_state.agent_sleep.carried;
+            if other.is_some() {
+                assert!(carried.is_empty(), "{kind}: nothing is copied");
+            } else {
+                assert_eq!(wakes_on(&runtime), (Some("spare"), true), "{kind}");
+                assert_eq!(carried, &[native(WORKER)], "{kind}");
+            }
+        }
+    }
+}
+
+/// A session file's name in the account folder `account`, as Pi names one.
+fn pi_file(account: &str, id: &str) -> String {
+    format!("{account}/sessions/--repo--/2026-12-30T05-08-33-883Z_{id}.jsonl")
+}
+
+/// Makes registration `id` a Pi's in the conversation file `file`, and has the
+/// agent in `pane` of `shown` report the file `now` from the same terminal.
+fn pi_reports(
+    runtime: &mut Runtime,
+    shown: &mut SessionSnapshotPayload,
+    (id, pane): (&str, &str),
+    file: &str,
+    now: &str,
+) {
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    let mut records = ledger.agents.iter_mut();
+    let record = records.find(|record| record.id == id).unwrap();
+    record.session = file.to_owned();
+    record.terminal_id = Some("terminal".to_owned());
+    record.actor.kind = "pi".to_owned();
+    record.actor.session = crate::engine::tokens::session_digest(file);
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    let mut agents = shown.agents.iter_mut();
+    let agent = agents
+        .find(|agent| agent.pane_id.as_deref() == Some(pane))
+        .unwrap();
+    agent.agent = Some("pi".to_owned());
+    agent.agent_session = Some(crate::sidebar::SessionAgentSessionPayload {
+        kind: "path".to_owned(),
+        value: now.to_owned(),
+    });
+    agent.lineage_session = crate::engine::tokens::session_digest(now);
+    for shown in shown.panes.iter_mut().filter(|shown| shown.pane_id == pane) {
+        shown.terminal_id = Some("terminal".to_owned());
+    }
+}
+
+/// Pi and omp name their conversation by its file, which has another path in
+/// the account it was carried to: the agent's registration goes on with it, and
+/// another conversation in the pane is another agent's as ever.
+#[test]
+fn a_registration_follows_its_conversation_into_the_other_accounts_folder() {
+    let digest = |path: &str| crate::engine::tokens::session_digest(path);
+    let here = pi_file("/accounts/own", "one");
+    for (id, follows) in [("one", true), ("two", false)] {
+        let now = pi_file("/accounts/work", id);
+        let (mut runtime, _views, mut shown) = worker_at_its_limit(false);
+        pi_reports(&mut runtime, &mut shown, ("agent-2", WORKER), &here, &now);
+        show(&mut runtime, shown);
+
+        let rebinds = runtime.delivery_registration_rebinds();
+        assert_eq!(rebinds.contains_key("agent-2"), follows, "{now}");
+        assert!(!follows || runtime.delivery_successions().is_empty());
+        let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+        crate::coordination::rebind(&mut ledger, &rebinds);
+        let mut records = ledger.agents.iter();
+        let record = records.find(|record| record.id == "agent-2").unwrap();
+        let session = if follows { &now } else { &here };
+        assert_eq!(
+            (&record.session, &record.actor.session),
+            (session, &digest(session))
+        );
+    }
+}
+
+/// A child that sleeps while its Pi parent moves to another account stays that
+/// parent's child.
+#[test]
+fn a_sleeping_child_stays_its_parents_when_the_parent_moves_accounts() {
+    let digest = |path: &str| crate::engine::tokens::session_digest(path);
+    let here = pi_file("/accounts/own", "one");
+    let now = pi_file("/accounts/work", "one");
+    let mut shown = session("w-order:t1", None);
+    let mut runtime = live(shown.clone());
+    let mut asleep = record(WORKER);
+    asleep.parent_session = digest(&here);
+    let records = &mut runtime.snapshot.ui_state.agent_sleep.records;
+    records.insert(WORKER.into(), asleep);
+    pi_reports(&mut runtime, &mut shown, ("agent-1", LEAD), &here, &now);
+    show(&mut runtime, shown);
+    assert_eq!(
+        runtime.snapshot.ui_state.agent_sleep.records[WORKER].parent_session,
+        digest(&now)
+    );
 }
 
 /// The line that waits first in the worker's pane, and whether it is the first

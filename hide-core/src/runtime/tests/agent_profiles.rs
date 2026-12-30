@@ -403,8 +403,7 @@ fn the_command_and_the_screen_refuse_the_same_profiles_by_the_same_codes() {
     assert_eq!(refused(&mut runtime, named("default")), profiles::BUILT_IN);
     // A name the machine does not list (B16).
     assert_eq!(refused(&mut runtime, named("missing")), profiles::GONE);
-    // An agent Hide keeps no profiles for, and an account for one that
-    // keeps none apart (D-14, D-25).
+    // An agent Hide keeps no profiles for (D-25).
     let add = |kind: &str, account: Option<&str>| ProfileCommand::Add {
         machine: None,
         kind: kind.into(),
@@ -416,10 +415,6 @@ fn the_command_and_the_screen_refuse_the_same_profiles_by_the_same_codes() {
     };
     assert_eq!(
         refused(&mut runtime, add("cursor", None)),
-        profiles::INVALID
-    );
-    assert_eq!(
-        refused(&mut runtime, add("antigravity", Some("/home/me/agy"))),
         profiles::INVALID
     );
     // A variable that is not KEY=VALUE.
@@ -1843,6 +1838,7 @@ fn added(
         env: Vec::new(),
         default: false,
         shares: false,
+        new_account: false,
     };
     let mut job = runtime.prepare_agent_profiles(&node, add, None).unwrap();
     // The test answers it, under the lock a dropped job would take.

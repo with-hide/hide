@@ -287,7 +287,7 @@ pub(super) struct StartPasses {
     /// request up to it.
     running: Option<u64>,
     /// The highest request a finished pass answered.
-    answered: u64,
+    pub(super) answered: u64,
 }
 
 pub(super) type StartPassLedger = BTreeMap<String, StartPasses>;

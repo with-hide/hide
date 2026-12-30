@@ -66,6 +66,9 @@ pub(super) struct Parent {
     mission_owed: BTreeMap<u64, Vec<MissionInput>>,
     /// Threads whose body is being read off the lock for their letters.
     loading: BTreeSet<u64>,
+    /// Threads whose body the last such read failed on: not read again until
+    /// they are owed something new (`desk_parent_moved`).
+    unreadable: BTreeSet<u64>,
     /// Threads that left whose registration's end is on its way, one each;
     /// the worker lets go of its number when it ends, done or failed.
     ending: std::sync::Arc<std::sync::Mutex<BTreeSet<u64>>>,
@@ -76,6 +79,18 @@ pub(super) struct Parent {
     /// How many times the asks were read, for the test of that rule.
     #[cfg(test)]
     pub(in crate::runtime) asks_reads: u32,
+}
+
+/// Why a letter starts no turn of its recipient
+/// (`Runtime::letter_wakes_recipient`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::runtime) enum NoWake {
+    /// Its kind is news, and its recipient waits on no answer of its sender.
+    News,
+    /// It is a thread's letter to a bot's lasting conversation: background
+    /// for that conversation's next turn, or busy threads would keep starting
+    /// it. Only a result it is owed calls it back.
+    Conversation,
 }
 
 /// One letter a thread is owed, as the ledger names it.
@@ -358,6 +373,103 @@ impl Runtime {
         true
     }
 
+    /// Whether `letter` starts a turn of its recipient, a sleeping pane
+    /// agent or a Hide Bot thread at rest, or why it does not: the one
+    /// decision that wakes either, drops a report's sleep and words what the
+    /// sender is told (`letter_told`). The kinds and the waits are the
+    /// ledger's (`Ledger::wakes`).
+    pub(in crate::runtime) fn letter_wakes_recipient(
+        &self,
+        ledger: &crate::delivery::ledger::Ledger,
+        letter: &crate::delivery::ledger::Letter,
+    ) -> Result<(), NoWake> {
+        let node = self.node.as_str();
+        let room = letter.recipient.desk_thread_on(node);
+        if room.is_some_and(|number| self.desk.threads.exempt(number))
+            && letter.sender.desk_thread_on(node).is_some()
+        {
+            return Err(NoWake::Conversation);
+        }
+        if ledger.wakes(letter, |recipient| self.turn_asks(recipient)) {
+            Ok(())
+        } else {
+            Err(NoWake::News)
+        }
+    }
+
+    /// `sender`'s letter `id` with what reads it, while it waits and wakes no
+    /// one: a letter to a bot's lasting conversation from a thread, and news
+    /// to an agent asleep. None for any other letter, news to an agent that
+    /// is awake among them.
+    pub(crate) fn letter_told(
+        &self,
+        id: &str,
+        sender: &Actor,
+    ) -> Option<crate::delivery::answer::LetterAnswer> {
+        use super::super::agent_sleep::letters::Stage;
+        let ledger = self.delivery_ledger.as_ref().ok()?;
+        let letter = ledger.letters.iter().rev().find(|letter| letter.id == id)?;
+        if !letter.waits_for_intake() || !letter.sender.same_identity(sender) {
+            return None;
+        }
+        let node = self.node.as_str();
+        let (name, kind) = (&letter.recipient.name, &letter.kind);
+        let thread = letter.recipient.desk_thread_on(node);
+        let waits = match self.letter_wakes_recipient(ledger, letter).err()? {
+            NoWake::Conversation => {
+                // A thread's reply goes back by itself only while its
+                // conversation is owed one (`desk/results.rs`).
+                let calls = sender
+                    .desk_thread_on(node)
+                    .and_then(|number| self.desk.threads.line(number))
+                    .is_some_and(|line| {
+                        line.reporting
+                            && super::conversation::number(line.bot.as_deref()).ok() == thread
+                    });
+                format!(
+                    "{name} is a bot's lasting conversation, and a letter from a thread does not wake it: its next turn reads this letter.{}",
+                    if calls {
+                        " What calls it back is your own final answer, which Hide returns to it."
+                    } else {
+                        ""
+                    }
+                )
+            }
+            NoWake::News => {
+                let asleep = match thread {
+                    Some(number) => !self.desk_turn_runs(number),
+                    None => self
+                        .asleep_route(&letter.recipient)
+                        .is_some_and(|(_, stage)| stage != Stage::Waking),
+                };
+                if !asleep {
+                    return None;
+                }
+                format!(
+                    "{name} is asleep, and a {kind} letter does not wake it: it reads this letter at its next wake. A letter of any other kind wakes it."
+                )
+            }
+        };
+        Some(crate::delivery::answer::LetterAnswer {
+            letter: letter.read_by(sender.pane_reader()),
+            waits: Some(waits),
+        })
+    }
+
+    /// Whether Hide Bot thread `actor` sleeps: at rest with no process, as
+    /// its seat gave it up, until a turn of its loads its session again.
+    pub(in crate::runtime) fn desk_thread_asleep(&self, actor: &Actor) -> bool {
+        actor
+            .desk_thread_on(self.node.as_str())
+            .and_then(|number| self.desk.threads.line(number))
+            .is_some_and(|line| {
+                self.desk_conducts(line.number)
+                    && self.desk.seats.of(line.number).is_none()
+                    && !self.desk_goes(line)
+                    && !self.desk_away_leads(line.number)
+            })
+    }
+
     /// The letters to each thread awaiting intake and those it owes an
     /// answer to, read again when the ledger is installed; true when what a
     /// thread owes moved, so its state and the dispatch follow.
@@ -383,11 +495,7 @@ impl Runtime {
                     .sender
                     .desk_thread_on(node)
                     .is_some_and(|n| self.desk.threads.exempt(n)),
-                // Replies to a conversation's instructions are background
-                // context. Only the result receipt can call the room back.
-                wakes: letter.kind != "progress"
-                    && !(letter.sender.desk_thread_on(node).is_some()
-                        && self.desk.threads.exempt(thread)),
+                wakes: self.letter_wakes_recipient(ledger, letter).is_ok(),
                 at_ms: letter.created_at_unix_ms,
                 from: letter.sender.pane_id.clone(),
                 waiting: letter.waiting_answer,
@@ -773,6 +881,10 @@ impl Runtime {
                     && told.ends.is_empty()
                     && told.missions.is_empty())
         });
+        self.desk
+            .parent
+            .unreadable
+            .retain(|number| !moved.contains(number));
         self.desk_load_owed_bodies();
         if self.desk_dispatch() {
             self.compose_desk_live();
@@ -986,8 +1098,8 @@ impl Runtime {
     }
 
     /// Whether thread `line` has something of its sessions it has not read
-    /// yet that wakes it: a letter other than progress, or an ask of a root
-    /// of its work that is not a person's step.
+    /// yet that wakes it: a letter that does (`Ledger::wakes`), or an ask of
+    /// a root of its work that is not a person's step.
     pub(super) fn desk_owes(&self, line: &ThreadLine) -> bool {
         let parent = &self.desk.parent;
         let told = parent.told.get(&line.number);
@@ -1594,9 +1706,11 @@ impl Runtime {
         }
     }
 
-    /// Reads off the lock the body of each thread its sessions owe a read
-    /// whose body memory does not hold, so `desk_dispatch` can start it, and
-    /// of each that holds an end or a mission answer to draw.
+    /// Reads off the lock the body memory does not hold of each thread that
+    /// has something to draw or to hand on in it: an end, a mission answer,
+    /// an automation's run, the words of a talk. A thread that goes for what
+    /// its sessions owe it is the dispatch's to read in
+    /// (`desk_read_going_bodies`).
     pub(in crate::runtime) fn desk_load_owed_bodies(&mut self) {
         let wanted: Vec<u64> = self
             .desk
@@ -1605,8 +1719,7 @@ impl Runtime {
             .filter(|line| self.desk.threads.body(line.number).is_none())
             .filter(|line| !self.desk.parent.loading.contains(&line.number))
             .filter(|line| {
-                (self.desk_owes(line) && self.desk_thread_can_move(line))
-                    || line.ends.to_draw()
+                line.ends.to_draw()
                     || !line.answers_to_draw.is_empty()
                     || self.automation_wakes(line.number)
                     // A thread that owes its guest or its room's bot words,
@@ -1629,6 +1742,30 @@ impl Runtime {
             })
             .map(|line| line.number)
             .collect();
+        self.desk_read_bodies(wanted);
+    }
+
+    /// Reads off the lock the body of each thread that goes for what its
+    /// sessions owe it and whose body memory does not hold. Asked by every
+    /// dispatch rather than by the letter: an agent that could not run when
+    /// the letter came reads it once it can (with-hide/hide#4635).
+    pub(super) fn desk_read_going_bodies(&mut self) {
+        let parent = &self.desk.parent;
+        let going: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| self.desk.threads.body(line.number).is_none())
+            .filter(|line| {
+                !parent.loading.contains(&line.number) && !parent.unreadable.contains(&line.number)
+            })
+            .filter(|line| self.desk_owes(line) && self.desk_goes(line))
+            .map(|line| line.number)
+            .collect();
+        self.desk_read_bodies(going);
+    }
+
+    fn desk_read_bodies(&mut self, wanted: Vec<u64>) {
         if wanted.is_empty() {
             return;
         }
@@ -1641,7 +1778,10 @@ impl Runtime {
             let started = std::thread::Builder::new()
                 .name("hide-core-desk-body".into())
                 .spawn(move || {
-                    let body = crate::desk::thread_store::read_body(&dir, number);
+                    let read =
+                        || crate::desk::thread_store::read_body_within(&dir, number, u64::MAX);
+                    #[allow(clippy::disallowed_methods)] // a production wait, off the lock
+                    let body = read_while_held(read, std::thread::sleep).whole();
                     handle.apply(move |runtime| runtime.desk_owed_body_read(number, body));
                 })
                 .is_ok();
@@ -1649,6 +1789,27 @@ impl Runtime {
                 self.desk.parent.loading.insert(number);
             }
         }
+    }
+
+    /// Thread `number`'s saved words could not be read, so no turn starts for
+    /// the letters that would wake it: each waits as one a sleeping pane
+    /// agent's failed wake leaves, and its sender is told the same way.
+    fn desk_letters_unread(&mut self, number: u64) {
+        let parent = &self.desk.parent;
+        let told = parent.told.get(&number);
+        let letters: Vec<String> = parent
+            .letters
+            .get(&number)
+            .into_iter()
+            .flatten()
+            .filter(|owed| owed.wakes && told.is_none_or(|told| !told.letters.contains(&owed.id)))
+            .map(|owed| owed.id.clone())
+            .collect();
+        self.letters_unwoken(
+            letters,
+            super::super::agent_sleep::letters::THREAD_UNREADABLE,
+        );
+        self.letter_wakes.touch();
     }
 
     /// Whether a thread's words are asked for and not here yet.
@@ -1665,8 +1826,16 @@ impl Runtime {
         body: Result<Option<crate::desk::thread_store::ThreadBody>, String>,
     ) -> bool {
         self.desk.parent.loading.remove(&number);
+        self.desk.parent.unreadable.remove(&number);
         if self.desk.threads.body(number).is_some() {
-            return false;
+            // Another read brought it in first, such as a window's of the
+            // thread it shows, which starts nothing.
+            let sent = self.desk_dispatch();
+            if sent {
+                self.compose_desk_live();
+                self.compose_desk_threads();
+            }
+            return sent;
         }
         let unread = body.is_err();
         let read = super::DeskBodyRead {
@@ -1674,6 +1843,8 @@ impl Runtime {
             body,
         };
         if self.desk_thread_read_in(Some(read)).is_none() {
+            self.desk.parent.unreadable.insert(number);
+            self.desk_letters_unread(number);
             // Its runs cannot be followed: they end rather than have it read
             // again at every look of the clock.
             return unread && self.automations_thread_unread(number);
@@ -1704,6 +1875,31 @@ impl Runtime {
         }
         self.compose_desk_threads();
         true
+    }
+}
+
+/// What `read` of a thread's file came to, asked again while another program
+/// holds the file, as Windows lets one: as many tries in all as a sleeping
+/// pane agent's letter wake gets, after the same waits (`wake_failed`). Any
+/// other failure, a file that does not decode among them, is the answer at
+/// once, since the next read would meet it too.
+fn read_while_held<T>(
+    mut read: impl FnMut() -> crate::desk::thread_store::Within<T>,
+    wait: impl Fn(std::time::Duration),
+) -> crate::desk::thread_store::Within<T> {
+    use super::super::agent_sleep::letters::{WAKE_TRIES, wake_retry_ms};
+    let mut tries = 1;
+    loop {
+        let came = read();
+        let held = matches!(
+            came,
+            crate::desk::thread_store::Within::Failed { held: true, .. }
+        );
+        if !held || tries >= WAKE_TRIES {
+            return came;
+        }
+        wait(std::time::Duration::from_millis(wake_retry_ms(tries)));
+        tries += 1;
     }
 }
 
@@ -2249,6 +2445,27 @@ pub(super) mod tests {
                 .collect()
         }
 
+        /// What the first turn that starts once `change` ran is told; none
+        /// when none starts. The threads' words are read off the lock, on a
+        /// thread of its own that takes it to hand them over, so the turn's
+        /// order is what to wait for, with the lock free.
+        fn turn_after(self, change: impl FnOnce(&mut Runtime)) -> Option<String> {
+            let core = Arc::new(std::sync::Mutex::new(self.runtime));
+            {
+                let mut runtime = core.lock().unwrap();
+                let notifier = crate::handle::ChangeNotifier::noop();
+                runtime.hand_test_desk(Arc::downgrade(&core), notifier);
+                change(&mut runtime);
+            }
+            loop {
+                let wait = std::time::Duration::from_secs(5);
+                let order = self.received.recv_timeout(wait).ok()?;
+                if let Order::Seat(_, SeatOrder::Send(send)) = order {
+                    return Some(send.text);
+                }
+            }
+        }
+
         /// The texts sent to seats since the last read, each with its tag.
         pub(in crate::runtime::desk) fn sends(&self) -> Vec<(u64, String)> {
             self.sent_to()
@@ -2547,6 +2764,12 @@ pub(super) mod tests {
         bot.runtime.desk_read_through_newest([1]);
         assert!(send(&mut bot.runtime, Some(1), json!({"text":"how far?"})));
         reply(&mut bot, "Halfway");
+        assert!(
+            !bot.runtime.test_thread_unread(1),
+            "waits on its mission until Hide AI reads it as finished"
+        );
+        bot.runtime
+            .test_thread_judged(1, crate::labels::analysis::LabelEnd::Done);
         assert!(bot.runtime.test_thread_unread(1));
         cell(&mut bot, 1, 7319, None);
         bot.runtime.desk_note_mission_inputs();
@@ -3064,8 +3287,15 @@ pub(super) mod tests {
         bot.runtime
             .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
                 number: 1,
-                reply: Some(through),
-                verdict: Some(("Which signing key?".into(), question)),
+                reply: Some((
+                    through,
+                    if question {
+                        crate::labels::analysis::LabelEnd::Question
+                    } else {
+                        crate::labels::analysis::LabelEnd::Done
+                    },
+                )),
+                line: Some("Which signing key?".into()),
                 relayed,
                 ..Default::default()
             }]);
@@ -3143,6 +3373,234 @@ pub(super) mod tests {
         let sends = bot.sends();
         assert_eq!(sends.len(), 1);
         assert!(sends[0].1.contains("half done") && sends[0].1.ends_with("how is it going?"));
+    }
+
+    /// with-hide/hide#4635: a thread reads the one rule of what wakes a
+    /// sleeping pane agent (`Ledger::wakes`). Another bot thread's letter of
+    /// any kind but progress wakes a thread at rest, and a progress letter
+    /// wakes it only as the answer it waits on.
+    #[test]
+    fn another_threads_letter_wakes_a_resting_thread_by_the_rule_of_a_sleeping_agent() {
+        let other = Actor::desk_thread(2, NODE);
+        for (kind, asked, wakes) in [
+            ("report", false, true),
+            ("request", false, true),
+            ("block", false, true),
+            ("progress", false, false),
+            ("progress", true, true),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            let mut write = |from: &Actor, to: &Actor, kind: &str, at| {
+                crate::delivery::mailbox::send(
+                    &mut bot.ledger,
+                    from,
+                    to,
+                    kind,
+                    "merged, ready to deploy",
+                    kind,
+                    None,
+                    at,
+                )
+                .unwrap();
+            };
+            if asked {
+                write(&bot.thread, &other, "request", 10);
+            }
+            write(&other, &bot.thread, kind, 20);
+            bot.install();
+            let sends = bot.sends();
+            assert_eq!(sends.len(), usize::from(wakes), "{kind}, asked {asked}");
+            if let Some((_, text)) = sends.first() {
+                assert!(text.contains("ready to deploy"), "{text}");
+            }
+        }
+    }
+
+    /// with-hide/hide#4635: a resting thread keeps its words on disk alone,
+    /// and a letter has them read in first. A window that shows the thread
+    /// can bring them in meanwhile, which starts nothing: the letter's own
+    /// read still starts the turn.
+    #[test]
+    fn a_letter_wakes_a_thread_whose_words_another_read_brought_in_first() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path()).restart(root.path());
+        assert!(bot.runtime.desk.threads.body(1).is_none());
+        bot.letter("report", "merged");
+        assert!(bot.sends().is_empty(), "its words are not here yet");
+        bot.read_in();
+        let dir = bot.runtime.desk.threads.dir().expect("the threads' folder");
+        let body = crate::desk::thread_store::read_body(&dir, 1);
+        bot.runtime.desk_owed_body_read(1, body);
+        assert_eq!(bot.sends().len(), 1);
+    }
+
+    /// with-hide/hide#4635: a letter that came while its thread's agent could
+    /// not run (its program gone, its account signed out) has the thread's
+    /// words read in once the agent can, though no other letter comes.
+    #[test]
+    fn a_letter_kept_while_its_agent_could_not_run_wakes_the_thread_once_it_can() {
+        type Change = fn(&mut Runtime, bool);
+        let program: Change = |runtime, runs| {
+            let state = match runs {
+                true => DeskAgentState::Ready,
+                false => DeskAgentState::CliMissing,
+            };
+            runtime.desk_report(Report::Availability(vec![(AdapterId::CLAUDE, state, None)]));
+        };
+        let account: Change = |runtime, runs| {
+            runtime.desk.sign_in.insert((AdapterId::CLAUDE, None), runs);
+            runtime.desk_report(Report::Availability(Vec::new()));
+        };
+        for (what, change) in [("program", program), ("account", account)] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::stored(root.path()).restart(root.path());
+            change(&mut bot.runtime, false);
+            bot.letter("report", "merged");
+            assert!(bot.sends().is_empty(), "{what}");
+            assert!(bot.runtime.desk.threads.body(1).is_none(), "{what}");
+            let text = bot.turn_after(|runtime| change(runtime, true));
+            assert!(text.is_some_and(|text| text.contains("merged")), "{what}");
+        }
+    }
+
+    /// with-hide/hide#4635: a file another program holds is read again after
+    /// the waits a refused letter wake takes, three times in all; a file that
+    /// is broken is read once.
+    #[test]
+    fn a_threads_file_is_read_again_only_while_it_is_held_and_three_times_in_all() {
+        use crate::desk::thread_store::Within;
+        let failed = |held| Within::Failed {
+            reason: "refused".into(),
+            bytes: 0,
+            held,
+        };
+        let whole = |value| Within::Read { value, bytes: 0 };
+        let seconds = |waits: &[u64]| -> Vec<_> {
+            let second = std::time::Duration::from_secs;
+            waits.iter().map(|wait| second(*wait)).collect()
+        };
+        for (answers, read, waits) in [
+            (
+                vec![failed(true), failed(true), whole(7)],
+                true,
+                &[5, 10][..],
+            ),
+            (
+                vec![failed(true), failed(true), failed(true), whole(7)],
+                false,
+                &[5, 10],
+            ),
+            (vec![failed(false), whole(7)], false, &[]),
+        ] {
+            let mut answers = answers.into_iter();
+            let waited = std::cell::RefCell::new(Vec::new());
+            let came = read_while_held(
+                || answers.next().expect("no more reads than answers"),
+                |wait| waited.borrow_mut().push(wait),
+            );
+            assert_eq!(matches!(came, Within::Read { value: 7, .. }), read);
+            assert_eq!(waited.into_inner(), seconds(waits));
+        }
+    }
+
+    /// with-hide/hide#4635: a thread's words that could not be read are not
+    /// asked for again by the reports that follow, only once the thread is
+    /// owed something new, whose turn then reads both letters.
+    #[test]
+    fn unreadable_words_are_read_again_only_when_their_thread_is_owed_something_new() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path()).restart(root.path());
+        bot.letter("report", "merged");
+        bot.runtime.desk_owed_body_read(1, Err("is broken".into()));
+        let mut ledger = bot.ledger.clone();
+        crate::delivery::mailbox::send(
+            &mut ledger,
+            &bot.child,
+            &bot.thread,
+            "next",
+            "deployed too",
+            "report",
+            None,
+            20,
+        )
+        .unwrap();
+        let text = bot.turn_after(|runtime| {
+            runtime.desk_report(Report::Availability(Vec::new()));
+            assert!(!runtime.desk_reads_a_body());
+            runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
+            runtime.desk_note_letters(&ledger);
+        });
+        let text = text.expect("the new letter's turn");
+        assert!(
+            text.contains("merged") && text.contains("deployed too"),
+            "{text}"
+        );
+    }
+
+    /// with-hide/hide#4635: the sender of a letter whose thread's words could
+    /// not be read is told as one whose sleeping recipient could not be
+    /// woken, once, and to cancel it or tell the operator, since another
+    /// letter meets the same file; a bot thread reads it with a turn of its
+    /// own.
+    #[test]
+    fn the_sender_of_a_letter_to_an_unreadable_thread_is_told_once() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let unreadable = bot.runtime.test_new_thread();
+        bot.runtime.desk.threads.drop_body(unreadable);
+        let sent = crate::delivery::mailbox::send(
+            &mut bot.ledger,
+            &bot.thread,
+            &Actor::desk_thread(unreadable, NODE),
+            "merged",
+            "merged, ready to deploy",
+            "report",
+            None,
+            10,
+        )
+        .unwrap();
+        bot.install();
+        assert!(bot.sends().is_empty());
+        bot.runtime
+            .desk_owed_body_read(unreadable, Err("is broken".into()));
+        bot.runtime.drive_letter_wakes();
+        assert!(bot.runtime.tick_desk_mission_inputs());
+        let (tag, text) = bot.sends().pop().expect("the sender's turn");
+        assert!(
+            text.contains(&sent.id) && text.contains("its saved conversation could not be read"),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("hide letter cancel {}", sent.id))
+                && !text.contains("Send another letter"),
+            "{text}"
+        );
+        ended(&mut bot.runtime, 0, tag);
+        bot.runtime.letter_wakes.touch();
+        bot.runtime.drive_letter_wakes();
+        bot.runtime.tick_desk_mission_inputs();
+        assert!(bot.sends().is_empty(), "told once");
+    }
+
+    /// with-hide/hide#4635: a thread whose seat gave its process up is asleep
+    /// to an agent that asks, stopped and not connected, as a pane agent Hide
+    /// put to sleep is; with its process still there it runs.
+    #[test]
+    fn a_thread_whose_seat_closed_reads_asleep() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let id = bot.ledger.agents[0].id.clone();
+        let shown = |bot: &Bot| {
+            let answer = crate::coordination::executor::Shown::read(&bot.runtime, &bot.child, &id)
+                .unwrap()
+                .answer(bot.child.pane_reader());
+            ["runtime", "connection"].map(|field| answer[field].as_str().unwrap().to_owned())
+        };
+        assert_eq!(shown(&bot), ["running", "connected"]);
+        bot.runtime
+            .desk_seat_close(0, super::super::seats::Close::Slept);
+        assert_eq!(shown(&bot), ["asleep", "disconnected"]);
     }
 
     /// B16: a letter that comes while the thread works waits for the turn
@@ -3722,7 +4180,7 @@ pub(super) mod tests {
         bot.runtime
             .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
                 number: 1,
-                reply: Some(through),
+                reply: Some((through, crate::labels::analysis::LabelEnd::Question)),
                 relayed: vec![tenth],
                 ..Default::default()
             }]);
@@ -3747,8 +4205,8 @@ pub(super) mod tests {
         bot.runtime
             .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
                 number: 1,
-                reply: Some(later),
-                verdict: Some(("Which version?".into(), true)),
+                reply: Some((later, crate::labels::analysis::LabelEnd::Question)),
+                line: Some("Which version?".into()),
                 ..Default::default()
             }]);
         assert!(event(

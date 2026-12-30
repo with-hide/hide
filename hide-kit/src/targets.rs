@@ -185,11 +185,9 @@ struct Own {
     /// The agent's own folder in the account (`AccountPath::State`), as the
     /// file system names it.
     folder: PathBuf,
-    /// The same folder as the account spells it, which every path of its
-    /// pieces starts with.
-    spelled: PathBuf,
-    /// The folder the profile named, as the file system names it: every
-    /// folder from it down to [`Self::folder`] must be the account's own.
+    /// The account's folder (`Account::folder`), as the file system names it:
+    /// every folder from it down to [`Self::folder`] must be the account's
+    /// own.
     root: PathBuf,
 }
 
@@ -234,7 +232,6 @@ fn locate(home: &Path, agent: &str, spelled: &AccountRef) -> Result<Located, Rea
         account,
         physical,
         folder,
-        spelled: state,
         root,
     })))
 }
@@ -685,7 +682,7 @@ fn owned_alone(
     {
         return Err(Reason::not_changed(format!(
             "{} is {}'s folder too, and each would run the other's script there: give {} a folder of its own",
-            own.spelled.display(),
+            own.account.folder().unwrap_or(&own.root).display(),
             owner.label,
             own.adapter.label,
         )));
@@ -755,7 +752,7 @@ enum Touch<'a> {
 /// profile account `own`, a piece's paths at once ([`Spot::paths`]); the
 /// answer is their real places. A piece whose own place is not among the
 /// paths its places give is refused whole: it would write where nothing
-/// judges. Each path must lie in the account's own folder with no link from
+/// judges. Each path must lie in the account's folder with no link from
 /// that folder down to it, the path itself included: it is then its own real
 /// place, inside the account, and a write lands there and a removal takes
 /// out exactly that, never a file a link leads to. Taking a file out also
@@ -795,18 +792,20 @@ fn judged(own: &Own, spot: &Spot, touch: Touch<'_>) -> Result<Vec<PathBuf>, Reas
         .collect()
 }
 
-/// The real place of `path` in the account `own`: the account's own folder
+/// The real place of `path` in the account `own`: the account's folder
 /// with the rest of the path, once nothing on the way is a link. A part that
 /// is not there yet is made by the write as a plain folder or file.
 fn real_in(own: &Own, path: &Path) -> Result<PathBuf, Reason> {
-    let rest = path.strip_prefix(&own.spelled).map_err(|_| {
+    // As the account spells it, which every path of its pieces starts with.
+    let spelled = own.account.folder().unwrap_or(&own.root);
+    let rest = path.strip_prefix(spelled).map_err(|_| {
         Reason::not_changed(format!(
             "{} is not in the account's folder {}, so Hide writes nothing there",
             path.display(),
-            own.spelled.display()
+            spelled.display()
         ))
     })?;
-    let mut at = own.folder.clone();
+    let mut at = own.root.clone();
     let mut there = true;
     for part in rest.components() {
         let Component::Normal(name) = part else {
@@ -993,8 +992,12 @@ pub fn trust_writable(home: &Path, profile: &Profile) -> Result<(), String> {
     checked(&own.root, &own.folder).map_err(|reason| reason.text)?;
     let (_, spot) = trust_spot(&own)
         .ok_or_else(|| format!("Hide records no folder trust for {}", adapter.label))?;
-    judged(&own, &spot, Touch::Write)
-        .map(drop)
+    let places = judged(&own, &spot, Touch::Write).map_err(|reason| reason.text)?;
+    // The file may lie beside the agent's own folder, as agy's does.
+    let folders = places.iter().filter_map(|place| place.parent());
+    folders
+        .filter(|folder| folder.exists())
+        .try_for_each(|folder| checked(&own.root, folder))
         .map_err(|reason| reason.text)
 }
 

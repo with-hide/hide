@@ -207,6 +207,7 @@ fn spawn(machine: Option<&str>, intent: &str, brief: Option<&str>) -> crate::del
             plan_node: None,
             plan: None,
             beside: false,
+            group: None,
             profile: None,
         },
     }
@@ -1488,6 +1489,7 @@ fn a_carry_to_another_pane_does_not_hold_a_resumed_conductors_pane_back() {
                 to: elsewhere,
                 pane: "elsewhere".into(),
                 terminal_id: None,
+                session: None,
             },
         );
     resumed.registered_at_once(&resumed.seen(true, None));
@@ -25392,9 +25394,9 @@ fn the_parents_notice_is_one_report_letter_in_the_ledger_from_hide() {
     assert_eq!(kept.kind, "report");
     assert_eq!(kept.intent, format!("safety-net:mission-1:{now}"));
     assert_eq!(kept.recipient.pane_id, "recipient");
-    // A report rings an awake recipient and owes no answer; a sleeping one
-    // reads it at its next wake.
-    assert!(kept.rings() && !kept.waiting_answer && !kept.wakes_a_sleeper());
+    // A report rings an awake recipient, wakes a sleeping one and owes no
+    // answer.
+    assert!(kept.rings() && !kept.waiting_answer && kept.wakes_a_sleeper());
     assert!(
         kept.body
             .contains(&format!("hide letter send {conductor_id} --kind request")),

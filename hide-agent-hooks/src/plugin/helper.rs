@@ -92,6 +92,8 @@ struct Input {
     /// The turn the script saw the session's own events start, end or wait
     /// in (the `turn` operation).
     turn: Option<report::HookTurn>,
+    /// Why the turn that ended failed, for one whose host said so.
+    failed: Option<report::TurnFailure>,
     /// The script tells, with a waiting turn, when something covers the
     /// agent's prompt and when it goes (`HookStatusReport::tells_cover`, the
     /// `session` and `turn` operations).
@@ -692,7 +694,15 @@ fn turn(home: &Path, agent: &Agent, input: Input, started: Instant) -> Value {
             session_start: false,
             waiting: None,
             account: None,
-            refused: None,
+            refused: input
+                .failed
+                .clone()
+                .filter(|_| turn == report::HookTurn::Done)
+                .map(|failed| (failed.again, report::HookRefusal::from(failed)))
+                // An error told again would have the agent sent on its way
+                // once more; a used-up account is as used up as before.
+                .filter(|(again, refused)| !again || refused.kind == report::RefusalKind::Limit)
+                .map(|(_, refused)| refused),
             asked: None,
             background: None,
             tells_cover: Some(input.tells_cover),

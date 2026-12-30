@@ -46,12 +46,12 @@ import { phoneBots, phoneLines } from "./messages";
 import { drawnTalk } from "./keptTalk";
 import { firstNewLine } from "./newWords";
 import { standsWithBox, takeOff } from "./giveBack";
-import { agentPlace, drawnSent, isUnsure, sendingOf, sentLine } from "./sentWords";
-import { sentFull } from "./later";
-import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
+import { agentPlace, drawnSent, sentLine } from "./sentWords";
+import { sentFull, useSending } from "./later";
+import { AttachButton, ComposerFiles, FileNoticeLines } from "./Attachments";
 import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
 import { pickInto } from "./pickFiles";
-import { REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
+import { filesMayGo, REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
 import {
   agentWorking,
   askIdentity,
@@ -396,8 +396,8 @@ function SessionConversation({ conversation: read, agent, answering, onAnswer, a
   // What was said here stands at the end until the record shows it; the page around a find's hit is not the end.
   const place = key ? agentPlace(key) : null;
   const sent = usePhone((s) => s.sent);
-  const connected = usePhone((s) => s.connected);
-  const said = useMemo(() => (conversation.apart ? NOTHING_SAID : drawnSent(sent, place, false).map((one) => sentLine(one, sendingOf(one, ({ id }) => ({ onSend: connected ? () => sendKept(id) : null, sends: one.files.length === 0, onBack: () => takeKept(id), unsure: isUnsure(one) }))))), [conversation.apart, sent, place, connected]);
+  const sending = useSending(sendKept, takeKept);
+  const said = useMemo(() => (conversation.apart ? NOTHING_SAID : drawnSent(sent, place, false).map((one) => sentLine(one, sending(one)))), [conversation.apart, sent, place, sending]);
   const lines = useMemo(() => (said.length > 0 ? [...recorded, ...said] : recorded), [recorded, said]);
   const looks = usePhone((s) => s.detail?.looks?.rows ?? null);
   // A computer that puts no session's question away from the phone shows no `×`.
@@ -553,8 +553,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const failed = usePhone((s) => s.inputError);
   // A computer that takes files offers the `+`; its files go up as soon as they are picked (Doop 08).
   const takesFiles = usePhone((s) => s.takesFiles);
-  const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
-  const filesReady = files.every((file) => file.state === "ready");
+  const { files, notices } = useBoxFiles(REPLY_BAR);
   // A computer that answers from the phone takes a reply of several lines, as long as one phone message holds.
   const lines = usePhone(takesLines);
   const agentKey = usePhone((s) => s.detail?.key ?? null);
@@ -574,9 +573,11 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   // A pane with no conversation, such as a connected device's, has nowhere to stand them: a reply over its View is typed too.
   const typed = usePhone((s) => s.detail?.conversation === "none") || keys;
   const full = usePhone((s) => !typed && place !== null && sentFull(s, place));
-  // Words said in the conversation wait for the link on this phone (`later.ts`); files, and a reply about a View or to the terminal, do not.
+  // What is said in the conversation waits for the link on this phone, its files too (`later.ts`); a reply about a View or to the terminal does not.
   const keeps = !typed && !about;
-  const blocked = ended || (offline && (!keeps || files.length > 0)) || (typed ? pending !== null : full);
+  const linked = usePhone((s) => s.connected);
+  const filesReady = filesMayGo(files, linked || !keeps);
+  const blocked = ended || (offline && !keeps) || (typed ? pending !== null : full);
   // Why words that were sent came back stands with them, whichever screen was open when they did.
   const unsent = usePhone((s) => (s.detail ? s.replyDrafts[keyTag(s.detail.key)]?.unsent : undefined));
   const shown = tooLong ? inputFailure("too_long", lines) : full && text.trim() ? inputFailure("kept_full") : (failed ?? (unsent && standsWithBox(unsent, text, files) ? inputFailure(unsent, lines) : null));
@@ -598,7 +599,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
         {takesFiles ? (
           <>
             <ComposerFiles files={files} onRemove={takeOff} onRetry={retryFile} />
-            <FileNoticeLine notice={fileNotice} />
+            <FileNoticeLines notices={notices} />
           </>
         ) : null}
         <div className="relative min-w-0">

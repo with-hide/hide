@@ -1832,7 +1832,9 @@ pub(crate) enum QueuedState {
     Starting,
     Cancelled,
     /// Its start failed, whether it came from the queue or Desk's own
-    /// spawn; `다시 시도` puts it back in the queue (B22).
+    /// spawn; `다시 시도` puts it back in the queue (B22). Once the ledger
+    /// holds the start, its record says that it failed and this job only
+    /// keeps why.
     Failed,
 }
 
@@ -2711,6 +2713,7 @@ mod tests {
                 task: None,
                 brief: Some("go".into()),
                 beside: false,
+                group: None,
                 mission: None,
                 plan_node: None,
                 plan: None,
@@ -3505,7 +3508,7 @@ mod tests {
             lines,
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3764,7 +3767,7 @@ mod tests {
             }],
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3808,7 +3811,7 @@ mod tests {
             ],
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3852,7 +3855,7 @@ mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -3917,6 +3920,7 @@ mod tests {
             task: None,
             brief: Some("go".into()),
             beside: false,
+            group: None,
             mission: None,
             plan_node: None,
             plan: None,
@@ -4304,6 +4308,7 @@ mod tests {
                 task: None,
                 brief: Some("go".into()),
                 beside: false,
+                group: None,
                 mission: None,
                 plan_node: None,
                 plan: None,
@@ -4363,6 +4368,7 @@ mod restart_tests {
                 task: None,
                 brief: None,
                 beside: false,
+                group: None,
                 mission: None,
                 plan_node: None,
                 plan: None,

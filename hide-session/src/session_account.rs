@@ -33,9 +33,9 @@ pub struct SessionAccountRequest {
 /// The account that holds the session `request` names.
 ///
 /// A file is proven where every read of it is ([`crate::inside_session_root`],
-/// D-36) and belongs to the innermost account that holds it. An id of an
-/// agent that keeps no profile account (agy, retired Cursor) is the default
-/// account's, and an id of Hermes's is the account's whose database keeps it.
+/// D-36) and belongs to the innermost account that holds it. Retired
+/// Cursor's is the default account's; an id of Hermes's is the account's whose
+/// database keeps it, and one of agy's the account's that has its transcript.
 ///
 /// A Claude Code or Codex id with no file is the start these agents always
 /// had, which their own command finds and resumes: it keeps the default

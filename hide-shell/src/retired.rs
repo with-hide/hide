@@ -229,6 +229,7 @@ pub const TABLE: Table = Table {
                 "--effort",
                 "--brief",
                 "--brief-file",
+                "--group",
             ],
         ),
         device(&["agent", "catalog"], DEVICE_ONLY),

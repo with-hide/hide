@@ -530,7 +530,10 @@ fn antigravity_event(event: HookEvent, started: Instant) {
     } else {
         Duration::ZERO
     };
-    let parent = antigravity::root_of(&home, &conversation, Instant::now() + parent_wait);
+    let Some(sessions) = antigravity::sessions(&home) else {
+        return;
+    };
+    let parent = antigravity::root_of(&sessions, &conversation, Instant::now() + parent_wait);
     if parent.is_none() && read.prompted == Some(false) {
         // A subagent whose parent's message agy has not written yet, as at
         // its start and first model call: nothing of the pane's is its, and
@@ -566,7 +569,7 @@ fn antigravity_event(event: HookEvent, started: Instant) {
         // pane's own conversation, the session recorded for the pane, with
         // the task its parent's message gave it.
         (HookEvent::SessionStart | HookEvent::UserPromptSubmit, Some(parent)) => {
-            let task = antigravity::subagent_task(&home, &conversation);
+            let task = antigravity::subagent_task(&sessions, &conversation);
             let told = Told {
                 task: task.as_deref(),
                 ..Told::default()
@@ -628,7 +631,11 @@ fn antigravity_event(event: HookEvent, started: Instant) {
         // letters-to-busy-agents D-02).
         (HookEvent::UserPromptSubmit, None) => {
             if read.invocation == Some(0) {
-                antigravity_prompt(&home, &conversation, read.prompt.clone(), started);
+                let prompt = read
+                    .prompt
+                    .clone()
+                    .or_else(|| antigravity::last_prompt(&sessions, &conversation));
+                antigravity_prompt(&home, &conversation, prompt, started);
             } else {
                 antigravity_later(&home, &conversation, PullPoint::Tool, started);
             }
@@ -678,7 +685,7 @@ fn antigravity_event(event: HookEvent, started: Instant) {
 /// prompt hook's does, so the core hands a bell's turn its letters and the
 /// operator's own prompt only their count (`docs/delivery.md`, Recognizing
 /// the bell): the event's `lastUserInput`, else the transcript's last
-/// prompt for an agy that sends none.
+/// prompt for an agy that sends none, which the caller read.
 fn antigravity_prompt(
     home: &std::path::Path,
     conversation: &str,
@@ -687,7 +694,6 @@ fn antigravity_prompt(
 ) {
     let memory_deadline = started + hide_agent_hooks::memory::MEMORY_BUDGET;
     let delivery_deadline = started + INTAKE_BUDGET;
-    let prompt = prompt.or_else(|| antigravity::last_prompt(home, conversation));
     // What the conversation's start did not give it, asked again here.
     let who = Reporter {
         agent: Some(GuidanceAgent::Antigravity.id()),
@@ -1709,7 +1715,11 @@ fn report_pane(
             account: starts
                 .then(|| {
                     hide_agent_hooks::account::reported_variables(agent, |name| {
-                        std::env::var_os(name)
+                        if agent == GuidanceAgent::Antigravity.id() {
+                            antigravity::variable(name)
+                        } else {
+                            std::env::var_os(name)
+                        }
                     })
                 })
                 .flatten(),

@@ -161,7 +161,10 @@ const SAMPLES: &[Sample] = &[
         task: "antigravity-1.4.11",
         place: |home, cwd, folder| {
             let id = "c776c564-b0a3-4856-a0cf-85b005a64314";
-            let transcript = hide_session::antigravity::transcript(home, id);
+            let transcript = hide_session::antigravity::transcript(
+                &home.join(".gemini/antigravity-cli/brain"),
+                id,
+            );
             install(&folder.join("transcript_full.jsonl"), &transcript, cwd);
             // agy's index row is what proves the conversation's checkout.
             let folder = home.join(".gemini/antigravity-cli");

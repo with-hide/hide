@@ -75,7 +75,10 @@
       <div class="ground">
         <svg class="hill" viewBox="0 0 1440 90" preserveAspectRatio="none" aria-hidden="true"><path d="M0 62C210 8 430 4 700 40S1220 86 1440 26V90H0Z"/></svg>
         <div class="frame">
-            <video class="film" id="hero-film" data-film muted loop playsinline preload="metadata" width="2280" height="1368" poster="./assets/landing/hero-ui.webp" src="./assets/landing/hero-ui.mp4" aria-label="The hide window. Claude Code, Codex, Antigravity and Grok work side by side. When one asks, its task moves to Needs You on the left."></video>
+            <video class="film" id="hero-film" data-film muted loop playsinline preload="metadata" width="1920" height="1152" poster="./assets/landing/hero.webp" data-tall-poster="./assets/landing/hero-tall.webp" aria-label="One job in hide, from a sentence to a merge, in hide's own window. A bot writes first: fourteen customers want proper invoices. After a yes it opens a sketch and a PDF of the tax rules, and builds the invoice page beside them. In a new terminal, one agent takes that page and starts a mission of eighteen steps beside itself, and hands each step to its own agent. Once, a question comes up in the list at the left and is answered with a press. Four of the steps open into their terminals. The work runs on a MacBook, a Mac mini, a Linux server and a Windows PC. The last question is answered on a phone, and all eleven pull requests are merged.">
+              <source media="(max-width: 740px)" src="./assets/landing/hero-tall.mp4" type="video/mp4">
+              <source src="./assets/landing/hero.mp4" type="video/mp4">
+            </video>
             <button class="hold" type="button" hidden aria-label="Pause the motion on this page"><i></i></button>
         </div>
         <div class="wrap wall">
@@ -176,6 +179,40 @@
             </article>
           </div>
         </div>
+      </section>
+
+      <section class="anywhere" id="anywhere" aria-labelledby="anywhere-title">
+        <div class="wrap caption"><h2 id="anywhere-title">Your whole computer, <em>from anywhere.</em></h2><p class="lead">Not only code. Ask over any app you have open, and carry on from your phone.</p></div>
+        <div class="wrap cards">
+          <article>
+            <h3>At your desk</h3>
+            <p>Press a shortcut over any app, point at it and say what you want. hide works there in the background, and asks first if it needs your mouse.</p>
+            <div class="scene desk" data-play>
+              <img class="scene-art" src="./assets/landing/scene-morning.webp" width="1200" height="900" loading="lazy" alt="">
+              <div class="sheet" aria-hidden="true">
+                <header><i></i><i></i><i></i><b>Weekly numbers</b></header>
+                <table><tr><th></th><th>Orders</th><th>Refunds</th></tr><tr><td>Wed</td><td>412</td><td>6</td></tr><tr><td>Thu</td><td>398</td><td>9</td></tr><tr class="now"><td>Fri</td><td><u>431</u></td><td><u>4</u></td></tr></table>
+                <svg class="arrow" viewBox="0 0 24 24"><path d="M4 2.5 20.5 11l-7.2 2.2L9.8 20z"/></svg>
+              </div>
+              <img class="ask-window" src="./assets/landing/ask.webp" width="764" height="358" loading="lazy" alt="hide's small window over a spreadsheet. It has the sheet attached and the words Add Friday's numbers from my mail.">
+            </div>
+          </article>
+          <article>
+            <h3>On your phone</h3>
+            <p>Walk away, and the conversation comes along. Ask for the next step, and answer when hide wants to send, pay or delete.</p>
+            <div class="scene out" data-play>
+              <img class="scene-art" src="./assets/landing/scene-evening.webp" width="1200" height="900" loading="lazy" alt="">
+              <div class="sheet" aria-hidden="true">
+                <header><i></i><i></i><i></i><b>Weekly numbers</b></header>
+                <table><tr><th></th><th>Orders</th><th>Refunds</th></tr><tr><td>Wed</td><td>412</td><td>6</td></tr><tr><td>Thu</td><td>398</td><td>9</td></tr><tr class="now"><td>Fri</td><td><u>431</u></td><td><u>4</u></td></tr></table>
+                <svg class="arrow" viewBox="0 0 24 24"><path d="M4 2.5 20.5 11l-7.2 2.2L9.8 20z"/></svg>
+              </div>
+              <img class="using" src="./assets/landing/using.webp" width="535" height="111" loading="lazy" alt="On the computer, one line says hide is using the screen, with a Stop button.">
+              <img class="handset" src="./assets/landing/phone.webp" width="720" height="1120" loading="lazy" alt="The same conversation on a phone. Asked to mail the sheet to Mina, the agent has written the mail and asks: Send this in Mail?">
+            </div>
+          </article>
+        </div>
+        <p class="wrap beta">Hide &amp; Peek is in beta on macOS and Windows. Turn it on in Settings, Labs.</p>
       </section>
 
       <section class="keep" aria-labelledby="keep-title">

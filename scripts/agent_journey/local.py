@@ -334,8 +334,13 @@ def agy_used(home):
     hook stayed absent and the whole run timed out (#4221). agy 1.4.8's first
     run keeps a hooks.json and a skill already in the folder and adds its own
     files beside them (measured 2026-12-20)."""
-    private_directory(home / ".gemini/config")
-    folder = home / ".gemini/antigravity-cli/cache"
+    agy_used_in(home / ".gemini")
+
+
+def agy_used_in(account):
+    """The same in the folder of one account (`--gemini_dir`)."""
+    private_directory(account / "config")
+    folder = account / "antigravity-cli/cache"
     private_directory(folder)
     write_private(folder / "onboarding.json", json.dumps({
         "onboardingComplete": True, "consumerOnboardingComplete": True,

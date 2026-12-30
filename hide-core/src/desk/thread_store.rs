@@ -33,6 +33,8 @@ use serde::{Deserialize, Serialize};
 
 use super::left_rooms::LeftRooms;
 use super::{AdapterId, Conversation, NamedSession, Stored};
+use crate::agent_state::StopVerdict;
+use crate::labels::analysis::LabelEnd;
 use crate::latest_file::{Capped, LatestFiles, Tier, keep_first_copy, read_capped, read_within};
 use crate::model::{
     DeskAttachment, DeskItem, DeskMention, DeskQueuedMessage, DeskReplyState,
@@ -195,7 +197,7 @@ impl Recorded {
 
 /// Hide AI's read of the thread's last reply (D-11, D-29, D-30): the reply
 /// it is about, its one line, which the row shows as the reply's summary,
-/// and whether the reply ends on a question for the operator. A question
+/// how it ended, and whether it still asks the operator its question. A question
 /// lasts until the thread's next turn starts; the line stays the reply's
 /// summary until a newer reply. A file written before the line was kept for
 /// every reply held only questions, so a verdict without `question` is one.
@@ -205,6 +207,10 @@ pub(crate) struct ThreadVerdict {
     pub line: String,
     #[serde(default = "asked")]
     pub question: bool,
+    /// How the label read the end of the turn, as a session's is read
+    /// (`RowFacts::end`); none in a file written before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<LabelEnd>,
 }
 
 fn asked() -> bool {
@@ -216,6 +222,14 @@ fn asked() -> bool {
 pub(crate) struct ReplyCard {
     pub reply: u64,
     pub card: u64,
+}
+
+/// A guest's reply, by its item in the guest's own seat line and in the
+/// thread it takes part in, where it was copied.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ReplyCopy {
+    pub reply: u64,
+    pub item: u64,
 }
 
 /// Why a thread stopped, until `다시 시작` or its next turn (D-11).
@@ -437,11 +451,29 @@ pub(crate) struct ThreadLine {
     /// Hide Bot's last reply, by its item id in the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<u64>,
-    /// Last reply to read, including an explicit mark-unread or the notice
-    /// of a failed mission turn with no reply. Zero when all replies were
-    /// quiet. An older index has only the last reply.
+    /// The last reply that answers the operator (`DeskItem::Reply::wake` is
+    /// false), kept only while it is not the last reply itself; zero when
+    /// none does. The name it is saved by is the one it had when only a
+    /// mission's wakes were told apart.
+    #[serde(
+        default,
+        rename = "last_reply_to_read",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_answer: Option<u64>,
+    /// The last answer Hide AI read as finished, kept through the turns and
+    /// answers that come after it.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub finished_answer: u64,
+    /// A guest's seat line's last reply as it stands in its thread, which how
+    /// Hide AI read it is laid on too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_reply_to_read: Option<u64>,
+    pub copied: Option<ReplyCopy>,
+    /// The last item put to the operator to read whatever a turn says: the
+    /// reply they marked unread, or the notice of a failure that may have no
+    /// reply ([`Self::mark_for_reading`]). Unread while it is past `seen`.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub marked: u64,
     /// The same reply's time, when known in the persisted index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply_at_ms: Option<u64>,
@@ -899,7 +931,10 @@ impl ThreadLine {
             answers_to_draw: Vec::new(),
             ended_missions: Vec::new(),
             last_reply: None,
-            last_reply_to_read: None,
+            last_answer: None,
+            finished_answer: 0,
+            copied: None,
+            marked: 0,
             last_reply_at_ms: None,
             last_reply_cut: false,
             said: None,
@@ -1140,21 +1175,29 @@ impl ThreadLine {
             .max(self.waiting_asks().map(|ask| ask.item).max())
     }
 
+    /// The last thing there is to read: its last reply, or an item put to
+    /// the operator after it.
     pub(crate) fn newest_reply(&self) -> Option<u64> {
         self.last_reply
-            .max(self.last_reply_to_read)
+            .max(self.last_answer)
+            .max(Some(self.marked))
             .filter(|id| *id != 0)
     }
 
-    /// Explicit attention wins over a quiet automatic reply. Keep the
-    /// selected id when a later turn refreshes the index from the body.
+    /// Puts `item` to the operator to read whatever its turn says.
     pub(crate) fn mark_for_reading(&mut self, item: u64) {
-        self.last_reply_to_read = Some(
-            self.last_reply_to_read
-                .or(self.last_reply)
-                .unwrap_or(0)
-                .max(item),
-        );
+        self.marked = self.marked.max(item);
+    }
+
+    /// How Hide AI read the end of the last thing there is to read: none
+    /// while it is not judged, for a reply cut short, which never is, and
+    /// for a notice.
+    pub(crate) fn newest_verdict(&self) -> Option<StopVerdict> {
+        self.verdict
+            .as_ref()
+            .filter(|verdict| Some(verdict.reply) == self.newest_reply())
+            .and_then(|verdict| verdict.end)
+            .and_then(StopVerdict::of)
     }
 
     /// A session the thread started joins its line once (D-28); past
@@ -1401,23 +1444,20 @@ impl ThreadLine {
             }
             _ => None,
         });
-        let previous = self.last_reply_to_read.or(self.last_reply);
+        let previous = self.last_answer.or(self.last_reply);
         let archived = last.is_none() && body.conversation.archive.last_reply_part != 0;
         if !archived {
             self.last_reply = last.map(|(id, _, _)| id);
         }
-        let ordinary = items.iter().rev().find_map(|item| match item {
+        let answer = items.iter().rev().find_map(|item| match item {
             DeskItem::Reply {
-                id,
-                mission_wake: false,
-                ..
+                id, wake: false, ..
             } if !item.holds_only_its_end() => Some(*id),
             _ => None,
         });
-        // A quiet wake, including one the operator stopped, must not
-        // displace an explicit mark, a failure or an earlier unread reply.
-        let to_read = previous.max(ordinary);
-        self.last_reply_to_read = (to_read != self.last_reply).then_some(to_read.unwrap_or(0));
+        // The answer before a wake's reply may be in the archive already.
+        let answer = previous.max(answer);
+        self.last_answer = (answer != self.last_reply).then_some(answer.unwrap_or(0));
         if !archived {
             self.last_reply_at_ms = last.map(|(_, at_ms, _)| at_ms);
             self.last_reply_cut = last.is_some_and(|(_, _, item)| {
@@ -1545,12 +1585,54 @@ impl ThreadLine {
         self.reply_unread() || !self.ended_missions.is_empty()
     }
 
-    /// Whether its last reply stands unread, apart from a mission's end; a
-    /// reply a bot automation's run ended with (`run_read`) does not.
+    /// Whether its last reply, or an item put to the operator, stands
+    /// unread, apart from a mission's end.
     pub(crate) fn reply_unread(&self) -> bool {
-        self.last_reply_to_read
-            .or(self.last_reply)
-            .is_some_and(|reply| reply > self.seen.max(self.run_read))
+        self.newest_reply()
+            .is_some_and(|reply| self.not_read(reply))
+    }
+
+    /// The last reply that answers the operator: its last reply, or one
+    /// before the replies of turns that answer no one they have to read.
+    fn answer(&self) -> Option<u64> {
+        self.last_answer.or(self.last_reply)
+    }
+
+    /// How an answer to the operator they have not read ended: finished once
+    /// Hide AI read one so, whatever came after it; else as it read the
+    /// newest turn, which is what a session's row goes by (`settle_wait`).
+    pub(crate) fn unread_answer(&self) -> Option<StopVerdict> {
+        if self.not_read(self.finished_answer) {
+            return Some(StopVerdict::Finished);
+        }
+        self.answer()
+            .filter(|answer| self.not_read(*answer))
+            .and_then(|_| self.newest_verdict())
+    }
+
+    /// Hide AI read the end of reply `reply` as `end`, which an answer keeps
+    /// ([`Self::finished_answer`]). Whether that moved.
+    pub(crate) fn answer_judged(&mut self, reply: u64, end: LabelEnd) -> bool {
+        if self.answer() != Some(reply) {
+            return false;
+        }
+        let finished = match StopVerdict::of(end) {
+            Some(StopVerdict::Finished) => reply,
+            // Judged again as not finished; an earlier one stands.
+            _ if self.finished_answer == reply => 0,
+            _ => self.finished_answer,
+        };
+        std::mem::replace(&mut self.finished_answer, finished) != finished
+    }
+
+    /// Whether an item put to the operator to read stands unread.
+    pub(crate) fn marked_unread(&self) -> bool {
+        self.not_read(self.marked)
+    }
+
+    /// A reply a bot automation's run ended with (`run_read`) is read.
+    fn not_read(&self, item: u64) -> bool {
+        item > self.seen.max(self.run_read)
     }
 
     /// Whether the operator read the reply `reply` that a question Hide AI
@@ -1715,6 +1797,20 @@ impl ThreadBody {
     /// a stop between the two files can leave, says nothing of it.
     pub(crate) fn kept_of(&self, mark: &turn::ThreadTurn) -> Option<&turn::TurnKept> {
         self.turn.as_deref().filter(|kept| kept.at_ms == mark.at_ms)
+    }
+
+    /// Whether the operator wrote message `item`; one the conversation holds
+    /// no more is taken as theirs, so its answer is never held back.
+    pub(crate) fn operator_said(&self, item: u64) -> bool {
+        self.conversation
+            .items
+            .iter()
+            .rev()
+            .find_map(|placed| match placed {
+                DeskItem::User { id, author, .. } if *id == item => Some(author.is_operator()),
+                _ => None,
+            })
+            .unwrap_or(true)
     }
 
     /// Whether `said` was heard and is over here ([`Self::hear`]).
@@ -1993,11 +2089,18 @@ impl ThreadStore {
 /// Reads thread `number`'s file from `dir`, off the lock.
 /// Thread `number`'s body, none when its file is not there.
 pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, String> {
-    match read_body_within(dir, number, BODY_READ_CAP) {
-        Within::Read { value, .. } => Ok(Some(value)),
-        Within::Missing => Ok(None),
-        Within::Over => Err(past_cap(BODY_READ_CAP)),
-        Within::Failed { reason, .. } => Err(reason),
+    read_body_within(dir, number, BODY_READ_CAP).whole()
+}
+
+impl Within<ThreadBody> {
+    /// The body, none when its file is not there, or why it was not read.
+    pub(crate) fn whole(self) -> Result<Option<ThreadBody>, String> {
+        match self {
+            Self::Read { value, .. } => Ok(Some(value)),
+            Self::Missing => Ok(None),
+            Self::Over => Err(past_cap(BODY_READ_CAP)),
+            Self::Failed { reason, .. } => Err(reason),
+        }
     }
 }
 
@@ -2012,9 +2115,11 @@ pub(crate) enum Within<T> {
     Missing,
     /// It is more than the caller can take, and no more is known of it.
     Over,
+    /// `held` says another program held the file ([`Capped::Failed`]).
     Failed {
         reason: String,
         bytes: u64,
+        held: bool,
     },
     Read {
         value: T,
@@ -2037,13 +2142,26 @@ fn read_file_within<T>(
         Capped::Over(_) => Within::Failed {
             reason: past_cap(cap),
             bytes: 0,
+            held: false,
         },
-        Capped::Failed { reason, bytes } => Within::Failed { reason, bytes },
+        Capped::Failed {
+            reason,
+            bytes,
+            held,
+        } => Within::Failed {
+            reason,
+            bytes,
+            held,
+        },
         Capped::Bytes(read) => {
             let bytes = read.len() as u64;
             match decode(&read) {
                 Ok(value) => Within::Read { value, bytes },
-                Err(reason) => Within::Failed { reason, bytes },
+                Err(reason) => Within::Failed {
+                    reason,
+                    bytes,
+                    held: false,
+                },
             }
         }
     }

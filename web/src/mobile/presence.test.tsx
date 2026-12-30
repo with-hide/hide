@@ -265,7 +265,7 @@ it("keeps the name another computer's hello gives, an older Mac's host name as i
 
 // A list observer is paced like the phone's own session (docs/relay-protocol/routing.md, Who paces what): it asks in its first frame
 // and confirms every message by count to a computer whose hello paces by them; a computer whose hello does not is told nothing.
-it("asks the computer it watches to pace its list and confirms every message once that computer's hello says it does", () => {
+it("asks the computer it watches to pace its list and confirms every message once that computer's hello says it does", async () => {
   const stops = [watchHost(MINI, () => undefined), watchHost(MAC, () => undefined)];
   const [paced, older] = sockets;
   const sent = (socket: typeof paced) => socket!.sent.map((text) => JSON.parse(text) as Record<string, unknown>);
@@ -275,7 +275,8 @@ it("asks the computer it watches to pace its list and confirms every message onc
   paced!.onmessage!({ data: JSON.stringify({ type: "meta", push_mode: "app_closed", other_phones: 0 }) });
   older!.onmessage!({ data: JSON.stringify({ type: "hello" }) });
   older!.onmessage!({ data: JSON.stringify({ type: "meta", push_mode: "app_closed", other_phones: 0 }) });
-  expect(sent(paced).slice(1).filter((message) => message.type !== "ping")).toEqual([{ type: "ack", received: 1 }, { type: "ack", received: 2 }]);
+  // One `ack` for the two that came together, soon after the last.
+  await vi.waitFor(() => expect(sent(paced).slice(1).filter((message) => message.type !== "ping")).toEqual([{ type: "ack", received: 2 }]));
   expect(sent(older).slice(1).filter((message) => message.type !== "ping")).toEqual([]);
   for (const stop of stops) stop();
 });

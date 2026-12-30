@@ -1155,7 +1155,7 @@ pub fn install_with<'a, 'h>(
         })?;
     let outcome = install_any(agent, at, helper, before_write)?;
     if agent == GuidanceAgent::Antigravity {
-        crate::antigravity_trust::prepare_read_only(at.home())?;
+        crate::antigravity_trust::prepare_read_only(at)?;
     }
     Ok(outcome)
 }
@@ -1285,7 +1285,8 @@ pub fn remove_with<'h>(
         total.changed |= forgotten > 0;
         total.removed_entries += forgotten;
     }
-    if agent == GuidanceAgent::Antigravity {
+    // The folder is every account's, so it goes with the default one.
+    if agent == GuidanceAgent::Antigravity && at.is_default() {
         let removed = crate::antigravity_trust::remove_read_only(at.home())?;
         total.changed |= removed;
     }

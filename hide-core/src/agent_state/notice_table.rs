@@ -580,8 +580,8 @@ pub fn row(kind: NoticeKind) -> Row {
         // A thread is a session whose parent is its bot: its finished reply
         // not read stands where a session's finished turn does (mission-132
         // bot-reads, operator decision 2026-12-05), a bot automation's
-        // posted run among them. A successful mission wake while the mission
-        // runs stays read unless the operator explicitly marks it unread.
+        // posted run among them. Over a session or a mission of it at work
+        // only a finished answer to the operator does (`StoppedTurn`).
         BotThreadUnreadReply => Row {
             sidebar: DONE,
             tasks: DONE,

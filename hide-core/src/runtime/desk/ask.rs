@@ -1999,6 +1999,9 @@ mod tests {
             bot.runtime.compose_desk_threads();
             assert_eq!(stands(&bot).0, Vec::<u64>::new());
             ended(&mut bot.runtime, 0, tag);
+            assert_eq!(stands(&bot), (vec![1], RowMark::Unread, false));
+            bot.runtime
+                .test_thread_judged(1, crate::labels::analysis::LabelEnd::Done);
             assert_eq!(stands(&bot), (vec![1], RowMark::Done, false));
             assert_eq!((bot.asks(), bot.resting()), (vec![], vec![]));
             assert_eq!(bot.state(), DeskThreadState::Asking, "it still waits");
@@ -2131,6 +2134,7 @@ mod tests {
                 reply: 50,
                 line: "Ship it?".into(),
                 question: true,
+                end: None,
             });
         bot.runtime.compose_desk_threads();
         let verdict = DeskThreadAskKind::Question {

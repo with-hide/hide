@@ -439,6 +439,19 @@ pub(crate) fn title_snapshot(item: &Value) -> Option<(String, String)> {
     })
 }
 
+/// How long the record is that omp keeps its title in, first in the file
+/// (19.9.0's `SESSION_TITLE_SLOT_BYTES`).
+pub(crate) const TITLE_SLOT_BYTES: usize = 256;
+
+/// Whether `head`, the first [`TITLE_SLOT_BYTES`] of a session's file, is the
+/// record omp keeps its title in and rewrites in place, whole.
+pub(crate) fn title_slot(head: &[u8]) -> bool {
+    head.len() == TITLE_SLOT_BYTES
+        && head.iter().position(|byte| *byte == b'\n') == Some(TITLE_SLOT_BYTES - 1)
+        && serde_json::from_slice::<Value>(head)
+            .is_ok_and(|record| record["type"] == "title" && title_snapshot(&record).is_some())
+}
+
 /// Whether a Pi or omp session record is its compaction (`compaction`), one
 /// per compaction. The label reader and the thread converter both ask.
 pub(crate) fn pi_compaction(item: &Value) -> bool {

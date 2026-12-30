@@ -21,6 +21,8 @@ const SEAT = seat(process.env);
 // a handler far longer (omp gives up at 30 s and then blocks the tool), so these are the limits.
 const BUDGETS = __HIDE_BUDGETS__;
 const TURN_TRIES = 3;
+/** The longest failure a report carries, which the helper cuts to its first line. */
+const FAILURE_LIMIT = 2000;
 // The first omp whose extensions cannot leave its empty prompt on show under a panel of theirs (`ctx.ui.custom`): omp
 // reports no dialog or panel, so an earlier one's would take a letter's line.
 const OMP_COVERS = [19, 2, 0];
@@ -154,7 +156,9 @@ function tellTurn(state, ctx) {
   const session = sessionFile(ctx);
   const turn = state.dialog && !state.beside ? "waiting" : (state.turn ?? "idle");
   if (!session || (turn === state.told?.turn && session === state.told.session)) return;
-  state.told = { session, turn };
+  const failed = turn === "done" && state.failed ? { ...state.failed } : undefined;
+  if (failed) state.failed.again = true;
+  state.told = { session, turn, failed };
   state.nextTurn = state.told;
   state.turning ??= (async () => {
     try {
@@ -165,7 +169,7 @@ function tellTurn(state, ctx) {
         let taken = false;
         // A report that was lost is made again: nothing after a dialog's opening or its close would name it.
         for (let tries = 0; !taken && tries < TURN_TRIES && !state.nextTurn; tries += 1) {
-          const answer = await helper(state, "turn", { session_id: next.session, turn: next.turn, tells_cover: state.tellsCover }, BUDGETS.report);
+          const answer = await helper(state, "turn", { session_id: next.session, turn: next.turn, failed: next.failed, tells_cover: state.tellsCover }, BUDGETS.report);
           taken = answer?.reported === true;
           // A helper that took no part in it, such as a later build's, answers nothing however often it is asked.
           if (answer && answer.reported === undefined) break;
@@ -214,6 +218,18 @@ function onDialog(state, ctx, open) {
 function aborted(event) {
   const messages = Array.isArray(event?.messages) ? event.messages : [];
   return messages.at(-1)?.stopReason === "aborted";
+}
+
+/** `words` as a report carries them: a character cut in half would have Hide refuse the whole report. */
+function cutWords(words) {
+  return String(words ?? "").slice(0, FAILURE_LIMIT).replace(/[\ud800-\udbff]$/, "");
+}
+
+/** Why the run `agent_end` closes failed, in the words the host kept of it; null for one that did not. */
+function failure(event) {
+  const messages = Array.isArray(event?.messages) ? event.messages : [];
+  const last = messages.at(-1);
+  return last?.stopReason === "error" ? { message: cutWords(last.errorMessage) } : null;
 }
 
 /** One subagent's line: a spawn the parent dispatched, then its own session's turns. */
@@ -477,6 +493,8 @@ function onSessionStart(state, ctx) {
   }
   if (!root(ctx)) return;
   state.root = true;
+  // What the conversation before ended with is nothing of this one's.
+  if (shared.rootSession && sessionFile(ctx) !== shared.rootSession) Object.assign(state, { turn: null, failed: null });
   shared.rootSession = sessionFile(ctx);
   shared.rootNative = nativeSession(ctx);
   state.guidance ??= startGuidance(state, ctx);
@@ -579,6 +597,7 @@ __HIDE_EXPORT__function hide(pi) {
     if (!root(ctx)) return;
     // A turn whose reply never came leaves its letters pending in Hide for the next prompt.
     state.written = [];
+    state.failed = failure(event);
     // An aborted run rests without being announced as finished. Pi may still retry, compact or take a queued
     // message after `agent_end`, so its turn ends at `agent_settled`; omp has no such event and ends it here.
     if (aborted(event)) setTurn(state, ctx, "idle");
@@ -586,9 +605,12 @@ __HIDE_EXPORT__function hide(pi) {
     // Each turn's end reports the counts again, as Claude Code's Stop does.
     if (__HIDE_COUNTS_REST__) void publishCounts(state, true);
   });
-  on("agent_settled", (_event, ctx) => {
+  on("agent_settled", (event, ctx) => {
     if (!root(ctx)) return;
-    if (state.turn === "working") setTurn(state, ctx, "done");
+    // A run the host aborted is no failure. Escape while Pi waits to try again only drops the retry, which it
+    // settles with `aborted` false (1.12.0), so that turn ends with the failure it had.
+    if (event?.aborted === true) state.failed = null;
+    if (state.turn === "working") setTurn(state, ctx, event?.aborted === true ? "idle" : "done");
   });
   on("ui_prompt_start", (_event, ctx) => {
     if (root(ctx)) onDialog(state, ctx, true);

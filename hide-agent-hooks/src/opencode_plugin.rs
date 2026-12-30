@@ -18,8 +18,8 @@ use crate::plugin::{Language, Plugin, PluginFile, RETIRED_OPENCODE};
 
 /// The plugin's version: the markers' and the one both halves tell the
 /// helper. Raise it when a text or the helper protocol changes.
-pub const VERSION: u32 = 1;
-const VERSION_TEXT: &str = "1";
+pub const VERSION: u32 = 2;
+const VERSION_TEXT: &str = "2";
 
 /// The oldest plugin the helper still answers, by the rule of
 /// [`crate::pi_extension::OLDEST_ANSWERED`]. OpenCode loads a changed file
@@ -119,8 +119,8 @@ mod tests {
             text.lines().next().unwrap_or_default().to_owned()
         });
         let pinned = [
-            "b036155ad4e3b582f6d2961e86990b186f7acdd2310f0ba12e278496a515ed2b",
-            "d3251df735f8ed51077afaa571bf7019c78d25788b8cb50db069878a61b4b2a8",
+            "de8236623d9973b27542c4af3bbb6e0c1a468d07820158c444e0bded07b873a5",
+            "4e45442c81407274a911af89a49d5de47e8cf66cbef53067be3501e7dc579c9c",
         ]
         .map(|pinned| format!("// {SOURCE_NAME}@{VERSION} sha256={pinned}"));
         assert_eq!(written, pinned);

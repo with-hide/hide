@@ -1,7 +1,7 @@
 // The `+` of the reply bar (Doop 08): the system's own picker (the photo library, a new photo, a file), and each picked photo made
 // smaller on the phone before it is uploaded. Text, code, logs and PDFs go as they are.
 
-import { FILE_BYTES, addFile, fileName, leaveFile, reserveFile, uploadGeneration, type PreparedFile } from "./uploads";
+import { FILE_BYTES, addFile, leaveFile, pickBegins, reserveFile, uploadGeneration, type PreparedFile } from "./uploads";
 
 /**
  * A photo's longer side once made smaller: the size an agent reads an image at (Claude scales anything longer down to about 1,568 px,
@@ -21,6 +21,13 @@ const PHOTO_EXTENSIONS = /\.(jpe?g|png|webp|heic|heif)$/i;
 export function isPhoto(file: { name: string; type: string }): boolean {
   return PHOTO_TYPES.has(file.type.toLowerCase()) || (file.type === "" && PHOTO_EXTENSIONS.test(file.name));
 }
+
+/**
+ * Whether a photo is of the kind iPhones and many Android phones take that Chromium has no decoder for (HEIC), while Safari draws it.
+ * The one decoder to bring along (libheif) is over a megabyte of WebAssembly under the LGPL, and decodes HEVC, which is patented: where the
+ * phone draws none, the line says what to do instead.
+ */
+const isHeic = (file: { name: string; type: string }): boolean => /^image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
 
 /** The name a photo made smaller leaves with: its own, as a JPEG. */
 export function photoName(name: string): string {
@@ -99,6 +106,9 @@ export function pickInto(box: string): void {
 
 /** Puts the picked files in `box` in the order picked, each one uploading once it is ready. */
 export async function attachPicked(box: string, picked: readonly File[]): Promise<void> {
+  // A picker closed without a pick leaves the lines about the last one.
+  if (picked.length === 0) return;
+  pickBegins(box);
   const slots = picked.map((file) => ({ file, id: reserveFile(box, file.name, isPhoto(file) ? "photo" : "file") }));
   for (const { file, id } of slots) {
     if (!id) continue;
@@ -106,18 +116,18 @@ export async function attachPicked(box: string, picked: readonly File[]): Promis
       // A photo the phone cannot make smaller is left out with its line, never sent as the original.
       const photo = await smallerPhoto(file).catch(() => null);
       if (photo) addFile(id, photo);
-      else leaveFile(id, { kind: "photo_failed", name: fileName(file.name) });
+      else leaveFile(id, isHeic(file) ? "photo_kind" : "photo_failed");
       continue;
     }
     // A file past the cap is never read whole: its size says enough.
     if (file.size > FILE_BYTES) {
-      leaveFile(id, { kind: "too_large", name: fileName(file.name), size: file.size });
+      leaveFile(id, "too_large", file.size);
       continue;
     }
     try {
       addFile(id, { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), kind: "file", thumb: null });
     } catch {
-      leaveFile(id, { kind: "unreadable", name: fileName(file.name) });
+      leaveFile(id, "unreadable");
     }
   }
 }

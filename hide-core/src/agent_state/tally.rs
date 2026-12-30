@@ -121,11 +121,7 @@ impl RowMark {
             return Self::Waiting;
         }
         if agent.group == "done" {
-            return if finished_verdict(agent) {
-                Self::Done
-            } else {
-                Self::Unread
-            };
+            return Self::to_read(stop_verdict(agent));
         }
         if demand == AgentDemand::None && activity == AgentActivity::Unknown {
             return Self::Unknown;

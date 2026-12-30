@@ -119,7 +119,7 @@ A server is local (a command, its arguments and its variables) or remote (an add
 | omp | `~/.omp/agent/mcp.json`, `mcpServers` | `~/.omp/profiles/<name>/agent/mcp.json` | `claude` | stdio, HTTP, SSE |
 | Gajae-Code | `~/.gjc/agent/mcp.json`, `mcpServers` | `$GJC_CODING_AGENT_DIR/mcp.json` | `claude` | stdio, HTTP, SSE, by gjc 0.24.1's own schema (`config/mcp-schema.json`); no server was started from it yet |
 | Grok | `~/.grok/config.toml`, `[mcp_servers.<name>]` | `$GROK_HOME/config.toml` | `grok`: no `type` for a local server or Streamable HTTP, `type = "sse"` for SSE, `headers` | stdio, HTTP, SSE |
-| Antigravity | `~/.gemini/config/mcp_config.json`, `mcpServers` | none: agy has no profile of its own account | `agy`: `command`, `args`, `env`, or `serverUrl` and `headers` | stdio, HTTP; `agy mcp add -t sse` fails |
+| Antigravity | `~/.gemini/config/mcp_config.json`, `mcpServers` | `<account>/config/mcp_config.json` | `agy`: `command`, `args`, `env`, or `serverUrl` and `headers` | stdio, HTTP; `agy mcp add -t sse` fails |
 
 The shapes are each agent's own `mcp add` output in a scratch home and its documentation: Claude Code 2.1.328, Codex 0.169.0, Pi 1.0.4, Grok 1.0.77 and agy 1.5.12, and omp 18.7.0's `docs/mcp-config.md`, since omp has no `mcp` command (measured 2026-11-19).
 A cell whose agent does not take the server's transport reads unsupported, and its tooltip says why (B14).

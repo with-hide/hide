@@ -34,11 +34,12 @@ HOOKS = {
     "transform_tool_result": {"session_id", "result"},
     "pre_api_request": {"session_id", "api_request_id", "request_messages"},
     "post_api_request": {"session_id", "api_request_id", "started_at", "ended_at", "model", "provider", "usage"},
+    "api_request_error": {"session_id", "error"},
     "post_auxiliary_call": {"session_id", "api_request_id", "started_at", "ended_at", "model", "provider", "usage",
                             "error", "streaming"},
     "subagent_start": {"parent_session_id", "child_session_id", "child_role", "child_goal"},
     "subagent_stop": {"child_session_id"},
-    "on_session_end": {"session_id", "platform", "interrupted"},
+    "on_session_end": {"session_id", "platform", "interrupted", "failed", "failure_class"},
 }
 
 
@@ -50,8 +51,9 @@ GATEWAY_LOCK = "gateway.lock"
 
 def fired(sources):
     """The arguments each hook is fired with, from the calls that name it.
-    Hermes builds two of them elsewhere: an auxiliary call's, whose shape its
-    own `hermes hooks test` keeps, and the ids of a tool's result."""
+    Hermes builds three of them elsewhere: an auxiliary call's, whose shape its
+    own `hermes hooks test` keeps, the ids of a tool's result, and why a turn
+    that failed did."""
     found = {}
     for path, text in sources:
         if not any(name in text for name in HOOKS):
@@ -72,6 +74,7 @@ def there():
     aside = {"tests", "node_modules", "skills", "optional-skills", "apps", "evals", "contributors"}
     files = [path for path in root.rglob("*.py") if not aside & set(path.relative_to(root).parts)]
     hooks = fired((str(path), path.read_text(encoding="utf-8", errors="replace")) for path in files)
+    from agent.turn_observer_lifecycle import turn_failure_fields
     from hermes_cli.hooks import _DEFAULT_PAYLOADS
     from hermes_cli.plugins import PluginContext, VALID_HOOKS
     from tools.context import CallIds
@@ -79,6 +82,7 @@ def there():
     from tools.registry import registry
     hooks.setdefault("post_auxiliary_call", set()).update(_DEFAULT_PAYLOADS["post_auxiliary_call"])
     hooks.setdefault("transform_tool_result", set()).update(CallIds().hook_kwargs())
+    hooks.setdefault("on_session_end", set()).update(turn_failure_fields(None, interrupted=False))
     missing = []
     try:
         import psutil

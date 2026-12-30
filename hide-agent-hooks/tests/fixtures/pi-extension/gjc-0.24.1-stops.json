@@ -1,0 +1,110 @@
+{
+ "host": "gjc 0.24.1",
+ "captured": "2026-12-30, macOS, a private HOME, a scripted OpenAI-compatible model, a capture extension",
+ "note": "How one run ends: answered well, refused by the provider with 429 and failed by it with 500 (each after gjc's own retries), and stopped with Escape. `events` are the run's events in order: gjc sends no `agent_settled`. Each message keeps its role, and the last one what it says of the end; content is left out.",
+ "runs": {
+  "well": {
+   "events": [
+    "agent_start",
+    "agent_end"
+   ],
+   "agent_end": {
+    "type": "agent_end",
+    "stopReason": "completed",
+    "messages": [
+     {
+      "role": "custom",
+      "content": []
+     },
+     {
+      "role": "user",
+      "content": []
+     },
+     {
+      "role": "assistant",
+      "stopReason": "stop",
+      "content": []
+     }
+    ]
+   }
+  },
+  "refused": {
+   "events": [
+    "agent_start",
+    "agent_end"
+   ],
+   "agent_end": {
+    "type": "agent_end",
+    "stopReason": "completed",
+    "messages": [
+     {
+      "role": "custom",
+      "content": []
+     },
+     {
+      "role": "user",
+      "content": []
+     },
+     {
+      "role": "assistant",
+      "stopReason": "error",
+      "errorMessage": "429 scripted\nscripted (type=x)",
+      "content": []
+     }
+    ]
+   }
+  },
+  "failed": {
+   "events": [
+    "agent_start",
+    "agent_end"
+   ],
+   "agent_end": {
+    "type": "agent_end",
+    "stopReason": "completed",
+    "messages": [
+     {
+      "role": "custom",
+      "content": []
+     },
+     {
+      "role": "user",
+      "content": []
+     },
+     {
+      "role": "assistant",
+      "stopReason": "error",
+      "errorMessage": "500 scripted\nscripted (type=x)",
+      "content": []
+     }
+    ]
+   }
+  },
+  "stopped": {
+   "events": [
+    "agent_start",
+    "agent_end"
+   ],
+   "agent_end": {
+    "type": "agent_end",
+    "stopReason": "cancelled",
+    "messages": [
+     {
+      "role": "custom",
+      "content": []
+     },
+     {
+      "role": "user",
+      "content": []
+     },
+     {
+      "role": "assistant",
+      "stopReason": "aborted",
+      "errorMessage": "Operation aborted",
+      "content": []
+     }
+    ]
+   }
+  }
+ }
+}

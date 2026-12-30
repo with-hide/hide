@@ -108,25 +108,30 @@ impl Runtime {
         }
     }
 
-    /// Whether a tab the shell can draw holds `pane_id`: this machine's
+    /// Whether a tab the shell can draw holds `pane_id`.
+    pub(super) fn pane_listed(&self, pane_id: &str) -> bool {
+        self.listed_pane(pane_id).is_some()
+    }
+
+    /// The pane `pane_id` in a tab the shell can draw: this machine's
     /// checkouts, or a connected device's, whose pane ids are already scoped
     /// to the device.
-    pub(super) fn pane_listed(&self, pane_id: &str) -> bool {
-        let holds = |workspaces: &[WorkspaceSnapshot]| {
-            workspaces
-                .iter()
-                .flat_map(|workspace| &workspace.checkouts)
-                .flat_map(|checkout| &checkout.tabs)
-                .flat_map(|tab| &tab.panes)
-                .any(|pane| pane.id == pane_id)
-        };
-        holds(&self.snapshot.navigator.workspaces)
-            || self
-                .snapshot
-                .status
-                .remote
-                .iter()
-                .filter_map(|remote| remote.session.as_ref())
-                .any(|session| holds(&session.workspaces))
+    pub(super) fn listed_pane(&self, pane_id: &str) -> Option<&crate::model::PaneSnapshot> {
+        let remote = self
+            .snapshot
+            .status
+            .remote
+            .iter()
+            .filter_map(|remote| remote.session.as_ref())
+            .flat_map(|session| &session.workspaces);
+        self.snapshot
+            .navigator
+            .workspaces
+            .iter()
+            .chain(remote)
+            .flat_map(|workspace| &workspace.checkouts)
+            .flat_map(|checkout| &checkout.tabs)
+            .flat_map(|tab| &tab.panes)
+            .find(|pane| pane.id == pane_id)
     }
 }

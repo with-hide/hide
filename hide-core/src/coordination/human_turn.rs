@@ -294,15 +294,8 @@ pub(crate) fn done_letter(turn: &HumanTurn, language: InterfaceLanguage) -> Stri
 /// The intent Done's letter is sent under: one letter per declaration
 /// however many surfaces press it (B18).
 pub(crate) fn done_intent(turn: &HumanTurn) -> String {
-    format!("{DONE_INTENT}{}", turn.id)
+    format!("ask-human-done:{}", turn.id)
 }
-
-/// Whether a letter's intent is a Done's (`done_intent`).
-pub(crate) fn is_done_intent(intent: &str) -> bool {
-    intent.starts_with(DONE_INTENT)
-}
-
-const DONE_INTENT: &str = "ask-human-done:";
 
 #[cfg(test)]
 mod tests {

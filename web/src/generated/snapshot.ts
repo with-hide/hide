@@ -1413,10 +1413,14 @@ export type DeskItem =
        */
       bot?: string;
       /**
-       * An event, letter or answer opened this turn while the thread
-       * conducted active work. It leaves the operator's read mark alone.
+       * It answers no message of the operator's: a session's letter, an
+       * event or an answer Hide handed the agent, another bot, a
+       * connection or the agent itself began its turn. The operator has no
+       * such reply to read while the thread's work goes on, as a
+       * session's turn a child's letter woke. Saved as `mission_wake`
+       * while only a mission's wakes were told apart.
        */
-      mission_wake?: boolean;
+      wake?: boolean;
       /**
        * From the message to the reply's first words: `생각 8초`.
        */
@@ -10307,7 +10311,9 @@ export interface DeskThreadRow {
    */
   waiting_since_unix_ms: number | null;
   /**
-   * Hide Bot replied since the operator last read its replies.
+   * It holds something for the operator to read, by the rule its mark
+   * follows: over work of its own that goes on, only a finished answer to
+   * them, a mission's end or a reply they marked unread.
    */
   unread: boolean;
   /**
@@ -11176,6 +11182,11 @@ export interface DeskJob {
    * The panes of a Conductor's workers, each its thread's key.
    */
   workers: string[];
+  /**
+   * A failed start that cannot go on, since the pane it made is gone:
+   * `다시 시도` is not offered. Absent for every other card.
+   */
+  no_retry?: boolean;
   /**
    * The Hide Bot thread that started it (D-06, D-28); none for a card
    * that is no thread's (a named or worker card, or one from before

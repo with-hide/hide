@@ -485,6 +485,12 @@ impl Runtime {
         self.open_target(device, path).is_some()
     }
 
+    /// The deepest registered checkout holding `path`, as the sidebar lists a
+    /// pane that opens there.
+    pub(super) fn checkout_holding(&self, device: &str, path: &str) -> Option<String> {
+        self.open_target(device, path).map(|target| target.path)
+    }
+
     fn open_target(&self, device: &str, path: &str) -> Option<Target> {
         self.catalog_workspaces()
             .filter(|workspace| workspace.device_id == device && workspace.registered)

@@ -45,3 +45,12 @@ it("offers 다시 시도 only for a start that failed, never for a session that 
   const ended = await render(<StartTrail job={job({ state: "ended", pane_id: "w1:p2", agent_id: "agent-2" })} actions={actions} />);
   expect(ended.innerHTML).toBe("");
 });
+
+// Issue 4585: a failed start whose pane is gone meets that every time it is asked again, so its line says it
+// failed and offers no press that cannot work.
+it("says a start that cannot go on failed, with nothing to press", async () => {
+  const actions = { onCancel: vi.fn(), onRetry: vi.fn(), onRequeue: vi.fn() };
+  const gone = await render(<StartTrail job={job({ reason: "spawn_failed", no_retry: true })} actions={actions} />);
+  expect(gone.querySelector("[data-desk-job-trail='failed']")?.textContent).toMatch(/^·\S/);
+  expect(gone.querySelector("button")).toBeNull();
+});

@@ -314,6 +314,8 @@ PROFILE_ACCOUNTS = {
     "codex": (PROFILE_ROOT + "/codex", lambda folder, url, root, key: codex_files(folder, url)),
     "grok": (PROFILE_ROOT + "/grok", lambda folder, url, root, key: grok_files(folder, url)),
     "pi": (PROFILE_ROOT + "/pi", lambda folder, url, root, key: pi_files(folder, url)),
+    # Its key and address are variables of every start's.
+    "agy": (PROFILE_ROOT + "/agy", lambda folder, url, root, key: ci.agy_files(folder)),
     "hermes": (profile_root("hermes") + "/journey", lambda folder, url, root, key: hermes_files(folder, url, key)),
     "opencode": (PROFILE_ROOT + "/opencode", lambda folder, url, root, key: opencode_files(folder / "config/opencode", url)),
     "gjc": (PROFILE_ROOT + "/gjc", lambda folder, url, root, key: gjc_files(folder, url)),

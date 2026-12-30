@@ -26,6 +26,11 @@ fn credential_paths_are_declared_for_every_agent_whose_login_is_read() {
             Login,
             &["/*/key", "/*/access_token", "/*/refresh_token"],
         ),
+        (
+            "antigravity",
+            Login,
+            &["/token/refresh_token", "/token/access_token"],
+        ),
     ];
     for adapter in ADAPTERS {
         let actual = adapter.account_rule().and_then(|rule| rule.login.as_ref());

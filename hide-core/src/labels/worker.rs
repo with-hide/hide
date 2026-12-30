@@ -3742,7 +3742,7 @@ impl LabelWorker {
                             number,
                             self.record(&unit).expect("checked above"),
                             outcome.phase,
-                            outcome.reply,
+                            (outcome.reply, analysis.end),
                             relayed,
                             false,
                         ));
@@ -3818,7 +3818,7 @@ impl LabelWorker {
                         number,
                         record,
                         outcome.phase,
-                        outcome.reply,
+                        (outcome.reply, analysis.end),
                         relayed,
                         true,
                     ));

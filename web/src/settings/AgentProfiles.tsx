@@ -32,6 +32,7 @@ import { SignInCommand } from "./SignInCommand";
 import { hostBridge } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
 import type { AgentProfileAnswer, Device, KitAgent } from "../snapshot";
+import { PROVIDER_KINDS } from "../agentPicker";
 import { startRequestId } from "../startAnswer";
 import { startTargets } from "../startTargets";
 import { useShellStore } from "../store";
@@ -46,8 +47,9 @@ type Open =
   // A new account's own sign-in: the core's slot of this request says where
   // it stands, `name` is what the operator typed over the email it offers,
   // and `skipped` keeps it out of `자동 계정 전환`.
-  // `request` is the browser's sign-in; none while the way to add is still to be picked.
-  | { kind: "sign_in"; agent: string; request: string | null; name: string | null; skipped: boolean; shares: boolean }
+  // `request` is the browser's sign-in; none while the way to add is still to be picked, and for an agent that
+  // signs in on its own screen, which is named (`opens`) and opened once it is added.
+  | { kind: "sign_in"; agent: string; request: string | null; opens?: boolean; name: string | null; skipped: boolean; shares: boolean }
   // `found` is what the core's last check, or a refused delete, says the
   // delete meets: kept while the delete itself is on its way.
   | { kind: "delete"; agent: string; id: string; found: Found | null };
@@ -125,6 +127,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     if (change.op === "add" && done && (open.kind === "add" || open.kind === "sign_in")) {
       if (open.kind === "sign_in" && open.skipped && answer.added) actions.skipAutoSwitch(open.agent, answer.added, true);
       setOpen(null);
+      if (open.kind === "sign_in" && open.opens && answer.added) signIn(open.agent, answer.added);
     }
     if (open.kind !== "delete") return;
     if (change.op === "remove_check" && done) setOpen({ ...open, found: { inUse: answer.in_use ?? [], uses: profileUses(answer) } });
@@ -156,7 +159,9 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     setOpen({ kind: "sign_in", agent, request: null, name: null, skipped: false, shares: true });
   };
   const signInStep = (agent: string): SignInStep => {
-    if (request === null) return { step: "choose" };
+    const own = agentAdapter(agent)?.new_account ?? null;
+    if (open?.kind === "sign_in" && open.opens) return { step: "open", types: own?.types ?? null };
+    if (request === null) return { step: "choose", opens: own !== null };
     if (!slot) return seen === request && !waiting ? { step: "failed", code: null } : { step: "waiting", address: null, elsewhere: { way: "type_code", code: null, checking: false, refused: null } };
     const who = slot.who ?? null;
     switch (slot.state) {
@@ -232,12 +237,13 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
   /**
    * Signing in happens in the agent the profile starts (B10): a new tab with it,
    * as the start panel would start it over Settings; the agent shows its own
-   * sign-in. A device with no checkout opens the start panel instead.
+   * sign-in. A device with no checkout opens the start panel instead, on that agent and profile.
    */
   const signIn = (agent: string, id: string) => {
     const ui = useUiStore.getState();
     const start = signInStart(startTargets(useShellStore.getState().rest, ui.screen, t, true), device.id, agent);
-    if (!start) return actions.openStartPanel();
+    const kind = PROVIDER_KINDS.find((each) => each === agentAdapter(agent)?.agent_cli);
+    if (!start) return actions.openStartPanel(undefined, kind ? { agent: { kind, profile: id, deviceId: device.id } } : undefined);
     ui.closeOverlay("settings");
     actions.startAgent({ target: { checkoutPath: start.checkoutPath }, deviceId: device.id, provider: start.provider, launch: null, profile: id, requestId: startRequestId() });
   };
@@ -246,6 +252,9 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
   const autoSwitch = (agent: string) => (agentAdapter(agent)?.can_carry
     ? { on: settings?.agents.includes(agent) ?? false, skipped: (id: string) => settings?.skipped.includes(`${agent}/${id}`) ?? false }
     : undefined);
+
+  /** Whether Hide makes the agent's account itself, by a sign-in in the browser or on the agent's own screen; the others are the form's alone. */
+  const twoWays = (agent: string) => agentAdapter(agent)?.can_sign_in === true || (agentAdapter(agent)?.new_account ?? null) !== null;
 
   const canShare = (agent: string) => agentAdapter(agent)?.can_share === true;
 
@@ -265,7 +274,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         signIn={signedOut(agent.id) && agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={signInMachine} actions={actions} /> : undefined}
         autoSwitch={autoSwitch(agent.id)}
         onAutoSwitch={(on) => actions.setAutoSwitch(agent.id, on)}
-        onAdd={() => (live && agentAdapter(agent.id)?.can_sign_in ? chooseWay(agent.id) : openAdd(agent.id))}
+        onAdd={() => (live && twoWays(agent.id) ? chooseWay(agent.id) : openAdd(agent.id))}
         onOpen={(id) => {
           const profile = shown.profiles.find((row) => row.id === id);
           if (profile) openEdit(agent.id, profile);
@@ -316,12 +325,12 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         onCopy={(text) => actions.copyText(text, "sign_in_address")}
         onOpen={(address) => actions.openLink(address, true)}
         onCode={(code) => { if (open.request) actions.pasteAccountSignInCode(open.request, code); }}
-        onBrowser={() => startSignIn(open.agent)}
+        onBrowser={() => (agentAdapter(open.agent)?.new_account ? setOpen({ ...open, opens: true }) : startSignIn(open.agent))}
         onBack={() => { end(); chooseWay(open.agent); }}
         onClose={() => { end(); close(); }}
         onManual={() => { end(); openAdd(open.agent); }}
         onAgain={() => startSignIn(open.agent)}
-        onSubmit={() => slot?.folder && send({ ...addChange(open.agent, shown.way, { name, account: slot.folder, program: "", env: [] }), shares: canShare(open.agent) && open.shares })}
+        onSubmit={() => open.opens ? send({ ...addChange(open.agent, { name, account: "", program: "", env: [] }), new_account: true }) : slot?.folder && send({ ...addChange(open.agent, { name, account: slot.folder, program: "", env: [] }), shares: canShare(open.agent) && open.shares })}
       />
     );
   } else if (open && open.kind !== "sign_in" && shown && (open.kind === "add" || profile)) {
@@ -350,7 +359,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         <ProfileFormDialog
           open
           onOpenChange={(next) => !next && requestClose()}
-          onBack={open.kind === "add" && live && agentAdapter(open.agent)?.can_sign_in ? () => chooseWay(open.agent) : undefined}
+          onBack={open.kind === "add" && live && twoWays(open.agent) ? () => chooseWay(open.agent) : undefined}
           view={shown}
           mode={open.kind}
           profile={profile ?? undefined}
@@ -363,7 +372,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
           onChooseFolder={() => void chooseFolder()}
           onDraft={(draft) => setOpen((now) => (now && now.kind !== "delete" && now.kind !== "sign_in" ? { ...now, draft } : now))}
           onCommit={(draft) => editing && commit(editing.id, editing.saved, draft)}
-          onSubmit={() => send(addChange(open.agent, shown.way, open.draft))}
+          onSubmit={() => send(addChange(open.agent, open.draft))}
           switchedTo={editing && autoSwitch(open.agent)?.on ? !autoSwitch(open.agent)?.skipped(editing.id) : undefined}
           onSwitchedTo={(on) => editing && actions.skipAutoSwitch(open.agent, editing.id, !on)}
           shares={canShare(open.agent) && profile?.account ? profile.shares : undefined}

@@ -50,7 +50,10 @@ fn declared_usage_sources_have_native_accounting_contracts() {
 fn antigravity_usage() {
     let home = tempfile::tempdir().unwrap();
     let id = "a9c0e2f4-0000-4000-8000-000000000008";
-    let file = hide_session::antigravity::transcript(home.path(), id);
+    let file = hide_session::antigravity::transcript(
+        &home.path().join(".gemini/antigravity-cli/brain"),
+        id,
+    );
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, concat!(
         "{\"step_index\":0,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"created_at\":\"2026-10-01T12:00:00Z\",\"content\":\"PRIVATE_BODY_SENTINEL\"}\n",
@@ -278,7 +281,8 @@ fn agy_index(home: &std::path::Path, id: &str, uris: &str) {
 }
 
 fn agy_transcript(home: &std::path::Path, id: &str) -> std::path::PathBuf {
-    let file = hide_session::antigravity::transcript(home, id);
+    let file =
+        hide_session::antigravity::transcript(&home.join(".gemini/antigravity-cli/brain"), id);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "{\"step_index\":1,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-10-01T12:00:01Z\",\"input_tokens\":7,\"output_tokens\":3}\n").unwrap();
     file

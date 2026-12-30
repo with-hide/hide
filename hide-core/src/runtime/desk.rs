@@ -554,6 +554,23 @@ impl Turn {
         self.acts() > 0
     }
 
+    /// It answers no message of the operator's (`DeskItem::Reply::wake`):
+    /// none it began on or took while it ran is theirs, and with no message
+    /// the agent woke itself or began on what Hide handed it (`read`). A turn
+    /// told only of a refusal goes on with what the turn before did, which
+    /// the operator refused, so it answers them.
+    fn woken(&self, read: &parent::Read, body: &ThreadBody) -> bool {
+        let mut said = self
+            .message
+            .into_iter()
+            .chain(self.delivered.iter().map(|one| one.message))
+            .peekable();
+        if said.peek().is_none() {
+            return self.own || !read.is_empty();
+        }
+        !said.any(|message| body.operator_said(message))
+    }
+
     fn done(&self) -> Done {
         Done {
             acts: self.acts(),
@@ -1560,7 +1577,10 @@ impl Runtime {
         let Some(reply) = resting.or_else(|| line.newest_reply()) else {
             return false;
         };
-        if !line.question_read(Some(reply)) {
+        // One not read yet that waits with the thread's work is put to them
+        // now.
+        let waits = resting.is_none() && line.marked < reply;
+        if !line.question_read(Some(reply)) && !waits {
             return false;
         }
         let Some(line) = self.desk.threads.line_mut(thread) else {
@@ -1569,7 +1589,7 @@ impl Runtime {
         if resting.is_none() {
             line.mark_for_reading(reply);
         }
-        line.seen = reply.saturating_sub(1);
+        line.seen = line.seen.min(reply.saturating_sub(1));
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true
@@ -4513,7 +4533,6 @@ impl Runtime {
             called: kept.called,
             done: state == DeskReplyState::Done && !turn.cut,
         };
-        let conducting = self.desk_mission_running(thread);
         // The agent took the letters and end lines it was handed once its
         // turn ended done (`parent.rs`); a turn that failed leaves them for
         // the next.
@@ -4532,6 +4551,11 @@ impl Runtime {
         if self.desk.ended.len() == ENDED_TURNS {
             self.desk.ended.pop_front();
         }
+        let wake = self
+            .desk
+            .threads
+            .body(thread)
+            .is_some_and(|body| turn.woken(&kept.read, body));
         let closing = turn.lines.finish(turn.answer.text());
         self.desk.ended.push_back(Ended {
             tag: turn.tag,
@@ -4625,7 +4649,7 @@ impl Runtime {
                 lines: std::sync::Arc::unwrap_or_clone(turn.lines.lines),
                 lines_cut: turn.lines.cut,
                 compactions: turn.lines.compactions,
-                mission_wake: turn.message.is_none() && conducting,
+                wake,
                 steps: crate::model::OldSteps,
                 mentions,
                 missions,
@@ -6612,6 +6636,7 @@ impl Runtime {
                 reply: 2,
                 line: "Which build?".into(),
                 question: true,
+                end: None,
             });
         }
         self.compose_desk_threads();
@@ -6632,6 +6657,21 @@ impl Runtime {
             .expect("a thread")
             .last_reply = Some(item);
         self.compose_desk_threads();
+    }
+
+    /// Hide AI read the end of `thread`'s last reply as `end`.
+    pub(in crate::runtime) fn test_thread_judged(
+        &mut self,
+        thread: u64,
+        end: crate::labels::analysis::LabelEnd,
+    ) {
+        let reply = self.desk.threads.line(thread).expect("a thread").last_reply;
+        self.desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+            number: thread,
+            reply: reply.map(|reply| (reply, end)),
+            line: Some("어떻게 됐는지".into()),
+            ..Default::default()
+        }]);
     }
 
     /// `thread` has a post waiting for its seat, as its row reads it: work
@@ -7001,6 +7041,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::labels::analysis::LabelEnd;
     use crate::model::DeskItem;
     use hide_desk::permission::ChoiceKind;
 
@@ -8235,12 +8276,12 @@ mod tests {
         thread: u64,
         reply: u64,
         line: &str,
-        question: bool,
+        end: LabelEnd,
     ) -> Vec<crate::labels::worker::ThreadLabel> {
         vec![crate::labels::worker::ThreadLabel {
             number: thread,
-            reply: Some(reply),
-            verdict: Some((line.into(), question)),
+            reply: Some((reply, end)),
+            line: Some(line.into()),
             ..Default::default()
         }]
     }
@@ -8357,7 +8398,12 @@ mod tests {
             )
         };
         let summary = Some("A와 B 중 고르기".to_owned());
-        assert!(runtime.desk_thread_labels(verdict(thread, reply, "A와 B 중 고르기", true)));
+        assert!(runtime.desk_thread_labels(verdict(
+            thread,
+            reply,
+            "A와 B 중 고르기",
+            LabelEnd::Question
+        )));
         assert_eq!(
             read(&mut runtime),
             (
@@ -8399,7 +8445,12 @@ mod tests {
                 vec![]
             )
         );
-        assert!(!runtime.desk_thread_labels(verdict(thread, reply, "A와 B 중 고르기", true)));
+        assert!(!runtime.desk_thread_labels(verdict(
+            thread,
+            reply,
+            "A와 B 중 고르기",
+            LabelEnd::Question
+        )));
         assert_eq!(
             read(&mut runtime),
             (
@@ -8428,7 +8479,12 @@ mod tests {
         );
         let before = newest_row(&mut runtime);
         assert_eq!(before.summary, None);
-        assert!(runtime.desk_thread_labels(verdict(thread, reply, "테스트 3개 모두 통과", false)));
+        assert!(runtime.desk_thread_labels(verdict(
+            thread,
+            reply,
+            "테스트 3개 모두 통과",
+            LabelEnd::Done
+        )));
         let row = newest_row(&mut runtime);
         assert_eq!(row.summary.as_deref(), Some("테스트 3개 모두 통과"));
         assert_eq!(row.state, crate::model::DeskThreadState::Done);
@@ -8455,8 +8511,13 @@ mod tests {
                 text: "하나 더 돌렸어요".into()
             })
         );
-        assert!(!runtime.desk_thread_labels(verdict(thread, reply, "테스트 3개 모두 통과", false)));
-        assert!(runtime.desk_thread_labels(verdict(thread, newer, "하나 더 통과", false)));
+        assert!(!runtime.desk_thread_labels(verdict(
+            thread,
+            reply,
+            "테스트 3개 모두 통과",
+            LabelEnd::Done
+        )));
+        assert!(runtime.desk_thread_labels(verdict(thread, newer, "하나 더 통과", LabelEnd::Done)));
         assert_eq!(
             newest_row(&mut runtime).summary.as_deref(),
             Some("하나 더 통과")
@@ -8595,7 +8656,12 @@ mod tests {
         let next = sent(&received);
         assert_eq!(lines(&mut runtime).0, Vec::<u64>::new());
         let (_, question) = answered(&mut runtime, next.tag, "A와 B 중 어느 쪽으로 할까요?");
-        assert!(runtime.desk_thread_labels(verdict(thread, question, "A와 B 중 고르기", true)));
+        assert!(runtime.desk_thread_labels(verdict(
+            thread,
+            question,
+            "A와 B 중 고르기",
+            LabelEnd::Question
+        )));
         assert_eq!(
             lines(&mut runtime),
             (vec![], vec![thread], done, needs_you + 1)
@@ -12398,7 +12464,12 @@ mod tests {
             working_line: Some("늦은 줄".into()),
             ..ThreadLabel::default()
         }]));
-        assert!(runtime.desk_thread_labels(verdict(thread, reply, "A와 B 중 고르기", true)));
+        assert!(runtime.desk_thread_labels(verdict(
+            thread,
+            reply,
+            "A와 B 중 고르기",
+            LabelEnd::Question
+        )));
         let row = newest_row(&mut runtime);
         assert_eq!(row.summary.as_deref(), Some("A와 B 중 고르기"));
         assert_eq!(row.title, "봇 스레드 분석", "kept across turns");

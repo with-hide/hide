@@ -1334,6 +1334,7 @@ fn replied() -> (Runtime, u64) {
     sender.open_test_desk();
     let thread = sender.test_thread();
     sender.test_thread_reply(thread, 1);
+    sender.test_thread_judged(thread, crate::labels::analysis::LabelEnd::Done);
     sender.compose_desk_sections();
     sender.snapshot_delta_payload(0);
     (sender, thread)

@@ -1475,8 +1475,8 @@ fn a_question_hide_ai_reads_in_a_run_s_reply_stands_for_the_operator() {
     assert!(
         runtime.desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
             number: 1,
-            reply: Some(reply),
-            verdict: Some(("Which board first?".into(), true)),
+            reply: Some((reply, crate::labels::analysis::LabelEnd::Question)),
+            line: Some("Which board first?".into()),
             ..Default::default()
         }])
     );
@@ -1555,7 +1555,7 @@ fn a_run_that_waits_on_its_session_stands_among_the_working() {
         (
             crate::model::DeskThreadState::Working,
             crate::agent_state::RowMark::Waiting,
-            true
+            false
         )
     );
     assert_eq!(

@@ -40,6 +40,8 @@ and every server the merge leaves enabled is started, one line per server in
 FAKE_MCP_STARTED_FILE. FAKE_THREAD_START_REFUSED refuses every thread for
 another reason. FAKE_THREADS_FILE gets one line per `thread/start`: its
 parameters, and FAKE_STARTS_FILE one per app-server start: its argument vector.
+FAKE_CWD_FILE gets one line per app-server start: the folder it ran in and the
+names in it.
 `model/list` gives each model FAKE_DEFAULT_EFFORT as its
 `defaultReasoningEffort` when set, with the efforts it takes (`low` and
 `high`, the shape codex-cli 0.179.0 answered on 2026-12-24), and marks the
@@ -65,6 +67,10 @@ def declared():
 if path := os.environ.get("FAKE_STARTS_FILE"):
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(sys.argv[1:]) + "\n")
+
+if path := os.environ.get("FAKE_CWD_FILE"):
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"cwd": os.getcwd(), "names": os.listdir()}) + "\n")
 
 MODE = os.environ.get("FAKE_MODE", "ok")
 REPLY = os.environ.get("FAKE_REPLY", '{"summary":"fixture","attention":"none"}')

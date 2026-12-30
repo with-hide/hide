@@ -961,13 +961,6 @@ fn antigravity_folder(path: &str) -> Option<PathBuf> {
     crate::root::native_absolute(path)
 }
 
-/// The checkout an agy fork is looked for in, as agy's index names it.
-fn antigravity_fork_cwd(cwd: &str) -> HostResult<PathBuf> {
-    antigravity_folder(cwd)
-        .and_then(|cwd| hide_platform::fs::identity::canonical(&cwd).ok())
-        .ok_or_else(|| HostError::new(ErrorCode::InvalidPath, "session_route_cwd_unconfirmed"))
-}
-
 fn session_file_agent(
     accounts: &hide_session::Accounts,
     path: &Path,
@@ -1035,16 +1028,6 @@ fn session_refusal(refusal: hide_session::ReadRefusal) -> HostError {
             reason if reason.starts_with("session_capacity:") => ErrorCode::TooLarge,
             _ => ErrorCode::Io,
         },
-    };
-    HostError::new(code, refusal.reason())
-}
-
-/// An agy fork's index read refused: busy while it met agy writing its
-/// index, which the fork reads again, and otherwise the fork's reason.
-fn antigravity_fork_refusal(refusal: hide_session::ReadRefusal) -> HostError {
-    let code = match refusal {
-        hide_session::ReadRefusal::InMotion(_) => ErrorCode::Busy,
-        hide_session::ReadRefusal::Refused(_) => ErrorCode::Io,
     };
     HostError::new(code, refusal.reason())
 }
@@ -1761,34 +1744,19 @@ pub fn handle_with_progress(
                 .map(|()| Value::Null)
                 .map_err(|reason| HostError::new(ErrorCode::Io, reason))
         }
-        Call::AntigravityForkMark { source, cwd } => {
-            let home = env.home("antigravity_fork_home_unavailable")?;
-            let cwd = antigravity_fork_cwd(&cwd)?;
-            // A pane agy resumes in a folder it does not trust opens on its
-            // trust question, which the screen rules read as idle; `/fork` and Enter
-            // would answer it.
-            if !hide_ai::antigravity_trusts(Path::new(&home), &cwd) {
-                return Err(HostError::new(ErrorCode::Io, "antigravity_fork_untrusted"));
-            }
-            let mark = hide_session::antigravity::fork_mark(Path::new(&home), &source, &cwd)
-                .map_err(antigravity_fork_refusal)?;
-            to_value(crate::protocol::AntigravityForkMark {
-                known: mark.known,
-                steps: mark.steps,
-            })
-        }
-        Call::AntigravityFork { source, cwd, mark } => {
-            let home = env.home("antigravity_fork_home_unavailable")?;
-            let cwd = antigravity_fork_cwd(&cwd)?;
-            let mark = hide_session::antigravity::ForkMark {
-                known: mark.known,
-                steps: mark.steps,
-            };
-            to_value(
-                hide_session::antigravity::forked(Path::new(&home), &source, &cwd, &mark)
-                    .map_err(antigravity_fork_refusal)?,
-            )
-        }
+        Call::AntigravityForkMark {
+            account,
+            source,
+            cwd,
+        } => to_value(crate::antigravity::fork_mark(env, &account, &source, &cwd)?),
+        Call::AntigravityFork {
+            account,
+            source,
+            cwd,
+            mark,
+        } => to_value(crate::antigravity::forked(
+            env, &account, &source, &cwd, mark,
+        )?),
         Call::AgentTrust {
             agent: kind,
             path,

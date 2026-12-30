@@ -128,7 +128,7 @@ export function profileRequestId(): string {
 
 /** What `agent_profile_change` carries. */
 export type ProfileChange =
-  | { op: "add"; kind: string; name: string; account: string | null; program: string | null; env: [string, string][]; default?: boolean; shares?: boolean }
+  | { op: "add"; kind: string; name: string; account: string | null; program: string | null; env: [string, string][]; default?: boolean; shares?: boolean; new_account?: boolean }
   | { op: "share"; id: string; on: boolean }
   | { op: "edit"; id: string; name: string; program: string | null; env: [string, string][] }
   | { op: "default"; kind: string; id: string }
@@ -235,8 +235,8 @@ function draftEnv(draft: ProfileDraft): [string, string][] {
 
 const blank = (text: string) => text.trim() || null;
 
-export function addChange(kind: string, way: ProfileAccountWay, draft: ProfileDraft): Extract<ProfileChange, { op: "add" }> {
-  return { op: "add", kind, name: draft.name.trim(), account: way === "none" ? null : blank(draft.account), program: blank(draft.program), env: draftEnv(draft) };
+export function addChange(kind: string, draft: ProfileDraft): Extract<ProfileChange, { op: "add" }> {
+  return { op: "add", kind, name: draft.name.trim(), account: blank(draft.account), program: blank(draft.program), env: draftEnv(draft) };
 }
 
 export function editChange(id: string, draft: ProfileDraft): ProfileChange {

@@ -23,7 +23,7 @@ const AGENT = process.env.HIDE_EXTENSION_AGENT;
 const FIXTURE = { pi: "pi-1.0.4.json", omp: "omp-18.7.0.json", gjc: "gjc-0.24.1.json" }[AGENT];
 const SAMPLES = JSON.parse(readFileSync(new URL(`../fixtures/pi-extension/${FIXTURE}`, import.meta.url), "utf8")).samples;
 // The extension's own version, which it tells the helper with each call: gjc's file has its own.
-const VERSION = AGENT === "gjc" ? 1 : 21;
+const VERSION = AGENT === "gjc" ? 1 : 22;
 const LOG = process.env.HIDE_EXTENSION_HELPER_LOG;
 const ANSWERS = process.env.HIDE_EXTENSION_HELPER_ANSWERS;
 
@@ -618,6 +618,8 @@ test("the pane's session reports its turn: working from a run's start, done once
   answer({ prompt: { context: "", letters: [] }, turn: { reported: true } });
   const run = async (end) => {
     await host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+    // Its start is told before its end is there to take its place.
+    if (!made("turn").length) await until("turn", 1, (input) => input.turn === "working");
     await host.emit("agent_end", end, context("agent_end"));
     // Pi may still go on after a run ends; its settle is the turn's end. omp has none and ends at the run.
     await host.emit("agent_settled", { type: "agent_settled" }, context("agent_end"));
@@ -633,6 +635,90 @@ test("the pane's session reports its turn: working from a run's start, done once
   // The second run's start may wait behind the first run's end and be replaced by its abort before it is sent.
   assert.deepEqual(turns.slice(0, 2).map((call) => call.input.turn), ["working", "done"]);
   assert.equal(turns.at(-1).input.turn, "idle");
+});
+
+// Pi 1.9.1 and omp 19.4.11 end a refused run with the provider's words in its last answer (2026-12-30).
+test("a turn that failed says why with its end, and the next one says nothing of it", async () => {
+  const host = await extension();
+  await started(host, "");
+  answer({ prompt: { context: "", letters: [] }, turn: { reported: true } });
+  const ended = async (messages) => {
+    await host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+    await host.emit("agent_end", { type: "agent_end", messages }, context("agent_end"));
+    await host.emit("agent_settled", { type: "agent_settled" }, context("agent_end"));
+  };
+  const errorMessage = "429 The usage limit has been reached (type=usage_limit_reached)";
+  await ended([{ role: "assistant", stopReason: "error", content: [], errorMessage }]);
+  await until("turn", 1, (input) => input.turn === "done" && input.failed?.message === errorMessage);
+  await ended([{ role: "assistant", stopReason: "stop", content: [] }]);
+  await until("turn", 1, (input) => input.turn === "done" && input.failed === undefined);
+  assert.ok(made("turn").every((call) => call.input.turn === "done" || call.input.failed === undefined));
+});
+
+// gjc 0.24.1 ends a refused or failed run as omp does, with the provider's words in its last answer, sends no
+// `agent_settled`, and ends a run Escape stopped as aborted (`gjc-0.24.1-stops.json`, recorded 2026-12-30).
+test("gjc's recorded ends say why a turn failed, and nothing of one that went well or was stopped", { skip: AGENT !== "gjc" }, async () => {
+  const { runs } = JSON.parse(readFileSync(new URL("../fixtures/pi-extension/gjc-0.24.1-stops.json", import.meta.url), "utf8"));
+  assert.ok(Object.values(runs).every((run) => !run.events.includes("agent_settled")));
+  const host = await extension();
+  await started(host, "");
+  answer({ prompt: { context: "", letters: [] }, turn: { reported: true } });
+  const ended = async (run) => {
+    await host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+    await host.emit("agent_end", run.agent_end, context("agent_end"));
+  };
+  for (const run of [runs.refused, runs.failed]) {
+    await ended(run);
+    const words = run.agent_end.messages.at(-1).errorMessage;
+    await until("turn", 1, (input) => input.turn === "done" && input.failed?.message === words);
+  }
+  await ended(runs.well);
+  await until("turn", 1, (input) => input.turn === "done" && input.failed === undefined);
+  const before = made("turn").length;
+  await ended(runs.stopped);
+  await until("turn", 1, (input) => input.turn === "idle");
+  assert.ok(made("turn").slice(before).every((call) => call.input.failed === undefined));
+});
+
+test("a failure is told anew once, and never of an aborted run or of another conversation", async () => {
+  const host = await extension();
+  await started(host, "");
+  answer({ prompt: { context: "", letters: [] }, session: { reported: true }, turn: { reported: true } });
+  const start = () => host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+  const fails = () => host.emit("agent_end", { type: "agent_end", messages: [{ role: "assistant", stopReason: "error", content: [], errorMessage: `500 ${"x".repeat(1995)}\u{1f600}` }] }, context("agent_end"));
+  const settle = (aborted) => host.emit("agent_settled", { type: "agent_settled", aborted }, context("agent_end"));
+  const last = (turn) => made("turn").filter((call) => call.input.turn === turn).at(-1)?.input;
+  await start();
+  await fails();
+  await settle(false);
+  await until("turn", 1, (input) => input.turn === "done");
+  assert.equal(last("done").failed.again, undefined);
+  assert.equal(last("done").failed.message.length, 1999, "a character is not cut in half");
+  // Something that stood over the finished turn closes: it is said again, and nothing failed anew.
+  const dialog = (name, sessionFile) => host.emit(name, { reason: "ui_prompt", kind: "custom" }, context("agent_end", sessionFile && { sessionFile }));
+  await dialog("ui_prompt_start");
+  await until("turn", 1, (input) => input.turn === "waiting");
+  await dialog("ui_prompt_end");
+  await until("turn", 1, (input) => input.turn === "done" && input.failed.again === true);
+  if (process.env.HIDE_EXTENSION_AGENT === "pi") {
+    // The host says it aborted the run after the failed answer.
+    await start();
+    await fails();
+    await settle(true);
+    await until("turn", 1, (input) => input.turn === "idle");
+    assert.equal(last("idle").failed, undefined);
+  }
+  await start();
+  await fails();
+  await settle(false);
+  await until("turn", 3, (input) => input.turn === "done");
+  const other = "/fixture-home/.pi/agent/sessions/-fixture-home-work-/switched.jsonl";
+  await host.emit("session_switch", sample("session_start").event, context("session_start", { sessionFile: other }));
+  await dialog("ui_prompt_start", other);
+  await until("turn", 1, (input) => input.turn === "waiting" && input.session_id === other);
+  await dialog("ui_prompt_end", other);
+  await until("turn", 1, (input) => input.session_id === other && input.turn !== "waiting");
+  assert.ok(made("turn").every((call) => call.input.session_id !== other || call.input.failed === undefined));
 });
 
 // A dialog over the screen takes the keys while the empty composer stays on show under it, so only this report keeps a

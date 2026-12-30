@@ -1,6 +1,7 @@
 //! What the operator needs to do, derived from the five axes.
 use super::axes::*;
 use super::tally::RowMark;
+use super::to_read::StopVerdict;
 
 /// What one agent is doing as far as removing its checkout is concerned.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

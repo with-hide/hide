@@ -659,7 +659,10 @@ fn agy_conversation(harness: &Harness, id: &str) -> ObservedAgent {
     std::fs::create_dir(&cwd).unwrap();
     let cwd = hide_platform::fs::identity::canonical(&cwd).unwrap();
     crate::fixture::antigravity_conversation(harness.home.path(), &cwd, id, 4, None);
-    let transcript = hide_session::antigravity::transcript(harness.home.path(), id);
+    let transcript = hide_session::antigravity::transcript(
+        &harness.home.path().join(".gemini/antigravity-cli/brain"),
+        id,
+    );
     std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     std::fs::write(
         &transcript,

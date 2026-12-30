@@ -179,6 +179,7 @@ pub async fn serve(mut socket: WebSocket, mobile: Arc<Mobile>) {
     }
     let (inbound, receive) = mpsc::channel(relay::INBOUND_QUEUE);
     let (outbound, mut output) = mpsc::channel(relay::OUTBOUND_QUEUE);
+    let ended = super::phone::Ended::default();
     let session = tokio::spawn(relay::serve(
         Arc::clone(&mobile),
         keys,
@@ -186,6 +187,7 @@ pub async fn serve(mut socket: WebSocket, mobile: Arc<Mobile>) {
         receive,
         outbound,
         Road::Direct,
+        ended.clone(),
     ));
     // The session ends with this socket on every way out.
     struct Abort(tokio::task::AbortHandle);
@@ -203,15 +205,20 @@ pub async fn serve(mut socket: WebSocket, mobile: Arc<Mobile>) {
                         && Frame::decode(&bytes).is_ok_and(|frame| frame.connection == connection);
                     if !ours {
                         refused("invalid_frame");
+                        ended.because("invalid_frame");
                         break;
                     }
                     if inbound.try_send(bytes.to_vec()).is_err() {
                         refused("receive_limit");
+                        ended.because("receive_limit");
                         break;
                     }
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-                _ => break,
+                _ => {
+                    ended.because("phone_left");
+                    break;
+                }
             },
             sent = output.recv() => match sent {
                 Some(relay::Output::Frame { bytes, .. }) => {
@@ -221,6 +228,7 @@ pub async fn serve(mut socket: WebSocket, mobile: Arc<Mobile>) {
                     )
                     .await;
                     if !matches!(delivered, Ok(Ok(()))) {
+                        ended.because("send_failed");
                         break;
                     }
                 }

@@ -89,8 +89,10 @@ impl Session {
             }
             Agent::Antigravity => {
                 let native = adapters::antigravity::Native::new();
-                let path =
-                    hide_session::antigravity::transcript(native.home.path(), adapters::AGY_ID);
+                let path = hide_session::antigravity::transcript(
+                    &native.home.path().join(".gemini/antigravity-cli/brain"),
+                    adapters::AGY_ID,
+                );
                 (native.home, path, native.request)
             }
             Agent::Cursor | Agent::Hermes | Agent::OpenCode => {

@@ -931,7 +931,19 @@ impl Runtime {
             ) else {
                 continue;
             };
-            if record.actor.session.as_deref() != Some(session)
+            // A conversation the engine names by its file (Pi, omp) goes on
+            // under another path once it was carried to another account.
+            let unchanged = record.actor.session.as_deref() == Some(session);
+            let elsewhere = agent
+                .agent_session
+                .as_ref()
+                .map(|reference| reference.value.as_str())
+                .filter(|now| {
+                    !unchanged
+                        && hide_session::session_carry::same_conversation(&record.session, now)
+                        && crate::coordination::kept_session(now).is_ok()
+                });
+            if (!unchanged && elsewhere.is_none())
                 || hide_agent_adapter::canonical_kind(&record.actor.kind)
                     != hide_agent_adapter::canonical_kind(kind)
             {
@@ -968,6 +980,7 @@ impl Runtime {
                     to: actor,
                     pane: (*pane).to_owned(),
                     terminal_id: Some(terminal.to_owned()),
+                    session: elsewhere.map(str::to_owned),
                 },
             ));
         }
@@ -979,6 +992,12 @@ impl Runtime {
                 observation.raw_pane_id.clone_from(&rebind.pane);
                 self.delivery_observations
                     .insert(rebind.to.pane_id.clone(), observation);
+            }
+            if let (Some(from), Some(to)) = (&rebind.from.session, &rebind.to.session)
+                && from != to
+                && self.snapshot.ui_state.agent_sleep.follow_parent(from, to)
+            {
+                self.persist_ui_state();
             }
             self.registrations_gone.remove(&id);
             self.registration_rebinds.insert(id, rebind);
@@ -3611,8 +3630,10 @@ impl Runtime {
         // A plan step's child moved by its letters or its end (PRD
         // hide-plan-delegate B16, B17).
         let plans = self.fold_delegations();
+        let grouped = self.place_grouped_spawns(now);
         changed
             | graph_changed
+            | grouped
             | reopened
             | feedback
             | desk_letters
@@ -3672,6 +3693,7 @@ impl Runtime {
                 || *actor == Actor::hide(super::blocked_children::BLOCKED_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::heal_letters::HEAL_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::mission_net::SAFETY_NET_ROLE, self.node.as_str())
+                || *actor == Actor::hide(super::spawn_group::PLACE_ROLE, self.node.as_str())
                 || (*actor == Actor::hide(crate::delivery::HIDE_DESK_ROLE, self.node.as_str())
                     && self.desk_installed())
                 || (actor.desk_thread_number().is_some_and(|thread| {
@@ -5962,6 +5984,7 @@ pub(crate) mod tests {
                     task: None,
                     brief: Some("write to your parent first".into()),
                     beside: false,
+                    group: None,
                     profile: None,
                 },
             };
@@ -8345,6 +8368,7 @@ pub(crate) mod tests {
                 to: actor,
                 pane: "child".into(),
                 terminal_id: None,
+                session: None,
             },
         );
         guard.observe_delivery_laid("device", &shell, None, None);

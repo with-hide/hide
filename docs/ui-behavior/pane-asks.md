@@ -91,7 +91,7 @@ An agent its account's used-up usage limit stopped says `막힘` and `사용 한
 - A move that did not happen says where to and why in the limit's place until the next press or the agent's next prompt (`limit_stop.failed`), under whatever the agent asks or does now, the conversation staying where it was; text not sent in the input box refuses it and stays.
 - The core says which profiles are in another account (`limit_stop.elsewhere`), so one that shares the used-up account is not offered.
 - Under the accounts the menu lists the other agents installed on the machine, each with its profiles and, where known, the percent left ([Going on in another agent](#going-on-in-another-agent)); an agent with no other account, or whose conversation Hide cannot carry, has these alone, and a machine with nowhere to go says the limit and offers nothing.
-- Claude Code's stop is its hook's word, which the core keeps in memory, so after the core starts again its row reads at rest until its next refusal; Codex CLI's is its screen's and stays.
+- Claude Code's, Pi's, omp's, Hermes's and OpenCode's stop is their hook's word, which the core keeps in memory, so after the core starts again their row reads at rest until the next refusal; Codex CLI's, Grok's and Antigravity's is their screen's and stays.
 - A figure is this machine's alone, so an account on a connected device shows `—` and its row no time.
 
 While a conversation moves, by the press or by itself, the row says `개인 2 계정으로 옮기는 중` and nothing else, and the agent reads as at work everywhere (`limit_stop.moving`), so no mission, automation, parent or notice hears of a stop that ends by itself.
