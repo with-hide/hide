@@ -254,8 +254,8 @@ pub struct TurnFailure {
 /// The words by which the providers behind Pi, omp, Hermes and OpenCode say
 /// that an account has used up what it may use, in a kind or a message: a
 /// plan's window (OpenAI's `usage_limit_reached`, Anthropic's refusal for a
-/// subscription), a quota, or credits that ran out.
-const USED_UP: [&str; 8] = [
+/// subscription), a quota, or credits that ran out (Hermes's `billing`).
+const USED_UP: [&str; 9] = [
     "usage limit",
     "usage_limit",
     "quota",
@@ -264,6 +264,7 @@ const USED_UP: [&str; 8] = [
     "credit balance",
     "insufficient credits",
     "insufficient balance",
+    "billing",
 ];
 
 /// A limit of the minute, which passes by itself, says none of that.
@@ -679,8 +680,8 @@ mod tests {
     use serde_json::json;
 
     /// The words each host handed its script when a stand-in refused it as a
-    /// used-up account is refused (Pi 1.9.1, omp 19.4.11, OpenCode 2.6.7,
-    /// 2026-12-30), beside failures that say nothing of the account.
+    /// used-up account is refused (Pi 1.9.1, omp 19.4.11, OpenCode 2.6.7 and
+    /// Hermes, 2026-12-30), beside failures that say nothing of the account.
     #[test]
     fn a_failed_turn_is_a_limit_where_the_account_is_used_up() {
         let read = |kind: Option<&str>, message: &str| {
@@ -705,6 +706,7 @@ mod tests {
                 format!("429 {reached} (type=usage_limit_reached param=usage_limit_reached)"),
             ),
             (Some("provider.quota"), exceeded.to_owned(), exceeded.to_owned()),
+            (Some("billing"), "HTTP 402".to_owned(), "HTTP 402".to_owned()),
             (
                 None,
                 r#"429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit."}}"#.to_owned(),

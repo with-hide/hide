@@ -21,7 +21,10 @@ const EXTENSIONS_WITHOUT: &[(u32, &str)] = &[
 ];
 
 /// The versions of Hermes's plugin kept without a copy, and why.
-const PLUGINS_WITHOUT: &[(u32, &str)] = &[(3, "never released, and asks as 2 does")];
+const PLUGINS_WITHOUT: &[(u32, &str)] = &[
+    (3, "never released, and asks as 2 does"),
+    (5, "asks as 4 does"),
+];
 
 fn tests() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests")

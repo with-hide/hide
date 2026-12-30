@@ -18,8 +18,8 @@ use crate::yaml_list::ListAt;
 
 /// The plugin's version: the markers', the manifest's and the one the module
 /// tells the helper. Raise it when a text or the helper protocol changes.
-pub const VERSION: u32 = 5;
-const VERSION_TEXT: &str = "5";
+pub const VERSION: u32 = 6;
+const VERSION_TEXT: &str = "6";
 
 /// The oldest plugin the helper still answers, by the rule of
 /// [`crate::pi_extension::OLDEST_ANSWERED`]: Hermes's background process keeps

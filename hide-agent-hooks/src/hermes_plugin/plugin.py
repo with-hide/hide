@@ -13,6 +13,7 @@ Hermes refuses a tool whose callback raises or outlives 30 seconds, and then eve
 nothing here raises, and each question has a limit of its own, after which the turn goes on as if Hide were not there.
 """
 
+import ast
 import atexit
 import base64
 import json
@@ -72,6 +73,8 @@ HANDOVER_AGE = 600.0
 CONFIRMED_LIMIT = 512
 # The helper keeps the first line's worth of a subagent's task.
 TASK_LIMIT = 400
+# The longest words of a failed request a report carries, which the helper cuts to their first line.
+FAILURE_LIMIT = 2000
 
 # Answered model calls that wait to be counted, the oldest going first, and how many one run of the helper takes: at
 # these sizes well inside its 256 KiB input.
@@ -252,6 +255,18 @@ def opening(answer):
     return answer is not None and not answer.get("pane") and answer.get("opening") is True
 
 
+def provider_words(error):
+    """The kind and the words the provider gave a failed request: Hermes keeps its answer as Python writes it."""
+    text = str((error.get("message") if isinstance(error, dict) else error) or "")[: 4 * FAILURE_LIMIT]
+    try:
+        answer = ast.literal_eval(text[text.index("{") :])
+        answer = answer.get("error", answer)
+        kind, words = answer.get("type"), answer["message"]
+    except (AttributeError, KeyError, MemoryError, RecursionError, SyntaxError, TypeError, ValueError):
+        kind, words = None, text
+    return str(kind or ""), str(words)[:FAILURE_LIMIT]
+
+
 class Conversation:
     def __init__(self, key):
         self.key = key
@@ -278,6 +293,8 @@ class Conversation:
         # The newest report of each kind still to be sent, and whether a thread sends them.
         self.reports = OrderedDict()
         self.reporting = False
+        # What the provider said of the last request that failed.
+        self.refusal = ("", "")
 
     def busy(self):
         """Whether forgetting it would lose something: a subagent at work, letters on their way, a report to send."""
@@ -492,6 +509,7 @@ class Plugin:
             return None
         deadline = time.monotonic() + PROMPT_BUDGET
         conversation.terminal, conversation.asked_again = platform == "cli", None
+        conversation.refusal = ("", "")
         folder = self.cwd()
         # The conversation has its guidance and its Memory index while its history holds them, whichever gateway gave
         # them: a compaction or a message taken back ends that, and a gateway that started anew does not.
@@ -711,6 +729,12 @@ class Plugin:
         if letters:
             self.report(conversation, "confirm", {"letters": letters})
 
+    def refused(self, session_id=None, error=None, **_):
+        """A request failed. Hermes may make it again; a turn that ends with it ends for what was said last."""
+        conversation = self.known(session_id)
+        if conversation is not None:
+            conversation.refusal = provider_words(error)
+
     def known(self, session_id):
         with self.lock:
             return self.conversations.get(session_id)
@@ -817,7 +841,7 @@ class Plugin:
             child["busy"] = False
         self.count(conversation)
 
-    def ended(self, session_id=None, platform=None, interrupted=None, **_):
+    def ended(self, session_id=None, platform=None, interrupted=None, failed=None, failure_class=None, **_):
         if platform == "subagent":
             self.rested(child_session_id=session_id)
             return
@@ -828,7 +852,11 @@ class Plugin:
             # What no request carried stays Hide's to give again.
             conversation.handovers = []
         # An interrupted turn rests without being announced as finished.
-        self.report(conversation, "turn", {"turn": "idle" if interrupted else "done"})
+        question = {"turn": "idle" if interrupted else "done"}
+        if failed and not interrupted:
+            kind, words = conversation.refusal
+            question["failed"] = {"kind": f"{failure_class or ''} {kind}".strip(), "message": words}
+        self.report(conversation, "turn", question)
         self.count(conversation)
 
     def count(self, conversation):
@@ -1022,6 +1050,7 @@ def register(ctx):
         "transform_tool_result": plugin.result,
         "pre_api_request": plugin.sending,
         "post_api_request": plugin.answered,
+        "api_request_error": plugin.refused,
         "post_auxiliary_call": plugin.spent,
         "subagent_start": plugin.spawned,
         "subagent_stop": plugin.rested,
