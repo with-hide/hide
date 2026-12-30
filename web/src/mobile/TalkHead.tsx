@@ -124,7 +124,7 @@ export function OpenedRow({ count, unseen, onPress, ...data }: { count: number; 
   return <HeadRow label={label} value={<>{unseen > 0 ? <StatusMark mark="look" /> : null}{count}</>} name={[label, count, unseen > 0 ? t("mobile.about.unseen", { count: unseen }) : null].filter((part) => part !== null).join(", ")} onPress={onPress} {...data} />;
 }
 
-/** A mission it conducts or works a step of (`step`, that step's name), as its chip says it: `!` for the operator's turn and the steps done. */
+/** A mission it conducts or works a step of (`step`, that step's name), as its chip says it: its mark in its state's colour and the steps done. */
 export function MissionHeadRow({ mission, turn, step, onPress }: { mission: PhoneMission; turn: boolean; step?: string; onPress: () => void }) {
   const { t } = useInterfaceTranslation();
   const { done, total } = progress(mission);
@@ -132,7 +132,7 @@ export function MissionHeadRow({ mission, turn, step, onPress }: { mission: Phon
   return (
     <HeadRow
       label={label}
-      value={<span className={cn("flex items-center gap-xs", TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))])}><MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" /></span>}
+      value={<span className={cn("flex items-center gap-xs", TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))])}><MissionChipFace delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" /></span>}
       name={[label, step, turn ? t("agents.mark.turn") : null, `${done}/${total}`].filter(Boolean).join(", ")}
       onPress={onPress}
       data-phone-head-mission={mission.id}

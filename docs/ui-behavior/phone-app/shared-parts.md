@@ -47,7 +47,7 @@ With the phone's reduced-motion setting none of this moves: a press lights and g
 The apps answer four things with one light tap under the finger (operator decision 2026-12-24): words sent (a reply, a post, a start, a hand-over), an answer or an approval, a merge, and a sheet as a pull closes it.
 Nothing else taps, words that could not go out do not, and a browser or an app from before it stays still.
 
-Every chip on the phone, a row's children chip and its mission chip, has the desktop chip's shape, a fill with small corners and a border only while a child asks the operator, and draws the desktop's face inside it: the mission's mark (✓ once done), `!` for the operator's turn and `k/n`, and the missions tab wears the same mission mark.
+Every chip on the phone, a row's children chip and its mission chip, has the desktop chip's shape, a fill with small corners and a border only while a child asks the operator, and draws the desktop's face inside it: the mission's mark (✓ once done) and `k/n`, in 내 차례's colour for the operator's turn, and the missions tab wears the same mission mark.
 
 ## Moving between screens
 

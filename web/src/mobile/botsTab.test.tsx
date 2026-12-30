@@ -497,9 +497,9 @@ it("wears the chip of each mission a thread at work stands for, edged while the 
     const chips = [...q('[data-phone-bot-work="12"]')!.querySelectorAll<HTMLElement>("[data-phone-row-mission]")];
     // A mission the phone was not sent draws nothing, as a Conductor row's does not.
     expect(chips.map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["m8", "m7"]);
-    expect(chips[0]!.textContent).toContain("!");
+    expect(chips[0]!.dataset.phoneRowMissionTurn).toBe("true");
     expect(chips[0]!.className).toContain("border-warning");
-    expect(chips[1]!.textContent).not.toContain("!");
+    expect(chips[1]!.dataset.phoneRowMissionTurn).toBeUndefined();
     expect(chips[1]!.className).not.toContain("border-warning");
     const sent = calls().length;
     await click('[data-phone-row-mission-open="m8"]');
