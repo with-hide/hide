@@ -22,8 +22,11 @@ function AlertDialogContent({
   initialFocus = "container",
   onOpenAutoFocus,
   onCloseAutoFocus,
+  returnFocusTo,
   ...props
 }: ComponentProps<typeof AlertDialogPrimitive.Content> & {
+  /** Where the keyboard goes on closing, as `DialogContent` takes it. */
+  returnFocusTo?: () => HTMLElement | null;
   /**
    * Where the keyboard lands when the dialog opens: the dialog itself (the
    * default), Radix's Cancel, or the one control marked `data-initial-focus`
@@ -33,7 +36,7 @@ function AlertDialogContent({
   initialFocus?: "cancel" | "container" | "action";
 }) {
   const surface = useRef<HTMLDivElement>(null);
-  const returnFocus = useReturnFocus(useLayerRootOpen());
+  const returnFocus = useReturnFocus(useLayerRootOpen(), returnFocusTo ? { target: returnFocusTo, within: () => surface.current } : undefined);
   return (
     <ModalSurface>
       <AlertDialogPrimitive.Portal>

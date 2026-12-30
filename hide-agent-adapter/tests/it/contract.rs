@@ -743,13 +743,13 @@ fn every_started_agent_declares_how_it_starts_without_permission_questions() {
                 "sandbox_mode=danger-full-access",
             ]]),
         ),
-        ("grok", FullAccess::Options(&[&["--always-approve"]])),
-        ("pi", FullAccess::NotAsked),
-        ("omp", FullAccess::Options(&[&["--auto-approve"]])),
         (
             "antigravity",
             FullAccess::Options(&[&["--dangerously-skip-permissions"]]),
         ),
+        ("grok", FullAccess::Options(&[&["--always-approve"]])),
+        ("pi", FullAccess::NotAsked),
+        ("omp", FullAccess::Options(&[&["--auto-approve"]])),
         ("hermes", FullAccess::Options(&[&["--yolo"]])),
         ("opencode", FullAccess::Options(&[&["--auto"]])),
     ];

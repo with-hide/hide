@@ -84,7 +84,7 @@ it("opens an SSH device's row on its two ways and reads its machine once, changi
   expect(q('[data-device-way-row="direct"]')?.getAttribute("data-device-way-now")).toBe("true");
   expect(q('[data-device-way-row="server"]')?.getAttribute("data-device-way-now")).toBe("false");
   // Until the machine answers there is nothing to press.
-  expect(q('[data-device-condition="mini"]')?.textContent).toBe("…Checking");
+  expect(q('[data-device-condition="mini"]')?.textContent).toBe("Checking");
   expect(q(SWITCH)).toBeNull();
   await answer("look_switch", { device_id: "mini", condition: { kind: "auto_login_on" }, user: "me" });
   expect(q('[data-device-condition-kind="auto_login_on"]')?.textContent).toContain("Automatic login on");

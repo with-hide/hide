@@ -144,15 +144,17 @@ const TONE_TEXT: Record<Tone, string> = {
   muted: "text-muted-foreground",
 };
 
-const TONE_SYMBOL: Record<Tone, string> = { ok: "✓", live: "●", off: "●", stopped: "○", warn: "!", error: "✕", pending: "…", local: "●", muted: "·" };
+/** The lamp before a connection's words; every other tone is its words in their colour alone. */
+const TONE_LAMP: Partial<Record<Tone, string>> = { live: "●", off: "●", stopped: "○", local: "●" };
 
-/** A state as symbol plus words, never color alone (design 7). */
+/**
+ * A state in words of its colour: the words say it, so no sign stands before
+ * them (operator, 2026-12-30), but for a connection's lamp.
+ */
 export function Status({ tone, children, ...data }: { tone: Tone; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
     <span className={`inline-flex min-w-0 items-baseline gap-xs text-body ${TONE_TEXT[tone]}`} {...data}>
-      <span aria-hidden="true" className="font-mono">
-        {TONE_SYMBOL[tone]}
-      </span>
+      {TONE_LAMP[tone] ? <span aria-hidden="true" className="font-mono">{TONE_LAMP[tone]}</span> : null}
       <span className="min-w-0 break-words">{children}</span>
     </span>
   );

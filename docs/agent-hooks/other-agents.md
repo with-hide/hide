@@ -15,7 +15,7 @@ It is sent once this Mac's pass of the run has listed its agents, so a device th
 The same step reopened from Help > Set up Hide, once the question is answered, sends only the agents whose switch it changed, as Settings > Agents does, so it never rewrites an agent the operator left alone.
 
 Claude Code and Codex are the agents the kit has always had a hook for; Pi and omp have Hide's extension, agy (the Antigravity CLI) Hide's block in its `hooks.json`, and Hermes and OpenCode a plugin of Hide's.
-Hide supports eight agents: Claude Code, Codex, Grok, Pi, omp, Antigravity, Hermes and OpenCode, in that order.
+Hide supports eight agents: Claude Code, Codex, Antigravity, Grok, Pi, omp, Hermes and OpenCode, in that order.
 Every agent is one row of `hide-agent-adapter/src/declarations.rs` (`ADAPTERS`), and one switch per agent per machine turns its pieces on and off, in Settings, Agents and in each device's row.
 `hide-kit/src/agents.rs` projects those declarations into installation pieces; it does not maintain a second support table.
 A row carries the agent's program names (`executables`), the folder it reads skills from, whether Hide writes a hook for it, the kind its panes are known by (`engine_kind`), and the official page the row's answers come from (`doc_url`).

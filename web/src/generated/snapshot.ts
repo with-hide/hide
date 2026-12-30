@@ -8768,7 +8768,7 @@ export interface PullRequestWork {
   asked_of_me: ReviewAsk;
   /**
    * The checks of an open pull request that failed, by name, and how many
-   * are still running: the second line's `✗ <name>` and `CI · N`.
+   * are still running: the second line's failed check and `CI · N`.
    */
   failed_checks: PrFailedCheck[];
   pending_checks: number;

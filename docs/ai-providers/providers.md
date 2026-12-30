@@ -21,8 +21,8 @@ Which agents are providers is each agent's declaration (`hide_agent_adapter::Age
 Hermes and OpenCode are the two supported agents that are no providers.
 Hermes's run for one question (`chat -Q`) goes through its background process with the account's own tools, plugins and memory and is kept among the person's conversations, and no option of 1.1.1 holds it to reading and keeps nothing.
 OpenCode's (`opencode run`) goes the same way, through the server every conversation of the account shares, and no option of 2.6.7 does either.
-The registry (`hide-ai/src/registry.rs`) lists the declared providers in the declarations' order: `claude`, `codex`, `grok`, `pi`, `omp`, `antigravity`.
-`ProviderId` is a copyable name for one entry, written in `ai.json` as its id; `PROVIDERS` lists them, and each one's label, its `agent` (the id of the same agent in the install kit: `claude-code`, `codex`, `grok`, `pi`, `omp`, `antigravity`) and the reasoning efforts a request may pick are its declaration's (`label`, `id`, `efforts()`, the one effort menu every start of the agent offers too).
+The registry (`hide-ai/src/registry.rs`) lists the declared providers in the declarations' order: `claude`, `codex`, `antigravity`, `grok`, `pi`, `omp`, which is also the order it looks in for the first signed-in one while nobody chose.
+`ProviderId` is a copyable name for one entry, written in `ai.json` as its id; `PROVIDERS` lists them, and each one's label, its `agent` (the id of the same agent in the install kit: `claude-code`, `codex`, `antigravity`, `grok`, `pi`, `omp`) and the reasoning efforts a request may pick are its declaration's (`label`, `id`, `efforts()`, the one effort menu every start of the agent offers too).
 What only Hide AI decides is bound in the registry (`BINDINGS`): each declared provider's default model and its backend; `build_backend` makes the backend of one entry from that binding and has no arm by provider id.
 A provider declared without its binding fails `every_declared_provider_is_bound_and_nothing_else_is`.
 An empty model means the CLI's own default: no `--model` flag is sent.

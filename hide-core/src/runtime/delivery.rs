@@ -9010,7 +9010,7 @@ pub(crate) mod tests {
                 None => panic!("{}: no draft due", row.id),
             }
         }
-        assert_eq!(held, ["grok", "antigravity"]);
+        assert_eq!(held, ["antigravity", "grok"]);
     }
 
     /// A pane on a device is read by the agent version its own machine

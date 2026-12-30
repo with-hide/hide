@@ -23,7 +23,7 @@ import {
   type ProfileChange,
   type Worded,
 } from "../agentProfiles";
-import { AccountSignInDialog, InlineProfiles, ProfileDeleteDialog, ProfileFormDialog, ProfilesMachineNote, profileName, type ProfileDraft, type ProfileUse, type ProfileView, type SignInStep } from "../components/agent-profiles";
+import { AccountSignInDialog, AddProfileButton, InlineProfiles, hasAccounts, ProfileDeleteDialog, ProfileFormDialog, ProfilesMachineNote, profileName, type ProfileDraft, type ProfileUse, type ProfileView, type SignInStep } from "../components/agent-profiles";
 import { Note } from "../components/settings-rows";
 import { agentAdapter, agentSignIn } from "../agentAdapters";
 import { signedOutOnCore } from "../hideAi";
@@ -68,11 +68,12 @@ function profileUses(answer: AgentProfileAnswer): ProfileUse[] {
 type Sent = { id: string; change: ProfileChange; draft?: ProfileDraft };
 
 /**
- * One machine's profiles for the Agents tab: `inline(agent)` under each
+ * One machine's profiles for the Agents tab: `add(agent)` in the row of an
+ * agent with one account, `inline(agent)` under each
  * installed agent's row, `overlay` once for the dialogs and the line a
  * refused change leaves when no dialog is open.
  */
-export function useMachineProfiles(device: Device, live: boolean, actions: Actions, name: string): { inline: (agent: KitAgent) => ReactNode; note: ReactNode; overlay: ReactNode } {
+export function useMachineProfiles(device: Device, live: boolean, actions: Actions, name: string): { add: (agent: KitAgent) => ReactNode; inline: (agent: KitAgent) => ReactNode; note: ReactNode; overlay: ReactNode } {
   const { t } = useInterfaceTranslation();
   const listed = listedProfiles(device);
   const machine = profilesMachine(device, live);
@@ -263,6 +264,13 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     setOpen({ kind: "add", agent, draft: profileDraft(null) });
   };
 
+  const startAdd = (agent: string) => (live && twoWays(agent) ? chooseWay(agent) : openAdd(agent));
+
+  const add = (agent: KitAgent) => {
+    const shown = machine === "live" && agent.enabled ? view(agent.id) : null;
+    return shown && !hasAccounts(shown) ? <AddProfileButton agent={agent.id} label={shown.label} short onAdd={() => startAdd(agent.id)} /> : null;
+  };
+
   const inline = (agent: KitAgent) => {
     if (!machine || machine === "unsupported") return null;
     const shown = view(agent.id);
@@ -271,10 +279,11 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       <InlineProfiles
         view={shown}
         machine={machine}
+        off={!agent.enabled}
         signIn={signedOut(agent.id) && agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={signInMachine} actions={actions} /> : undefined}
         autoSwitch={autoSwitch(agent.id)}
         onAutoSwitch={(on) => actions.setAutoSwitch(agent.id, on)}
-        onAdd={() => (live && twoWays(agent.id) ? chooseWay(agent.id) : openAdd(agent.id))}
+        onAdd={() => startAdd(agent.id)}
         onOpen={(id) => {
           const profile = shown.profiles.find((row) => row.id === id);
           if (profile) openEdit(agent.id, profile);
@@ -338,6 +347,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       const found = open.found;
       overlay = (
         <ProfileDeleteDialog
+          of={{ agent: open.agent, id: open.id }}
           open={found !== null}
           onOpenChange={(next) => !next && close()}
           profile={profile.name}
@@ -387,5 +397,5 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       );
     }
   }
-  return { inline, note, overlay };
+  return { add, inline, note, overlay };
 }

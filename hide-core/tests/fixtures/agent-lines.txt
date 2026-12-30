@@ -180,6 +180,81 @@ codex reports its session's path: false
 codex is jsonl: true
 codex needs a native proof: false
 codex proof reference: path
+antigravity start asks default macos: agy
+antigravity start asks default windows: & agy
+antigravity start-with-prompt asks default macos: agy -i '-x @y'
+antigravity start-with-prompt asks default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '-i' '-x @y'}else{(Start-Process -FilePath agy -ArgumentList '-i "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+antigravity resume asks default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001
+antigravity resume asks default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
+antigravity fork asks default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001
+antigravity fork asks default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
+antigravity start asks model macos: agy --model m-1
+antigravity start asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--model m-1' -NoNewWindow -PassThru).WaitForExit()}
+antigravity start-with-prompt asks model macos: agy --model m-1 -i '-x @y'
+antigravity start-with-prompt asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--model' m-1 '-i' '-x @y'}else{(Start-Process -FilePath agy -ArgumentList '--model m-1 -i "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+antigravity resume asks model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+antigravity resume asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -PassThru).WaitForExit()}
+antigravity fork asks model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1
+antigravity fork asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -PassThru).WaitForExit()}
+antigravity start asks effort: refused, this agent takes no effort at launch
+antigravity start-with-prompt asks effort: refused, this agent takes no effort at launch
+antigravity resume asks effort: refused, this agent takes no effort at launch
+antigravity fork asks effort: refused, this agent takes no effort at launch
+antigravity start asks model+effort: refused, this agent takes no effort at launch
+antigravity start-with-prompt asks model+effort: refused, this agent takes no effort at launch
+antigravity resume asks model+effort: refused, this agent takes no effort at launch
+antigravity fork asks model+effort: refused, this agent takes no effort at launch
+antigravity start full default macos: agy --dangerously-skip-permissions
+antigravity start full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions'}else{(Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions' -NoNewWindow -PassThru).WaitForExit()}
+antigravity start-with-prompt full default macos: agy --dangerously-skip-permissions -i '-x @y'
+antigravity start-with-prompt full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions' '-i' '-x @y'}else{(Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions -i "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+antigravity resume full default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions
+antigravity resume full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions'}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions' -NoNewWindow -PassThru).WaitForExit()}
+antigravity fork full default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions
+antigravity fork full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions'}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions' -NoNewWindow -PassThru).WaitForExit()}
+antigravity start full model macos: agy --dangerously-skip-permissions --model m-1
+antigravity start full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions' '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions --model m-1' -NoNewWindow -PassThru).WaitForExit()}
+antigravity start-with-prompt full model macos: agy --dangerously-skip-permissions --model m-1 -i '-x @y'
+antigravity start-with-prompt full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions' '--model' m-1 '-i' '-x @y'}else{(Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions --model m-1 -i "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
+antigravity resume full model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1
+antigravity resume full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions' '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1' -NoNewWindow -PassThru).WaitForExit()}
+antigravity fork full model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1
+antigravity fork full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions' '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1' -NoNewWindow -PassThru).WaitForExit()}
+antigravity start full effort: refused, this agent takes no effort at launch
+antigravity start-with-prompt full effort: refused, this agent takes no effort at launch
+antigravity resume full effort: refused, this agent takes no effort at launch
+antigravity fork full effort: refused, this agent takes no effort at launch
+antigravity start full model+effort: refused, this agent takes no effort at launch
+antigravity start-with-prompt full model+effort: refused, this agent takes no effort at launch
+antigravity resume full model+effort: refused, this agent takes no effort at launch
+antigravity fork full model+effort: refused, this agent takes no effort at launch
+antigravity efforts: []
+antigravity full access options: Options([["--dangerously-skip-permissions"]])
+antigravity ["--", "x"] carries a prompt: true
+antigravity ["-i", "x"] carries a prompt: true
+antigravity ["--prompt-interactive=x"] carries a prompt: true
+antigravity closes its pane when sleeping: false
+antigravity quit key: Some("ctrl+c")
+antigravity quit again: Some("press ctrl+c again to exit")
+antigravity sleeps without a session: true
+antigravity resume reports the session: false
+antigravity brief after session: false
+antigravity takes one paste, macos and windows: true true
+antigravity turn takes brief: false
+antigravity prompt hook records: false
+antigravity switch: Switch { model: Some("/model {model}"), effort: Some("/effort {effort}"), efforts: ["low", "medium", "high", "xhigh", "max"], model_resets_effort: false }
+antigravity wire name: "antigravity"
+antigravity engine kind: agy
+antigravity reads turns: true
+antigravity waits while working: false
+antigravity reads tool failures: false
+antigravity wake devices: true
+antigravity background ends: true
+antigravity knows background: false
+antigravity reports its session's path: false
+antigravity is jsonl: true
+antigravity needs a native proof: true
+antigravity proof reference: id
 grok start asks default macos: grok
 grok start asks default windows: & grok
 grok start-with-prompt asks default macos: grok -- '-x @y'
@@ -405,81 +480,6 @@ omp reports its session's path: true
 omp is jsonl: true
 omp needs a native proof: true
 omp proof reference: path
-antigravity start asks default macos: agy
-antigravity start asks default windows: & agy
-antigravity start-with-prompt asks default macos: agy -i '-x @y'
-antigravity start-with-prompt asks default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '-i' '-x @y'}else{(Start-Process -FilePath agy -ArgumentList '-i "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
-antigravity resume asks default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001
-antigravity resume asks default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
-antigravity fork asks default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001
-antigravity fork asks default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001' -NoNewWindow -PassThru).WaitForExit()}
-antigravity start asks model macos: agy --model m-1
-antigravity start asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--model m-1' -NoNewWindow -PassThru).WaitForExit()}
-antigravity start-with-prompt asks model macos: agy --model m-1 -i '-x @y'
-antigravity start-with-prompt asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--model' m-1 '-i' '-x @y'}else{(Start-Process -FilePath agy -ArgumentList '--model m-1 -i "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
-antigravity resume asks model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1
-antigravity resume asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -PassThru).WaitForExit()}
-antigravity fork asks model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1
-antigravity fork asks model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --model m-1' -NoNewWindow -PassThru).WaitForExit()}
-antigravity start asks effort: refused, this agent takes no effort at launch
-antigravity start-with-prompt asks effort: refused, this agent takes no effort at launch
-antigravity resume asks effort: refused, this agent takes no effort at launch
-antigravity fork asks effort: refused, this agent takes no effort at launch
-antigravity start asks model+effort: refused, this agent takes no effort at launch
-antigravity start-with-prompt asks model+effort: refused, this agent takes no effort at launch
-antigravity resume asks model+effort: refused, this agent takes no effort at launch
-antigravity fork asks model+effort: refused, this agent takes no effort at launch
-antigravity start full default macos: agy --dangerously-skip-permissions
-antigravity start full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions'}else{(Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions' -NoNewWindow -PassThru).WaitForExit()}
-antigravity start-with-prompt full default macos: agy --dangerously-skip-permissions -i '-x @y'
-antigravity start-with-prompt full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions' '-i' '-x @y'}else{(Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions -i "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
-antigravity resume full default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions
-antigravity resume full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions'}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions' -NoNewWindow -PassThru).WaitForExit()}
-antigravity fork full default macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions
-antigravity fork full default windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions'}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions' -NoNewWindow -PassThru).WaitForExit()}
-antigravity start full model macos: agy --dangerously-skip-permissions --model m-1
-antigravity start full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions' '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions --model m-1' -NoNewWindow -PassThru).WaitForExit()}
-antigravity start-with-prompt full model macos: agy --dangerously-skip-permissions --model m-1 -i '-x @y'
-antigravity start-with-prompt full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--dangerously-skip-permissions' '--model' m-1 '-i' '-x @y'}else{(Start-Process -FilePath agy -ArgumentList '--dangerously-skip-permissions --model m-1 -i "-x @y"' -NoNewWindow -PassThru).WaitForExit()}
-antigravity resume full model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1
-antigravity resume full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions' '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1' -NoNewWindow -PassThru).WaitForExit()}
-antigravity fork full model macos: agy --conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1
-antigravity fork full model windows: if((Get-Command agy -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& agy '--conversation' 3f2b1c00-0000-4000-8000-000000000001 '--dangerously-skip-permissions' '--model' m-1}else{(Start-Process -FilePath agy -ArgumentList '--conversation 3f2b1c00-0000-4000-8000-000000000001 --dangerously-skip-permissions --model m-1' -NoNewWindow -PassThru).WaitForExit()}
-antigravity start full effort: refused, this agent takes no effort at launch
-antigravity start-with-prompt full effort: refused, this agent takes no effort at launch
-antigravity resume full effort: refused, this agent takes no effort at launch
-antigravity fork full effort: refused, this agent takes no effort at launch
-antigravity start full model+effort: refused, this agent takes no effort at launch
-antigravity start-with-prompt full model+effort: refused, this agent takes no effort at launch
-antigravity resume full model+effort: refused, this agent takes no effort at launch
-antigravity fork full model+effort: refused, this agent takes no effort at launch
-antigravity efforts: []
-antigravity full access options: Options([["--dangerously-skip-permissions"]])
-antigravity ["--", "x"] carries a prompt: true
-antigravity ["-i", "x"] carries a prompt: true
-antigravity ["--prompt-interactive=x"] carries a prompt: true
-antigravity closes its pane when sleeping: false
-antigravity quit key: Some("ctrl+c")
-antigravity quit again: Some("press ctrl+c again to exit")
-antigravity sleeps without a session: true
-antigravity resume reports the session: false
-antigravity brief after session: false
-antigravity takes one paste, macos and windows: true true
-antigravity turn takes brief: false
-antigravity prompt hook records: false
-antigravity switch: Switch { model: Some("/model {model}"), effort: Some("/effort {effort}"), efforts: ["low", "medium", "high", "xhigh", "max"], model_resets_effort: false }
-antigravity wire name: "antigravity"
-antigravity engine kind: agy
-antigravity reads turns: true
-antigravity waits while working: false
-antigravity reads tool failures: false
-antigravity wake devices: true
-antigravity background ends: true
-antigravity knows background: false
-antigravity reports its session's path: false
-antigravity is jsonl: true
-antigravity needs a native proof: true
-antigravity proof reference: id
 hermes start asks default macos: hermes chat
 hermes start asks default windows: if((Get-Command hermes -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& hermes chat}else{(Start-Process -FilePath hermes -ArgumentList chat -NoNewWindow -PassThru).WaitForExit()}
 hermes start-with-prompt asks default macos: hermes chat '--query=-x @y'
@@ -678,14 +678,14 @@ claude-code typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 claude-code typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 codex typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 codex typed prompt, windows=true: [Paste([98, 114, 105, 101, 102]), Keys([Right])]
+antigravity typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
+antigravity typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 grok typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 grok typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 pi typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 pi typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 omp typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 omp typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
-antigravity typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
-antigravity typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 hermes typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
 hermes typed prompt, windows=true: [Paste([98, 114, 105, 101, 102])]
 opencode typed prompt, windows=false: [Paste([98, 114, 105, 101, 102])]
