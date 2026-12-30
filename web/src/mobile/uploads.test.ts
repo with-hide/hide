@@ -175,9 +175,43 @@ it("uploads every unsent file again under new stages once a lost connection is b
   uploadsConnected();
   const restarted = ofType("attach_begin")[0]!;
   expect(restarted.name).toBe("a.log");
-  expect(restarted.stage).not.toBe(first);
-  onAttachAck({ stage: restarted.stage, done: true });
+  // The computer had this one whole: it is named again, and no byte of it goes until the computer says it no longer holds it.
+  expect(restarted.stage).toBe(first);
+  expect(sent).toEqual([restarted]);
+  onAttachAck({ stage: first, done: true });
   expect(state(done)!.state).toBe("ready");
+  expect(ofType("attach_chunk").every((chunk) => chunk.stage !== first)).toBe(true);
+  const half = ofType("attach_begin")[1]!;
+  expect(half.name).toBe("b.log");
+  expect(ofType("attach_chunk").map((chunk) => [chunk.stage, chunk.seq])).toEqual([[half.stage, 0], [half.stage, 1]]);
+});
+
+it("uploads a finished file again when the computer no longer holds it, or does not take its stage up", () => {
+  const id = attach("a.log", CHUNK);
+  const first = ofType("attach_begin")[0]!.stage;
+  onAttachAck({ stage: first, done: true });
+  const back = () => {
+    patch({ connected: false });
+    uploadsLost(null);
+    sent = [];
+    patch({ connected: true });
+    uploadsConnected();
+  };
+  back();
+  // A second loss before the answer asks again.
+  back();
+  expect(sent.map((message) => message.type)).toEqual(["attach_begin"]);
+  onAttachAck({ stage: first, begun: true });
+  expect(ofType("attach_chunk").map((chunk) => chunk.stage)).toEqual([first]);
+  onAttachAck({ stage: first, seq: 0 });
+  onAttachAck({ stage: first, done: true });
+  expect(state(id)!.state).toBe("ready");
+  back();
+  onAttachAck({ stage: first, failed: "invalid_request_id" });
+  const anew = ofType("attach_begin")[1]!;
+  expect(anew.stage).not.toBe(first);
+  expect(state(id)!.state).toBe("uploading");
+  expect(usePhone.getState().fileNotices).toEqual({});
 });
 
 it("ends the uploads with the daily limit's line when the relay's day is spent, and starts none on the retries", () => {
