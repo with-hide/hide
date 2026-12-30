@@ -81,9 +81,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* ---- Films of the app's own screens, in an ivory frame ---- */
 .frame { position: relative; container-type: inline-size; width: min(1140px, 92%); margin: calc(var(--h) * -.09) auto 0; }
 .film { display: block; width: 100%; height: auto; border-radius: 15px; background: #0b0d0f; box-shadow: 0 0 0 9px var(--ivory), 0 5px 0 9px #b9c6c4, 0 44px 70px -14px rgba(0, 0, 0, .6); }
-.hold { position: absolute; right: 14px; bottom: 14px; z-index: 3; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: rgba(244, 244, 246, .16); transition: background .16s; }
+.hold { position: absolute; right: 14px; bottom: 14px; z-index: 3; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: rgba(16, 17, 18, .55); box-shadow: 0 0 0 1.5px rgba(244, 244, 246, .35); transition: background .16s; }
 #mission .hold { right: auto; left: 14px; }     /* the map's own zoom buttons are at the right */
-.hold:hover { background: rgba(244, 244, 246, .34); }
+.hold:hover { background: rgba(16, 17, 18, .82); }
 .hold i { width: 12px; height: 14px; border: solid var(--ivory); border-width: 0 4px; }
 .still .hold i { width: 0; border-width: 8px 0 8px 13px; border-color: transparent transparent transparent var(--ivory); margin-left: 3px; }
 
@@ -399,6 +399,7 @@ details p { margin-top: 9px; color: var(--body); }
   .platforms { gap: 2px 16px; font-size: 14px; }
   .tree { margin-top: calc(var(--h) * -.3); }
   .film { aspect-ratio: 5 / 6; object-fit: cover; object-position: 0 0; }
+  .ground > .frame .hold { top: 14px; bottom: auto; }     /* the film's own words stand at its foot */
   #mission-film { object-position: 38% 0; transition: object-position .4s; }
   #mission-film[data-chapter="4"] { object-position: 0 0; }     /* the decision starts at the left edge */
   .note { display: none; }
