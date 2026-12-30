@@ -388,17 +388,9 @@ fn runnable(env: &Env, kind: &str, id: &ProfileId) -> HostResult<Result<Runnable
             ));
         }
     };
-    // An account no variable moves is the agent's own program with its words.
-    let own = (!account.arguments.is_empty())
-        .then(|| hide_agent_adapter::adapter(kind).map(|adapter| adapter.executables[0]))
-        .flatten();
-    let program = match profile.program.as_deref().or(own).map(program_start) {
-        None => None,
-        Some(Ok(mut found)) => {
-            found.leading.extend(account.arguments.iter().cloned());
-            Some(found)
-        }
-        Some(Err(why)) => {
+    let program = match account_program(kind, profile.program.as_deref(), &account) {
+        Ok(program) => program,
+        Err(why) => {
             return refused(format!(
                 "the profile {} cannot start its program: {why}",
                 profile.name
@@ -430,13 +422,7 @@ pub fn ai_run(env: &Env, kind: &str, id: &ProfileId) -> HostResult<hide_ai::Item
     match runnable(env, kind, id)? {
         Ok(Runnable {
             account, program, ..
-        }) => Ok(hide_ai::ItemRun {
-            env: account.env,
-            program: program.map(|program| hide_ai::Wrapper {
-                file: PathBuf::from(program.file),
-                leading: program.leading,
-            }),
-        }),
+        }) => Ok(item_run(account, program)),
         Err(ProfileLaunch::Refused { text }) => Err(HostError::new(ErrorCode::InvalidPath, text)),
         Err(_) => Err(HostError::new(
             ErrorCode::NotFound,
@@ -592,6 +578,36 @@ fn resolved(
     profile: &Profile,
 ) -> Result<hide_agent_adapter::Account, Refusal> {
     adapter.resolve(profile, &NodeEnv::new(Some(home.to_path_buf())))
+}
+
+/// What a run of `kind` in `account` starts instead of the agent's own
+/// program: the profile's `program`, and the words of an account no variable
+/// moves, before any other. `None` runs the agent as it always has.
+pub(crate) fn account_program(
+    kind: &str,
+    program: Option<&str>,
+    account: &Account,
+) -> Result<Option<ProfileProgram>, String> {
+    let own = hide_agent_adapter::adapter(kind)
+        .filter(|_| !account.arguments.is_empty())
+        .map(|adapter| adapter.executables[0]);
+    let Some(program) = program.or(own) else {
+        return Ok(None);
+    };
+    let mut found = program_start(program)?;
+    found.leading.extend(account.arguments.iter().cloned());
+    Ok(Some(found))
+}
+
+/// The run of Hide AI's backend that `account` and its `program` make.
+pub(crate) fn item_run(account: Account, program: Option<ProfileProgram>) -> hide_ai::ItemRun {
+    hide_ai::ItemRun {
+        env: account.env,
+        program: program.map(|program| hide_ai::Wrapper {
+            file: PathBuf::from(program.file),
+            leading: program.leading,
+        }),
+    }
 }
 
 /// How the profile's `program` starts here: a bare name found as a pane's

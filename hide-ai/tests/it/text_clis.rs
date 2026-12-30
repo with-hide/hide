@@ -699,6 +699,49 @@ fn no_agy_child_starts_while_its_log_file_cannot_be_emptied() {
     assert!(fake.starts().is_empty(), "no agy child was started");
 }
 
+/// The folder is one for every account, and only the account that trusts it
+/// loads the hook that refuses every tool: the default account's trust says
+/// nothing of a profile's.
+#[test]
+fn agy_in_an_account_of_its_own_answers_only_once_that_account_trusts_the_folder() {
+    let fake = agy_fake(json!([
+        { "when": ["models"], "stdout": "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n" },
+    ]));
+    let (home, folder) = agy_home(true);
+    let account = home.path().join("accounts/agy");
+    let settings = account.join("antigravity-cli/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let argument = format!("--gemini_dir={}", account.display());
+    let run = hide_ai::ItemRun {
+        env: vec![("AGY_ACCOUNT_DIR".into(), account.display().to_string())],
+        program: Some(hide_ai::Wrapper {
+            file: fake.binary.clone(),
+            leading: vec![argument.clone()],
+        }),
+    };
+    let backend = hide_ai::AntigravityCliBackend::with_home(
+        TextCliConfig {
+            run,
+            ..fake.config("")
+        },
+        Some(home.path().to_path_buf()),
+    );
+    assert_eq!(
+        backend.availability(),
+        Availability::Unsupported {
+            reason: "antigravity_read_only_untrusted".to_owned()
+        }
+    );
+    assert!(fake.starts().is_empty());
+    std::fs::write(
+        &settings,
+        json!({"trustedWorkspaces": [folder]}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(backend.availability(), Availability::Ready);
+    assert_eq!(fake.last()["argv"][0], json!(argument));
+}
+
 #[test]
 fn agy_is_ready_from_its_model_list_and_its_usage_is_the_whole_frame() {
     let usage = json!({"status": "SUCCESS", "response": "", "command": {"name": "usage", "data": {"groups": []}}}).to_string();
