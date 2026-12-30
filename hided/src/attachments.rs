@@ -1021,7 +1021,8 @@ impl Attachments {
     /// stays: the core may still be reading the path it was handed. A file a
     /// phone had finished stays for `LEFT_KEPT`, for that phone's next
     /// connection to take up (`begin_phone`), still within the staging caps.
-    pub fn release(&self, connection: u64) {
+    /// Answers how many were still being uploaded.
+    pub fn release(&self, connection: u64) -> usize {
         let mut state = self
             .state
             .lock()
@@ -1045,9 +1046,11 @@ impl Attachments {
                 dropped.push(entry.request_id.clone());
             }
         }
+        let unfinished = dropped.iter().filter(|id| state.open.contains(id)).count();
         for request_id in dropped {
             drop_stage(&mut state, &request_id);
         }
+        unfinished
     }
 
     /// The file a stage wrote, once all its bytes have arrived.
