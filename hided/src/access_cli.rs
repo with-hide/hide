@@ -1401,9 +1401,9 @@ mod tests {
                 json: true
             })
         );
-        let nine: Vec<&str> = std::iter::once(["send", "hide", "--body", "x", "--intent", "k"])
+        let too_many: Vec<&str> = std::iter::once(["send", "hide", "--body", "x", "--intent", "k"])
             .flatten()
-            .chain((0..9).flat_map(|_| ["--file", "/a"]))
+            .chain((0..=crate::attachments::MAX_FILES).flat_map(|_| ["--file", "/a"]))
             .collect();
         for wrong in [
             &["list", "--limit", "5"][..],
@@ -1429,7 +1429,7 @@ mod tests {
             &[
                 "reply", "1", "--body", "x", "--intent", "k", "--from", "bad name",
             ],
-            &nine,
+            &too_many,
         ] {
             assert_eq!(
                 parse(args(wrong).iter()),
