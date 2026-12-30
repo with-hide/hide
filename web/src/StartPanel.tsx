@@ -316,7 +316,8 @@ function StartPanel({ actions }: { actions: Actions }) {
   const base = worktreeBase && worktreeBase.project === target?.key ? worktreeBase.branch : initialBase?.branch ?? "";
   const [selection, setSelection] = useState<AgentSelection>(() => {
     const start = useShellStore.getState().rest?.ui_state?.agent_start;
-    return preset?.kind ? selectKind(preset.kind, start) : rememberedSelection(start);
+    const kind = preset?.agent?.kind ?? preset?.kind;
+    return kind ? selectKind(kind, start) : rememberedSelection(start);
   });
   // The agent menu lists (agent, profile) items (PRD agent-profiles-phase2
   // D-01). What the core would pick is shown chosen (D-03) and the item shown
@@ -324,7 +325,8 @@ function StartPanel({ actions }: { actions: Actions }) {
   const usage = useShellStore((s) => s.usage);
   const menu = useMemo(() => (target ? startItems(rest, target.deviceId, usage, Date.now(), target.disabled === null) : null), [rest, target, usage]);
   const itemKey = target && selection.kind !== "terminal" ? `${target.deviceId}:${target.workspaceId}:${selection.kind}` : null;
-  const preselected = target && selection.kind !== "terminal" && menu ? preselectedProfile(rest, target.deviceId, target.workspaceId, selection.kind) : BUILT_IN_PROFILE;
+  const asked = preset?.agent?.kind === selection.kind && preset.agent.deviceId === target?.deviceId ? preset.agent.profile : null;
+  const preselected = asked !== null ? asked : target && selection.kind !== "terminal" && menu ? preselectedProfile(rest, target.deviceId, target.workspaceId, selection.kind) : BUILT_IN_PROFILE;
   const preselectedItem = menu?.items.some((item) => item.kind === selection.kind && item.profile === preselected) ? preselected : BUILT_IN_PROFILE;
   // The item the menu shows is held for the one target and agent it was shown for, until the operator chooses another or the target
   // or agent changes (I-1.8): Radix gives no change when the item already shown is pressed, so a pick cannot be the only record, and a
