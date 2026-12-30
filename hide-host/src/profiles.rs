@@ -1529,18 +1529,11 @@ fn new_place(
         };
         let kept = file.profiles.iter().map(|stored| &stored.profile);
         let named = kept.filter(|other| other.kind == kind);
-        let folder = match account {
-            AccountRef::Folder(folder) => nothing_at(Path::new(folder)),
-            AccountRef::Name(_) => true,
-        };
-        folder
-            && named
-                .into_iter()
-                .all(|other| other.account.as_ref() != Some(account))
-            && resolved(adapter, home, &profile).is_ok_and(|account| {
-                let state = account.path(hide_agent_adapter::AccountPath::State);
-                state.is_some_and(nothing_at)
-            })
+        named
+            .into_iter()
+            .all(|other| other.account.as_ref() != Some(account))
+            && resolved(adapter, home, &profile)
+                .is_ok_and(|account| account.folder().is_some_and(nothing_at))
     };
     let called = name.to_ascii_lowercase();
     let plain = hide_platform::path::portable_name(&called) && called != "default";
