@@ -1,7 +1,9 @@
 //! Named-group actions, including terminal creation in the selected group.
 use super::view_areas::ViewWorkspace;
+use super::workspace_view::WorkspaceKey;
 use super::*;
 use crate::agent_groups::GroupError;
+use crate::workspace_views::WorkspaceView;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -44,6 +46,46 @@ enum Action {
 }
 
 impl Runtime {
+    /// Puts tab `tab` in a group of its checkout by `join`, for a tab nobody
+    /// moved by hand: the group in front stays unless `follow`, and a refusal
+    /// leaves the checkout's groups as they were. When the tab was the one on
+    /// screen and its group is not followed, the screen shows the tab its area
+    /// shows now, or none, so the keyboard's pane leaves it too.
+    pub(super) fn file_tab(
+        &mut self,
+        key: &WorkspaceKey,
+        tab: &str,
+        follow: bool,
+        join: impl FnOnce(&mut WorkspaceView) -> Result<(), GroupError>,
+    ) -> Result<(), GroupError> {
+        let view = self
+            .workspace_views
+            .as_mut()
+            .ok_or(GroupError::MissingTab)?
+            .views
+            .entry(&key.0, &key.1);
+        let before = view.clone();
+        let shown = view.selected_agent_layout().active() == Some(tab);
+        if let Err(error) = join(view) {
+            *view = before;
+            return Err(error);
+        }
+        if !follow {
+            view.agent_groups.selected = before.agent_groups.selected;
+        }
+        let live = view
+            .selected_agent_layout()
+            .active()
+            .map(str::to_owned)
+            .filter(|id| !view.agent_groups.drafts.contains(id));
+        self.prune_agent_group_canvases(key);
+        self.persist_workspace_views();
+        if shown && !follow && self.front_workspace_key().as_ref() == Some(key) {
+            self.show_agent_workspace_tab(key, live);
+        }
+        Ok(())
+    }
+
     pub(super) fn apply_agent_group(&mut self, payload: AgentGroupPayload) -> bool {
         let key = (payload.workspace.device_id, payload.workspace.path);
         if payload.request_id.is_empty()

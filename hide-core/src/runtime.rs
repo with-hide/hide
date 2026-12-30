@@ -138,6 +138,7 @@ mod project_tasks;
 mod projects;
 mod seen_agents;
 pub(crate) mod spawn_folder;
+pub(crate) mod spawn_group;
 pub(crate) use projects::CheckoutKind;
 mod ps;
 mod pull_requests;
@@ -1623,6 +1624,8 @@ pub struct Runtime {
     /// operator did not ask for the move and cannot act on its failure
     /// (PRD B2, D-45).
     pane_relocations_in_flight: BTreeMap<String, Relocation>,
+    /// The spawns that owe their tab a group (`spawn_group`).
+    spawn_groups: spawn_group::SpawnGroups,
     /// What Hide's hook last reported for each pane, read out of the pane
     /// tokens the session snapshot already carries. Kept between ingests so
     /// the projection does not have to hold the whole payload alive.
@@ -2809,6 +2812,7 @@ impl Runtime {
             relocation_retries_looked_ms: 0,
             floor_reports: pane_floor::FloorReports::default(),
             pane_relocations_in_flight: BTreeMap::new(),
+            spawn_groups: spawn_group::SpawnGroups::default(),
             pane_hook_tokens: BTreeMap::new(),
             hook_diagnosis: None,
             device_hook_diagnoses: BTreeMap::new(),
