@@ -239,8 +239,10 @@ pub(crate) fn prefilter_constants(language: Language) -> Vec<(&'static str, Stri
             format!("[\n{folders}].filter(Boolean)"),
         ),
         (
-            "__HIDE_NAMES_GLOBAL__\n",
-            include_str!("global_guard/names_global.js").to_owned(),
+            "__HIDE_NAMES_GLOBAL__",
+            include_str!("global_guard/names_global.js")
+                .trim_end()
+                .to_owned(),
         ),
     ]
 }

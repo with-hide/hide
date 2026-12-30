@@ -44,6 +44,9 @@ use sha2::{Digest, Sha256};
 /// string of JavaScript and of Python alike.
 const HELPER_PLACEHOLDER: &str = "__HIDE_HELPER__";
 
+/// How every placeholder of a template starts.
+const PLACEHOLDER: &str = "__HIDE_";
+
 /// How long every script of Hide's waits for each of its questions, in
 /// milliseconds, after which it gives the question up and the agent goes on:
 /// the hosts themselves wait far longer or for ever. The helper answers inside
@@ -378,6 +381,7 @@ impl Plugin {
         let at = at.into();
         let helper = helper.into();
         for file in self.files {
+            file.whole(helper)?;
             file.refusal(at, &file.observe(at, helper), helper.install())?;
         }
         // The settings first: files the settings do not turn on would read as
@@ -598,14 +602,38 @@ impl PluginFile {
     fn body<'a>(&self, helper: impl Into<HookTarget<'a>>) -> String {
         let helper = helper.into();
         // A JSON string is a string literal of JavaScript and of Python,
-        // whatever the path holds.
+        // whatever the path holds. It goes in last, so a placeholder's
+        // spelling inside the helper's path is left as the path's.
         let literal = serde_json::to_string(&helper.display().to_string())
             .expect("a string always serializes");
-        // The constants go in first, so a placeholder's spelling inside the
-        // helper's path is left as the path's. The global instruction guard's
-        // prefilter is the guard's own (`crate::global_guard`), the same in
-        // every script that asks the helper about a tool call, and a manifest
-        // carries none of its placeholders.
+        self.filled(helper)
+            .replacen(HELPER_PLACEHOLDER, &literal, 1)
+    }
+
+    /// Refuses a body a placeholder is left in: the agent would fail to load
+    /// it, and end at its start.
+    fn whole(&self, helper: HookTarget<'_>) -> Result<(), String> {
+        let body = self.filled(helper).replacen(HELPER_PLACEHOLDER, "", 1);
+        let Some(at) = body.find(PLACEHOLDER) else {
+            return Ok(());
+        };
+        let left: String = body[at..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        Err(format!(
+            "this build's {} for {} still holds {left}; Hide did not write it",
+            self.noun, self.agent
+        ))
+    }
+
+    /// The body with everything but the helper's path in it, in LF whatever
+    /// line ends the checkout this build was made from has.
+    fn filled(&self, helper: HookTarget<'_>) -> String {
+        // The global instruction guard's prefilter is the guard's own
+        // (`crate::global_guard`), the same in every script that asks the
+        // helper about a tool call, and a manifest carries none of its
+        // placeholders.
         let mut guard = crate::global_guard::prefilter_constants(self.language);
         // The tools it asks about, from the guards that judge them.
         guard.push((
@@ -662,7 +690,7 @@ impl PluginFile {
                 &named(self.own_folder.unwrap_or("hide"), helper.install()),
                 1,
             )
-            .replacen(HELPER_PLACEHOLDER, &literal, 1)
+            .replace("\r\n", "\n")
     }
 
     /// The version and hash a first line states, when it is this file's
