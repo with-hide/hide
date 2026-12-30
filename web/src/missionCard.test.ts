@@ -19,8 +19,8 @@ describe("a step's card facts, as the core sends them to the phone", () => {
   for (const one of table.cases) {
     it(one.name, () => {
       const step = node(one.node);
-      const ran = itemNames(devices, ai, "local", step.launched?.agent, step.launched?.profile ?? null, "gone");
-      const plan = itemNames(devices, ai, "local", step.worker?.agent, step.worker?.profile ? { id: step.worker.profile } : null, "gone");
+      const ran = itemNames(devices, ai, "local", step.launched?.agent, step.launched?.profile ?? null, { gone: "gone", builtIn: "built in" });
+      const plan = itemNames(devices, ai, "local", step.worker?.agent, step.worker?.profile ? { id: step.worker.profile } : null, { gone: "gone", builtIn: "built in" });
       const run = nodeRun(step, ran, plan, { auto: "auto" });
       expect(run ? { from: run.from, agent: run.agent, ...(run.model ? { model: run.model } : {}) } : null).toEqual(one.run);
       const steps = nodeSteps(step);

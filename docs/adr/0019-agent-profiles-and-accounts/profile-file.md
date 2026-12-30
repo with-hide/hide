@@ -15,7 +15,7 @@ The core asks the node through four calls (`hide-node-link/src/profiles.rs`, pro
 
 | Call | Answers | Does |
 | --- | --- | --- |
-| `ProfileList { values }` | the list, each profile with its variables' names (their values only with `values`, for the screen that edits it) and its pieces as the kit judges them | nothing |
+| `ProfileList { values }` | the list, each profile with its variables' names (their values only with `values`, for the screen that edits it) its pieces as the kit judges them, and whose each account is | nothing |
 | `ProfileApply { change, expected_version }` | the list after the change, the id an `add` made, or a refusal under the field it is about (`kind`, `name`, `account`, `program`, `env` with the variable's name, or `profile`) with nothing saved | `add`, `edit` (name, program and variables only: an account is fixed once added, D-24), `default`, `remove`; a list that moved since `expected_version` is refused as `conflict` and read again |
 | `ProfileInstall { profile }` | the list | Reinstall of that profile's pieces, even those the operator took out |
 | `ProfileLaunch { kind, profile }` | `ready` with how a start of the profile runs now (its name, account, version, the account's variables then its own, its program as the machine finds it, and the `hide` beside the node), `gone`, or `refused` with a sentence that names the profile and, when it is the cause, its program | nothing; asked when a start is planned and again when its executor asks for the profile ([Starting an agent with a profile](starts.md#starting-an-agent-with-a-profile)) |

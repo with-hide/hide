@@ -4,6 +4,7 @@
 // a view draws the sentence and how the mark and badge are coloured, so the
 // sidebar and any other list of agents (the Overview) cannot disagree.
 
+import { accountName } from "./accountName";
 import { agentProductName } from "./agentAdapters";
 import { botStarter } from "./bots";
 import { pullName } from "./codeHost";
@@ -428,13 +429,13 @@ export function branchChip(agent: Pick<AgentRow, "state">): string | null {
  * shows has to be here.
  */
 /**
- * The agent's product name, and the profile it runs with when that is not its
- * built-in default (`Claude Code · work`): what the hover and the accessible
+ * The agent's product name, and the account it runs in when that is not the
+ * operator's default there (`Claude Code · work`): what the hover and the accessible
  * name say for a logo that wears the profile badge (PRD agent-profiles B17).
  */
 export function agentWithProfile(t: TFunction<"translation">, agent: Pick<AgentRow, "agent_kind" | "profile"> & Partial<Pick<AgentRow, "tool">>): string {
   const product = agentProductName(agent.agent_kind);
-  const named = agent.profile ? t("agentProfiles.agentWithProfile", { agent: product, profile: agent.profile }) : product;
+  const named = agent.profile ? t("agentProfiles.agentWithProfile", { agent: product, profile: accountName(t, agent.profile) }) : product;
   // An agent a 전체-mode bot started is the operator's; its name says which bot started it, beside the bot's owl on its mark.
   const bot = botStarter(agent);
   return bot ? `${named} · ${t("common.bot.allStarted", { name: bot })}` : named;

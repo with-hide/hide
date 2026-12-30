@@ -37,8 +37,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::{ErrorCode, HostError, HostResult};
 use crate::serve::Env;
 use hide_node_link::profiles::{
-    ListedProfile, MAX_PROFILES, ProfileApplied, ProfileField, ProfileLaunch, ProfileList,
-    ProfileOp, ProfileProgram, ProfileReason, ProfileRefusal, ProfileStart,
+    AccountWho, ListedProfile, MAX_PROFILES, ProfileApplied, ProfileField, ProfileLaunch,
+    ProfileList, ProfileLogin, ProfileOp, ProfileProgram, ProfileReason, ProfileRefusal,
+    ProfileStart,
 };
 
 const FORMAT: u32 = 1;
@@ -1079,7 +1080,7 @@ fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> ProfileList
         .flatten()
         .map(|report| ((&report.id, report.version), &report.place))
         .collect();
-    let profiles = file
+    let profiles: Vec<ListedProfile> = file
         .profiles
         .iter()
         .chain(&copies)
@@ -1120,10 +1121,42 @@ fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> ProfileList
         .collect();
     ProfileList {
         version: file.version,
+        who: whose(home, &profiles),
         profiles,
         defaults: file.defaults.clone(),
         unjudged: judged.unjudged,
     }
+}
+
+/// Whose each agent's accounts are: its default one, then those of `listed`
+/// with an account of its own that the agent's own program is signed in to (a
+/// program of its own signs in its own way, D-16).
+fn whose(home: &Path, listed: &[ListedProfile]) -> BTreeMap<String, BTreeMap<String, AccountWho>> {
+    hide_agent_adapter::ADAPTERS
+        .iter()
+        .filter_map(|adapter| {
+            let own = listed.iter().filter(|profile| {
+                profile.kind == adapter.id
+                    && profile.id.copy().is_none()
+                    && profile.account.is_some()
+                    && profile.program.is_none()
+                    && !profile.removing
+                    && profile.login != Some(ProfileLogin::SignedOut)
+            });
+            let accounts = std::iter::once(Profile::builtin_default(adapter.id))
+                .chain(own.map(|profile| Profile {
+                    id: profile.id.clone(),
+                    account: profile.account.clone(),
+                    ..Profile::builtin_default(adapter.id)
+                }))
+                .filter_map(|profile| {
+                    let account = resolved(adapter, home, &profile).ok()?;
+                    Some((profile.id, account))
+                });
+            let whose = crate::account_sign_in::whose(adapter.id, accounts);
+            (!whose.is_empty()).then(|| (adapter.id.to_owned(), whose))
+        })
+        .collect()
 }
 
 /// A file after a change, and what the change needs of the kit.
@@ -1712,6 +1745,55 @@ mod tests {
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
             std::fs::write(at, path).unwrap();
         }
+    }
+
+    /// The list says whose each account is, the default one's too, and which
+    /// earlier one another is signed in as; it says nothing of one that is
+    /// signed out or runs a program of its own.
+    #[test]
+    fn a_list_says_whose_each_account_is_and_which_are_the_same_one() {
+        let node = Node::new();
+        let sign_in = |folder: &str, person: &str| {
+            let at = node.home().join(folder);
+            std::fs::create_dir_all(&at).unwrap();
+            let email = format!("{person}@example.invalid");
+            let kept = serde_json::json!({"https://sign.in::client": {
+                "key": "k", "user_id": person, "email": email,
+            }});
+            std::fs::write(at.join("auth.json"), kept.to_string()).unwrap();
+        };
+        assert!(node.list(false).who.is_empty(), "nobody is signed in");
+        for (folder, person) in [
+            (".grok", "me"),
+            ("one", "you"),
+            ("two", "me"),
+            ("own", "you"),
+        ] {
+            sign_in(folder, person);
+        }
+        let added = |name: &str, program: Option<&str>| {
+            let mut op = add("grok", name, folder(&format!("~/{name}")));
+            if let ProfileOp::Add { program: to, .. } = &mut op {
+                *to = program.map(str::to_owned);
+            }
+            node.apply(op).added.expect("it is added").0
+        };
+        let (one, two) = (added("one", None), added("two", None));
+        added("own", Some("/bin/grok-by-another-way"));
+        added("out", None);
+        let who = |name: &str, same_as: Option<&str>| AccountWho {
+            name: format!("{name}@example.invalid"),
+            same_as: same_as.map(str::to_owned),
+        };
+        let whose = BTreeMap::from([
+            ("default".to_owned(), who("me", None)),
+            (one, who("you", None)),
+            (two, who("me", Some("default"))),
+        ]);
+        assert_eq!(
+            node.list(false).who,
+            BTreeMap::from([("grok".to_owned(), whose)])
+        );
     }
 
     /// A sharing account has the default one's rules, skills and commands by

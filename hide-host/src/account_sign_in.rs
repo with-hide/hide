@@ -13,6 +13,7 @@
 //! keeps outside the folder goes first (`login::forget`), since Claude Code
 //! keeps it in the macOS keychain.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ use hide_agent_adapter::definition::{SignInRule, WhoRule};
 use hide_agent_adapter::{Account, AccountPath, AccountRef, AgentAdapter, NodeEnv, Profile};
 use hide_agent_adapter::{ProfileId, adapter};
 use hide_node_link::account_sign_in::{SIGN_IN_WITHIN, SignInAnswer, SignInFailure, SignInReport};
-use hide_node_link::profiles::{ProfileLogin, ProfileProgram};
+use hide_node_link::profiles::{AccountWho, ProfileLogin, ProfileProgram};
 use hide_platform::process::OwnedChild;
 
 use crate::error::{ErrorCode, HostError, HostResult};
@@ -493,6 +494,41 @@ fn read_lines(pipe: Option<impl Read + Send + 'static>, lines: mpsc::Sender<Stri
 struct Who {
     id: Vec<String>,
     name: String,
+}
+
+/// Whose the accounts of the `kind` agent are, by profile id: `accounts` are
+/// its profiles in the list's order. One whose sign-in names no one is left
+/// out, and one signed in as an earlier one names that one.
+pub(crate) fn whose(
+    kind: &str,
+    accounts: impl IntoIterator<Item = (ProfileId, Account)>,
+) -> BTreeMap<String, AccountWho> {
+    let Some(sign_in) = adapter(kind).and_then(|adapter| adapter.account_rule()?.sign_in.as_ref())
+    else {
+        return BTreeMap::new();
+    };
+    let mut seen: Vec<(Vec<String>, String)> = Vec::new();
+    let mut whose = BTreeMap::new();
+    for (profile, account) in accounts {
+        let Some(who) = who(&sign_in.who, &account) else {
+            continue;
+        };
+        let same_as = seen
+            .iter()
+            .find(|(id, _)| *id == who.id)
+            .map(|(_, first)| first.clone());
+        if same_as.is_none() {
+            seen.push((who.id, profile.0.clone()));
+        }
+        whose.insert(
+            profile.0.clone(),
+            AccountWho {
+                name: who.name,
+                same_as,
+            },
+        );
+    }
+    whose
 }
 
 /// Whose `account` is, as its agent keeps it beside the sign-in; none when it

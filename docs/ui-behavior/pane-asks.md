@@ -96,7 +96,8 @@ An agent its account's used-up usage limit stopped says `막힘` and `사용 한
 
 While a conversation moves, by the press or by itself, the row says `개인 2 계정으로 옮기는 중` and nothing else, and the agent reads as at work everywhere (`limit_stop.moving`), so no mission, automation, parent or notice hears of a stop that ends by itself.
 
-`자동 계정 전환` (Settings › Agents, under an agent's accounts, off at first and drawn only with two accounts or more) goes on in the next account with no press: the one after its own in the list, from the top again past the end (`hide-core/src/runtime/agent_sleep/auto_switch.rs`).
+`자동 계정 전환` (Settings › Agents, under an agent's accounts, off at first and drawn only with two accounts or more) goes on in the next account with no press: the one after its own in the list, from the top again past the end, passing over one signed in as the same one, which the limit holds too (`hide-core/src/runtime/agent_sleep/auto_switch.rs`).
+While it is on, a new start follows the same list ([Settings › Agents](settings-language-devices-agents/agents.md)).
 It is one switch an agent for every machine, and turning it on is the operator's word for every account but the ones marked `전환 안 함`, so it asks nothing.
 An account known to be signed out is no next account; a device's built-in default is not known, so one never signed in stops the agent on its own first screen.
 An account that refuses the agent too is passed over in turn, each once until a turn of the agent finishes; with none left the row says `모든 계정이 한도예요` with `이어하기`.

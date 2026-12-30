@@ -36,6 +36,10 @@ export type ProfileView = {
   /** The built-in profile: no account variable, the agent's own folder; never edited or deleted. */
   builtIn: boolean;
   name: string;
+  /** Whose sign-in its account is, by the email the agent says; null where that is not known. */
+  who: string | null;
+  /** The id of the row above it that is signed in as the same one. */
+  sameAs: string | null;
   /** The agent's default profile, the one a start uses with no project default. */
   isDefault: boolean;
   /** The account folder or omp name as registered; the agent's own folder on the built-in row. */
@@ -78,7 +82,7 @@ export function profileState(profile: ProfileView): StateWord | null {
 
 /** What a list and a sentence call the profile. */
 export function profileName(profile: ProfileView, t: ReturnType<typeof useInterfaceTranslation>["t"]) {
-  return profile.builtIn ? t("agentProfiles.builtIn") : profile.name;
+  return profile.builtIn ? (profile.who ?? t("agentProfiles.builtIn")) : profile.name;
 }
 
 /** The row's right end: its one state with the action that answers it, or the account's usage when all is well. */
@@ -96,6 +100,13 @@ export function ProfileStateCell({ profile, readOnly = false, onAction }: { prof
           </Button>
         ) : null}
       </span>
+    );
+  }
+  if (profile.sameAs !== null) {
+    return (
+      <Hint label={t("agentProfiles.sameAccountNote")}>
+        <span tabIndex={0} className="pointer-events-auto shrink-0 text-body text-muted-foreground" data-profile-same-as={profile.sameAs}>{t("agentProfiles.sameAccount")}</span>
+      </Hint>
     );
   }
   return <ProfileUsage left={profile.usageLeft} />;
@@ -144,6 +155,7 @@ export function ProfileRow({ profile, agentLabel, readOnly = false, skipped = fa
       <div className="pointer-events-none relative flex min-h-[calc(var(--size-control)+var(--spacing-sm))] min-w-0 flex-wrap items-center gap-x-md gap-y-xxs px-md py-xs">
         <span className="flex min-w-0 flex-1 basis-[calc(var(--size-control-lg)*4)] flex-wrap items-center gap-x-sm gap-y-xxs">
           <span className="min-w-0 max-w-full truncate text-subhead text-foreground">{name}</span>
+          {profile.who !== null && profile.who !== name ? <span className="min-w-0 max-w-full truncate text-body text-muted-foreground" data-profile-who={profile.who}>{profile.who}</span> : null}
           {profile.isDefault ? <DefaultBadge /> : null}
           {skipped ? <Badge variant="outline" data-profile-skipped={profile.id}>{t("agents.autoSwitch.skipped")}</Badge> : null}
         </span>

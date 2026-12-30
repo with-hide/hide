@@ -212,6 +212,22 @@ pub(crate) enum FolderStart {
 }
 
 impl Command {
+    /// Whether a spawn runs in the account it comes to, however little that one
+    /// has left: one that names it, one whose own words may open a conversation
+    /// only that account holds, and one Hide makes for a task of its own, whose
+    /// account the task was given.
+    pub(crate) fn keeps_account(&self) -> bool {
+        match self {
+            Self::Spawn {
+                profile,
+                args,
+                task,
+                ..
+            } => profile.is_some() || !args.is_empty() || task.is_some(),
+            _ => true,
+        }
+    }
+
     /// Only a caller naming a plain folder can open a project. An internal
     /// task or a split must already have a place of its own.
     pub(crate) fn folder_start(&self) -> FolderStart {
