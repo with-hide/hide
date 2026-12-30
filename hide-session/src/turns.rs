@@ -123,39 +123,21 @@ pub enum WakeMark {
     Ended {
         id: String,
     },
-    /// A call to a tool that can start background work. Its result may carry
-    /// the start; one this reader cannot read (`StopOutcome::Unreadable`) may
-    /// have started a device it cannot name.
+    /// A call to a tool that can start or stop background work, waiting for
+    /// its result, which says whether it did.
     Call {
         call: String,
     },
-    /// A call asked to stop the task `id`. It ends the device only if the
-    /// result of the call `call` says it stopped it.
-    Stop {
-        call: String,
-        id: String,
-    },
-    /// The result of the tool call `call`.
+    /// The result of the tool call `call`. What it says it started or stopped
+    /// is a mark of its own; a record this reader could not keep (`read`
+    /// false) may have said either of a device it cannot name.
     Answered {
         call: String,
-        outcome: StopOutcome,
+        read: bool,
     },
     /// A record about devices this reader could not follow: none is proven
     /// until the next process starts.
     Lost,
-}
-
-/// What a tool result says about the call it answers, as far as background
-/// work is concerned.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StopOutcome {
-    Succeeded,
-    /// The tool reported an error: a stop did not stop its task, and a call
-    /// started nothing.
-    Failed,
-    /// The result is a record this reader could not keep, so whether the
-    /// call started or stopped anything is not known.
-    Unreadable,
 }
 
 /// Why no device is proven, until the next process starts. The two causes
@@ -187,19 +169,12 @@ struct WakeDevice {
     subagent: bool,
 }
 
-/// A call whose result has not been read: one to a tool that can start
-/// background work, or a `TaskStop`.
+/// A call whose result has not been read: one to a tool that can start or stop
+/// background work.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct WakeCall {
     #[serde(deserialize_with = "content::deserialize_id")]
     call: String,
-    /// The task a `TaskStop` asked to stop; none for a call that starts work.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "content::deserialize_optional_id"
-    )]
-    stop: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -371,10 +346,9 @@ pub struct TurnTracker {
     booted: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     wake: Vec<WakeDevice>,
-    /// Calls whose result has not been read: a device ends when its stop
-    /// succeeded, not when it was asked for, and a result this reader could
-    /// not keep (`StopOutcome::Unreadable`) of a call that can start work
-    /// loses the devices.
+    /// Calls whose result has not been read: a device starts or ends when the
+    /// result says so, not when it was asked for, and a result this reader
+    /// could not keep loses the devices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     wake_calls: Vec<WakeCall>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -675,7 +649,7 @@ impl TurnTracker {
 
     /// A call to wait for the result of. Nothing is waited for before the
     /// process began or after devices were lost: there is none to lose.
-    fn open_call(&mut self, call: &str, stop: Option<&String>) {
+    fn open_call(&mut self, call: &str) {
         if !self.booted
             || self.wake_loss.is_some()
             || self.wake_calls.iter().any(|open| open.call == call)
@@ -687,7 +661,6 @@ impl TurnTracker {
         } else {
             self.wake_calls.push(WakeCall {
                 call: call.to_owned(),
-                stop: stop.cloned(),
             });
         }
     }
@@ -737,20 +710,15 @@ impl TurnTracker {
                     }
                 }
                 WakeMark::Ended { id } => self.wake.retain(|device| device.id != *id),
-                WakeMark::Call { call } => self.open_call(call, None),
-                WakeMark::Stop { call, id } => self.open_call(call, Some(id)),
-                WakeMark::Answered { call, outcome } => {
+                WakeMark::Call { call } => self.open_call(call),
+                WakeMark::Answered { call, read } => {
                     let Some(at) = self.wake_calls.iter().position(|open| open.call == *call)
                     else {
                         continue;
                     };
-                    let open = self.wake_calls.remove(at);
-                    match (outcome, open.stop) {
-                        (StopOutcome::Succeeded, Some(id)) => {
-                            self.wake.retain(|device| device.id != id)
-                        }
-                        (StopOutcome::Unreadable, _) => self.lose_wake(WakeLoss::Lost),
-                        (StopOutcome::Succeeded | StopOutcome::Failed, _) => {}
+                    self.wake_calls.remove(at);
+                    if !read {
+                        self.lose_wake(WakeLoss::Lost);
                     }
                 }
                 WakeMark::Lost => self.lose_wake(WakeLoss::Lost),
@@ -1410,10 +1378,10 @@ mod tests {
         }
     }
 
-    fn answered(call: &str, outcome: StopOutcome) -> WakeMark {
+    fn answered(call: &str, read: bool) -> WakeMark {
         WakeMark::Answered {
             call: call.into(),
-            outcome,
+            read,
         }
     }
 
@@ -1446,26 +1414,19 @@ mod tests {
     }
 
     #[test]
-    fn a_result_nobody_can_read_loses_the_devices_only_of_a_call_that_can_start_work() {
+    fn a_result_nobody_can_read_loses_the_devices_only_of_a_call_that_can_move_work() {
         let call = |call: &str| WakeMark::Call { call: call.into() };
         let lost = |marks: &[WakeMark]| {
             let mut all = vec![WakeMark::Boot, started("bg1")];
             all.extend_from_slice(marks);
             wake(&all).wake_loss()
         };
-        let unreadable = |call: &str| answered(call, StopOutcome::Unreadable);
+        let unreadable = |call: &str| answered(call, false);
         assert_eq!(lost(&[call("c1"), unreadable("c1")]), Some(WakeLoss::Lost));
         // A result of a call this reader never marked answers nothing it
         // tracks, and a readable result of one that did loses nothing.
         assert_eq!(lost(&[unreadable("c2")]), None);
-        assert_eq!(
-            lost(&[call("c1"), answered("c1", StopOutcome::Succeeded)]),
-            None
-        );
-        assert_eq!(
-            lost(&[call("c1"), answered("c1", StopOutcome::Failed)]),
-            None
-        );
+        assert_eq!(lost(&[call("c1"), answered("c1", true)]), None);
         // Answered once: the same call is not open for a second result.
         assert_eq!(
             lost(&[call("c1"), unreadable("c1"), unreadable("c1")]),
@@ -1484,23 +1445,11 @@ mod tests {
             WakeMark::Boot,
             started("bg1"),
             WakeMark::Call { call: "c1".into() },
-            WakeMark::Stop {
-                call: "c2".into(),
-                id: "bg1".into(),
-            },
         ]);
         let saved = serde_json::to_string(&tracker).unwrap();
         let mut restored: TurnTracker = serde_json::from_str(&saved).unwrap();
         assert_eq!(restored, tracker);
-        restored.fold(
-            10,
-            &TurnMark::Wake(vec![answered("c2", StopOutcome::Succeeded)]),
-        );
-        assert!(restored.wake_expiries().is_empty(), "the stop it saved");
-        restored.fold(
-            20,
-            &TurnMark::Wake(vec![answered("c1", StopOutcome::Unreadable)]),
-        );
+        restored.fold(10, &TurnMark::Wake(vec![answered("c1", false)]));
         assert_eq!(restored.wake_loss(), Some(WakeLoss::Lost));
 
         let calls: Vec<_> = (0..=WAKE_DEVICE_LIMIT)
@@ -1556,7 +1505,7 @@ mod tests {
         // A result frees its call's place before the start it carries takes one.
         let mut all: Vec<_> = devices(WAKE_DEVICE_LIMIT - 1).collect();
         all.push(WakeMark::Call { call: "c".into() });
-        all.push(answered("c", StopOutcome::Succeeded));
+        all.push(answered("c", true));
         all.push(started("last"));
         assert_eq!(loss(all), None);
     }

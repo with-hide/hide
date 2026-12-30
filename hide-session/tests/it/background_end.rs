@@ -177,9 +177,13 @@ fn ends(updates: &[Value]) -> Vec<(Value, Option<&Value>)> {
 }
 
 fn claude() -> Placed {
-    let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
+    claude_of("2.1.332", "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35")
+}
+
+/// The sample of Claude Code `version`, its session `id`.
+fn claude_of(version: &str, id: &str) -> Placed {
     Placed::new(
-        &format!("claude-2.1.332/projects/-work-app/{id}.jsonl"),
+        &format!("claude-{version}/projects/-work-app/{id}.jsonl"),
         &format!(".claude/projects/-work-app/{id}.jsonl"),
         id,
     )
@@ -374,6 +378,57 @@ fn claude_code_draws_the_operators_stop_with_its_kind_from_where_it_started() {
     let later = placed.updates_from(Agent::Claude, 2);
     assert_eq!(lines(&later), std::slice::from_ref(&end));
     assert!(starts(&later).is_empty());
+}
+
+/// What the agent stopped itself ends where the stop's result says so, in
+/// the version the Hide Bot adapter pins (2.1.312) and in 2.1.358: Claude Code
+/// notifies of no command and no monitor its agent stopped, nor of a subagent
+/// stopped while it waited on its own work (the first sample's), so the result
+/// is all its records say. A subagent stopped at work is notified of as well
+/// (the second's), and the refused stop at the end of each ends nothing. A page
+/// that begins at the first stop's result, its call and the starts on the page
+/// before, reads the same ends.
+#[test]
+fn claude_code_draws_what_its_agent_stopped_where_the_stops_result_says_so() {
+    let stopped = |task: &str, description: &str, at: u64| json!([format!("bg:{task}"), "completed", {"result": "stopped", "description": description}, at, null]);
+    let subagent = |task: &str, at: u64| {
+        json!([format!("bg:{task}"), "completed",
+            {"kind": "subagent", "result": "stopped", "description": "Sleep helper"}, at, null])
+    };
+    let watch = "while true; do sleep 60; done";
+    for (version, id, first_result, expected) in [
+        (
+            "2.1.312",
+            "c023a0d3-6c06-4c44-8a63-5f1057c13df2",
+            12,
+            vec![
+                stopped("b0y836j3c", "sleep 301", 1_798_600_418_854), // 2026-12-30T03:13:38.854Z
+                stopped("br0h3mxzl", watch, 1_798_600_419_747),
+                subagent("a0350378a2f3ea1eb", 1_798_600_420_749),
+            ],
+        ),
+        (
+            "2.1.358",
+            "aa860fb3-9cde-437c-94d3-18198108b11d",
+            9,
+            vec![
+                stopped("bwzj038ci", "sleep 301", 1_798_600_418_193), // 2026-12-30T03:13:38.193Z
+                stopped("be5cbppin", watch, 1_798_600_419_217),
+                subagent("af83cd85d2bd14805", 1_798_600_420_225),
+                json!(["bg:af83cd85d2bd14805", "completed", {"kind": "subagent", "result": "stopped",
+                    "description": "Sleep helper", "call": "toolu_01UfGiA3pnqSfENYM1c5ZJBy"},
+                    1_798_600_420_231_u64, null]),
+            ],
+        ),
+    ] {
+        let placed = claude_of(version, id);
+        let updates = placed.updates(Agent::Claude);
+        assert_eq!(lines(&updates), expected, "{version}");
+        assert_eq!(starts(&updates).len(), 3, "{version}");
+        let later = placed.updates_from(Agent::Claude, first_result);
+        assert!(starts(&later).is_empty(), "{version}");
+        assert_eq!(lines(&later), expected, "{version}");
+    }
 }
 
 /// Codex CLI 0.172.0, a paginated rollout: a command started in one turn
