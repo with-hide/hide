@@ -158,9 +158,14 @@ it("keeps a message with files in its place while the link is out and while they
     await act(async () => patch({ away: "reconnecting" }));
     expect([row()?.getAttribute("data-sent-asks"), row()?.textContent]).toEqual(["waits", "Take back"]);
     await act(async () => { patch({ connected: true, away: "retrying" }); uploads.uploadsConnected(); });
-    expect(row()?.textContent).toBe("Connection lost. Uploading again (0/2)Take back");
+    expect(row()?.textContent).toBe("Uploading files (0/2)Take back");
     await serve({ type: "attach_ack", stage: (of("attach_begin").at(-1) as { stage: string }).stage, done: true });
-    expect([row()?.textContent, container.querySelector('[data-sending="true"]') !== null]).toEqual(["Connection lost. Uploading again (1/2)Take back", true]);
+    expect([row()?.textContent, container.querySelector('[data-sending="true"]') !== null]).toEqual(["Uploading files (1/2)Take back", true]);
+    // The computer may hold one that was on its way as the link went: until it says so, taking it back may make two of it.
+    const { sent } = usePhone.getState();
+    await act(async () => patch({ sent: sent.map((one) => ({ ...one, wrote: "memory" })) }));
+    expect(row()?.textContent).toBe("May already have arrivedUploading files (1/2)Take back");
+    await act(async () => patch({ sent }));
     await press("[data-sent-back]");
     expect([row(), container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.value, usePhone.getState().files.map((file) => [file.name, file.box, file.state])]).toEqual([null, "이걸로요", [["a.log", "reply", "ready"], ["b.log", "reply", "uploading"]]]);
   } finally {

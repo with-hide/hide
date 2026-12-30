@@ -1455,9 +1455,13 @@ function sendNext(pressed: number | null = null): void {
   }
   const { requestId } = next;
   const { key } = next.to;
-  // `nextToGo` gives none whose files are still going up, and `resume` takes back one whose files failed.
   const files = replyFiles(sentBox(next.id));
-  if (!files || !send(replyMessage(key, next.text, requestId, files.stages), next.id === pressed)) return;
+  if (!files) {
+    // Its files are in before it goes (`later.ts`); were one not, it comes back rather than hold up what is said after it.
+    wordsBack(next.place, "attachment_lost");
+    return sendNext();
+  }
+  if (!send(replyMessage(key, next.text, requestId, files.stages), next.id === pressed)) return;
   keepShown(files.ids);
   patch({ pendingInput: { requestId, kind: "message" }, sent: changed(sent, next.id, { state: "going" }) });
 }

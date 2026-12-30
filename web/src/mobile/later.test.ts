@@ -361,6 +361,20 @@ describe.each(["session", "bot"] as const)("words said to a %s", (kind) => {
     expect([computer.arrived, computer.attached, drawn(page), filesLeft()]).toEqual([["하나"], [["a.txt"]], [["둘", "asks"]], []]);
   });
 
+  it("wait behind the file of one said after them, so none is judged by what the others have yet to wait for", async () => {
+    await opened();
+    await page.lose();
+    talk.say(page, "하나");
+    await pick();
+    talk.say(page, "둘");
+    computer.holds = false;
+    await page.link();
+    expect([computer.arrived, drawn(page)]).toEqual([[], [["하나", "later"], ["둘", "later"]]]);
+    Link.open!.say(...computer.finish());
+    await page.settle();
+    expect([computer.arrived, computer.attached]).toEqual([["하나", "둘"], [["a.txt"]]]);
+  });
+
   it("can be taken back while the file goes up, with it, and hold nothing else up", async () => {
     await opened();
     await pick();

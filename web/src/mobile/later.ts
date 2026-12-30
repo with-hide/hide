@@ -91,8 +91,8 @@ export function keepForLater(kind: Kind): void {
   patch({ sent: usePhone.getState().sent.map((one) => (!mine(one) || one.state === "asks" ? one : { ...one, state: "later", wrote: one.state === "waiting" ? undefined : one.wrote })) });
 }
 
-/** Whether `one` may not go yet, nor what was said after it: the link is out, the phone still writes that it may leave, or its files go up. */
-const heldUp = (one: SentMessage): boolean => one.state === "later" || holding.has(one.id) || (one.state === "waiting" && filesOf(one) === "going");
+/** Whether `one` may not go yet, nor what was said after it: the link is out or its files go up, or the phone still writes that it may leave. */
+const heldUp = (one: SentMessage): boolean => one.state === "later" || holding.has(one.id);
 
 /** The message of `kind` that goes next: it waits its turn, and nothing holds it up or one said before it in its conversation. */
 export const nextToGo = (sent: readonly SentMessage[], kind: Kind): SentMessage | undefined =>
@@ -221,11 +221,11 @@ export function takeBack(id: number, way: Way): void {
   resume(way);
 }
 
-/** `보내기` on message `id`, which asks: it goes now, as one said now; one that waited too long goes back to the field instead. */
+/** `보내기` on message `id`, which asks, its files in: it goes now, as one said now; one that waited too long, or a file of which failed, goes back to the field instead. */
 export function sendAsked(id: number, way: Way): void {
   const { sent, connected, inputs } = usePhone.getState();
   const message = sent.find((one) => one.id === id && one.state === "asks");
-  if (!connected || !message || filesOf(message) === "gone") return;
+  if (!connected || !message || filesOf(message) === "gone" || filesOf(message) === "going") return;
   if (expired(message)) return takeBack(id, way);
   // The last of its conversation, where it is said. Lost again before it left, it asks again: where it stands is not known.
   patch({ sent: [...sent.filter((one) => one !== message), { ...message, state: "waiting", stood: null, wrote: inputs, line: way.line(message) }] });
@@ -244,7 +244,7 @@ export function notKept(requestId: string, way: Way): void {
 /**
  * What stands by each message this phone said (`sentWords.ts`): the ring until the computer took it, or what the person can do with one
  * that asks (`onSend`, `onBack`). One that waits with files can be taken back beside its ring, from the moment the loss lasts
- * (`outOfReach`), and says how many of them are in while they go up again, or that nobody can say whether it arrived.
+ * (`outOfReach`), and says how many of them are in while they go up, and that nobody can say yet whether it arrived where the computer may have it.
  */
 export function useSending(onSend: (id: number) => void, onBack: (id: number) => void): (message: SentMessage) => boolean | SentChoice {
   const connected = usePhone((s) => s.connected);
@@ -256,9 +256,10 @@ export function useSending(onSend: (id: number) => void, onBack: (id: number) =>
     if (state === "taken") return false;
     const files = filesOf(message);
     const back = () => onBack(id);
-    if (state === "asks") return { sends: files !== "gone", onSend: connected ? () => onSend(id) : null, onBack: back, unsure: isUnsure(message) };
+    if (state === "asks") return { sends: files !== "gone", onSend: connected && files !== "going" ? () => onSend(id) : null, onBack: back, unsure: isUnsure(message) };
     if (files === "none" || files === "gone" || !heldUp(message)) return true;
-    if (connected && files === "going") return { sends: false, onSend: null, onBack: back, unsure: false, goes: boxFiles(sentBox(id)).count };
-    return out ? { sends: false, onSend: null, onBack: back, unsure: message.wrote !== undefined, goes: null } : true;
+    const waits = { sends: false, onSend: null, onBack: back, unsure: message.wrote !== undefined, waits: true } as const;
+    if (connected && files === "going") return { ...waits, files: boxFiles(sentBox(id)).count };
+    return out ? waits : true;
   }, [connected, out, counts, onSend, onBack]);
 }
