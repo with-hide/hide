@@ -935,8 +935,12 @@ pub fn trust_writable(home: &Path, profile: &Profile) -> Result<(), String> {
     checked(&own.root, &own.folder).map_err(|reason| reason.text)?;
     let (_, spot) = trust_spot(&own)
         .ok_or_else(|| format!("Hide records no folder trust for {}", adapter.label))?;
-    judged(&own, &spot, Touch::Write)
-        .map(drop)
+    let places = judged(&own, &spot, Touch::Write).map_err(|reason| reason.text)?;
+    // The file may lie beside the agent's own folder, as agy's does.
+    let folders = places.iter().filter_map(|place| place.parent());
+    folders
+        .filter(|folder| folder.exists())
+        .try_for_each(|folder| checked(&own.root, folder))
         .map_err(|reason| reason.text)
 }
 
