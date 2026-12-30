@@ -118,18 +118,23 @@ The brand line, approved owl mark, palette and voice come from [BRAND.md](../doc
 `assets/hide-icon-blinking.svg` is an unchanged copy of `design/brand/hide-icon-blinking.svg`, the animated app icon, and `assets/hide-icon.svg` is the same file with its `<animateTransform>` elements removed, which leaves the resting pose.
 
 The landing is the agent IDE for humans, told in one carved tree in morning light: many animals work in its hollows, and the owl at the top drinks its coffee.
-It keeps one claim and one picture per section, in this order: the hero and a film of hide's window; the agents it runs; one agent that runs the rest; every machine; a mission; the terminal and the bot; the whole computer, at the desk and from the phone; what keeps the work going (memory, switching, updates); Hide AI; pricing and questions; the same tree at rest, with every download.
+It keeps one claim and one picture per section, in this order: the hero and a film of one job from a bot to a merge; the agents it runs; one agent that runs the rest; every machine; a mission; the terminal and the bot; the whole computer, at the desk and from the phone; what keeps the work going (memory, switching, updates); Hide AI; pricing and questions; the same tree at rest, with every download.
 Each section's claims follow the owning guide: the supported agents [agent-hooks.md](../docs/agent-hooks.md), what a person is asked [status-model.md](../docs/status-model.md), agents writing to each other and a parent watching its children [delivery.md](../docs/delivery.md), machines and the phone [ARCHITECTURE.md](../docs/ARCHITECTURE.md) and [INSTALL.md](../docs/INSTALL.md), Hide AI and Project Memory [AI_PROVIDERS.md](../docs/AI_PROVIDERS.md), and the screens [UI_BEHAVIOR.md](../docs/UI_BEHAVIOR.md).
 The page says only what the latest release does; the one thing it names ahead of a release, an agent in a pane going on in another account, says "Next release" and loses those words when it ships.
 The agent list is plain `<li>` names because `scripts/tests/test_agent_journey_contract.py` reads it, so each mark is the item's `::before` in `landing.css`.
 
 Every hide screen on the page is the app itself, never a drawing of it, over invented example work.
-`assets/landing/hero-ui.mp4` and `mission-ui.mp4` are filmed from the gallery (`web/src/gallery/`), its state stepped frame by frame in a headless browser: the window with four agents until one asks, and a thirteen-step mission with a reviewer and a verifier beside each step.
+`assets/landing/mission-ui.mp4` is filmed from the gallery (`web/src/gallery/`), its state stepped frame by frame in a headless browser: a thirteen-step mission with a reviewer and a verifier beside each step.
+`hero.mp4` (36 seconds) and `hero-tall.mp4`, the same film laid out upright for a phone, join such recordings over the carved scenes, all one invented job.
+The first half is one window from end to end: a bot's room, where it opens a picture, a PDF and the page it builds; a terminal that starts an eighteen-step mission beside itself and hands out the steps; one question in the sidebar's Needs You; and four of the agents in their terminals.
+Then come the windows of four computers and the mission's page on a phone.
+Only the joins, the words on the ivory plates, the light that runs from the terminal to a step, the envelopes and the check marks are the film's own.
+Inside a scene the picture stands still and the work moves; one scene gives way to the next by one slow move, never by a zoom (operator decision, 2026-12-30).
 `team`, `memory` and `bot-*.webp` are stills of the same gallery at 2x.
 So are `ask`, `using` and `phone.webp`, Hide & Peek's small window, the line the computer shows while Hide uses its screen, and the same conversation on a phone; the spreadsheet behind them is the only drawn window on the page, because it stands for the person's own app.
 That section promises what [Ask with a hotkey](../docs/ui-behavior/ask-hotkey.md) does: a conversation begun over an app with the shortcut, carried on from the phone, with a step that sends, pays or deletes asked about there.
 It does not say that a new conversation begun on the phone works in apps the same way, because an agent told nothing about `hide app` may reach an app by another road, where that question is not asked.
-`*-ui.webp` is each film's own first frame, which stands until the film plays and stays under reduced motion.
+`mission-ui.webp`, `hero.webp` and `hero-tall.webp` are frames of the films, which stand until a film plays and stay under reduced motion.
 A change to a screen the page shows is filmed again; maintainer capture tooling is maintained separately from this public repository.
 The purple and red labels over the mission film are the page's (`.note`), placed on empty parts of the map and sized by the frame, with the seconds they show in their `data-from` and `data-to`.
 
