@@ -34,11 +34,12 @@ HOOKS = {
     "transform_tool_result": {"session_id", "result"},
     "pre_api_request": {"session_id", "api_request_id", "request_messages"},
     "post_api_request": {"session_id", "api_request_id", "started_at", "ended_at", "model", "provider", "usage"},
+    "api_request_error": {"session_id", "error"},
     "post_auxiliary_call": {"session_id", "api_request_id", "started_at", "ended_at", "model", "provider", "usage",
                             "error", "streaming"},
     "subagent_start": {"parent_session_id", "child_session_id", "child_role", "child_goal"},
     "subagent_stop": {"child_session_id"},
-    "on_session_end": {"session_id", "platform", "interrupted"},
+    "on_session_end": {"session_id", "platform", "interrupted", "failed", "failure_class"},
 }
 
 
