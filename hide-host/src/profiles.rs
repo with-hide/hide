@@ -1185,7 +1185,7 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
             }
             let id = new_id(&file, &kind, &name);
             let account = if new_account {
-                Some(new_place(home, &kind, &name, &id)?)
+                Some(new_place(home, &file, &kind, &name, &id)?)
             } else {
                 account.map(|account| expanded(account, home))
             };
@@ -1208,6 +1208,10 @@ fn change(home: &Path, file: &File, op: ProfileOp) -> Result<Changed, ProfileRef
             })?;
             if new_account {
                 own_port(home, &file, &profile).map_err(|error| {
+                    // Nothing was in the folder before this add made it.
+                    if let Some(AccountRef::Folder(folder)) = &profile.account {
+                        let _ = std::fs::remove_dir_all(folder);
+                    }
                     refused(
                         ProfileField::Account,
                         ProfileReason::AccountUnprepared,
@@ -1493,6 +1497,7 @@ fn checked(home: &Path, profile: &Profile) -> Result<(), ProfileRefusal> {
 /// can name a folder nothing is in yet, else by the profile's id.
 fn new_place(
     home: &Path,
+    file: &File,
     kind: &str,
     name: &str,
     id: &ProfileId,
@@ -1516,22 +1521,29 @@ fn new_place(
         By::Name => AccountRef::Name(part.to_owned()),
         By::Folder | By::None => AccountRef::Folder(below.join(part).display().to_string()),
     };
+    let nothing_at = |path: &Path| std::fs::symlink_metadata(path).is_err();
     let free = |account: &AccountRef| {
         let profile = Profile {
             account: Some(account.clone()),
             ..Profile::builtin_default(kind)
         };
-        resolved(adapter, home, &profile).is_ok_and(|account| {
-            let state = account.path(hide_agent_adapter::AccountPath::State);
-            state.is_some_and(|state| std::fs::symlink_metadata(state).is_err())
-        })
+        let kept = file.profiles.iter().map(|stored| &stored.profile);
+        let named = kept.filter(|other| other.kind == kind);
+        let folder = match account {
+            AccountRef::Folder(folder) => nothing_at(Path::new(folder)),
+            AccountRef::Name(_) => true,
+        };
+        folder
+            && named
+                .into_iter()
+                .all(|other| other.account.as_ref() != Some(account))
+            && resolved(adapter, home, &profile).is_ok_and(|account| {
+                let state = account.path(hide_agent_adapter::AccountPath::State);
+                state.is_some_and(nothing_at)
+            })
     };
     let called = name.to_ascii_lowercase();
-    let plain = called.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && called
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        && called != "default";
+    let plain = hide_platform::path::portable_name(&called) && called != "default";
     Ok(Some(at(&called))
         .filter(|account| plain && free(account))
         .unwrap_or_else(|| at(&id.0)))
@@ -2408,6 +2420,25 @@ mod tests {
         assert_eq!(added("pi", "Work").1, folder(hides("pi"), "work"));
         // A name that is no folder's, and one that has a folder already.
         let (id, account) = added("pi", "개인 2");
+        assert_eq!(account, folder(hides("pi"), &id.0));
+        let (id, account) = added("pi", "con");
+        assert_eq!(account, folder(hides("pi"), &id.0), "a device's name");
+        // A profile's folder that is gone is still its own.
+        std::fs::remove_dir_all(hides("pi").join("work")).unwrap();
+        node.apply(ProfileOp::Edit {
+            id: node
+                .list(false)
+                .profiles
+                .iter()
+                .find(|profile| profile.kind == "pi" && profile.name == "Work")
+                .unwrap()
+                .id
+                .clone(),
+            name: "First".to_owned(),
+            program: None,
+            env: Vec::new(),
+        });
+        let (id, account) = added("pi", "Work");
         assert_eq!(account, folder(hides("pi"), &id.0));
         let (id, account) = added("hermes", "work");
         assert_eq!(account, folder(taken.parent().unwrap().to_owned(), &id.0));

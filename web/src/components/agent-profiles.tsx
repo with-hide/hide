@@ -478,7 +478,7 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
             <DialogTitle className="flex items-center gap-sm"><AgentLogo agent={view.agent} />{t("agentProfiles.addTitle", { agent })}{place}</DialogTitle>
           </DialogHeader>
         ) : (
-          <DialogPageHead title={t(step.step === "open" ? "agentProfiles.open.way" : "agentProfiles.signIn.way")} onBack={onBack} back={{ "data-account-sign-in-back": "true" }}>
+          <DialogPageHead title={t(step.step === "open" ? "agentProfiles.open.way" : "agentProfiles.signIn.way")} onBack={onBack} backDisabled={busy} back={{ "data-account-sign-in-back": "true" }}>
             <span className="flex min-w-0 shrink-0 items-center gap-xs text-body text-muted-foreground"><AgentLogo agent={view.agent} />{place ?? agent}</span>
           </DialogPageHead>
         )}

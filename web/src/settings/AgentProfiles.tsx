@@ -32,6 +32,7 @@ import { SignInCommand } from "./SignInCommand";
 import { hostBridge } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
 import type { AgentProfileAnswer, Device, KitAgent } from "../snapshot";
+import { PROVIDER_KINDS } from "../agentPicker";
 import { startRequestId } from "../startAnswer";
 import { startTargets } from "../startTargets";
 import { useShellStore } from "../store";
@@ -236,12 +237,13 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
   /**
    * Signing in happens in the agent the profile starts (B10): a new tab with it,
    * as the start panel would start it over Settings; the agent shows its own
-   * sign-in. A device with no checkout opens the start panel instead.
+   * sign-in. A device with no checkout opens the start panel instead, on that agent and profile.
    */
   const signIn = (agent: string, id: string) => {
     const ui = useUiStore.getState();
     const start = signInStart(startTargets(useShellStore.getState().rest, ui.screen, t, true), device.id, agent);
-    if (!start) return actions.openStartPanel();
+    const kind = PROVIDER_KINDS.find((each) => each === agentAdapter(agent)?.agent_cli);
+    if (!start) return actions.openStartPanel(undefined, kind ? { agent: { kind, profile: id, deviceId: device.id } } : undefined);
     ui.closeOverlay("settings");
     actions.startAgent({ target: { checkoutPath: start.checkoutPath }, deviceId: device.id, provider: start.provider, launch: null, profile: id, requestId: startRequestId() });
   };

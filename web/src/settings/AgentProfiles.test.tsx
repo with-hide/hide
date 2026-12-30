@@ -258,7 +258,8 @@ it("starts the profile's agent in a new tab to sign in, with the start the start
   const none = await mount(listed([signedOut]));
   await none.click(none.q('[data-profile-row="p-new"] [data-profile-action="open"]'));
   expect(none.events.filter((event) => event.kind === "agent_start_in_checkout")).toEqual([]);
-  expect(useStartPanel.getState().isOpen).toBe(true);
+  // On that agent and profile: a start of the default account there would sign another account in over it.
+  expect(useStartPanel.getState()).toMatchObject({ isOpen: true, preset: { agent: { kind: "claude", profile: "p-new", deviceId: "local" } } });
   useStartPanel.getState().close();
   await none.unmount();
 });

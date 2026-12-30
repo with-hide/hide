@@ -51,6 +51,7 @@ The browser's way runs the agent's own sign-in in a new folder of Hide's and say
 
 OpenCode, Hermes, omp and Pi (`new_account` in the adapter contract) sign in on their own screen, so their first tile is `새로 로그인` (`Sign in a new account`).
 It asks for a name alone and says what to type on the screen that opens, for an agent that does not ask by itself (`/connect`, `/login`); `추가하고 열기` (`Add and open`) adds the profile in an account its machine makes and starts the agent there in a new tab, as `열어서 로그인` does.
+On a machine with no checkout to start in, both open the start panel on that agent and account instead, so no other account is signed in over.
 
 An agent with neither has that form alone.
 
