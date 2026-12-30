@@ -542,38 +542,97 @@ impl Runtime {
         };
         let job = &self.desk.stored.queue[index];
         let (intent, command) = (job.intent.clone(), job.command.clone());
-        let state = match self.desk_launch(intent, command) {
-            Launch::Started => QueuedState::Starting,
+        match self.desk_launch(intent, command) {
+            Launch::Started => {
+                self.desk.stored.queue[index].state = QueuedState::Starting;
+                self.save_desk();
+            }
             Launch::Unavailable => return false,
-            Launch::Failed => QueuedState::Failed,
-        };
-        self.desk.stored.queue[index].state = state;
-        self.save_desk();
+            // Nothing answers a start that never ran, so the next in line is
+            // asked here; each pass takes one off the line.
+            Launch::Failed(code) => {
+                self.desk_queued_failed(index, code);
+                self.save_desk();
+                self.desk_start_queued();
+            }
+        }
         true
+    }
+
+    /// The queue's job at `index` failed to start with `code`: its card says
+    /// so with `다시 시도` (B22).
+    fn desk_queued_failed(&mut self, index: usize, code: String) {
+        let job = &mut self.desk.stored.queue[index];
+        crate::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.queued_start_failed",
+            "intent": job.intent,
+            "code": code,
+        }));
+        job.state = QueuedState::Failed;
+        job.code = Some(code);
+    }
+
+    /// `command` as `actor`'s start runs now. The mission it is for is the
+    /// core's to name, and one read back from Desk's file or made from the
+    /// ledger's record names none: it is asked again as a spawn asked now is
+    /// (`Runtime::prepare_delivery`), so a mission's worker starts as one,
+    /// under its cap and on its branch, or is refused as one.
+    fn desk_admitted(
+        &self,
+        actor: &Actor,
+        mut command: AgentCommand,
+    ) -> Result<AgentCommand, String> {
+        if let AgentCommand::Spawn {
+            mission: mission @ None,
+            machine,
+            intent,
+            brief,
+            repo,
+            ..
+        } = &mut command
+        {
+            let (machine, repo) = (machine.as_deref(), repo.as_deref());
+            let bot_folder = self.desk_worker_folder(actor, machine, repo)?;
+            *mission = self
+                .mission_spawn_admission_in(actor, machine, intent, brief.is_some(), repo)?
+                .map(|mut admission| {
+                    admission.bot_folder = bot_folder;
+                    Box::new(admission)
+                });
+        }
+        Ok(command)
     }
 
     /// Runs a queued start on a thread of its own, which reports to the
     /// queue under the lock this caller holds, so the job is marked before
     /// its answer can land.
     fn desk_launch(&mut self, intent: String, command: AgentCommand) -> Launch {
-        let Some(handle) = self.desk.handle.clone() else {
-            // A test with no handle runs no start: it reads which job the
-            // queue started and answers it with `desk_queued_started`.
-            #[cfg(test)]
-            {
-                self.desk.launched.push(intent);
-                return Launch::Started;
-            }
-            #[cfg(not(test))]
-            return Launch::Unavailable;
-        };
         // A queued start runs as the thread that asked for it, so a spawn
         // under `here` has that thread for its parent as it would have had
         // from its seat; one from before threads were parents has none left
         // to name and starts as `hide:desk`.
         let role = self.desk_start_role(&intent);
+        let Some(handle) = self.desk.handle.clone() else {
+            // A test with no handle runs no start: it reads which job the
+            // queue started and answers it with `desk_queued_started`.
+            #[cfg(test)]
+            return match self.desk_admitted(&Actor::hide(&role, self.node.as_str()), command) {
+                Ok(_) => {
+                    self.desk.launched.push(intent);
+                    Launch::Started
+                }
+                Err(code) => Launch::Failed(code),
+            };
+            #[cfg(not(test))]
+            return Launch::Unavailable;
+        };
         let Ok((client, authority, actor)) = self.hide_delivery(&role) else {
             return Launch::Unavailable;
+        };
+        let command = match self.desk_admitted(&actor, command) {
+            Ok(command) => command,
+            Err(code) => return Launch::Failed(code),
         };
         let spawned = std::thread::Builder::new()
             .name("hide-core-desk-start".into())
@@ -584,7 +643,7 @@ impl Runtime {
             });
         match spawned {
             Ok(_) => Launch::Started,
-            Err(_) => Launch::Failed,
+            Err(_) => Launch::Failed("spawn_unavailable".into()),
         }
     }
 
@@ -639,16 +698,7 @@ impl Runtime {
             Ok(_) => {
                 queue.remove(index);
             }
-            Err(code) => {
-                crate::diagnostic!(json!({
-                    "component": "desk",
-                    "kind": "desk.queued_start_failed",
-                    "intent": intent,
-                    "code": code,
-                }));
-                queue[index].state = QueuedState::Failed;
-                queue[index].code = Some(code);
-            }
+            Err(code) => self.desk_queued_failed(index, code),
         }
         self.save_desk();
         self.desk_start_queued();
@@ -663,7 +713,8 @@ enum Launch {
     /// Nothing can run it now (no handle or no delivery yet); it stays
     /// waiting.
     Unavailable,
-    Failed,
+    /// It never ran, for this reason.
+    Failed(String),
 }
 
 /// What a queued start's thread hands back to the queue.
@@ -1091,6 +1142,7 @@ impl Runtime {
             read: mark.is_some_and(|mark| mark.read),
             mission: None,
             workers: Vec::new(),
+            no_retry: false,
         }
     }
 
@@ -1124,7 +1176,7 @@ impl Runtime {
             index,
         );
         card.agent_id = spawn.child.clone();
-        card.pane_id = spawn.pane.clone();
+        card.pane_id = self.desk_spawn_pane(spawn);
         let mark = self.desk_mark(&spawn.intent);
         let pane = registration
             .map(|registration| registration.actor.pane_id.clone())
@@ -1188,6 +1240,7 @@ impl Runtime {
             // It has no session: only the pane its agent still rests in.
             card.pane_id.clone_from(&pane);
             card.disconnected = false;
+            card.no_retry = !self.desk_start_goes_on(spawn);
             self.desk_card_failed(&mut card);
         } else if let Some(row) = row {
             self.desk_card_from_row(&mut card, row, index);
@@ -1198,19 +1251,40 @@ impl Runtime {
         (card, row)
     }
 
-    /// The pane an unfinished start left its agent in, spelled as the rows
-    /// spell it, while the ledger owes that agent its registration
-    /// (`identity_wait`); past that the pane's id can name another agent's.
-    fn desk_owed_pane(&self, spawn: &crate::coordination::SpawnRecord) -> Option<String> {
-        let ledger = self.delivery_state().ok()?;
-        let made = spawn
-            .pane
-            .as_ref()
-            .filter(|_| crate::coordination::identity_wait::owes(&ledger, &spawn.id))?;
+    /// The pane `spawn` made, as rows, tabs and missions name it: the ledger
+    /// keeps the id its machine gives it.
+    fn desk_spawn_pane(&self, spawn: &crate::coordination::SpawnRecord) -> Option<String> {
         let node = self.node.as_str();
         let machine = spawn.machine.as_deref().unwrap_or(node);
-        let pane = crate::address::named_pane_id(node, machine, made);
-        (!self.desk_pane_closed(&pane)).then_some(pane)
+        let pane = spawn.pane.as_deref()?;
+        Some(crate::address::named_pane_id(node, machine, pane))
+    }
+
+    /// The pane an unfinished start left its agent in, while the ledger owes
+    /// that agent its registration (`identity_wait`); past that the pane's id
+    /// can name another agent's.
+    fn desk_owed_pane(&self, spawn: &crate::coordination::SpawnRecord) -> Option<String> {
+        let ledger = self.delivery_state().ok()?;
+        self.desk_spawn_pane(spawn).filter(|pane| {
+            crate::coordination::identity_wait::owes(&ledger, &spawn.id)
+                && !self.desk_pane_closed(pane)
+        })
+    }
+
+    /// Whether the failed start `spawn` can go on when it is asked again: one
+    /// whose place is not whole yet makes it, and one placed goes on only in
+    /// the pane it recorded, on the terminal it opened there; with that pane
+    /// gone every ask answers `pane_closed` (`coordination::executor`).
+    fn desk_start_goes_on(&self, spawn: &crate::coordination::SpawnRecord) -> bool {
+        !spawn.placed()
+            || self
+                .desk_spawn_pane(spawn)
+                .and_then(|pane| self.listed_pane(&pane))
+                .is_some_and(|pane| {
+                    spawn.terminal.is_none()
+                        || pane.terminal_id.is_none()
+                        || spawn.terminal == pane.terminal_id
+                })
     }
 
     /// Why the start of a failed card failed, from the code it answered,
@@ -1777,11 +1851,11 @@ impl Runtime {
             });
             // A start that failed after it made its pane (its brief not
             // taken in time) has no child yet, and its tab is Desk's all
-            // the same; a device's pane is named by that device.
+            // the same while its agent is still owed there.
             let Some(pane) = registration
                 .as_ref()
                 .map(|registration| registration.actor.pane_id.clone())
-                .or_else(|| spawn.pane.clone().filter(|_| spawn.machine.is_none()))
+                .or_else(|| self.desk_owed_pane(spawn))
             else {
                 continue;
             };
@@ -1968,10 +2042,8 @@ impl Runtime {
             .iter()
             .rev()
             .filter(|spawn| {
-                spawn
-                    .pane
-                    .as_deref()
-                    .is_some_and(|pane| panes.contains(pane))
+                self.desk_spawn_pane(spawn)
+                    .is_some_and(|pane| panes.contains(pane.as_str()))
             })
             .take(MAX_CARDS)
             .map(|spawn| {
@@ -2238,6 +2310,16 @@ impl Runtime {
     /// Hide Bot's shared identity, which the fixtures' spawns come from.
     fn desk_actor(&self) -> Actor {
         Actor::hide(HIDE_DESK_ROLE, self.node.as_str())
+    }
+
+    /// The start of thread `thread`'s that `command` asks for, as Desk's
+    /// queue starts it now.
+    pub(in crate::runtime) fn test_admitted_start(
+        &self,
+        thread: u64,
+        command: AgentCommand,
+    ) -> Result<AgentCommand, String> {
+        self.desk_admitted(&Actor::desk_thread(thread, self.node.as_str()), command)
     }
 
     /// A start of Desk's that answered `code`, as its spawn's answer comes

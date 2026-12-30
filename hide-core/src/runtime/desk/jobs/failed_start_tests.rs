@@ -3,7 +3,7 @@
 //! thread rests, and `다시 시도` goes on with the same start.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 use super::tests::{card, desk, session_row, spawn_command, thread_row};
 use crate::coordination::identity_wait::{IdentityWait, Owed};
@@ -21,16 +21,21 @@ use crate::runtime::desk::{DeskEvent, JobPayload};
 /// The pane the start opened, gone since.
 const PANE: &str = "p-gone";
 
-/// A thread's start as a run that ended partway left it in the ledger: its
-/// pane made and its brief typed, no agent registered, and nothing owing one.
+/// A thread's start as a run that ended partway left it in the ledger: no
+/// agent registered, and nothing owing one.
 struct Left {
+    /// Its cards are read by the run that holds the start line, which every
+    /// test on this process shares.
+    turn: MutexGuard<'static, ()>,
     runtime: Runtime,
     thread: u64,
     spawn: String,
     command: Command,
 }
 
-fn left_start(root: &std::path::Path) -> Left {
+/// One that ended before it made its place.
+fn reserved_start(root: &std::path::Path) -> Left {
+    let turn = crate::recover::lock(&executor::SPAWN_TURN);
     let mut runtime = desk(root, &[]);
     runtime.start_test_desk();
     let thread = runtime.test_thread();
@@ -47,14 +52,34 @@ fn left_start(root: &std::path::Path) -> Left {
         *under = Some(parent.clone());
         *brief = Some("fix it".into());
     }
-    let mut step = |mutation| apply(&mut ledger, &caller, &mutation, 1).unwrap();
-    let spawn = step(Mutation::Reserve {
+    let reserve = Mutation::Reserve {
         parent,
         command: command.clone(),
-    })["id"]
+    };
+    let spawn = apply(&mut ledger, &caller, &reserve, 1).unwrap()["id"]
         .as_str()
         .unwrap()
         .to_owned();
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    runtime.desk_thread_spawned(thread, "intent-fix");
+    runtime.refresh_desk_jobs();
+    Left {
+        turn,
+        runtime,
+        thread,
+        spawn,
+        command,
+    }
+}
+
+/// One that ended after its pane was made and its brief typed, the pane gone
+/// since: the record of with-hide/hide#4585.
+fn left_start(root: &std::path::Path) -> Left {
+    let mut left = reserved_start(root);
+    let caller = Actor::desk_thread(left.thread, TEST_NODE);
+    let mut ledger = (*left.runtime.delivery_state().unwrap()).clone();
+    let mut step = |mutation| apply(&mut ledger, &caller, &mutation, 1).unwrap();
+    let spawn = left.spawn.clone();
     step(Mutation::Advance {
         open_folder: false,
         seed_tab: None,
@@ -72,18 +97,12 @@ fn left_start(root: &std::path::Path) -> Left {
     });
     step(Mutation::BriefTyping { id: spawn.clone() });
     step(Mutation::Briefed {
-        id: spawn.clone(),
+        id: spawn,
         route: SendRoute::Typed,
     });
-    runtime.delivery_ledger = Ok(Arc::new(ledger));
-    runtime.desk_thread_spawned(thread, "intent-fix");
-    runtime.refresh_desk_jobs();
-    Left {
-        runtime,
-        thread,
-        spawn,
-        command,
-    }
+    left.runtime.delivery_ledger = Ok(Arc::new(ledger));
+    left.runtime.refresh_desk_jobs();
+    left
 }
 
 fn requeue() -> DeskEvent {
@@ -95,11 +114,13 @@ fn requeue() -> DeskEvent {
 /// The queue never held the start (its hided ended before the answer),
 /// holds its failure, or let it go for later ones: its card reads failed and
 /// its thread rests each time, and only the failure's own words go with the
-/// queue's entry.
+/// queue's entry. With its pane gone it can never go on, so no other try is
+/// offered.
 #[test]
 fn a_failed_start_is_no_work_whatever_the_queue_keeps_of_it() {
     let root = tempfile::tempdir().unwrap();
     let Left {
+        turn: _turn,
         mut runtime,
         thread,
         command,
@@ -116,6 +137,7 @@ fn a_failed_start_is_no_work_whatever_the_queue_keeps_of_it() {
             .expect("its card");
         assert!(!card.has_work());
         assert_eq!(card.pane_id, None, "the pane is no longer its own");
+        assert!(card.no_retry);
         (
             card.state,
             card.reason,
@@ -164,9 +186,9 @@ fn a_failed_start_is_no_work_whatever_the_queue_keeps_of_it() {
 /// carries it, with no publish of the rows in between.
 #[test]
 fn a_start_reads_starting_only_while_a_run_carries_it() {
-    let _turn = crate::recover::lock(&executor::SPAWN_TURN);
     let root = tempfile::tempdir().unwrap();
     let Left {
+        turn: _turn,
         mut runtime,
         thread,
         spawn,
@@ -200,6 +222,7 @@ fn a_start_reads_starting_only_while_a_run_carries_it() {
 fn a_failed_start_does_not_follow_another_agent_in_its_old_pane() {
     let root = tempfile::tempdir().unwrap();
     let Left {
+        turn: _turn,
         mut runtime,
         thread,
         ..
@@ -221,6 +244,7 @@ fn a_failed_start_follows_the_agent_it_left_on_this_machine_and_on_a_device() {
     ] {
         let root = tempfile::tempdir().unwrap();
         let Left {
+            turn: _turn,
             mut runtime,
             thread,
             spawn,
@@ -253,19 +277,22 @@ fn a_failed_start_follows_the_agent_it_left_on_this_machine_and_on_a_device() {
     }
 }
 
-/// `다시 시도` on a failed start the queue holds no more asks for the same
-/// start: the ledger answers it with the record it has and makes no second
-/// one, and a second press while it starts asks nothing more.
+/// `다시 시도` on a failed start that made no place yet, and that the queue
+/// holds no more, asks for the same start: the ledger answers it with the
+/// record it has and makes no second one, and a second press while it starts
+/// asks nothing more.
 #[test]
 fn trying_again_goes_on_with_a_start_the_queue_holds_no_more() {
     let root = tempfile::tempdir().unwrap();
     let Left {
+        turn: _turn,
         mut runtime,
         thread,
         spawn,
         ..
-    } = left_start(root.path());
+    } = reserved_start(root.path());
     assert!(runtime.desk.stored.queue.is_empty());
+    assert!(!card(&runtime, "fix").no_retry);
 
     assert!(runtime.desk_event(requeue()));
     assert_eq!(runtime.desk.launched, ["intent-fix"]);
