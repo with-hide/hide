@@ -385,7 +385,7 @@ describe.each(["session", "bot"] as const)("words said to a %s", (kind) => {
     const { stage } = Link.open!.sent.findLast((one) => one.type === "attach_begin") as { stage: string };
     Link.open!.say({ type: "attach_ack", stage, failed: "staging_full" });
     await page.settle();
-    expect([talk.field(page), filesLeft(), computer.arrived, page.state().sent, page.state().fileNotices[talk.box]]).toEqual(["하나\n둘", [["a.txt", talk.box, "failed"]], [], [], { kind: "failed" }]);
+    expect([talk.field(page), filesLeft(), computer.arrived, page.state().sent]).toEqual(["하나\n둘", [["a.txt", talk.box, "failed"]], [], []]);
   });
 
   it("do not come back for a file the computer refuses while it has the message all along", async () => {

@@ -54,15 +54,16 @@ export type ComposerFile = {
 /** A file as its box draws it (`ComposerFiles`), the scenes' and the practice's made-up ones too. */
 export type DrawnFile = Omit<ComposerFile, "box">;
 
-/** The one line under the files: what was left out, or why an upload stopped. */
-export type FileNotice =
-  | { kind: "too_large"; name: string; size: number }
-  | { kind: "too_many"; /** The files of the pick that were left out. */ left: number }
-  | { kind: "too_much" }
-  | { kind: "unreadable"; name: string }
-  | { kind: "photo_failed"; name: string }
-  | { kind: "daily_limit" }
-  | { kind: "failed" };
+/**
+ * Why a picked file is not in its box: past `FILE_BYTES`, `MAX_FILES`, `BATCH_BYTES` or `HELD_BYTES`, not to be read, or a photo the
+ * phone cannot make smaller, `photo_kind` one of a kind it cannot draw at all.
+ */
+export type LeftOutKind = "too_large" | "too_many" | "too_much" | "too_held" | "unreadable" | "photo_failed" | "photo_kind";
+/** The files of the last pick that were left out for one reason. */
+export type LeftOut = { kind: LeftOutKind; files: readonly { name: string; size: number }[] };
+
+/** A line under a box's files: why the first one that is red is, by the computer's code, or what was left out. */
+export type FileNotice = LeftOut | { kind: "failed"; name: string; reason: string | null } | { kind: "daily_limit" };
 
 /** A file as `addFile` takes it, once a photo was made smaller. */
 export type PreparedFile = { name: string; bytes: Uint8Array; kind: "photo" | "file"; thumb: string | null };
@@ -125,22 +126,26 @@ function update(id: string, change: Partial<ComposerFile>): void {
 /** The files picked in `box`, in the order picked. */
 const filesIn = (box: string): ComposerFile[] => files().filter((file) => file.box === box);
 
-/** The one line under `box`'s files; null clears it. */
-function say(box: string, notice: FileNotice | null): void {
+/** What was left out of `box`, each reason once; none clears it. */
+function say(box: string, leftOut: readonly LeftOut[]): void {
   const others = Object.entries(usePhone.getState().fileNotices).filter(([one]) => one !== box);
-  patch({ fileNotices: Object.fromEntries(notice ? [...others, [box, notice]] : others) });
+  patch({ fileNotices: Object.fromEntries(leftOut.length > 0 ? [...others, [box, leftOut]] : others) });
 }
 
-/** `count` files of one pick found `box` full; a pick that all went in takes the last one's count away. */
-export function leftOut(box: string, count: number): void {
-  if (count > 0) say(box, { kind: "too_many", left: count });
-  else if (usePhone.getState().fileNotices[box]?.kind === "too_many") say(box, null);
+/** One more file of this pick is left out of `box`, beside those left out for the same reason. */
+function leaveOut(box: string, kind: LeftOutKind, file: LeftOut["files"][number]): void {
+  const said = usePhone.getState().fileNotices[box] ?? [];
+  const same = said.find((one) => one.kind === kind);
+  say(box, [...said.filter((one) => one !== same), { kind, files: [...(same?.files ?? []), file] }]);
 }
+
+/** A pick into `box` begins: what the one before left out is said no more. */
+export const pickBegins = (box: string): void => say(box, []);
 
 /** A slot in `box` for a file being read or made smaller; null when its message already attaches as many as it can. */
 export function reserveFile(box: string, name: string, kind: ComposerFile["kind"]): string | null {
   if (filesIn(box).length >= MAX_FILES) {
-    leftOut(box, 1);
+    leaveOut(box, "too_many", { name: fileName(name), size: 0 });
     return null;
   }
   fileCounter += 1;
@@ -149,18 +154,19 @@ export function reserveFile(box: string, name: string, kind: ComposerFile["kind"
   return id;
 }
 
-/** Puts a prepared file in its slot and starts its upload; a file past `FILE_BYTES`, its message's `BATCH_BYTES` or the phone's `HELD_BYTES` leaves the bar with one line, and the others stay. */
+/** Puts a prepared file in its slot and starts its upload; a file past `FILE_BYTES`, its message's `BATCH_BYTES` or the phone's `HELD_BYTES` leaves the bar with its line, and the others stay. */
 export function addFile(id: string, file: PreparedFile): void {
   const slot = files().find((candidate) => candidate.id === id);
   if (!slot) return;
   const name = fileName(file.name);
   if (file.bytes.length > FILE_BYTES) {
-    leaveFile(id, { kind: "too_large", name, size: file.bytes.length });
+    leaveFile(id, "too_large", file.bytes.length);
     return;
   }
   const bytes = (list: readonly ComposerFile[]) => list.reduce((total, candidate) => total + (candidate.id === id ? 0 : candidate.size), file.bytes.length);
-  if (bytes(filesIn(slot.box)) > BATCH_BYTES || bytes(files()) > HELD_BYTES) {
-    leaveFile(id, { kind: "too_much" });
+  const over = bytes(filesIn(slot.box)) > BATCH_BYTES ? "too_much" : bytes(files()) > HELD_BYTES ? "too_held" : null;
+  if (over) {
+    leaveFile(id, over);
     return;
   }
   held.set(id, file.bytes);
@@ -168,13 +174,13 @@ export function addFile(id: string, file: PreparedFile): void {
   pump();
 }
 
-/** A picked file that is not attached leaves the bar with the line that says why: too large before it was read, or unreadable. */
-export function leaveFile(id: string, notice: FileNotice): void {
+/** A picked file that is not attached leaves the bar, named in the line that says why with the others of its pick left out for the same; `size` for one too large. */
+export function leaveFile(id: string, kind: LeftOutKind, size = 0): void {
   // A slot gone with the computer it was picked for says nothing on the next one.
   const slot = files().find((candidate) => candidate.id === id);
   if (!slot) return;
   patch({ files: files().filter((candidate) => candidate.id !== id) });
-  say(slot.box, notice);
+  leaveOut(slot.box, kind, { name: slot.name, size });
 }
 
 /** Drops a stage on the computer: its frames already out stay counted until their answers come. */
@@ -204,7 +210,6 @@ export function retryFile(id: string): void {
   if (!file || file.state !== "failed" || !held.has(id)) return;
   stages.delete(id);
   update(id, { state: "uploading", sent: 0, reason: null });
-  if (usePhone.getState().fileNotices[file.box]?.kind !== "too_large") say(file.box, null);
   pump();
 }
 
@@ -229,7 +234,7 @@ export function dropFilesOf(box: string): void {
     held.delete(id);
   }
   patch({ files: files().filter((file) => file.box !== box) });
-  say(box, null);
+  say(box, []);
   pump();
 }
 
@@ -238,18 +243,25 @@ export function moveFiles(from: string, to: string): void {
   patch({ files: files().map((file) => (file.box === from ? { ...file, box: to } : file)) });
   const notice = usePhone.getState().fileNotices[from];
   if (notice) {
-    say(from, null);
+    say(from, []);
     say(to, notice);
   }
 }
 
 const NO_FILES: readonly ComposerFile[] = [];
 
-/** The files on `box` and the line under them. */
-export function useBoxFiles(box: string): { files: readonly ComposerFile[]; notice: FileNotice | null } {
+/** The lines under `list`, a box's files: why the first that is red is, while one is, and what the last pick left out (`leftOut`). */
+export function boxNotices(list: readonly ComposerFile[], leftOut: readonly LeftOut[] = []): FileNotice[] {
+  const failed = list.find((file) => file.state === "failed");
+  const red: FileNotice[] = failed ? [failed.reason === "daily_limit" ? { kind: "daily_limit" } : { kind: "failed", name: failed.name, reason: failed.reason }] : [];
+  return [...red, ...leftOut];
+}
+
+/** The files on `box` and the lines under them. */
+export function useBoxFiles(box: string): { files: readonly ComposerFile[]; notices: readonly FileNotice[] } {
   const all = usePhone((s) => s.files);
   const files = useMemo(() => { const own = all.filter((file) => file.box === box); return own.length > 0 ? own : NO_FILES; }, [all, box]);
-  return { files, notice: usePhone((s) => s.fileNotices[box] ?? null) };
+  return { files, notices: boxNotices(files, usePhone((s) => s.fileNotices[box])) };
 }
 
 /** The files a message from `box` names, in its order, by what was picked and by the stage each is uploaded under, once the computer has every one; null while any still uploads or failed. `only` keeps to the files of an earlier press. */
@@ -353,8 +365,6 @@ export function onAttachAck(frame: { stage: string; seq?: number; begun?: boolea
   if (frame.failed) {
     active = null;
     update(upload.id, { state: "failed", reason: frame.failed });
-    const box = files().find((file) => file.id === upload.id)?.box;
-    if (box !== undefined) say(box, { kind: "failed" });
     pump();
     return;
   }
@@ -395,7 +405,7 @@ export function uploadsLost(reason: string | null): void {
   if (files().length === 0) return;
   if (reason === "daily_limit") {
     finished.clear();
-    patch({ files: files().map((file) => (file.state === "preparing" ? file : { ...file, state: "failed", sent: 0, reason })), fileNotices: Object.fromEntries(files().map((file) => [file.box, { kind: "daily_limit" as const }])) });
+    patch({ files: files().map((file) => (file.state === "preparing" ? file : { ...file, state: "failed", sent: 0, reason })) });
     return;
   }
   patch({ files: files().map((file) => (file.state === "ready" || file.state === "uploading" ? { ...file, state: "uploading", sent: 0 } : file)) });
@@ -437,7 +447,7 @@ function letGo(ids: readonly string[]): void {
   }
   const boxes = new Set(files().flatMap((file) => (ids.includes(file.id) ? [file.box] : [])));
   patch({ files: files().filter((file) => !ids.includes(file.id)) });
-  for (const box of boxes) if (filesIn(box).length === 0) say(box, null);
+  for (const box of boxes) if (filesIn(box).length === 0) say(box, []);
   pump();
 }
 
@@ -451,7 +461,7 @@ export function filesTaken(ids: readonly string[]): void {
 export function sendFiles(box: string, to: string): { name: string; path: string }[] {
   const sent = filesIn(box);
   if (sent.length === 0) return [];
-  say(box, null);
+  say(box, []);
   // With no link a file has no stage: it is drawn by the one the computer may still hold it under, or by one of its own and goes up under another.
   for (const { id } of sent) if (!stages.has(id)) stages.set(id, finished.get(id) ?? newStage());
   keepShown(sent.map((file) => file.id));

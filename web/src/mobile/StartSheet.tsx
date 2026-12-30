@@ -13,7 +13,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components
 import { Textarea } from "../components/ui/textarea";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { AgentPage, AgentRow } from "./AgentChoice";
-import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
+import { AttachButton, ComposerFiles, FileNoticeLines } from "./Attachments";
 import { closeStartSheet, editStartSheet, submitStart } from "./connection";
 import { DictateButton, DictationBar, DictationLine, usePhoneDictation } from "./Dictation";
 import { ConnectionLine } from "./OfflineText";
@@ -50,7 +50,7 @@ function StartForm({ field }: { field: RefObject<HTMLTextAreaElement | null> }) 
   const catalog = usePhone((s) => s.startCatalog);
   const away = usePhone(outOfReach);
   const takesFiles = usePhone((s) => s.takesFiles);
-  const { files, notice } = useBoxFiles(START_BOX);
+  const { files, notices } = useBoxFiles(START_BOX);
   const dictation = usePhoneDictation("phone:start", () => usePhone.getState().startSheet.text, (text) => editStartSheet({ text }));
   const listening = dictation?.session ?? null;
   // The field grows with what is written up to its own bound, where the browser does not do it alone.
@@ -101,7 +101,7 @@ function StartForm({ field }: { field: RefObject<HTMLTextAreaElement | null> }) 
             />
           )}
           <ComposerFiles files={files} onRemove={removeFile} onRetry={retryFile} />
-          <FileNoticeLine notice={notice} />
+          <FileNoticeLines notices={notices} />
           {attaches && target?.files === false ? (
             <p role="status" className="break-keep text-body text-muted-foreground" data-phone-start-no-files="true">{t("mobile.start.noFiles", { device: target.device_label ?? "" })}</p>
           ) : null}

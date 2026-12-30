@@ -48,7 +48,7 @@ import { firstNewLine } from "./newWords";
 import { standsWithBox, takeOff } from "./giveBack";
 import { agentPlace, drawnSent, sentLine } from "./sentWords";
 import { sentFull, useSending } from "./later";
-import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
+import { AttachButton, ComposerFiles, FileNoticeLines } from "./Attachments";
 import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
 import { pickInto } from "./pickFiles";
 import { filesMayGo, REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
@@ -553,7 +553,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
   const failed = usePhone((s) => s.inputError);
   // A computer that takes files offers the `+`; its files go up as soon as they are picked (Doop 08).
   const takesFiles = usePhone((s) => s.takesFiles);
-  const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
+  const { files, notices } = useBoxFiles(REPLY_BAR);
   // A computer that answers from the phone takes a reply of several lines, as long as one phone message holds.
   const lines = usePhone(takesLines);
   const agentKey = usePhone((s) => s.detail?.key ?? null);
@@ -599,7 +599,7 @@ function ReplyBar({ text, setText, answers, onAnswers, ended, about, offline, ke
         {takesFiles ? (
           <>
             <ComposerFiles files={files} onRemove={takeOff} onRetry={retryFile} />
-            <FileNoticeLine notice={fileNotice} />
+            <FileNoticeLines notices={notices} />
           </>
         ) : null}
         <div className="relative min-w-0">
