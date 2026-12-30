@@ -549,6 +549,74 @@ async fn relay_pairs_encrypts_reconnects_revokes_and_stops() {
 /// there, which the phone reads as this one being switched off. The relay is
 /// the production one, whose close goes ahead of what it still holds for a
 /// phone: a computer that closed as it refused would cut the refusal off.
+/// What the log keeps of an upload that went wrong (with-hide/hide#4670): why
+/// the phone's connection ended and how many uploads it cut, and the code a
+/// refused one was answered, once for the frames already behind it. No
+/// record names a file.
+#[tokio::test]
+async fn a_cut_or_refused_upload_leaves_its_reason_in_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let running = hided::start_daemon(env(dir.path(), listener.local_addr().unwrap().port()))
+        .await
+        .unwrap();
+    let mut shell = shell(&running).await;
+    event(&mut shell, "mobile_show_code", json!({})).await;
+    let mut device = accept(&listener).await;
+    let code = state(&mut shell, |s| s["qr"].is_string()).await;
+    let qr = PairingQr::decode(code["qr"].as_str().unwrap()).unwrap();
+    let pair = json!({"client_kind":"phone","pair":qr.code,"name":"iPhone"});
+    let mut cut = phone(&mut device, &qr, 1, pair).await;
+    receive(&mut device, &mut cut, "hello").await;
+    let stage = |n: u32| format!("{n:08}-0123-4123-8123-0123456789ab");
+    let begin = |n: u32, size: u64| json!({"type":"attach_begin","stage":stage(n),"name":"holiday.jpg","size":size});
+    let chunk = |n: u32| json!({"type":"attach_chunk","stage":stage(n),"seq":0,"data":"UE5H"});
+    for frame in [
+        begin(1, 3),
+        chunk(1),
+        json!({"type":"attach_end","stage":stage(1)}),
+    ] {
+        send(&mut device, &mut cut, frame).await;
+        receive(&mut device, &mut cut, "attach_ack").await;
+    }
+    for frame in [begin(2, 64 * 1024 * 1024), chunk(2), begin(3, 6), chunk(3)] {
+        send(&mut device, &mut cut, frame).await;
+        receive(&mut device, &mut cut, "attach_ack").await;
+    }
+    control(&mut device, ServerMessage::PeerLeft { connection: 1 }).await;
+    state(&mut shell, |s| s["phones"][0]["connected"] == false).await;
+
+    let log = dir.path().join("state/Logs/core.jsonl");
+    let said = async |kind: &str| {
+        tokio::time::timeout(GUARD, async {
+            loop {
+                let text = std::fs::read_to_string(&log).unwrap_or_default();
+                let found: Vec<Value> = text
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .filter(|record| record["kind"] == kind)
+                    .collect();
+                if !found.is_empty() {
+                    assert!(!text.contains("holiday"), "a file's name reached the log");
+                    return found;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await; // wait-ok: the record the log's own writer thread has yet to write
+            }
+        })
+        .await
+        .unwrap()
+    };
+    let ended = said("phone.disconnected").await;
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert_eq!(ended[0]["reason"], "phone_left", "{ended:?}");
+    assert_eq!(ended[0]["uploads_unfinished"], 1, "{ended:?}");
+    let refused = said("phone.upload_refused").await;
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(refused[0]["reason"], "too_large", "{refused:?}");
+    assert_eq!(refused[0]["frame"], "attach_begin", "{refused:?}");
+    running.stop();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_phone_revoked_while_away_is_refused_when_it_dials_and_then_the_link_goes() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

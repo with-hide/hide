@@ -73,18 +73,39 @@ const SEND_LIMIT: Duration = Duration::from_secs(10);
 // without linking the relay crate).
 const _: () = assert!(FRAME_LIMIT == hide_relay_protocol::noise::MAX_MESSAGE);
 
+/// Why a phone's connection ended, by the first that knew: its own loop, the
+/// one that asked it to close (`LivePhone::end`), or the carrier (`relay.rs`,
+/// `direct.rs`) that stops the loop's task and leaves it no moment to say so
+/// itself. `phone.disconnected` records it.
+#[derive(Clone, Default)]
+pub(super) struct Ended(Arc<std::sync::OnceLock<&'static str>>);
+
+impl Ended {
+    pub(super) fn because(&self, reason: &'static str) {
+        let _ = self.0.set(reason);
+    }
+
+    /// The carrier itself ended when nobody said more: the relay's link was
+    /// lost, or Hide stopped.
+    pub(super) fn reason(&self) -> &'static str {
+        self.0.get().copied().unwrap_or("link_ended")
+    }
+}
+
 /// Sends one message; false when the socket failed or stalled past
 /// `SEND_LIMIT`, and the connection should end.
 async fn send(socket: &mut Socket, message: Message, phone_id: &str) -> bool {
     match tokio::time::timeout(SEND_LIMIT, socket.send(message)).await {
         Ok(Ok(())) => true,
         Ok(Err(())) => {
+            socket.ended.because("send_failed");
             hide_core::diagnostic!(
                 json!({"component":"mobile_phone", "kind":"phone.send_failed", "phone_id":phone_id})
             );
             false
         }
         Err(_) => {
+            socket.ended.because("stalled");
             hide_core::diagnostic!(json!({
                 "component": "mobile_phone", "kind": "phone.stalled", "phone_id": phone_id,
             }));
@@ -198,6 +219,7 @@ impl Outbox {
             }
         }
         if self.0.len() > WAITING {
+            socket.ended.because("behind");
             hide_core::diagnostic!(json!({
                 "component": "mobile_phone", "kind": "phone.behind", "phone_id": phone_id,
                 "waiting": self.0.len(),
@@ -252,6 +274,7 @@ async fn send_text(socket: &mut Socket, text: String, phone_id: &str) -> bool {
     let messages = match encode(text, &mut socket.session) {
         Ok(messages) => messages,
         Err(reason) => {
+            socket.ended.because("encode_failed");
             hide_core::diagnostic!(
                 json!({"component":"mobile_phone", "kind":"phone.encode_failed", "phone_id":phone_id, "reason":reason.to_string()})
             );
@@ -280,6 +303,7 @@ pub(super) struct Socket {
     /// Bytes of the envelopes handed to the carrier, which the relay counts
     /// as they are.
     sent: u64,
+    pub(super) ended: Ended,
 }
 impl Socket {
     pub(super) fn new(
@@ -300,6 +324,7 @@ impl Socket {
             connection,
             road,
             sent: 0,
+            ended: Ended::default(),
         }
     }
     /// Queues one envelope on the carrier, waiting for a place in its queue,
@@ -365,6 +390,7 @@ impl Socket {
                 }
                 Ok(None) => {}
                 Err(reason) => {
+                    self.ended.because("cipher_refused");
                     hide_core::diagnostic!(
                         json!({"component":"mobile_relay", "kind":"phone.cipher_refused",
                         "connection":self.connection, "road": self.road.as_str(), "reason":reason.to_string()})
@@ -615,9 +641,29 @@ struct Open {
     /// The kept pictures the mission frame this connection last sent names:
     /// a `still_open` reads only one of them (`looks::picture_names`).
     sent_stills: std::collections::HashSet<String>,
+    /// The upload whose refusal was recorded last: the frames of it already
+    /// on their way are refused after it, and say nothing new.
+    refused_stage: Option<String>,
 }
 
 impl Open {
+    /// Records why an upload was refused, by the code its frame was
+    /// `answer`ed, once for each upload: never its name or a byte of it.
+    fn upload_refused(&mut self, phone_id: &str, kind: &str, answer: &Value) {
+        let (Some(stage), Some(reason)) = (answer["stage"].as_str(), answer["failed"].as_str())
+        else {
+            return;
+        };
+        if self.refused_stage.as_deref() == Some(stage) {
+            return;
+        }
+        self.refused_stage = Some(stage.to_owned());
+        hide_core::diagnostic!(json!({
+            "component": "mobile_phone", "kind": "phone.upload_refused", "phone_id": phone_id,
+            "frame": kind, "reason": reason,
+        }));
+    }
+
     fn new(reads: looks::Reads, outlet: looks::Outlet) -> Self {
         Self {
             detail: None,
@@ -632,6 +678,7 @@ impl Open {
             reads,
             lists: looks::Lists::default(),
             sent_stills: std::collections::HashSet::new(),
+            refused_stage: None,
         }
     }
 }
@@ -1745,7 +1792,7 @@ pub(super) async fn serve_socket(
     };
     // Registered before anything is sent, then checked again: a revoke or a
     // switch-off that lands in between closes this socket like any other.
-    let close = mobile.register(connection, &phone.id, socket.road);
+    let close = mobile.register(connection, &phone.id, socket.road, socket.ended.clone());
     struct Registration(Arc<Mobile>, u64);
     impl Drop for Registration {
         fn drop(&mut self) {
@@ -1754,6 +1801,7 @@ pub(super) async fn serve_socket(
     }
     let _registration = Registration(Arc::clone(&mobile), connection);
     if let Err(reason) = mobile.still_admitted(&phone.id) {
+        socket.ended.because(reason);
         if refuse(&mut socket, reason, 0).await {
             mobile.phone_heard_goodbye(&phone.id);
         }
@@ -2144,6 +2192,7 @@ async fn run(
             Some(frame) = frames.recv(), if idle => outbox.queue(&frame, phone_id),
             _ = ping.tick() => {
                 if heard.elapsed() >= SILENT_LIMIT {
+                    socket.ended.because("silent");
                     hide_core::diagnostic!(json!({
                         "component": "mobile_phone", "kind": "phone.silent", "phone_id": phone_id,
                     }));
@@ -2465,7 +2514,10 @@ async fn handle(
         "attach_begin" | "attach_chunk" | "attach_end" | "attach_cancel" => {
             match super::uploads::handle(mobile.attachments(), connection, phone_id, kind, message)
             {
-                Ok(answer) => Some(answer),
+                Ok(answer) => {
+                    open.upload_refused(phone_id, kind, &answer);
+                    Some(answer)
+                }
                 Err(reason) => {
                     refusal_logged("scope.refused", Some(phone_id), reason);
                     None
@@ -6809,8 +6861,8 @@ mod tests {
             )
             .await
         };
-        let _ = mobile.register(1, "phone-1", Road::Relay);
-        let _ = mobile.register(2, "phone-2", Road::Direct);
+        let _ = mobile.register(1, "phone-1", Road::Relay, Ended::default());
+        let _ = mobile.register(2, "phone-2", Road::Direct, Ended::default());
         let open = json!({"type": "open", "device_id": "test-node", "pane_id": "w1:p1", "view": "conversation"});
         let looked_at = std::collections::BTreeSet::from(["w1:p1".to_owned()]);
 
