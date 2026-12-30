@@ -69,7 +69,10 @@ pub(crate) fn read_now(node: &dyn NodeLink) -> ListeningPortsSnapshot {
                 .map(|entry| ListeningPortSnapshot {
                     host: entry.host,
                     port: entry.port,
-                    cwd: entry.cwd,
+                    // A Windows node answers the folder as its system spells
+                    // it, and every folder it is compared with is spelled
+                    // `C:/work`, which only a core on Windows reads as one.
+                    cwd: hide_platform::path::device_folder(entry.cwd),
                 })
                 .collect(),
             unavailable_reason: read.unavailable_reason,
@@ -157,6 +160,40 @@ mod tests {
     #[test]
     fn a_pane_with_no_working_directory_claims_nothing() {
         assert!(attributed_ports("   ", &[listener(5173, "/srv/app")]).is_empty());
+    }
+
+    /// A computer whose only listener runs in a folder of its Windows drive.
+    struct WindowsComputer;
+
+    impl NodeLink for WindowsComputer {
+        fn call(
+            &self,
+            call: Call,
+            _timeout: Duration,
+        ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+            assert!(matches!(call, Call::ListeningPorts), "{call:?}");
+            let answer = hide_node_link::ports::ListeningPorts {
+                entries: vec![hide_node_link::ports::ListeningPort {
+                    host: "127.0.0.1".into(),
+                    port: 5173,
+                    cwd: r"C:\work\app\web".into(),
+                }],
+                unavailable_reason: None,
+            };
+            Ok(crate::node_access::LinkAnswer::Parsed(
+                serde_json::to_value(answer).unwrap(),
+            ))
+        }
+    }
+
+    /// A Windows computer connected to a core on any system: its panes'
+    /// folders arrive as `C:/work/app` and its listeners' as `C:\work\app`.
+    #[test]
+    fn a_windows_computers_listener_belongs_to_its_pane_whatever_system_the_core_runs_on() {
+        let listeners = read_now(&WindowsComputer).entries;
+        assert_eq!(attributed_ports("C:/work/app", &listeners), vec![5173]);
+        assert_eq!(attributed_servers("C:/work/app", &listeners).len(), 1);
+        assert!(attributed_ports("C:/work/app/we", &listeners).is_empty());
     }
 
     /// A real native listener checks the platform boundary, not invented field
