@@ -5881,6 +5881,12 @@ mod tests {
         assert_eq!(listed[0].name.as_deref(), Some("worker"));
         assert_eq!(listed[0].agent_status, "done".into());
         assert_eq!(listed[0].run, working.run);
+        let told = engine.session(WAIT).unwrap().project();
+        assert_eq!(
+            told.agents[0].run,
+            Some(working.run),
+            "the session the core reads names the run too"
+        );
         assert_eq!(
             engine.pane_agent_status(WAIT, &pane).unwrap().to_string(),
             "done"
