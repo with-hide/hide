@@ -119,8 +119,8 @@ mod tests {
             text.lines().next().unwrap_or_default().to_owned()
         });
         let pinned = [
-            "b036155ad4e3b582f6d2961e86990b186f7acdd2310f0ba12e278496a515ed2b",
-            "d3251df735f8ed51077afaa571bf7019c78d25788b8cb50db069878a61b4b2a8",
+            "de8236623d9973b27542c4af3bbb6e0c1a468d07820158c444e0bded07b873a5",
+            "60a31d1c766f34ac868e86d903a16403a35b6cfbe1990249c1224434dda4f77d",
         ]
         .map(|pinned| format!("// {SOURCE_NAME}@{VERSION} sha256={pinned}"));
         assert_eq!(written, pinned);
