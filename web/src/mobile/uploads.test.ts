@@ -50,7 +50,7 @@ function attach(name: string, size: number, kind: "photo" | "file" = "file"): st
   return id;
 }
 
-const lines = () => boxNotices(usePhone.getState().files, usePhone.getState().fileNotices[REPLY_BAR]);
+const lines = () => boxNotices(usePhone.getState().files, usePhone.getState().connected, usePhone.getState().fileNotices[REPLY_BAR]);
 const ofType = <T extends PhoneMessage["type"]>(type: T) => sent.filter((message): message is Extract<PhoneMessage, { type: T }> => message.type === type);
 const state = (id: string) => usePhone.getState().files.find((file) => file.id === id);
 
@@ -260,6 +260,70 @@ it("uploads a finished file again when the computer no longer holds it, or does 
   expect(anew.stage).not.toBe(first);
   expect(state(id)!.state).toBe("uploading");
   expect(usePhone.getState().fileNotices).toEqual({});
+});
+
+/** The link goes and comes back; what went out since. */
+function cutLink(): string[] {
+  patch({ connected: false });
+  uploadsLost(null);
+  sent = [];
+  patch({ connected: true });
+  uploadsConnected();
+  return ofType("attach_begin").map(({ name }) => name);
+}
+/** The computer's answer to the upload in front: it holds the file whole, or takes it as a new one. */
+const answerFront = (answer: "done" | "begun") => onAttachAck({ stage: ofType("attach_begin").at(-1)!.stage, [answer]: true });
+
+it("says how many files are in while the others go up again after a lost link, one that was in counted until the computer has it no more", () => {
+  attach("a.log", 2);
+  answerFront("done");
+  attach("b.log", CHUNK * 2);
+  attach("c.log", 2);
+  expect(lines()).toEqual([]);
+  patch({ connected: false });
+  uploadsLost(null);
+  // Out of reach the screen says so itself.
+  expect(lines()).toEqual([]);
+  sent = [];
+  patch({ connected: true });
+  uploadsConnected();
+  expect(lines()).toEqual([{ kind: "again", in: 1, of: 3 }]);
+  answerFront("done");
+  expect(lines()).toEqual([{ kind: "again", in: 1, of: 3 }]);
+  answerFront("done");
+  answerFront("done");
+  expect(lines()).toEqual([]);
+  cutLink();
+  // All were in, and nothing goes up again unless the computer let one go.
+  expect(lines()).toEqual([]);
+  answerFront("begun");
+  expect(lines()).toEqual([{ kind: "again", in: 2, of: 3 }]);
+});
+
+it("stops after three links lost under an upload with no file up in between, keeps what was in, and starts over at a press", () => {
+  attach("a.log", CHUNK * 8);
+  const second = attach("b.log", CHUNK * 8);
+  expect([cutLink(), cutLink()]).toEqual([["a.log"], ["a.log"]]);
+  answerFront("done");
+  // One went up whole, so the count began again; that the computer still has it when asked is no file up.
+  for (let at = 0; at < 2; at += 1) {
+    cutLink();
+    answerFront("done");
+    expect(ofType("attach_begin").map(({ name }) => name)).toEqual(["a.log", "b.log"]);
+  }
+  // A try that never got through cuts nothing.
+  patch({ connected: false });
+  uploadsLost(null);
+  expect(state(second)).toMatchObject({ state: "failed", reason: "cut" });
+  uploadsLost(null);
+  expect(cutLink()).toEqual(["a.log"]);
+  answerFront("done");
+  expect(usePhone.getState().files.map((file) => file.state)).toEqual(["ready", "failed"]);
+  expect(lines()).toEqual([{ kind: "failed", name: "b.log", reason: "cut" }]);
+  retryFile(second);
+  expect([ofType("attach_begin").at(-1)!.name, lines()]).toEqual(["b.log", []]);
+  cutLink();
+  expect(state(second)).toMatchObject({ state: "uploading", lost: "again" });
 });
 
 it("ends the uploads with the daily limit's line when the relay's day is spent, and starts none on the retries", () => {
