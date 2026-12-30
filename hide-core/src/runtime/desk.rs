@@ -9909,10 +9909,10 @@ mod tests {
                 // A sign-in Hide AI checked releases that account's holds.
                 ("claude", "Claude Code", Some(true)),
                 ("codex", "Codex", Some(true)),
-                ("pi", "Pi", None),
-                ("omp", "omp", None),
                 // Hide AI reading it signed out is not its refusal.
                 ("agy", "Antigravity", None),
+                ("pi", "Pi", None),
+                ("omp", "omp", None),
                 // Those a built-in definition file adds, their programs in
                 // place: after the catalog's.
                 ("hermes", "Hermes", None),
