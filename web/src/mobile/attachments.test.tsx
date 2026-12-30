@@ -158,11 +158,30 @@ it("keeps a message with files in its place while the link is out and while they
     await act(async () => patch({ away: "reconnecting" }));
     expect([row()?.getAttribute("data-sent-asks"), row()?.textContent]).toEqual(["waits", "Take back"]);
     await act(async () => { patch({ connected: true, away: "retrying" }); uploads.uploadsConnected(); });
-    expect(row()?.textContent).toBe("Connection lost. Uploading again (0/2)Take back");
+    expect(row()?.textContent).toBe("Uploading files (0/2)Take back");
     await serve({ type: "attach_ack", stage: (of("attach_begin").at(-1) as { stage: string }).stage, done: true });
-    expect([row()?.textContent, container.querySelector('[data-sending="true"]') !== null]).toEqual(["Connection lost. Uploading again (1/2)Take back", true]);
+    expect([row()?.textContent, container.querySelector('[data-sending="true"]') !== null]).toEqual(["Uploading files (1/2)Take back", true]);
+    // The computer may hold one that was on its way as the link went: until it says so, taking it back may make two of it.
+    const { sent } = usePhone.getState();
+    await act(async () => patch({ sent: sent.map((one) => ({ ...one, wrote: "memory" })) }));
+    expect(row()?.textContent).toBe("May already have arrivedUploading files (1/2)Take back");
+    await act(async () => patch({ sent }));
     await press("[data-sent-back]");
     expect([row(), container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.value, usePhone.getState().files.map((file) => [file.name, file.box, file.state])]).toEqual([null, "이걸로요", [["a.log", "reply", "ready"], ["b.log", "reply", "uploading"]]]);
+  } finally {
+    await unmount();
+  }
+});
+
+it("names the red file and the computer's reason under the box, and beside it what was left out of the pick", async () => {
+  const { container, serve, of, uploads, unmount } = await openDetail({ attachments: true });
+  const lines = () => [...container.querySelectorAll("[data-phone-attach-notice]")].map((line) => line.textContent);
+  try {
+    for (const [name, size] of [["a.log", 3], ["trace.json", uploads.FILE_BYTES + 1]] as const) await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, name, "file")!, { name, bytes: new Uint8Array(size), kind: "file", thumb: null }));
+    await serve({ type: "attach_ack", stage: (of("attach_begin")[0] as { stage: string }).stage, failed: "staging_full" });
+    expect(lines()).toEqual(["The computer is holding too many files right now, so a.log didn't upload. Tap it again in a little while.", "trace.json (10 MB): over 10 MB, so not added"]);
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-attached="failed"] button')!.click());
+    expect(lines()).toEqual(["trace.json (10 MB): over 10 MB, so not added"]);
   } finally {
     await unmount();
   }

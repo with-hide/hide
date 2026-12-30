@@ -7,7 +7,7 @@
 
 import { useMemo } from "react";
 import { useInterfaceTranslation } from "../../i18n/translator";
-import { AttachButton, ComposerFiles, FileNoticeLine } from "../../mobile/Attachments";
+import { AttachButton, ComposerFiles, FileNoticeLines } from "../../mobile/Attachments";
 import { Composer } from "../../mobile/layout";
 import { SceneConversation } from "../../mobile/SceneConversation";
 import type { SentAttachment } from "../../deskComposer";
@@ -83,7 +83,7 @@ export function AttachmentsScene({ at }: SceneProps) {
           </div>
           <div className="px-md pb-md">
             <ComposerFiles files={files} onRemove={() => {}} onRetry={() => {}} />
-            {picked ? <FileNoticeLine notice={{ kind: "too_large", name: TRACE.name, size: TRACE.size }} /> : null}
+            {picked ? <FileNoticeLines notices={[{ kind: "too_large", files: [TRACE] }]} /> : null}
             <Composer
               value={picked ? t("whatsNewScene.attachments.reply") : ""}
               onChange={() => {}}

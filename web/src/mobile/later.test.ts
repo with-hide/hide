@@ -361,6 +361,20 @@ describe.each(["session", "bot"] as const)("words said to a %s", (kind) => {
     expect([computer.arrived, computer.attached, drawn(page), filesLeft()]).toEqual([["하나"], [["a.txt"]], [["둘", "asks"]], []]);
   });
 
+  it("wait behind the file of one said after them, so none is judged by what the others have yet to wait for", async () => {
+    await opened();
+    await page.lose();
+    talk.say(page, "하나");
+    await pick();
+    talk.say(page, "둘");
+    computer.holds = false;
+    await page.link();
+    expect([computer.arrived, drawn(page)]).toEqual([[], [["하나", "later"], ["둘", "later"]]]);
+    Link.open!.say(...computer.finish());
+    await page.settle();
+    expect([computer.arrived, computer.attached]).toEqual([["하나", "둘"], [["a.txt"]]]);
+  });
+
   it("can be taken back while the file goes up, with it, and hold nothing else up", async () => {
     await opened();
     await pick();
@@ -385,7 +399,7 @@ describe.each(["session", "bot"] as const)("words said to a %s", (kind) => {
     const { stage } = Link.open!.sent.findLast((one) => one.type === "attach_begin") as { stage: string };
     Link.open!.say({ type: "attach_ack", stage, failed: "staging_full" });
     await page.settle();
-    expect([talk.field(page), filesLeft(), computer.arrived, page.state().sent, page.state().fileNotices[talk.box]]).toEqual(["하나\n둘", [["a.txt", talk.box, "failed"]], [], [], { kind: "failed" }]);
+    expect([talk.field(page), filesLeft(), computer.arrived, page.state().sent]).toEqual(["하나\n둘", [["a.txt", talk.box, "failed"]], [], []]);
   });
 
   it("do not come back for a file the computer refuses while it has the message all along", async () => {

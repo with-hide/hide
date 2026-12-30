@@ -24,7 +24,7 @@ import { answeredThread } from "../deskQuote";
 import type { TalkBotFace } from "../deviceBots";
 import { withParticle } from "../i18n/particle";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
+import { AttachButton, ComposerFiles, FileNoticeLines } from "./Attachments";
 import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
 import { pickInto } from "./pickFiles";
 import { standsWithBox, takeOff } from "./giveBack";
@@ -193,7 +193,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const away = usePhone(outOfReach);
   // A computer that takes a bot's files offers the `+` on a message's box; a card's answer is words alone.
   const takesFiles = usePhone((s) => s.takesFiles && s.sentFiles) && box.kind !== "answer";
-  const { files, notice: fileNotice } = useBoxFiles(key);
+  const { files, notices } = useBoxFiles(key);
   const refusal = refused ?? (draft?.unsent && standsWithBox(draft.unsent, text, files) ? draft.unsent : null);
   // The agent picked to go on with while nothing was there to send: the next message goes with it, unless its own came back first.
   const picked = draft?.next ?? null;
@@ -236,7 +236,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
         {takesFiles ? (
           <>
             <ComposerFiles files={files} onRemove={takeOff} onRetry={retryFile} />
-            <FileNoticeLine notice={fileNotice} />
+            <FileNoticeLines notices={notices} />
           </>
         ) : null}
         <BotPicks box={box} boxKey={key} draft={draft} />

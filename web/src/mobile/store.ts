@@ -5,7 +5,7 @@
 
 import type { AnsweredHere } from "../answeredHere";
 import type { BotPick } from "../deskBoxes";
-import type { ComposerFile, FileNotice } from "./uploads";
+import type { ComposerFile, LeftOut } from "./uploads";
 import { createContext, useContext, useMemo } from "react";
 import { create, useStore, type StoreApi } from "zustand";
 import { setAgentCopies } from "../agentAdapters";
@@ -447,7 +447,7 @@ export type PhoneState = {
   /** The files picked in every box, each naming its own (`ComposerFile.box`), in the order they were picked (`uploads.ts`). */
   files: ComposerFile[];
   /** The one line under a box's files: what was left out, or why an upload stopped. */
-  fileNotices: Readonly<Record<string, FileNotice>>;
+  fileNotices: Readonly<Record<string, readonly LeftOut[]>>;
   /** The other machines the open computer opens that run work of their own, as its last meta frame named them (B56). */
   otherMachines: readonly OtherMachine[];
   missionOpen: string | null;

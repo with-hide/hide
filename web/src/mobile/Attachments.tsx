@@ -107,24 +107,25 @@ export function ComposerFiles({ files, onRemove, onRetry }: { files: readonly Dr
   );
 }
 
-/** The one line under the files: what was left out and why, or why an upload stopped. */
-export function FileNoticeLine({ notice }: { notice: FileNotice | null }) {
+/** The line's words for a file the computer refused, by its code (`hided/src/attachments.rs`): it has no room, or could not write it; any other is an upload that went wrong on the way. */
+const REFUSED = { staging_full: "mobile.attach.failedFull", stage_failed: "mobile.attach.failedSave" } as const;
+const LEFT_OUT = {
+  too_large: "mobile.attach.tooLarge", too_many: "mobile.attach.tooMany", too_much: "mobile.attach.tooMuch", too_held: "mobile.attach.tooHeld",
+  unreadable: "mobile.attach.unreadable", photo_failed: "mobile.attach.photoFailed", photo_kind: "mobile.attach.photoKind",
+} as const;
+
+/** The lines under the files: why one is red, and what was left out and why. */
+export function FileNoticeLines({ notices }: { notices: readonly FileNotice[] }) {
   const { t } = useInterfaceTranslation();
   const size = useSize();
-  if (!notice) return null;
-  const text =
-    notice.kind === "too_large"
-      ? t("mobile.attach.tooLarge", { name: notice.name, size: size(notice.size) })
-      : notice.kind === "unreadable"
-        ? t("mobile.attach.unreadable", { name: notice.name })
-        : notice.kind === "photo_failed"
-          ? t("mobile.attach.photoFailed", { name: notice.name })
-        : notice.kind === "too_many"
-          ? t("mobile.attach.tooMany", { left: notice.left })
-        : t(`mobile.attach.${notice.kind === "too_much" ? "tooMuch" : notice.kind === "daily_limit" ? "dailyLimit" : "failed"}`);
-  return (
-    <p className={cn("pb-xs break-keep text-body", notice.kind === "daily_limit" || notice.kind === "failed" ? "text-destructive" : "text-muted-foreground")} role="status" data-phone-attach-notice={notice.kind}>
-      {text}
+  const text = (notice: FileNotice): string => {
+    if (notice.kind === "daily_limit") return t("mobile.attach.dailyLimit");
+    if (notice.kind === "failed") return t(notice.reason !== null && notice.reason in REFUSED ? REFUSED[notice.reason as keyof typeof REFUSED] : "mobile.attach.failed", { name: notice.name });
+    return t(LEFT_OUT[notice.kind], { name: notice.files.map((file) => (notice.kind === "too_large" ? `${file.name} (${size(file.size)})` : file.name)).join(", "), left: notice.files.length });
+  };
+  return notices.map((notice) => (
+    <p key={notice.kind} className={cn("pb-xs break-keep text-body", notice.kind === "daily_limit" || notice.kind === "failed" ? "text-destructive" : "text-muted-foreground")} role="status" data-phone-attach-notice={notice.kind}>
+      {text(notice)}
     </p>
-  );
+  ));
 }
