@@ -43,7 +43,7 @@ fn a_file_or_page_the_thread_s_bot_opens_records_its_project_on_the_thread_once(
     assert!(recorded(&runtime).is_empty(), "an address names no project");
     let deck = other.join("deck.html");
     std::fs::write(&deck, "<title>deck</title>\n").expect("fixture");
-    let url = hide_platform::path::to_file_url(&wire_path(&deck), "");
+    let url = hide_platform::path::to_file_url(&super::wire_path(&deck), "");
     agent_page(&mut runtime, "p-2", &url).expect("Desk opens a project's HTML file");
     assert_eq!(
         recorded(&runtime),
