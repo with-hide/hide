@@ -65,7 +65,8 @@ function Tooltip({ onOpenChange, ...props }: ComponentProps<typeof TooltipPrimit
  * the hint's open and closed would replace the control's own, and a switch, a
  * picked colour or an open menu's button would lose the look of its state.
  */
-function HintedControl({ "data-state": _hint, ...props }: ComponentProps<typeof Slot.Root> & { "data-state"?: string }) {
+function HintedControl({ ...props }: ComponentProps<typeof Slot.Root> & { "data-state"?: string }) {
+  delete props["data-state"];
   return <Slot.Root {...props} />;
 }
 
