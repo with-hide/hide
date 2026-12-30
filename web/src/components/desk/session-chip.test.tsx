@@ -154,12 +154,12 @@ it("draws each mission the app holds as its one-line chip in its name's place, i
     const line = chips[2]!.closest(".cm-line")!;
     expect(line.textContent).toContain("도 돌고 모르는 미션은 몰라요.");
     expect([...host.querySelectorAll("[data-desk-mission-mention]")].map((title) => title.textContent)).toEqual(["모르는 미션"]);
-    // The list item reads on: its words, then the chip where the name was; the operator's turn is the chip's `!`, its words in the hint.
+    // The list item reads on: its words, then the chip where the name was; the operator's turn is the chip's colour, its words in the hint.
     const item = chips[1]!.closest(".cm-line")!;
     expect(item.textContent).toContain("머지 대기: ");
     // The item's line hangs its wrapped words under its first: its lead is a mark of one width, never the `- ` it was written with.
     expect([item.classList.contains("cm-md-list"), item.querySelector(".cm-md-list-mark")?.textContent, item.textContent?.startsWith("- ")]).toEqual([true, "•", false]);
-    expect([chips[1]!.getAttribute("data-mission-chip-turn"), chips[1]!.textContent?.endsWith("!"), chips[1]!.textContent?.includes("내 차례")]).toEqual(["decision", true, false]);
+    expect([chips[1]!.getAttribute("data-mission-chip-turn"), chips[1]!.dataset.missionChipTone, chips[1]!.textContent?.includes("내 차례")]).toEqual(["decision", "hold", false]);
   } finally {
     useShellStore.setState(saved, true);
   }

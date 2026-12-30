@@ -8880,7 +8880,7 @@ pub struct PullRequestWork {
     pub review_requests: Vec<ReviewRequest>,
     pub asked_of_me: ReviewAsk,
     /// The checks of an open pull request that failed, by name, and how many
-    /// are still running: the second line's `✗ <name>` and `CI · N`.
+    /// are still running: the second line's `<name> failed` and `CI · N`.
     pub failed_checks: Vec<PrFailedCheck>,
     pub pending_checks: u32,
     /// The open head's complete GitHub rollup; absent when it was not read.

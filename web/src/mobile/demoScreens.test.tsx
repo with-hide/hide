@@ -64,7 +64,7 @@ describe("the sample host's screens", () => {
     // A Conductor's row wears its mission's chip with `!` while the mission waits on the operator; it asks, in 내 차례.
     await act(async () => setTab("agents"));
     const chip = rowOf("a1").querySelector('[data-phone-row-mission="mission-release"]');
-    expect(chip?.textContent).toBe("!2/6");
+    expect(chip?.textContent).toBe("2/6");
     expect(rowOf("a6").querySelector("[data-revisit-star]")).toBeNull();
     // A step's worker gets none, as the starred row.
     expect(rowOf("a3").querySelector("[data-phone-row-mission]")).toBeNull();
@@ -96,7 +96,7 @@ describe("the sample host's screens", () => {
     const sheet = await openHead();
     const mission = sheet.querySelector<HTMLElement>('[data-phone-head-mission="mission-release"]')!;
     // The row draws the desktop's mission face: `!` for the operator's turn, the mission mark and its steps; its name says the mission and the step.
-    expect(mission.textContent).toBe("Mission · Prepare release 1.2.0!2/6");
+    expect(mission.textContent).toBe("Mission · Prepare release 1.2.02/6");
     expect(mission.querySelector("svg.lucide-waypoints")).not.toBeNull();
     expect(mission.getAttribute("aria-label")).toContain("Prepare release 1.2.0");
     expect(mission.getAttribute("aria-label")).toContain("Rehearse the migration");

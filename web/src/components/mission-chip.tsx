@@ -18,10 +18,11 @@ import { Hint } from "./ui/tooltip";
  * mission it conducts as `미션 n/m`, its plan or its merge wait; pressing it
  * opens the map as a card tab on a desk. Its face is the mission icon and,
  * while it runs, `n/m`; its words move to its hint and name. Its colour is the
- * map's state colour (PRD mission-plan-visibility B35, D-23); the operator's
- * turn, a decision or a node raised to them, adds `!` before it
- * (needs-you-cleanup B5), and a mission delay a grey pause. A row that
- * conducts nothing draws nothing, so no other row moves.
+ * map's state colour (PRD mission-plan-visibility B35, D-23), the warning
+ * colour in the operator's turn, a decision or a node raised to them
+ * (needs-you-cleanup B5; no sign before it, operator 2026-12-30), and a
+ * mission delay adds a grey pause. A row that conducts nothing draws nothing,
+ * so no other row moves.
  */
 export function MissionChip({ agent, onOpen }: { agent: ConductorOwner; onOpen: (missionId: string) => void }) {
   const mission = useShellStore((s) => conductedBy(s.rest, agent));
@@ -36,7 +37,7 @@ export type ChipSize = "phone";
 
 /**
  * Desk's mission chip, in two lines (Doop N2 가): the mission's mark, number
- * and name, then its cells, `k/n` or its state's word, and `! 내 차례` while
+ * and name, then its cells, `k/n` or its state's word, and `내 차례` while
  * the operator's turn waits, edged in the warning colour then. One rule
  * (`chipLine`, `web/src/missions.ts`) for a job card's mission, a mission an
  * answer names; the sidebar's
@@ -44,7 +45,8 @@ export type ChipSize = "phone";
  * whole in the hint. `lines={1}` draws the same chip on one line, in the
  * place of the mission's name wherever an answer names it (Doop Q 가):
  * its cells on a fixed track so a table's rows line them up, and the
- * operator's turn as the warning edge and `!` alone, its words in the hint.
+ * operator's turn as the warning colour of its edge, mark and count, its
+ * words in the hint.
  */
 export function MissionChipCard({ id, title, status, done, total, cells, tone, turn, delay, lines = 2, size, onOpen }: { id: string; title: string; status: Mission["status"]; done: number; total: number; cells: readonly CellTone[]; tone: CellTone; turn: MissionTurn | null; delay: MissionDelay | null; lines?: ChipLines; size?: ChipSize; onOpen: (missionId: string) => void }) {
   const { t } = useInterfaceTranslation();
@@ -58,7 +60,7 @@ export function MissionChipCard({ id, title, status, done, total, cells, tone, t
   const mark = <Mark aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0", TONE_TEXT[tone])} />;
   const numbered = number ? <span className="shrink-0 font-mono text-micro text-muted-foreground">{number}</span> : null;
   const name = <span className={cn("min-w-0 truncate font-medium", status === "done" ? "text-mission-done" : "text-foreground")}>{title}</span>;
-  const counts = line.counts ? <span className={cn("shrink-0 font-mono font-semibold tabular-nums", status === "done" && "text-mission-done")}>{line.counts}</span> : null;
+  const counts = line.counts ? <span className={cn("shrink-0 font-mono font-semibold tabular-nums", status === "done" && "text-mission-done", turn && lines === 1 && "text-mission-hold")}>{line.counts}</span> : null;
   const wordTone = status === "merge_wait" ? "text-mission-review" : status === "done" ? "text-mission-done" : "text-muted-foreground";
   const paused = (place?: string) => delay ? <span className={cn("flex shrink-0 items-center gap-xxs text-muted-foreground", place)} data-mission-chip-delay="true"><PauseIcon aria-hidden="true" className="size-(--size-icon-sm)" />{left && left !== "past" ? left.text : null}</span> : null;
   const press = (event: { stopPropagation: () => void }) => {
@@ -84,7 +86,7 @@ export function MissionChipCard({ id, title, status, done, total, cells, tone, t
         {name}
         {line.cells && size !== "phone" ? <ProgressCells tones={cells} size="track" /> : null}
         {counts}
-        {turn ? <span aria-hidden="true" className="shrink-0 font-semibold text-warning" data-mission-chip-word="true">!</span> : word ? <span className={cn("shrink-0 text-micro", wordTone)} data-mission-chip-word="true">{word}</span> : null}
+        {word && !turn ? <span className={cn("shrink-0 text-micro", wordTone)} data-mission-chip-word="true">{word}</span> : null}
         {paused()}
       </Button>
   ) : (
@@ -108,7 +110,7 @@ export function MissionChipCard({ id, title, status, done, total, cells, tone, t
         <span className="flex min-w-0 items-center gap-xs text-micro" data-mission-chip-line="true">
           {line.cells && size !== "phone" ? <ProgressCells tones={cells} size="head" className="min-w-(--size-chip-bar)" /> : null}
           {counts}
-          {word ? <span className={cn("min-w-0 truncate", turn ? "font-semibold text-warning" : wordTone)} data-mission-chip-word="true">{turn ? `! ${word}` : word}</span> : null}
+          {word ? <span className={cn("min-w-0 truncate", turn ? "font-semibold text-warning" : wordTone)} data-mission-chip-word="true">{word}</span> : null}
           {paused("ml-auto")}
         </span>
       </Button>
@@ -174,7 +176,7 @@ export function MissionChipView({ id, title, words, counts, tone, turn, delay, s
   /** `k/n`, or nothing while the mission plans or waits. */
   counts: string | null;
   tone: CellTone;
-  /** The operator's turn, marked `!`. */
+  /** The operator's turn, said by the chip's name and drawn in its `tone`. */
   turn: MissionTurn | null;
   /** The mission delay holding it, marked by a grey pause and said by its name with how long it still holds. */
   delay: MissionDelay | null;
@@ -200,7 +202,7 @@ export function MissionChipView({ id, title, words, counts, tone, turn, delay, s
           onOpen(id);
         }}
       >
-        <MissionChipFace turn={turn !== null} delay={delay !== null} status={status} counts={counts} />
+        <MissionChipFace delay={delay !== null} status={status} counts={counts} />
       </button>
     </Hint>
   );
