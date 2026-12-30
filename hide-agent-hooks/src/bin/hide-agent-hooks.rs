@@ -1690,7 +1690,11 @@ fn report_pane(
             account: starts
                 .then(|| {
                     hide_agent_hooks::account::reported_variables(agent, |name| {
-                        std::env::var_os(name)
+                        if agent == GuidanceAgent::Antigravity.id() {
+                            antigravity::variable(name)
+                        } else {
+                            std::env::var_os(name)
+                        }
                     })
                 })
                 .flatten(),

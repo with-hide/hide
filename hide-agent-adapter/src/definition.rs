@@ -196,7 +196,8 @@ impl Definition {
             && base
                 .account
                 .as_ref()
-                .is_some_and(|rule| rule.by == By::Folder);
+                // A copy's program may not take its base's own argument.
+                .is_some_and(|rule| rule.by == By::Folder && rule.arguments.is_empty());
         Some(if !moves {
             CopyStart::BaseUnsupported
         } else if self.home.as_deref().is_none_or(|own| {
