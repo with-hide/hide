@@ -1684,6 +1684,9 @@ impl Mobile {
                 }
             }
             self.expire_pairing();
+            self.config
+                .attachments
+                .expire_left(std::time::Instant::now());
             if pending_pass
                 .as_ref()
                 .is_some_and(tokio::task::JoinHandle::is_finished)

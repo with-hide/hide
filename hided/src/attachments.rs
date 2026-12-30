@@ -58,7 +58,10 @@ const INPUT_KEEP: usize = STAGED_KEEP;
 const INPUT_KEEP_BYTES: u64 = MAX_STAGED_BYTES;
 
 /// How long the finished files of a phone whose connection went wait for it to
-/// name them again. Past it they go at the next upload or lost connection.
+/// name them again, from each loss anew. They are counted with every other
+/// staged file (`STAGED_KEEP`, `MAX_STAGED_BYTES`) and go before any that is
+/// held at either bound, the longest left first; the phone uploads again what
+/// went.
 const LEFT_KEPT: Duration = Duration::from_secs(10 * 60);
 
 /// Stages one connection may have open at once; past it the oldest open stage
@@ -179,22 +182,10 @@ fn drop_stage(state: &mut State, request_id: &str) {
     state.open.retain(|id| id != request_id);
 }
 
-/// Drops the files a phone left finished longer than `LEFT_KEPT` ago.
-fn drop_left(state: &mut State) {
-    let late: Vec<String> = state
-        .staged
-        .iter()
-        .filter(|entry| entry.left_at.is_some_and(|at| at.elapsed() >= LEFT_KEPT))
-        .map(|entry| entry.request_id.clone())
-        .collect();
-    for request_id in late {
-        drop_stage(state, &request_id);
-    }
-}
-
-/// Makes room for one more staged file of `size` bytes: the oldest entry that
-/// is not a freshly committed file goes first, and a fully fresh set is
-/// refused rather than unlinked (the core may still be reading it).
+/// Makes room for one more staged file of `size` bytes: the file a phone left
+/// longest ago goes first, then the oldest entry that is not a freshly
+/// committed file, and a fully fresh set is refused rather than unlinked (the
+/// core may still be reading it).
 ///
 /// `keep` is the stage the caller is writing: it is never the victim, so a
 /// byte-budget refusal leaves the stage it refused intact. `grows` is true
@@ -209,13 +200,20 @@ fn make_room(
     while (grows && state.staged.len() >= STAGED_KEEP)
         || state.staged_bytes.saturating_add(size) > MAX_STAGED_BYTES
     {
-        let Some(evictable) = state.staged.iter().find_map(|entry| {
-            (Some(entry.request_id.as_str()) != keep
-                && entry
-                    .committed_at
-                    .is_none_or(|at| at.elapsed() >= COMMIT_GRACE))
-            .then(|| entry.request_id.clone())
-        }) else {
+        let evictable = state
+            .staged
+            .iter()
+            .filter(|entry| {
+                Some(entry.request_id.as_str()) != keep
+                    && entry
+                        .committed_at
+                        .is_none_or(|at| at.elapsed() >= COMMIT_GRACE)
+            })
+            // What a phone left goes first, in the order it was left, then the
+            // rest as they stand, oldest first.
+            .min_by_key(|entry| (entry.left_at.is_none(), entry.left_at))
+            .map(|entry| entry.request_id.clone());
+        let Some(evictable) = evictable else {
             return Err("staging_full");
         };
         drop_stage(state, &evictable);
@@ -463,21 +461,21 @@ impl Attachments {
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            drop_left(&mut state);
             let finished = state
                 .uploads
                 .get(request_id)
                 .is_none_or(|upload| upload.file.is_none());
-            if finished
-                && let Some(entry) = state.staged.iter_mut().find(|entry| {
-                    entry.request_id == request_id
-                        && entry.phone.as_deref() == Some(phone)
-                        && entry.name == name
-                        && entry.bytes == size
-                })
-            {
+            let held = state.staged.iter().position(|entry| {
+                entry.request_id == request_id
+                    && entry.phone.as_deref() == Some(phone)
+                    && entry.name == name
+                    && entry.bytes == size
+            });
+            if finished && let Some(mut entry) = held.and_then(|at| state.staged.remove(at)) {
                 entry.connection = connection;
                 entry.left_at = None;
+                // In use again, so as new as any file just uploaded.
+                state.staged.push_back(entry);
                 return Ok(true);
             }
         }
@@ -1027,7 +1025,6 @@ impl Attachments {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        drop_left(&mut state);
         let State {
             uploads, staged, ..
         } = &mut *state;
@@ -1051,6 +1048,27 @@ impl Attachments {
             drop_stage(&mut state, &request_id);
         }
         unfinished
+    }
+
+    /// Lets go of the files their phone left `LEFT_KEPT` before `now`.
+    pub fn expire_left(&self, now: Instant) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let late: Vec<String> = state
+            .staged
+            .iter()
+            .filter(|entry| {
+                entry
+                    .left_at
+                    .is_some_and(|at| now.duration_since(at) >= LEFT_KEPT)
+            })
+            .map(|entry| entry.request_id.clone())
+            .collect();
+        for request_id in late {
+            drop_stage(&mut state, &request_id);
+        }
     }
 
     /// The file a stage wrote, once all its bytes have arrived.
@@ -1621,6 +1639,70 @@ mod tests {
         service.release(7);
         assert_eq!(service.write("late", &[1], false), Err("unknown_stage"));
         assert!(Path::new(&completed.unwrap()[0]).is_file());
+    }
+
+    /// `phone` uploads `id` whole on `connection`, or finds it held.
+    fn phone_upload(service: &Attachments, connection: u64, phone: &str, id: &str) -> bool {
+        let held = service
+            .begin_phone(connection, phone, id, "a.jpg", 3)
+            .unwrap();
+        if !held {
+            assert_eq!(service.write(id, b"abc", true), Ok(true));
+        }
+        held
+    }
+
+    /// The files of a phone that stays away go `LEFT_KEPT` after the loss,
+    /// with nobody uploading or leaving meanwhile, and one it took up again
+    /// stays.
+    #[test]
+    fn a_file_whose_phone_stays_away_goes_by_itself() {
+        let (dir, service) = attachments();
+        let on_disk = || {
+            std::fs::read_dir(dir.path().join("attachments"))
+                .unwrap()
+                .count()
+        };
+        for id in ["back", "away"] {
+            assert!(!phone_upload(&service, 1, "p1", id));
+        }
+        let lost = Instant::now();
+        service.release(1);
+        service.expire_left(lost + LEFT_KEPT - Duration::from_secs(1));
+        assert!(phone_upload(&service, 2, "p1", "back"));
+        assert_eq!(on_disk(), 2);
+        service.expire_left(Instant::now() + LEFT_KEPT);
+        assert_eq!(on_disk(), 1);
+        assert!(phone_upload(&service, 3, "p1", "back"));
+        assert!(!phone_upload(&service, 3, "p1", "away"));
+    }
+
+    /// At the store's bound the files of a phone that is away go first, the
+    /// longest left first, before older ones that are held: a window's for
+    /// its next paste, and one its phone came back for.
+    #[test]
+    fn a_full_store_lets_go_of_what_a_phone_left_before_what_is_held() {
+        let (_dir, service) = attachments();
+        service.begin(9, "window", "a.jpg", 3, false).unwrap();
+        assert_eq!(service.write("window", b"abc", true), Ok(true));
+        phone_upload(&service, 1, "p1", "back");
+        let left: Vec<String> = (0..STAGED_KEEP - 2).map(|n| format!("left-{n}")).collect();
+        for id in &left {
+            phone_upload(&service, 1, "p1", id);
+        }
+        service.release(1);
+        assert!(phone_upload(&service, 2, "p1", "back"));
+        for id in ["new-1", "new-2"] {
+            assert!(!phone_upload(&service, 3, "p2", id));
+        }
+        // Asked for again, what stayed is taken up, and what went is not there.
+        assert!(phone_upload(&service, 4, "p1", &left[2]));
+        assert!(phone_upload(&service, 4, "p1", "back"));
+        assert_eq!(
+            service.begin_phone(4, "p1", &left[1], "a.jpg", 3),
+            Ok(false)
+        );
+        assert!(service.commit(&["window".to_owned()], false).is_ok());
     }
 
     #[test]
