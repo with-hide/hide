@@ -304,16 +304,47 @@ it("shows what an account has left as a bar, in the warning colour once it is ab
     expect(usage.textContent).toBe(`${left}% left`);
     expect(usage.querySelector<HTMLElement>("[style]")?.style.width).toBe(`${left}%`);
     expect(usage.dataset.profileLow === "true").toBe(low);
+    expect(usage.querySelector(".text-warning") !== null && usage.querySelector(".bg-warning") !== null).toBe(low);
   }
   await act(async () => root.unmount());
 });
 
-it("keeps the add of an agent that is off out of its row", async () => {
-  AGENTS[1]!.enabled = false;
+it("gives the keyboard to the add at the box's foot once the first account took the add out of the agent's row", async () => {
   const tab = await mount(listed());
-  AGENTS[1]!.enabled = true;
-  expect(tab.all("[data-profile-add]").map((add) => add.dataset.profileAdd)).toEqual(["claude-code", "antigravity"]);
+  tab.q('[data-profile-add="claude-code"]')!.focus();
+  await tab.click(tab.q('[data-profile-add="claude-code"]'));
+  await tab.click(tab.q('[data-account-add-way="form"]'));
+  await tab.type(tab.q("#profile-add-name"), "work");
+  await tab.type(tab.q("#profile-add-account"), "~/accounts/work");
+  await tab.click(tab.q("[data-profile-submit]"));
+  const sent = tab.changes().at(-1)!;
+  await act(async () => {
+    const rest = useShellStore.getState().rest!;
+    useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, devices: [device(listed([work]))] }, status: { ...rest.status, agent_profile_answer: { request_id: sent.request_id, device_id: "local", state: "done" } } } } as never);
+  });
+  expect(tab.q("[data-profile-dialog='add']")).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(tab.q('[data-profiles-foot="claude-code"] [data-profile-add]')));
   await tab.unmount();
+});
+
+it("offers one add for each agent that is on, and none for one that is off, whose accounts stay to open", async () => {
+  const other = { ...work, id: "p-codex", kind: "codex", name: "other" };
+  const on = await mount(listed([work, other]));
+  // At the box's foot where there is a box, in the row where there is none.
+  expect(on.all("[data-profiles-foot] [data-profile-add]").map((add) => add.dataset.profileAdd)).toEqual(["claude-code", "codex"]);
+  expect(on.all("[data-agent-row] [data-profile-add]").map((add) => add.dataset.profileAdd)).toEqual(["antigravity"]);
+  await on.unmount();
+  document.body.innerHTML = "";
+
+  AGENTS[1]!.enabled = false;
+  const off = await mount(listed([work, other]));
+  expect(off.all("[data-profile-add]").map((add) => add.dataset.profileAdd)).toEqual(["claude-code", "antigravity"]);
+  expect(off.all('[data-auto-switch="codex"]')).toEqual([]);
+  expect(off.q('[data-inline-profiles="codex"]')?.className).toContain("opacity-(--opacity-dimmed)");
+  await off.click(off.q('[data-inline-profiles="codex"] [data-profile-row="p-codex"] button'));
+  expect(off.q("[data-profile-dialog='edit']")).not.toBeNull();
+  AGENTS[1]!.enabled = true;
+  await off.unmount();
 });
 
 it("offers to switch accounts by itself only where a conversation can go to another account, and keeps one out of it from its dialog", async () => {

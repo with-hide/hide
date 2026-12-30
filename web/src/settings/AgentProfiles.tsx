@@ -268,7 +268,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
 
   const add = (agent: KitAgent) => {
     const shown = machine === "live" && agent.enabled ? view(agent.id) : null;
-    return shown && !hasAccounts(shown) ? <AddProfileButton agent={agent.id} short onAdd={() => startAdd(agent.id)} /> : null;
+    return shown && !hasAccounts(shown) ? <AddProfileButton agent={agent.id} label={shown.label} short onAdd={() => startAdd(agent.id)} /> : null;
   };
 
   const inline = (agent: KitAgent) => {
@@ -279,6 +279,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       <InlineProfiles
         view={shown}
         machine={machine}
+        off={!agent.enabled}
         signIn={signedOut(agent.id) && agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={signInMachine} actions={actions} /> : undefined}
         autoSwitch={autoSwitch(agent.id)}
         onAutoSwitch={(on) => actions.setAutoSwitch(agent.id, on)}
@@ -346,6 +347,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       const found = open.found;
       overlay = (
         <ProfileDeleteDialog
+          of={{ agent: open.agent, id: open.id }}
           open={found !== null}
           onOpenChange={(next) => !next && close()}
           profile={profile.name}

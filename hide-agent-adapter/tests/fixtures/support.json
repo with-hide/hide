@@ -72,6 +72,42 @@
     }
   },
   {
+    "id": "antigravity",
+    "context": {
+      "guidance": "guidance:antigravity",
+      "memory": "guidance:antigravity",
+      "titles": "antigravity"
+    },
+    "hook": {
+      "sample": "hide-agent-hooks/tests/fixtures/antigravity-pre-tool-use.json"
+    },
+    "session": {
+      "sample": "hide-session/tests/fixtures/adapters/antigravity-1.3.6/transcript_full.jsonl"
+    },
+    "features": [
+      "skill",
+      "guidance",
+      "letters",
+      "bell",
+      "memory",
+      "sleep",
+      "fork",
+      "start",
+      "titles"
+    ],
+    "usage": {
+      "five_hour": "antigravity_usage",
+      "weekly": "antigravity_usage",
+      "scoped": "antigravity_usage",
+      "monthly": "no_such_data",
+      "tokens": "antigravity_transcript",
+      "cost": "no_such_data",
+      "models": "no_such_data",
+      "session": "usage_record",
+      "project": "usage_record"
+    }
+  },
+  {
     "id": "grok",
     "context": {
       "guidance": "unsupported",
@@ -172,42 +208,6 @@
       "tokens": "omp_session",
       "cost": "recorded",
       "models": "usage_record",
-      "session": "usage_record",
-      "project": "usage_record"
-    }
-  },
-  {
-    "id": "antigravity",
-    "context": {
-      "guidance": "guidance:antigravity",
-      "memory": "guidance:antigravity",
-      "titles": "antigravity"
-    },
-    "hook": {
-      "sample": "hide-agent-hooks/tests/fixtures/antigravity-pre-tool-use.json"
-    },
-    "session": {
-      "sample": "hide-session/tests/fixtures/adapters/antigravity-1.3.6/transcript_full.jsonl"
-    },
-    "features": [
-      "skill",
-      "guidance",
-      "letters",
-      "bell",
-      "memory",
-      "sleep",
-      "fork",
-      "start",
-      "titles"
-    ],
-    "usage": {
-      "five_hour": "antigravity_usage",
-      "weekly": "antigravity_usage",
-      "scoped": "antigravity_usage",
-      "monthly": "no_such_data",
-      "tokens": "antigravity_transcript",
-      "cost": "no_such_data",
-      "models": "no_such_data",
       "session": "usage_record",
       "project": "usage_record"
     }

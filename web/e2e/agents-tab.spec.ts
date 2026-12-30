@@ -59,7 +59,7 @@ test("lists the installed agents with a status and a switch, and folds the other
     await expect(list).toContainText("Built-in agents 5");
     await expect(list).toContainText("Not installed 3");
     const rows = await list.locator("[data-agent-row]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-agent-row")));
-    expect(rows).toEqual([`${daemon.node}:claude-code:on`, `${daemon.node}:codex:on`, `${daemon.node}:grok:off`, `${daemon.node}:omp:off`, `${daemon.node}:opencode:off`, "pi:not-installed", "antigravity:not-installed", "hermes:not-installed"]);
+    expect(rows).toEqual([`${daemon.node}:claude-code:on`, `${daemon.node}:codex:on`, `${daemon.node}:grok:off`, `${daemon.node}:omp:off`, `${daemon.node}:opencode:off`, "antigravity:not-installed", "pi:not-installed", "hermes:not-installed"]);
     // B31: even an installed retired program (Cursor's) has neither a row nor a switch.
     await expect(list.locator('[data-agent-row*="cursor"], [data-agent-switch*="cursor"]')).toHaveCount(0);
     // One machine: no switch at the top, and no 'Skill and session hook' line on any row (B11, B12).

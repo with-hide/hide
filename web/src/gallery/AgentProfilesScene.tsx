@@ -95,7 +95,7 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
   const { t } = useInterfaceTranslation();
   const data = useMemo(() => fixtures(long), [long]);
   const actions = useMemo(() => createActions(() => true), []);
-  const agentRow = (agent: KitAgent, view?: AgentProfilesView) => <AgentRow device={device} agent={agent} actions={actions} onAct={() => {}} accounts={view && !hasAccounts(view) ? <AddProfileButton agent={agent.id} short /> : undefined} />;
+  const agentRow = (agent: KitAgent, view?: AgentProfilesView) => <AgentRow device={device} agent={agent} actions={actions} onAct={() => {}} accounts={view && !hasAccounts(view) ? <AddProfileButton agent={agent.id} label={agent.label} short /> : undefined} />;
   const machines = (
     <ToggleGroup type="single" value="local" aria-label={t("agents.machine")} className="mb-lg">
       <ToggleGroupItem value="local">Mac mini</ToggleGroupItem>
