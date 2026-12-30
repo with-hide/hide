@@ -766,7 +766,8 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           const cut = blocks.some((block) => block.type === "text" && block._meta?.hide?.truncated === true);
           const told = stops.get(update.toolCallId);
           stops.delete(update.toolCallId);
-          if (told && recorded.result === "stopped" && recorded.call !== undefined) {
+          // The notice names the call that started the run it ends: another one is work continued since, stopped again.
+          if (told && recorded.result === "stopped" && recorded.call !== undefined && recorded.call === (told.end.call ?? recorded.call)) {
             // The same stop told again keeps its one line and place, and adds what only this telling says.
             Object.assign(told, { end: { ...told.end, ...recorded }, durationMs: recorded.duration_ms ?? told.durationMs, output: output || null, cut });
             return;

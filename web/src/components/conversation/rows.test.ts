@@ -329,8 +329,10 @@ describe("where background work ended (the background end mockup, option A)", ()
     const lines = (updates: AcpSessionUpdate[]) => threadLines(updates).filter((one): one is Extract<ThreadLine, { kind: "background" }> => one.kind === "background");
     const once = lines([started, start, stop(13_000), say("agent_message_chunk", "멈췄어요."), told]);
     expect(once).toMatchObject([{ at: "u2", end: { kind: "subagent", result: "stopped", description: "Review", tool_uses: 6 }, durationMs: 12_000, output: "Half done." }]);
-    // Continued with a message, stopped again and told of again: one more line.
-    expect(lines([started, start, stop(13_000), told, stop(60_000), stop(60_006, { call: "c1" })])).toHaveLength(2);
+    // Continued with a message (the call c2) and stopped again: one more line, whether its agent stopped it and it was
+    // told of again, or the operator did and the notice alone says so.
+    expect(lines([started, start, stop(13_000), told, stop(60_000), stop(60_006, { call: "c2" })])).toHaveLength(2);
+    expect(lines([started, start, stop(13_000), stop(60_000, { call: "c2" })])).toHaveLength(2);
     // An end by itself after the stop is no telling of it.
     expect(lines([started, start, stop(13_000), stop(60_000, { result: "ended", call: "c1" })]).map((line) => line.end.result)).toEqual(["stopped", "ended"]);
   });
