@@ -153,9 +153,26 @@ pub struct ProfileList {
     /// built-in one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub defaults: BTreeMap<String, ProfileId>,
+    /// Whose sign-in each account is, by agent id and then by profile id,
+    /// the built-in one's included; an account that is signed out, or whose
+    /// agent does not say, is left out. A node that predates it sends none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub who: BTreeMap<String, BTreeMap<String, AccountWho>>,
     /// Why the kit could not judge the profiles' pieces, for the log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unjudged: Option<String>,
+}
+
+/// Whose an account is, as its agent keeps it beside the sign-in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "AgentAccountWho")]
+pub struct AccountWho {
+    /// What the operator knows it by, an email. Never logged.
+    pub name: String,
+    /// The agent's profile listed before it that is signed in as the same
+    /// one, so the two spend one limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_as: Option<String>,
 }
 
 /// What a [`ProfileOp`] did.

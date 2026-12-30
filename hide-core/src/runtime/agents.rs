@@ -1198,6 +1198,8 @@ impl Runtime {
             self.persist_ui_state();
         }
         self.refresh_background_ai();
+        // A start gives way to the next account by what is left of its own.
+        self.refresh_start_profiles();
         true
     }
 

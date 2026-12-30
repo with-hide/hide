@@ -1032,6 +1032,7 @@ mod tests {
                     default_effort: None,
                 }],
                 profiles: Some(Vec::new()),
+                who: None,
             }],
             settings: DeskSettings {
                 enabled,

@@ -2866,6 +2866,7 @@ impl Runtime {
                     plan_node,
                     plan,
                     pick,
+                    args,
                     ..
                 },
         } = &mut command
@@ -2946,6 +2947,15 @@ impl Runtime {
             } else {
                 None
             };
+            // A plan that names no account leaves it to the start, which
+            // gives way as any does; words of the caller's own may open a
+            // conversation only its account holds.
+            let picked = picked.map(|request| {
+                if request.profile().is_some() || !args.is_empty() {
+                    return request;
+                }
+                self.start_with_room(machine.as_deref().unwrap_or(&actor.device_id), request)
+            });
             *mission = self
                 .mission_spawn_admission_in(
                     &actor,

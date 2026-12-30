@@ -1454,6 +1454,7 @@ impl Runtime {
         self.snapshot.ui_state.agent_sleep.annotate(&mut agents);
         for agent in &mut agents {
             self.lay_limit_stop(agent);
+            self.lay_profile(agent);
             crate::agent_state::rederive(agent);
         }
         let Some(session) = self
@@ -1487,6 +1488,7 @@ impl Runtime {
         self.lay_wait_lines(&mut agents);
         for agent in &mut agents {
             self.lay_limit_stop(agent);
+            self.lay_profile(agent);
             crate::agent_state::rederive(agent);
         }
         if agents == self.snapshot.navigator.agents {

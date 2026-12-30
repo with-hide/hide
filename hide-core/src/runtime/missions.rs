@@ -6102,7 +6102,7 @@ impl Runtime {
     /// starts that agent on the mission's machine, whose profiles the plan
     /// names; otherwise none, and the start picks as any spawn does. A
     /// profile the machine no longer lists is refused (`profile_gone`), so
-    /// the worker never starts in another account than the plan shows.
+    /// the worker never starts in another account than one the plan names.
     pub(crate) fn planned_request(
         &self,
         actor: &Actor,

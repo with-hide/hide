@@ -5875,6 +5875,12 @@ impl Runtime {
                         })
                         .collect(),
                     efforts: known.efforts,
+                    who: agent
+                        .profiles
+                        .as_ref()
+                        .is_some_and(|profiles| !profiles.is_empty())
+                        .then(|| self.built_in_who(self.node.as_str(), id.definition_id()))
+                        .flatten(),
                     profiles: agent.profiles.map(|profiles| {
                         profiles
                             .into_iter()

@@ -337,7 +337,8 @@ impl Runtime {
     /// else the default of the project at `root` that Project settings
     /// choose, else the agent's default there; `None` for the built-in
     /// default and for a start of no agent. A chosen profile the machine
-    /// does not list is refused (B16).
+    /// does not list is refused (B16); one nobody chose gives way to the next
+    /// account while its own is all but used up (`start_with_room`).
     pub(crate) fn new_start_profile(
         &self,
         device: &str,
@@ -353,14 +354,20 @@ impl Runtime {
             .map(|id| crate::launch::chosen_id(kind, id, profiles))
             .transpose()?;
         let project = root.and_then(|root| self.project_agent_profile(device, root, kind));
-        Ok(crate::launch::pick(
+        let named = chosen.is_some();
+        let start = crate::launch::pick(
             kind,
             chosen,
             &crate::launch::Parent::None,
             project.as_ref(),
             profiles,
-        )
-        .profile())
+        );
+        let start = if named {
+            start
+        } else {
+            self.start_with_room(device, start)
+        };
+        Ok(start.profile())
     }
 
     /// What a `hide agent spawn` of `kind` from `actor` starts (D-32): the
@@ -693,16 +700,16 @@ impl Runtime {
     }
 
     /// The profile each of `records`' live agents runs with, by registration
-    /// id, as its row names it (`SidebarAgentSnapshot::profile`): what
-    /// `hide agent list` and `hide agent show` say beside the agent.
+    /// id, the built-in one left out: what `hide agent list` and `hide agent
+    /// show` say beside the agent, by the name `--profile` takes. A row says it
+    /// beside the operator's default instead (`shown_account`).
     pub(crate) fn registration_profiles<'a>(
         &self,
         records: impl IntoIterator<Item = &'a crate::coordination::AgentRecord>,
     ) -> BTreeMap<String, String> {
-        let rows: HashMap<&str, &SidebarAgentSnapshot> = self
+        let rows: HashMap<&str, (&SidebarAgentSnapshot, String)> = self
             .agent_rows()
-            .filter(|row| row.profile.is_some())
-            .map(|row| (row.pane_id.as_str(), row))
+            .filter_map(|row| Some((row.pane_id.as_str(), (row, self.own_profile_of(row)?.name))))
             .collect();
         if rows.is_empty() {
             return BTreeMap::new();
@@ -711,43 +718,90 @@ impl Runtime {
             .into_iter()
             .filter(|record| !record.ended)
             .filter_map(|record| {
-                let row = rows.get(record.actor.pane_id.as_str())?;
+                let (row, profile) = rows.get(record.actor.pane_id.as_str())?;
                 (hide_agent_adapter::canonical_kind(&row.agent_kind)
                     == hide_agent_adapter::canonical_kind(&record.actor.kind))
                 .then(|| {
-                    Some((
+                    (
                         record.id.clone(),
-                        crate::launch::shown(&row.agent_kind, row.profile.as_deref()?),
-                    ))
-                })?
+                        crate::launch::shown(&row.agent_kind, profile),
+                    )
+                })
             })
             .collect()
     }
 
-    /// Names on each row the profile its agent runs with, when its pane's
-    /// record describes it and the profile is not the built-in default (PRD
-    /// agent-profiles B17); the row's title stays as it is. One map lookup a
-    /// row.
-    ///
-    /// An agent in an account several profiles share, as its hook reported
-    /// it, is named by its agent alone (B24).
+    /// Names on each row the account its agent runs in, when that is not the
+    /// one the operator's starts take there (PRD agent-profiles B17); the
+    /// row's title stays as it is. A few map lookups a row.
     pub(crate) fn lay_profiles(&self, agents: &mut [SidebarAgentSnapshot]) {
         for agent in agents {
             self.lay_limit_stop(agent);
-            let shared = self
-                .reported_account(&agent.pane_id, &agent.agent_kind)
-                .is_some_and(|reported| !reported.key.is_default() && reported.named.is_none());
-            if shared {
-                continue;
-            }
-            // A copy's own profile is the copy, which the row is named by.
-            if let Some(profile) = self
-                .launch_profile_of(agent)
-                .filter(|profile| profile.id.copy().is_none())
-            {
-                agent.profile = Some(profile.name);
-            }
+            self.lay_profile(agent);
         }
+    }
+
+    /// [`Runtime::lay_profiles`] of one row. An agent in an account several
+    /// profiles share, as its hook reported it, is named by its agent alone
+    /// (B24).
+    pub(super) fn lay_profile(&self, agent: &mut SidebarAgentSnapshot) {
+        let shared = self
+            .reported_account(&agent.pane_id, &agent.agent_kind)
+            .is_some_and(|reported| !reported.key.is_default() && reported.named.is_none());
+        agent.profile = (!shared)
+            .then(|| {
+                let machine =
+                    crate::address::pane_device(&agent.pane_id).unwrap_or(self.node.as_str());
+                let profile = self.own_profile_of(agent);
+                self.shown_account(
+                    machine,
+                    &agent.agent_kind,
+                    profile
+                        .as_ref()
+                        .map(|profile| (profile.id.0.as_str(), profile.name.as_str())),
+                )
+            })
+            .flatten();
+    }
+
+    /// The profile `agent` runs with, none for the built-in one and for a
+    /// copy's own, which is the copy the row is named by.
+    fn own_profile_of(&self, agent: &SidebarAgentSnapshot) -> Option<crate::launch::LaunchProfile> {
+        self.launch_profile_of(agent)
+            .filter(|profile| profile.id.copy().is_none())
+    }
+
+    /// Whose sign-in the built-in account of the agent `kind` on `machine` is,
+    /// where that machine can say.
+    pub(crate) fn built_in_who(&self, machine: &str, kind: &str) -> Option<String> {
+        self.machine_profiles(machine)?
+            .sign_in(kind, crate::model::BUILT_IN_PROFILE)
+            .map(|who| who.name.clone())
+    }
+
+    /// What the operator tells the account of `kind`'s `profile` (its id and
+    /// name, none for the built-in one) on `machine` from the one their starts
+    /// take there: nothing for that one, else the profile's name, or whose
+    /// sign-in the built-in one's is. That one's own name stands for a sign-in
+    /// the machine cannot say.
+    pub(crate) fn shown_account(
+        &self,
+        machine: &str,
+        kind: &str,
+        profile: Option<(&str, &str)>,
+    ) -> Option<String> {
+        use crate::model::BUILT_IN_PROFILE;
+        // A copy runs in its own one account.
+        hide_agent_adapter::builtin_adapter(kind)?;
+        let listed = self.machine_profiles(machine);
+        let (id, name) = profile.unwrap_or((BUILT_IN_PROFILE, BUILT_IN_PROFILE));
+        if id == listed.map_or(BUILT_IN_PROFILE, |listed| listed.default_of(kind)) {
+            return None;
+        }
+        let who = (id == BUILT_IN_PROFILE)
+            .then(|| self.built_in_who(machine, kind))
+            .flatten();
+        Some(who.unwrap_or_else(|| name.to_owned()))
     }
 
     /// Remembers the kind, model and effort a start named, so every start

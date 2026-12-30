@@ -460,6 +460,7 @@ fn desk_agent_snapshot() -> DeskAgentSnapshot {
         models: vec![desk_choice_snapshot()],
         efforts: vec![desk_choice_snapshot()],
         profiles: Some(vec![desk_agent_profile_snapshot()]),
+        who: Some(text("who")),
     }
 }
 

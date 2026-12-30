@@ -42,6 +42,7 @@ fn listed(profiles: Vec<ProfileSnapshot>) -> Runtime {
         version: 1,
         profiles,
         defaults: Default::default(),
+        who: Default::default(),
     });
     runtime.set_kit_state(&node, kit);
     runtime
@@ -255,6 +256,7 @@ fn a_wrapper_that_runs_another_account_is_read_there_and_warns_on_its_profile() 
             })
             .collect(),
         defaults: Default::default(),
+        who: Default::default(),
         unjudged: None,
     };
     runtime.ingest_profiles(&node, crate::runtime::kit::ProfilesRead::Listed(list));
@@ -419,6 +421,7 @@ fn a_wrapper_warning_follows_the_profiles_last_start() {
                 version: 2,
                 profiles: Vec::new(),
                 defaults: Default::default(),
+                who: Default::default(),
                 unjudged: None,
             }),
         );

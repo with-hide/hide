@@ -1015,7 +1015,7 @@ export function agentPickable(agent: DeskAgent): boolean {
  * `name` the profile's name (null for the built-in one), `left` the weekly percent left of its account (null where it
  * is not known), `refused` why a bot cannot take it now, the core's one judgment.
  */
-export type DeskAgentLine = { agent: DeskAgentId; profile: string; name: string | null; left: number | null; refused: DeskProfileRefusal | null };
+export type DeskAgentLine = { agent: DeskAgentId; profile: string; name: string | null; badge: string | null; left: number | null; refused: DeskProfileRefusal | null };
 
 /**
  * The agent menu's lines (mission-132): each agent with its built-in line first, then the profiles this machine lists
@@ -1026,10 +1026,10 @@ export type DeskAgentLine = { agent: DeskAgentId; profile: string; name: string 
 export function deskAgentLines(agents: readonly DeskAgent[], usage: { nodes: { agents: AgentUsage[] }[] } | null, now = Date.now()): { lines: DeskAgentLine[]; showLeft: boolean } {
   const lines = agents.flatMap((agent): DeskAgentLine[] => {
     const row = ownAgentUsage(usage, agent.id);
-    const builtIn: DeskAgentLine = { agent: agent.id, profile: BUILT_IN_PROFILE, name: null, left: itemLeft(row, BUILT_IN_PROFILE, now), refused: null };
-    return [builtIn, ...(agent.profiles ?? []).map((profile) => ({ agent: agent.id, profile: profile.id, name: profile.name, left: itemLeft(row, profile.id, now), refused: profile.refused }))];
+    const builtIn: DeskAgentLine = { agent: agent.id, profile: BUILT_IN_PROFILE, name: agent.who ?? null, badge: null, left: itemLeft(row, BUILT_IN_PROFILE, now), refused: null };
+    return [builtIn, ...(agent.profiles ?? []).map((profile) => ({ agent: agent.id, profile: profile.id, name: profile.name, badge: profile.name, left: itemLeft(row, profile.id, now), refused: profile.refused }))];
   });
-  return { lines, showLeft: lines.some((line) => line.name !== null) };
+  return { lines, showLeft: lines.some((line) => line.profile !== BUILT_IN_PROFILE) };
 }
 
 /** A picked line's profile as a selection keeps it: null for the built-in one. */

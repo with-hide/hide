@@ -920,6 +920,7 @@ fn a_session_line_resumes_with_the_profile_of_the_account_that_holds_it() {
             going,
         ],
         defaults: [("claude-code".to_owned(), "shared-default".to_owned())].into(),
+        who: Default::default(),
     });
     runtime.set_kit_state(crate::node::TEST_NODE, kit);
     let folder = |path: &str| AccountKey::Folder(path.to_owned());

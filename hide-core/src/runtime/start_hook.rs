@@ -767,6 +767,7 @@ mod tests {
                     account_variables: Vec::new(),
                 }],
                 defaults: BTreeMap::new(),
+                who: Default::default(),
                 unjudged: None,
             });
         profile.profiles[0].hook = Some(KitPieceSnapshot {

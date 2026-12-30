@@ -3650,6 +3650,7 @@ export interface SnapshotTypes {
   AddedAgentUntested?: AddedAgentUntested;
   AddedTalkSnapshot?: AddedTalkSnapshot;
   AgentAccountMove?: AgentAccountMove;
+  AgentAccountWho?: AgentAccountWho;
   AgentActionRefusal?: AgentActionRefusal;
   AgentAsk?: AgentAsk;
   AgentAsked?: AgentAsked;
@@ -4785,6 +4786,20 @@ export interface AgentAccountMove {
    * The profile's name; `None` for the agent's built-in default.
    */
   to: string | null;
+}
+/**
+ * Whose an account is, as its agent keeps it beside the sign-in.
+ */
+export interface AgentAccountWho {
+  /**
+   * What the operator knows it by, an email. Never logged.
+   */
+  name: string;
+  /**
+   * The agent's profile listed before it that is signed in as the same
+   * one, so the two spend one limit.
+   */
+  same_as?: string;
 }
 /**
  * A Needs You row's second line: a verb and what to do, nothing else (PRD
@@ -9813,6 +9828,11 @@ export interface DeskAgent {
    * none.
    */
   profiles?: DeskAgentProfile[];
+  /**
+   * Whose sign-in its built-in account is, which names it beside the
+   * profiles; absent with none, and where the machine cannot say.
+   */
+  who?: string;
 }
 export interface DeskChoice {
   id: string;
@@ -12717,6 +12737,15 @@ export interface MachineAgentProfiles {
    */
   defaults: {
     [k: string]: string;
+  };
+  /**
+   * Whose sign-in each account is, by agent id and then by profile id,
+   * the built-in one's included; one the machine cannot say is left out.
+   */
+  who?: {
+    [k: string]: {
+      [k: string]: AgentAccountWho;
+    };
   };
 }
 /**
