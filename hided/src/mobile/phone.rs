@@ -2463,7 +2463,8 @@ async fn handle(
         // A file attached to the reply being written (Doop 08), uploaded
         // into the store the desktop's uploads use.
         "attach_begin" | "attach_chunk" | "attach_end" | "attach_cancel" => {
-            match super::uploads::handle(mobile.attachments(), connection, kind, message) {
+            match super::uploads::handle(mobile.attachments(), connection, phone_id, kind, message)
+            {
                 Ok(answer) => Some(answer),
                 Err(reason) => {
                     refusal_logged("scope.refused", Some(phone_id), reason);
@@ -7554,7 +7555,8 @@ mod tests {
                 .as_object_mut()
                 .unwrap()
                 .extend(fields.as_object().unwrap().clone());
-            super::super::uploads::handle(mobile.attachments(), connection, kind, &frame).unwrap()
+            super::super::uploads::handle(mobile.attachments(), connection, "phone", kind, &frame)
+                .unwrap()
         };
         use base64::Engine as _;
         assert_eq!(

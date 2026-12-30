@@ -57,6 +57,10 @@ const DESK_KEEP_BYTES: u64 = 256 * 1024 * 1024;
 const INPUT_KEEP: usize = STAGED_KEEP;
 const INPUT_KEEP_BYTES: u64 = MAX_STAGED_BYTES;
 
+/// How long the finished files of a phone whose connection went wait for it to
+/// name them again. Past it they go at the next upload or lost connection.
+const LEFT_KEPT: Duration = Duration::from_secs(10 * 60);
+
 /// Stages one connection may have open at once; past it the oldest open stage
 /// is dropped, so an abandoned upload cannot hold file descriptors forever.
 const MAX_OPEN_UPLOADS: usize = 64;
@@ -135,6 +139,12 @@ struct Staged {
     /// The connection that opened the stage; its stages are released when it
     /// goes, so a dead upload cannot hold a descriptor or a file.
     connection: u64,
+    /// The phone that uploaded it, which may name it again from its next
+    /// connection (`begin_phone`); none for a window's.
+    phone: Option<String>,
+    /// When that phone's connection went with the file finished and in no
+    /// message.
+    left_at: Option<Instant>,
     /// The file's name as its sender gave it, which is what a person is
     /// shown; `path` holds it as this system can store it.
     name: String,
@@ -167,6 +177,19 @@ fn drop_stage(state: &mut State, request_id: &str) {
     }
     state.uploads.remove(request_id);
     state.open.retain(|id| id != request_id);
+}
+
+/// Drops the files a phone left finished longer than `LEFT_KEPT` ago.
+fn drop_left(state: &mut State) {
+    let late: Vec<String> = state
+        .staged
+        .iter()
+        .filter(|entry| entry.left_at.is_some_and(|at| at.elapsed() >= LEFT_KEPT))
+        .map(|entry| entry.request_id.clone())
+        .collect();
+    for request_id in late {
+        drop_stage(state, &request_id);
+    }
 }
 
 /// Makes room for one more staged file of `size` bytes: the oldest entry that
@@ -403,6 +426,8 @@ impl Attachments {
         state.staged.push_back(Staged {
             request_id: request_id.clone(),
             connection,
+            phone: None,
+            left_at: None,
             name,
             path: path.clone(),
             bytes: 0,
@@ -419,6 +444,56 @@ impl Attachments {
             },
         );
         Ok(())
+    }
+
+    /// Opens a stage of `phone` as [`Attachments::begin`] does, or takes up
+    /// the one that phone finished on an earlier connection: the same id,
+    /// name and size, whole on disk. True when it was taken up, so none of
+    /// its bytes cross again; it is `connection`'s from then on.
+    pub fn begin_phone(
+        &self,
+        connection: u64,
+        phone: &str,
+        request_id: &str,
+        name: &str,
+        size: u64,
+    ) -> Result<bool, &'static str> {
+        {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            drop_left(&mut state);
+            let finished = state
+                .uploads
+                .get(request_id)
+                .is_none_or(|upload| upload.file.is_none());
+            if finished
+                && let Some(entry) = state.staged.iter_mut().find(|entry| {
+                    entry.request_id == request_id
+                        && entry.phone.as_deref() == Some(phone)
+                        && entry.name == name
+                        && entry.bytes == size
+                })
+            {
+                entry.connection = connection;
+                entry.left_at = None;
+                return Ok(true);
+            }
+        }
+        self.begin(connection, request_id, name, size, false)?;
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = state
+            .staged
+            .iter_mut()
+            .find(|entry| entry.request_id == request_id)
+        {
+            entry.phone = Some(phone.to_owned());
+        }
+        Ok(false)
     }
 
     /// Stages a file of this machine that an outside connection names by its
@@ -868,6 +943,15 @@ impl Attachments {
             if !seen.insert(stage) {
                 return Err("unknown_stage");
             }
+            // A file its phone left is no one's to send until that phone
+            // takes it up again (`begin_phone`).
+            if state
+                .staged
+                .iter()
+                .any(|entry| entry.request_id == *stage && entry.left_at.is_some())
+            {
+                return Err("unknown_stage");
+            }
             let (path, bytes) = match state.uploads.get(stage) {
                 Some(upload) if upload.file.is_some() => return Err("stage_incomplete"),
                 Some(upload) if upload.clipboard => return Err("unknown_stage"),
@@ -934,19 +1018,34 @@ impl Attachments {
     }
 
     /// Releases the uncommitted stages a connection opened. A committed file
-    /// stays: the core may still be reading the path it was handed.
+    /// stays: the core may still be reading the path it was handed. A file a
+    /// phone had finished stays for `LEFT_KEPT`, for that phone's next
+    /// connection to take up (`begin_phone`), still within the staging caps.
     pub fn release(&self, connection: u64) {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let owned: Vec<String> = state
-            .staged
-            .iter()
+        drop_left(&mut state);
+        let State {
+            uploads, staged, ..
+        } = &mut *state;
+        let mut dropped = Vec::new();
+        for entry in staged
+            .iter_mut()
             .filter(|entry| entry.connection == connection && entry.committed_at.is_none())
-            .map(|entry| entry.request_id.clone())
-            .collect();
-        for request_id in owned {
+        {
+            let finished = uploads
+                .get(&entry.request_id)
+                .is_some_and(|upload| upload.file.is_none());
+            if finished && entry.phone.is_some() {
+                entry.connection = NO_CONNECTION;
+                entry.left_at = Some(Instant::now());
+            } else {
+                dropped.push(entry.request_id.clone());
+            }
+        }
+        for request_id in dropped {
             drop_stage(&mut state, &request_id);
         }
     }
@@ -1381,6 +1480,8 @@ mod tests {
         state.staged.push_back(Staged {
             request_id: "keep".to_owned(),
             name: String::new(),
+            phone: None,
+            left_at: None,
             connection: 0,
             path: PathBuf::from("/nonexistent/keep"),
             bytes: 1,
@@ -1389,6 +1490,8 @@ mod tests {
         state.staged.push_back(Staged {
             request_id: "old".to_owned(),
             name: String::new(),
+            phone: None,
+            left_at: None,
             connection: 0,
             path: PathBuf::from("/nonexistent/old"),
             bytes: MAX_STAGED_BYTES,
@@ -1410,6 +1513,8 @@ mod tests {
             state.staged.push_back(Staged {
                 request_id: format!("c{index}"),
                 name: String::new(),
+                phone: None,
+                left_at: None,
                 connection: 0,
                 path: PathBuf::from(format!("/nonexistent/c{index}")),
                 bytes: MAX_STAGED_BYTES,
@@ -1477,6 +1582,8 @@ mod tests {
                 state.staged.push_back(Staged {
                     request_id: format!("old{index}"),
                     name: String::new(),
+                    phone: None,
+                    left_at: None,
                     connection: 0,
                     path: PathBuf::from(format!("/nonexistent/old{index}")),
                     bytes: 1,
@@ -1596,6 +1703,8 @@ mod tests {
             state.staged.push_back(Staged {
                 request_id: "fresh".to_owned(),
                 name: String::new(),
+                phone: None,
+                left_at: None,
                 connection: 0,
                 path: PathBuf::from("/nonexistent/fresh"),
                 bytes: MAX_STAGED_BYTES,
