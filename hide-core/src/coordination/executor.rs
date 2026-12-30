@@ -1648,6 +1648,14 @@ fn spawn(
     {
         *machine = None;
     }
+    // A group's name is kept as the group is named, so a retry that spells it
+    // with other spaces around it is the same intent.
+    if let Command::Spawn {
+        group: Some(group), ..
+    } = &mut command
+    {
+        *group = crate::agent_groups::group_name_text(group).map_err(|_| "invalid_group_name")?;
+    }
     // One spelling of a copy too: every later check compares its id.
     if let Command::Spawn { kind, .. } = &mut command
         && let Some((id, _)) = hide_agent_adapter::started_copy(kind)
@@ -1684,6 +1692,7 @@ fn spawn(
         plan_node,
         plan,
         beside,
+        group,
         pick,
     } = &command
     else {
@@ -1708,6 +1717,14 @@ fn spawn(
     // opens in a tab of its own (docs/delivery.md).
     if *beside && parent.is_some() {
         return Err("beside_with_parent".into());
+    }
+    // A group holds the operator's own tabs: an agent beside its caller has
+    // no tab of its own, and a supervised child is drawn under its parent.
+    if group.is_some() && *beside {
+        return Err("group_with_beside".into());
+    }
+    if group.is_some() && parent.is_some() {
+        return Err("group_with_parent".into());
     }
     if brief
         .as_ref()
@@ -1843,6 +1860,19 @@ fn spawn(
         None
     };
     let repo = opening.as_ref().map(|open| &open.path).unwrap_or(repo);
+    // A checkout known to have no room for the group refuses before anything
+    // is made; an attempt that has its place is judged by what it did.
+    if let Some(group) = group
+        && !earlier.as_ref().is_some_and(|record| record.placed())
+    {
+        let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+        lock(&runtime).admit_spawn_group(
+            machine.as_deref().unwrap_or(&actor.device_id),
+            repo,
+            branch.map(String::as_str),
+            group,
+        )?;
+    }
     // A mission's spawn that may still make its worktree is judged against
     // the mission's project before anything is reserved, so a refused one
     // leaves nothing behind and the same intent with the project's folder
@@ -1982,17 +2012,7 @@ fn spawn(
         .unwrap_or_else(|| actor.device_id.clone());
     line.runs(&reserved.id, &child_device, client.runtime.clone());
     if reserved.completed {
-        let (ledger, sleeping) = registrations(client)?;
-        return Ok(view(
-            ledger
-                .agents
-                .iter()
-                .find(|record| Some(&record.id) == reserved.child.as_ref())
-                .ok_or("child_unavailable")?,
-            &ledger,
-            &sleeping,
-            actor.pane_reader(),
-        ));
+        return spawn_answer(client, actor, &reserved);
     }
     let CoordinationContext {
         engine,
@@ -2853,17 +2873,7 @@ fn spawn(
         )?;
         // The receipt-driven lineage worker alone owns naming. Keeping it
         // out of this path also keeps completed replay entirely offline.
-        let (ledger, sleeping) = registrations(client)?;
-        Ok(view(
-            ledger
-                .agents
-                .iter()
-                .find(|record| record.id == child_id)
-                .ok_or("child_unavailable")?,
-            &ledger,
-            &sleeping,
-            actor.pane_reader(),
-        ))
+        spawn_answer(client, actor, &reserved)
     })();
     // Nothing after this creates anything, so a device that has gone quiet
     // never holds the lock for the probe below.
@@ -2882,6 +2892,26 @@ fn spawn(
             device_unreachable(engine.as_ref(), &child_device, &spawn_id, reason)
         }
     })
+}
+
+/// What a spawn whose child is bound answers: the child, and why its tab is
+/// not in the group the spawn named, when its checkout has no room for one.
+fn spawn_answer(client: &Client, actor: &Actor, spawn: &SpawnRecord) -> Result<Value, String> {
+    let (ledger, sleeping) = registrations(client)?;
+    let child = ledger
+        .agents
+        .iter()
+        .find(|record| Some(&record.id) == spawn.child.as_ref())
+        .ok_or("child_unavailable")?;
+    let mut answer = super::agent_view(child, &ledger, &sleeping, actor.pane_reader());
+    if spawn.group.is_some()
+        && let Some(runtime) = client.runtime.upgrade()
+    {
+        answer.group_unplaced = lock(&runtime)
+            .spawn_group_unplaced(&spawn.id)
+            .map(str::to_owned);
+    }
+    Ok(json!(answer))
 }
 
 /// A spawn's record told each pane the engine makes for it before the pane
@@ -4124,6 +4154,7 @@ mod tests {
                         task: None,
                         brief: None,
                         beside: false,
+                        group: None,
                         profile: None,
                     },
                 },
@@ -4382,6 +4413,7 @@ mod tests {
                 task: None,
                 brief: None,
                 beside: false,
+                group: None,
                 profile: None,
             };
             let spawn = super::super::apply(

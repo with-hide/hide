@@ -301,6 +301,7 @@ fn a_mission_worker_started_again_from_its_record_is_its_missions_again() {
         brief: Some("fix it".into()),
         task: None,
         beside: false,
+        group: None,
         profile: None,
     };
     apply(

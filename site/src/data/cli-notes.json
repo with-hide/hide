@@ -187,7 +187,7 @@
     "example": "hide mcp remove github"
   },
   "agent spawn": {
-    "line": "Starts a new agent in a tab of its own, or beside your pane with --beside (your own checkout only), and gives it a brief to start on; --device starts it on a device, and only the machine that runs Hide may do that.",
+    "line": "Starts a new agent in a tab of its own, or beside your pane with --beside (your own checkout only), and gives it a brief to start on; --group puts its tab in the sidebar group you name, made when missing; --device starts it on a device, and only the machine that runs Hide may do that.",
     "example": "hide agent spawn --parent here --name review-1 --intent review-1 --kind claude --repo ~/projects/app --branch review-1 --brief 'Review the diff and report.'"
   },
   "ps": {

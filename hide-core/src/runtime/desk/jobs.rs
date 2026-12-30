@@ -2419,6 +2419,7 @@ pub(super) mod tests {
             brief: None,
             task: None,
             beside: false,
+            group: None,
             profile: None,
         }
     }
@@ -3038,7 +3039,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p3".into(),
@@ -3127,7 +3128,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions,
             missions: Vec::new(),
@@ -3604,6 +3605,7 @@ pub(super) mod tests {
         assert_eq!(groups(&runtime), (vec![], vec![thread], (0, 0, 1)));
 
         runtime.test_thread_reply(thread, 1);
+        runtime.test_thread_judged(thread, crate::labels::analysis::LabelEnd::Done);
         assert_eq!(groups(&runtime), (vec![thread], vec![], (0, 1, 0)));
 
         runtime
@@ -3693,7 +3695,7 @@ pub(super) mod tests {
             lines: Vec::new(),
             lines_cut: 0,
             compactions: Vec::new(),
-            mission_wake: false,
+            wake: false,
             steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p0".into(),

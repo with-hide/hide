@@ -119,7 +119,7 @@ Enter opens the address as a browser display in the Workspace in front, in its a
 Pages are drawn by the desktop app, so in a browser tab, and on a screen with no Workspace in front, the row stays listed, dimmed, with the reason under its title, and Enter does nothing.
 
 `스레드` matches a thread by title, exact number, first-post excerpt or the words of its open question, using the window's snapshot.
-A thread result shows its bot's face and tile dot, number and title, bot name, its state's word (`작업 중`, or `새 답글` while its finished reply is not read) and last activity, and Return opens the thread.
+A thread result shows its bot's face and tile dot, number and title, bot name, its state's word (`작업 중`, or `새 답글` while it stands in 읽을 것 at rest or over a session at work) and last activity, and Return opens the thread.
 When the thread has an open question, Return focuses its reply box.
 `봇` matches bot names, and Return opens the room.
 Typing filters in-memory bot and thread rows without reading thread bodies or asking for more rows.

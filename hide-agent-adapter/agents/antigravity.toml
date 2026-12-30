@@ -60,21 +60,50 @@ session = ["--conversation", "{session}"]
 # Where the account's folders are (docs/ARCHITECTURE.md, Agent profiles and
 # accounts): agy has no variable that moves them.
 [account]
-by = "none"
-reason = "agy has no variable that moves its folder; only a different HOME does"
+by = "folder"
+# No variable moves its folder; an argument its help does not list does
+# (1.6.5, 2026-12-30: with both, `agy models` asks for a sign-in while the
+# default account still lists its models).
+arguments = ["--gemini_dir={account}"]
+
+# Its sign-in is one keychain item for the computer without this, and a file
+# in the folder with it.
+[account.set]
+AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1"
+
+[account.login]
+at = "login"
+any = ["/token/refresh_token", "/token/access_token"]
+
+# Its page ends at a code to bring back, wherever the operator sits; the
+# address of that last page is taken too (measured without a terminal with
+# 1.6.5, 2026-12-30).
+[account.sign_in.elsewhere]
+run = ["acp", "--login"]
+pasted_code_has = "/"
+
+[account.sign_in.who]
+id = ["/id_token_email"]
+name = "/id_token_email"
+
+# Hide's own name for the folder, which agy does not read: the places below
+# and what a hook reports of its account go by it.
+[account.vars]
+AGY_ACCOUNT_DIR = { default = "~/.gemini", profile = "{account}" }
 
 [account.paths]
-hooks = "~/.gemini/config/hooks.json"
+hooks = "{AGY_ACCOUNT_DIR}/config/hooks.json"
 hook_trust = false
 plugins = false
-skills = "~/.gemini/config/skills"
-folder_trust = "~/.gemini/antigravity-cli/settings.json"
+skills = "{AGY_ACCOUNT_DIR}/config/skills"
+folder_trust = "{AGY_ACCOUNT_DIR}/antigravity-cli/settings.json"
 folder_trust_format = "agy"
-sessions = "~/.gemini/antigravity-cli/brain"
-login = false
-state = "~/.gemini/config"
+sessions = "{AGY_ACCOUNT_DIR}/antigravity-cli/brain"
+login = "{AGY_ACCOUNT_DIR}/antigravity-cli/antigravity-oauth-token"
+# Made at its first real run; its sign-in and its trust are beside it.
+state = "{AGY_ACCOUNT_DIR}/config"
 usage = false
-mcp = "~/.gemini/config/mcp_config.json"
+mcp = "{AGY_ACCOUNT_DIR}/config/mcp_config.json"
 mcp_format = "agy"
 [screen]
 version = "2026.12.09.1"

@@ -323,6 +323,7 @@ impl Runtime {
             // its View tabs back.
             self.restore_front_when_ready();
         }
+        changed |= self.place_grouped_spawns(unix_milliseconds());
         self.refresh_start_profile_catalog();
         changed |= self.refresh_browser_inventory_scope();
         changed

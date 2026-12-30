@@ -141,12 +141,21 @@ mod tests {
                 Some(vec![("CLAUDE_CONFIG_DIR".to_owned(), spelled.to_owned())])
             );
         }
-        // The default account sets none; agy keeps no accounts apart.
+        // The default account sets none.
         assert_eq!(
             reported_variables("claude-code", read(&[])),
             Some(Vec::new())
         );
-        assert_eq!(reported_variables("antigravity", read(&[])), None);
+        // agy's is a variable of Hide's own, which agy leaves in a hook's
+        // environment.
+        let agy = read(&[("AGY_ACCOUNT_DIR", "/accounts/agy")]);
+        assert_eq!(
+            reported_variables("antigravity", agy),
+            Some(vec![(
+                "AGY_ACCOUNT_DIR".to_owned(),
+                "/accounts/agy".to_owned()
+            )])
+        );
         // omp names its account; the name is reported as written.
         assert_eq!(
             reported_variables("omp", read(&[("OMP_PROFILE", "work")])),

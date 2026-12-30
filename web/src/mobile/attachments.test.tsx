@@ -140,6 +140,34 @@ it("sends the words and the files as one input once every file is in, and draws 
   }
 });
 
+it("keeps a message with files in its place while the link is out and while they go up again, says how many are in, and gives it back whole", async () => {
+  const { container, serve, type, submit, of, send, uploads, unmount } = await openDetail({ attachments: true });
+  const { patch, usePhone } = await import("./store");
+  const row = () => container.querySelector("[data-sent-asks]");
+  const press = (selector: string) => act(async () => container.querySelector<HTMLElement>(selector)!.click());
+  try {
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "어느 쪽으로 할까요?", truncated: false, at_ms: 1_000 }], before: null, running: null });
+    for (const name of ["a.log", "b.log"]) await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, name, "file")!, { name, bytes: new Uint8Array(3), kind: "file", thumb: null }));
+    // The link goes with both on their way, and the phone holds them: they can be sent.
+    await act(async () => { uploads.uploadsLost(null); patch({ connected: false, away: "retrying" }); });
+    await type("이걸로요");
+    expect(send().disabled).toBe(false);
+    await submit();
+    // A loss that may end at once draws the ring alone.
+    expect([container.querySelector('[data-sending="true"]') !== null, row()]).toEqual([true, null]);
+    await act(async () => patch({ away: "reconnecting" }));
+    expect([row()?.getAttribute("data-sent-asks"), row()?.textContent]).toEqual(["waits", "Take back"]);
+    await act(async () => { patch({ connected: true, away: "retrying" }); uploads.uploadsConnected(); });
+    expect(row()?.textContent).toBe("Connection lost. Uploading again (0/2)Take back");
+    await serve({ type: "attach_ack", stage: (of("attach_begin").at(-1) as { stage: string }).stage, done: true });
+    expect([row()?.textContent, container.querySelector('[data-sending="true"]') !== null]).toEqual(["Connection lost. Uploading again (1/2)Take back", true]);
+    await press("[data-sent-back]");
+    expect([row(), container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.value, usePhone.getState().files.map((file) => [file.name, file.box, file.state])]).toEqual([null, "이걸로요", [["a.log", "reply", "ready"], ["b.log", "reply", "uploading"]]]);
+  } finally {
+    await unmount();
+  }
+});
+
 it("offers the same + on a page the agent opened, sending a photo and a log with the page's name in front (Doop 11)", async () => {
   const { container, serve, type, submit, of, uploads, unmount } = await openDetail({ attachments: true });
   try {

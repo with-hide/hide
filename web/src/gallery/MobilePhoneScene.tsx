@@ -42,12 +42,12 @@ import { FLOW_MISSIONS, PRESETS_MISSION, RELEASE_MISSION, phoneMissions, type Ph
 import { AGENT_PR, FAILED_PR, PR_FILE, READY_PR, phoneFeedback, phonePrRead, phonePrs } from "./mobilePhonePrsData";
 import { ASKING, START_ITEM, TALK, phoneBotAutomations, phoneBotTalk, trailerMission } from "./mobilePhoneBotData";
 import { PHONE_FILLED, PHONE_VOICE_SCENES, phoneVoiceStandIn, usePhoneVoiceScene, type PhoneVoiceSceneState } from "./voiceScene";
-import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneTerminalDetail, phoneLookDetail, phoneLookGroups, phoneRoomDetail, phoneRoomGroups, phoneSent, atWork, phoneUsage, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
+import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneTerminalDetail, phoneLookDetail, phoneLookGroups, phoneRoomDetail, phoneRoomGroups, phoneSent, withFilesAgain, atWork, phoneUsage, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
 import { agentPlace } from "../mobile/sentWords";
 
 /** The start sheet: its words alone, with files going up beside them, where a file cannot go, and listening. */
 /** Words just sent, which the computer does not show yet (mission-186): to a session at rest, to one at work, and to a bot's thread; then said with no link, and waiting for the person once it is back. */
-const PHONE_SENT_SCENES = ["phone-sent", "phone-sent-waits", "phone-bot-sent", "phone-kept", "phone-kept-asks", "phone-bot-kept-asks"] as const;
+const PHONE_SENT_SCENES = ["phone-sent", "phone-sent-waits", "phone-bot-sent", "phone-kept", "phone-kept-files", "phone-kept-files-up", "phone-kept-asks", "phone-bot-kept-asks", "phone-bot-kept-files-up"] as const;
 type PhoneSentScene = (typeof PHONE_SENT_SCENES)[number];
 const PHONE_START_SCENES = ["phone-start", "phone-start-no-list", "phone-start-files", "phone-start-no-files", "phone-start-voice"] as const;
 type PhoneStartScene = (typeof PHONE_START_SCENES)[number];
@@ -249,7 +249,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
   const asks = state === "phone-ask" ? 1 : state === "phone-asks" ? 3 : 0;
   // Something of every kind over the box: a question, three, or none.
   const roomAsks = state === "phone-room" ? 1 : state === "phone-room-asks" || state === "phone-room-asks-open" ? 3 : state === "phone-room-running" ? 0 : null;
-  const conversation = roomAsks !== null || state === "phone-conversation" || state === "phone-conversation-rail" || state === "phone-conversation-voice" || state === "phone-conversation-notices" || state === "phone-conversation-new" || state === "phone-find" || state === "phone-keys" || state === "phone-sent" || state === "phone-sent-waits" || state === "phone-kept" || state === "phone-kept-asks" || asks > 0;
+  const conversation = roomAsks !== null || state === "phone-conversation" || state === "phone-conversation-rail" || state === "phone-conversation-voice" || state === "phone-conversation-notices" || state === "phone-conversation-new" || state === "phone-find" || state === "phone-keys" || state === "phone-sent" || state === "phone-sent-waits" || state.startsWith("phone-kept") || asks > 0;
   const starting = (PHONE_START_SCENES as readonly string[]).includes(state);
   const talkScene = (PHONE_TALK_SCENES as readonly string[]).includes(state);
   const flow = state in FLOW_MISSIONS ? FLOW_MISSIONS[state as PhoneFlowScene] : null;
@@ -347,13 +347,19 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
       const { groups: listed, detail } = usePhone.getState();
       patch({ ...phoneSent(agentPlace(detail!.key), language, false, state === "phone-kept" ? "later" : "asks"), groups: atWork(listed!, false), ...(state === "phone-kept" ? { connected: false, away: "reconnecting" as const } : {}) });
     }
+    if (state === "phone-kept-files" || state === "phone-kept-files-up") {
+      const { groups: listed, detail } = usePhone.getState();
+      const linked = state === "phone-kept-files-up";
+      patch({ ...withFilesAgain(phoneSent(agentPlace(detail!.key), language, false, "later"), sampleShot(), linked), groups: atWork(listed!, false), ...(linked ? {} : { connected: false, away: "reconnecting" as const }) });
+    }
     if (state === "phone-sent" || state === "phone-sent-waits") {
       const { groups: listed, detail } = usePhone.getState();
       const waits = state === "phone-sent-waits";
       patch({ ...phoneSent(agentPlace(detail!.key), language, waits), groups: atWork(listed!, waits), queues: true, detail: { ...detail!, queue: waits ? { state: "waiting", max: 8, full: false, lines: [{ id: 1, text: language === "ko" ? "문서도 같이 고쳐 줘" : "Fix the docs too", files: [], sending: false }] } : null } });
     }
-    if (state === "phone-bot-sent" || state === "phone-bot-kept-asks") {
-      patch({ tab: "agents", botOpen: PHONE_BOT.id, threadOpen: BOT_THREAD, ...phoneSent(`thread:${BOT_THREAD}`, language, false, state === "phone-bot-sent" ? undefined : "asks"), bots: { bots: [PHONE_BOT], rows: [BOT_ROW], omitted: 0, asks: [], unreadable: false }, botPage: { thread: BOT_THREAD, page: BOT_PAGE, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false } });
+    if (state === "phone-bot-sent" || state === "phone-bot-kept-asks" || state === "phone-bot-kept-files-up") {
+      const said = phoneSent(`thread:${BOT_THREAD}`, language, false, state === "phone-bot-sent" ? undefined : "asks");
+      patch({ tab: "agents", botOpen: PHONE_BOT.id, threadOpen: BOT_THREAD, ...(state === "phone-bot-kept-files-up" ? withFilesAgain(said, sampleShot(), true) : said), bots: { bots: [PHONE_BOT], rows: [BOT_ROW], omitted: 0, asks: [], unreadable: false }, botPage: { thread: BOT_THREAD, page: BOT_PAGE, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false } });
     }
     // The feedback the core read for the hand-over, as the frame carries it.
     if (state === "phone-pr-delegate") patch({ prs: { ...prs, feedback: phoneFeedback("gallery-feedback") } });
@@ -399,7 +405,7 @@ export function MobilePhoneScene({ state, language, theme, scale, link }: { stat
           <div className="flex h-screen flex-col">
             {state === "phone-device-call" ? <BotRoom bot={devicePhoneState(state).bots.bots[0]!} /> : <BotThread bot={TALK_BOTS[0]!} thread={devicePhoneState(state).threadOpen!} />}
           </div>
-        ) : state === "phone-bot-thread" || state === "phone-bot-queued" || state === "phone-bot-sent" || state === "phone-bot-kept-asks" || MODEL_SCENES.includes(state) ? (
+        ) : state === "phone-bot-thread" || state === "phone-bot-queued" || state === "phone-bot-sent" || state.startsWith("phone-bot-kept") || MODEL_SCENES.includes(state) ? (
           <div className="flex h-screen flex-col">
             <BotThread bot={PHONE_BOT} thread={BOT_THREAD} />
           </div>

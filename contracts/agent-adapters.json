@@ -63,6 +63,7 @@
     "can_resume": true,
     "can_carry": true,
     "can_sign_in": true,
+    "new_account": null,
     "can_share": true,
     "efforts": [
       "low",
@@ -177,6 +178,7 @@
     "can_resume": true,
     "can_carry": true,
     "can_sign_in": true,
+    "new_account": null,
     "can_share": true,
     "efforts": [
       "minimal",
@@ -310,6 +312,7 @@
     "can_resume": true,
     "can_carry": false,
     "can_sign_in": true,
+    "new_account": null,
     "can_share": false,
     "efforts": [],
     "can_pick_model": true,
@@ -426,6 +429,9 @@
     "can_resume": true,
     "can_carry": false,
     "can_sign_in": false,
+    "new_account": {
+      "types": "/login"
+    },
     "can_share": false,
     "efforts": [],
     "can_pick_model": true,
@@ -533,6 +539,9 @@
     "can_resume": true,
     "can_carry": false,
     "can_sign_in": false,
+    "new_account": {
+      "types": null
+    },
     "can_share": false,
     "efforts": [],
     "can_pick_model": true,
@@ -642,7 +651,8 @@
     "can_start": true,
     "can_resume": true,
     "can_carry": false,
-    "can_sign_in": false,
+    "can_sign_in": true,
+    "new_account": null,
     "can_share": false,
     "efforts": [],
     "can_pick_model": true,
@@ -653,7 +663,7 @@
       ]
     ],
     "hook_kind": "hook",
-    "account_by": "none",
+    "account_by": "folder",
     "bell_echo": {
       "prompt": [
         ">"
@@ -765,6 +775,9 @@
     "can_resume": true,
     "can_carry": false,
     "can_sign_in": false,
+    "new_account": {
+      "types": null
+    },
     "can_share": false,
     "efforts": [
       "none",
@@ -891,6 +904,9 @@
     "can_resume": true,
     "can_carry": false,
     "can_sign_in": false,
+    "new_account": {
+      "types": "/connect"
+    },
     "can_share": false,
     "efforts": [
       "none",

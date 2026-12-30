@@ -225,6 +225,7 @@ impl Runtime {
             .threads
             .body_mut(room)
             .ok_or("desk_conversation_unreadable")?;
+        let wake = turn.woken(&turn.kept.read, body);
         let anchor = body.conversation.next_id();
         turn.anchor = Some(anchor);
         body.conversation.push(DeskItem::Reply {
@@ -233,7 +234,7 @@ impl Runtime {
             text: String::new(),
             at_ms,
             state: DeskReplyState::Stopped,
-            mission_wake: false,
+            wake,
             thought_ms: None,
             end: None,
             lines: vec![],

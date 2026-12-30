@@ -83,6 +83,11 @@ module = "hermes_cli.main"
 [account]
 by = "folder"
 
+# Below its own profiles folder it asks to set the new one up; anywhere else
+# it puts its packages in first, for minutes (measured 2026-12-30).
+[account.new]
+below = "{HERMES_HOME}/profiles"
+
 [account.vars]
 HERMES_HOME = { default = "~/.hermes", windows_default = "~/AppData/Local/hermes", profile = "{account}" }
 

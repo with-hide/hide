@@ -215,48 +215,24 @@ impl Runtime {
             return false;
         };
         let key = (self.node.as_str().to_owned(), path.to_owned());
-        let Some(store) = self.workspace_views.as_mut() else {
-            return false;
-        };
-        let view = store.views.entry(&key.0, &key.1);
-        let selected = view.agent_groups.selected.clone();
-        let shown = view.selected_agent_layout().active() == Some(tab);
-        let group = match view.ensure_bot_group(bot, &name) {
-            Ok(id) => id,
-            Err(error) => {
-                view.agent_groups.selected = selected;
-                crate::diagnostic!(json!({
-                    "component": "desk",
-                    "kind": "desk.group_refused",
-                    "checkout": path,
-                    "bot": bot,
-                    "error": format!("{error:?}"),
-                }));
-                return false;
+        let filed = self.file_tab(&key, tab, false, |view| {
+            let group = view.ensure_bot_group(bot, &name)?;
+            view.move_agent_to_group(tab, Some(&group), super::super::unix_milliseconds())?;
+            if view.thread_tab(bot, thread).is_none() {
+                view.set_thread_tab(bot, thread, tab)?;
             }
-        };
-        let moved = view
-            .move_agent_to_group(tab, Some(&group), super::super::unix_milliseconds())
-            .is_ok();
-        // A move selects its target group; the group in front stays.
-        view.agent_groups.selected = selected;
-        if moved && view.thread_tab(bot, thread).is_none() {
-            // The tab is in the group now, so this cannot be refused.
-            let _ = view.set_thread_tab(bot, thread, tab);
+            Ok(())
+        });
+        if let Err(error) = &filed {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.group_refused",
+                "checkout": path,
+                "bot": bot,
+                "error": format!("{error:?}"),
+            }));
         }
-        // The tab on screen left the operator's tabs: the screen shows the
-        // tab their area shows now, or none, so the keyboard's pane leaves it
-        // too and nothing follows it into the bot's group.
-        let live = (moved && shown)
-            .then(|| view.selected_agent_layout().active().map(str::to_owned))
-            .flatten()
-            .filter(|id| !view.agent_groups.drafts.contains(id));
-        self.prune_agent_group_canvases(&key);
-        self.persist_workspace_views();
-        if moved && shown && self.front_workspace_key().as_ref() == Some(&key) {
-            self.show_agent_workspace_tab(&key, live);
-        }
-        moved
+        filed.is_ok()
     }
 
     /// `tab`, in bot `bot`'s group, becomes thread `thread`'s tab; false

@@ -2245,8 +2245,9 @@ impl Runtime {
     /// Marks the tabs that exist only to hold delegated children, and asks
     /// the engine to move any child still sharing its parent's tab into one,
     /// and any session a bot thread started into that thread's tab
-    /// (`desk::thread_tab`): the one step that places a pane Hide did not
-    /// open where it goes.
+    /// (`desk::thread_tab`), and files the tab of a spawn that names a group
+    /// (`spawn_group`): the one step that places a pane Hide did not open
+    /// where it goes.
     ///
     /// Detection is the same on every pass, so a child that arrives while
     /// Hide is running and a child already split when Hide started are the
@@ -2254,7 +2255,9 @@ impl Runtime {
     /// owning split geometry and the PTY size, so the pane is really moved
     /// rather than merely left undrawn (PRD D-15).
     pub(super) fn relocate_delegated_child_panes(&mut self) -> bool {
-        self.relocate_panes_at(unix_milliseconds())
+        let now = unix_milliseconds();
+        let asked = self.relocate_panes_at(now);
+        self.place_grouped_spawns(now) | asked
     }
 
     /// The placing pass at `now`, the moment each retry interval is judged
@@ -2499,14 +2502,19 @@ impl Runtime {
     /// placing pass after that asks it, but a quiet machine brings none, so
     /// the operation tick runs the pass once for each interval that ended
     /// since it last looked. A move still refused is asked again by that
-    /// pass and looked at once more an interval later, never in between.
+    /// pass and looked at once more an interval later, never in between. A
+    /// spawn whose checkout had no room for its group is tried again by the
+    /// same interval.
     pub(crate) fn tick_relocation_retries(&mut self, now_unix_ms: u64) -> bool {
         let since = std::mem::replace(&mut self.relocation_retries_looked_ms, now_unix_ms);
         let due = self.pane_relocations_in_flight.values().any(|asked| {
             let at = asked.asked_at.saturating_add(RELOCATION_RETRY_INTERVAL_MS);
             asked.join.is_none() && since < at && at <= now_unix_ms
         });
-        due && self.relocate_panes_at(now_unix_ms)
+        let asked = due && self.relocate_panes_at(now_unix_ms);
+        let grouped =
+            self.spawn_groups.due(since, now_unix_ms) && self.place_grouped_spawns(now_unix_ms);
+        asked | grouped
     }
 
     /// Whether a bot thread session's join holds `tab` (`JoinHold`).

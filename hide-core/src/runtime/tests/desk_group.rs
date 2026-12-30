@@ -917,6 +917,7 @@ fn owed_start(
         brief: Some(format!("{branch} it")),
         task: None,
         beside: false,
+        group: None,
         profile: None,
     };
     let reserved = apply(

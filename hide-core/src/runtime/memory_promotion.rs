@@ -2366,6 +2366,7 @@ pub(super) fn spawn_hide_agent(
             brief: Some(spawn.prompt.clone()),
             task: Some(spawn.task.clone()),
             beside: false,
+            group: None,
             profile: None,
         },
     )?;

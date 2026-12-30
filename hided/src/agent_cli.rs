@@ -5,9 +5,9 @@ use hide_core::{coordination::Command, delivery::Command as Delivery};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-pub const USAGE: &str = "hide agent register [--check] [--device <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live | --all] [--device <device id>]\nhide agent show <id|name|pane|here>\nhide agent read <agent> [--lines <n>] [--json]\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent adopt <id>\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent switch <id> --profile <name> [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--device <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
+pub const USAGE: &str = "hide agent register [--check] [--device <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live | --all] [--device <device id>]\nhide agent show <id|name|pane|here>\nhide agent read <agent> [--lines <n>] [--json]\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent adopt <id>\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent switch <id> --profile <name> [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--device <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--device <device id>] [--beside | --group <name>] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
 
-pub const SPAWN_HELP: &str = "hide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]
+pub const SPAWN_HELP: &str = "hide agent spawn [--parent <here|id>] [--device <device id>] [--beside | --group <name>] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]
 
 Choose whom to start from the operator's list:
   hide agent catalog answers it as candidates: each row's agent, profile, model, effort and what it is for.
@@ -64,6 +64,12 @@ Choose where the agent opens:
     or, in a plain folder, both are left out.
     A spawn that would work in another worktree or branch, or on another device, is refused before
     anything is created; run it again without --beside to open it in a new tab.
+  With --group <name> its tab goes in the operator's sidebar group of that name in the checkout it
+    works in, made when missing; the group in front stays, and later moves of the tab are theirs.
+    Not with --beside, which opens it in your tab, nor with --parent, whose child is drawn under you.
+    A checkout holds 32 groups: one known to be full is refused as group_limit before anything is
+    created; one found full after the agent started is told by group_unplaced in the answer, and
+    the tab goes in the group once there is room.
 Neither changes the current screen or keyboard focus.
 The origin field records who spawned the agent in both modes; it grants no authority.
 Use delegation for work you will collect and report, and handoff for independent work the operator will handle.
@@ -163,6 +169,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
                         "--effort",
                         "--brief",
                         "--brief-file",
+                        "--group",
                     ]
                     .as_slice(),
                     "end" => ["--actor"].as_slice(),
@@ -284,6 +291,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
                         // Only Hide's own identity gives a task; no flag names one.
                         task: None,
                         beside,
+                        group: flags.remove("--group"),
                         profile: flags.remove("--profile"),
                     },
                 },
@@ -869,11 +877,42 @@ mod tests {
             beside_of(&["--beside", "--beside"]),
             Err("--beside is given twice".into())
         );
-        assert!(USAGE.contains("[--beside]"));
+        assert!(USAGE.contains("[--beside | --group <name>]"));
         assert!(SPAWN_HELP.contains("Without --beside it opens in a tab of its own."));
         assert!(SPAWN_HELP.contains("Only for your own checkout"));
         assert!(SPAWN_HELP.contains("it takes no --parent"));
         assert!(SPAWN_HELP.contains("run it again without --beside to open it in a new tab"));
+    }
+
+    /// `--group` names the sidebar group the spawn's own tab goes in
+    /// (with-hide/hide#4265); what it cannot go with is the core's to refuse.
+    #[test]
+    fn group_names_the_sidebar_group_of_the_spawns_tab() {
+        let group_of = |extra: &[&str]| {
+            let mut args = vec![
+                "spawn", "--name", "worker", "--intent", "one", "--kind", "codex", "--repo",
+                "/fixture", "--branch", "topic",
+            ];
+            args.extend_from_slice(extra);
+            match line(&args)? {
+                Delivery::Agents {
+                    command: Command::Spawn { group, .. },
+                } => Ok::<Option<String>, String>(group),
+                _ => panic!("spawn"),
+            }
+        };
+        assert_eq!(group_of(&[]), Ok(None));
+        assert_eq!(
+            group_of(&["--group", "commander"]),
+            Ok(Some("commander".into()))
+        );
+        assert_eq!(
+            group_of(&["--group", "a", "--group", "b"]),
+            Err("--group is given twice".into())
+        );
+        for code in ["group_limit", "group_unplaced"] {
+            assert!(SPAWN_HELP.contains(code), "{code}");
+        }
     }
 
     #[test]

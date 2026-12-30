@@ -51,7 +51,8 @@ import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone } from "./parts";
 import { noticeText, type PhoneBot, type PhoneThreadRow } from "./protocol";
 import type { SentChoice } from "../components/conversation/sending-ring";
-import { drawnSent, isUnsure, sendingOf, sentItem, type SentMessage } from "./sentWords";
+import { useSending } from "./later";
+import { drawnSent, sentItem, type SentMessage } from "./sentWords";
 import { answerSentFor, heldRow, openAutomation, openMission, openThread, outOfReach, patch, setBotDraft, usePhone, type BotPage } from "./store";
 
 const NO_SESSIONS: never[] = [];
@@ -63,9 +64,11 @@ const nothing = () => undefined;
 /** What the messages said before the page is there answer to: their words are copied, nothing else. */
 const NO_ACTIONS: DeskChatActions = { onAsk: async () => false, onCopy: copyOnPhone, onMention: nothing, onMission: nothing, onOpen: nothing, onAnswer: nothing, onCancel: nothing, onRequeue: nothing, onRetry: nothing };
 
-/** Which of the messages said here are still on their way, by the item each is drawn as. */
-const onItsWay = (said: readonly SentMessage[], connected: boolean): ReadonlyMap<number, boolean | SentChoice> =>
-  new Map(said.map((one) => [-one.id, sendingOf(one, ({ id }) => ({ onSend: connected ? () => sendKeptToBot(id) : null, sends: one.files.length === 0, onBack: () => takeKeptFromBot(id), unsure: isUnsure(one) }))]));
+/** What stands by each message said here, by the item it is drawn as. */
+function useOnItsWay(said: readonly SentMessage[]): ReadonlyMap<number, boolean | SentChoice> {
+  const sending = useSending(sendKeptToBot, takeKeptFromBot);
+  return useMemo(() => new Map(said.map((one) => [-one.id, sending(one)])), [said, sending]);
+}
 
 /** Whether the page is dimmed under the line: its computer is out of reach (`outOfReach`). */
 export function useDimmed(): boolean {
@@ -183,7 +186,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKe
   const said = useMemo(() => drawnSent(sent, key, false), [sent, key]);
   const waits = useMemo(() => drawnSent(sent, key, true), [sent, key]);
   const connected = usePhone((s) => s.connected);
-  const sending = useMemo(() => onItsWay(said, connected), [said, connected]);
+  const sending = useOnItsWay(said);
   const atFoot = thread !== null && page?.state !== "failed" && said.length > 0 && !said.some((one) => one.to.kind === "bot" && one.to.begins);
   const newest = Math.max(0, ...[...said, ...waits].map((one) => one.id));
   const beyond = held?.newer === true;
@@ -378,8 +381,7 @@ function openMention(mention: DeskMention): void {
 function Messages({ said, waits, bot, thread, row, page, items: paged, jobs, first, lasting, newWords, lines, asked, hold, onWrite, goTo, onGoEnd, found }: { /** What was said here that the page does not show yet, at the conversation's end and among what waits. */ said: readonly SentMessage[]; waits: readonly SentMessage[]; onWrite: (card: DeskBotAsk) => void; found: DeskFound | null; bot: PhoneBot; thread: number; row: PhoneThreadRow; page: BotPage; items: DeskItem[]; jobs: ReturnType<typeof deskItemsOf>["jobs"]; first: ReturnType<typeof firstPostOf>; lasting: boolean; newWords: number | null; lines?: MessageLines; asked?: ReadonlySet<number>; hold: MessageHold; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
   const { t } = useInterfaceTranslation();
   const items = useMemo(() => (said.length > 0 ? [...paged, ...said.map(sentItem)] : paged), [paged, said]);
-  const connected = usePhone((s) => s.connected);
-  const sending = useMemo(() => onItsWay(said, connected), [said, connected]);
+  const sending = useOnItsWay(said);
   const away = usePhone(outOfReach);
   const missions = usePhone((s) => s.missions);
   const sentAnswer = usePhone((s) => s.missionAnswer);

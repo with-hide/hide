@@ -224,6 +224,7 @@ mod tests {
                     "Both record you as origin and leave the operator's screen and keyboard focus unchanged",
                     "Without `--beside`, `hide agent spawn` opens the agent in a tab of its own",
                     "`hide agent spawn --beside …` starts it in a pane beside yours, in your own checkout only",
+                    "`hide agent spawn --group <name> …` puts its tab in the sidebar group of that name, made when missing",
                     "Never start an agent with `hide pane open` or by typing its program into a pane",
                     "From the machine that runs Hide, start the agent on a connected device by adding `--device <device id>`",
                     "`--repo` and `--path` are then that device's paths",

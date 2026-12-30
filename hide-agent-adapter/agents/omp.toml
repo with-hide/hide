@@ -51,6 +51,9 @@ session = ["--resume", "{session}"]
 [account]
 by = "name"
 
+# A profile with no sign-in opens on its own list of providers (2026-12-30).
+[account.new]
+
 [account.vars]
 OMP_PROFILE = { profile = "{account}" }
 

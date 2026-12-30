@@ -237,6 +237,9 @@ pub(crate) enum ScreenChange {
         default: bool,
         #[serde(default)]
         shares: bool,
+        /// In a new account, whose place its machine makes.
+        #[serde(default)]
+        new_account: bool,
     },
     /// Whether its account shares the default one's rules, skills and
     /// commands.
@@ -302,6 +305,7 @@ pub(crate) enum Change {
         env: Vec<(String, String)>,
         default: bool,
         shares: bool,
+        new_account: bool,
     },
     Share {
         id: ProfileId,
@@ -679,6 +683,7 @@ impl Prepared {
                 env,
                 default,
                 shares,
+                new_account,
             } => self.apply(
                 ProfileOp::Add {
                     kind: kind.clone(),
@@ -688,6 +693,7 @@ impl Prepared {
                     env: env.clone(),
                     default: *default,
                     shares: *shares,
+                    new_account: *new_account,
                 },
                 self.version,
             ),

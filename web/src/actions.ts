@@ -52,7 +52,7 @@ import { MISSED_FOLD, sessionOfAgent, workKey } from "./sessionWork";
 import { expectSurface, recentPanes, type Surface } from "./recent";
 import { callGuestClose, guestCloseFailure } from "./guestCloseCall";
 import { afterGuestClose, guestPanes } from "./guestWork";
-import { useStartPanel, useInlineStarts } from "./startDraft";
+import { useStartPanel, useInlineStarts, type StartPreset } from "./startDraft";
 import { contextAgents, remoteConnected, remoteContext, remoteControl, remoteRequestId, remoteTargetOfPane, remoteView, withDeviceForward, type RemoteAction, type RemoteView } from "./remote";
 import { armKeyTarget } from "./keyTarget";
 import {
@@ -2449,10 +2449,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * Opens the start panel. Over Settings the panel takes Settings' place,
      * because Settings holds the keyboard, and Settings is what was in front (B25).
      */
-    openStartPanel(projectId?: string, options?: { stay?: boolean }) {
+    openStartPanel(projectId?: string, options?: { stay?: boolean; agent?: StartPreset["agent"] }) {
       const overSettings = ui().overlay === "settings";
       if (overSettings) ui().closeOverlay("settings");
-      useStartPanel.getState().open(overSettings, projectId ? { projectId } : null, options?.stay === true);
+      useStartPanel.getState().open(overSettings, projectId || options?.agent ? { projectId, agent: options?.agent } : null, options?.stay === true);
     },
 
     /**

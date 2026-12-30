@@ -3596,6 +3596,7 @@ mod tests {
                     target: Some("i".repeat(16)),
                 }),
                 beside: false,
+                group: None,
                 profile: Some("p".repeat(128)),
             }),
             worktree: Some(branch.clone()),

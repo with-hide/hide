@@ -92,12 +92,23 @@ pub fn read_only_hooks_file(workspace: &Path) -> PathBuf {
     workspace.join(".agents").join("hooks.json")
 }
 
-/// agy's settings file, whose `trustedWorkspaces` lists the folders whose own
-/// hooks it loads.
-fn settings_path(home: &Path) -> PathBuf {
-    hide_agent_adapter::AgentId::Antigravity
-        .adapter()
-        .place_in(home, hide_agent_adapter::AccountPath::FolderTrust)
+/// agy's settings file in the account a run with `variables` is in, whose
+/// `trustedWorkspaces` lists the folders whose own hooks it loads.
+fn settings_path(home: &Path, variables: &[(String, String)]) -> Option<PathBuf> {
+    use hide_agent_adapter::{AccountPath, NodeEnv, Profile};
+    let adapter = hide_agent_adapter::AgentId::Antigravity.adapter();
+    let node = NodeEnv::new(Some(home.to_path_buf())).with_account_variables(
+        adapter.account_rule(),
+        |name| {
+            let set = variables.iter().find(|(set, _)| set == name);
+            set.map(|(_, value)| value.into())
+        },
+    );
+    adapter
+        .resolve(&Profile::builtin_default(adapter.id), &node)
+        .ok()?
+        .path(AccountPath::FolderTrust)
+        .map(Path::to_path_buf)
 }
 
 /// A `PATH` that finds nothing: no shell for a hook.
@@ -110,8 +121,9 @@ fn no_programs(workspace: &Path) -> String {
 }
 
 /// The read-only folder as agy spells it, when its hook file is Hide's and
-/// agy trusts it; otherwise why a request may not run there.
-pub fn read_only_prepared(home: &Path) -> Result<PathBuf, &'static str> {
+/// the account whose settings file is `settings` trusts it; otherwise why a
+/// request may not run there.
+pub fn read_only_prepared(home: &Path, settings: &Path) -> Result<PathBuf, &'static str> {
     let folder = hide_platform::fs::identity::canonical(read_only_workspace(home))
         .map_err(|_| "antigravity_read_only_missing")?;
     match std::fs::read(read_only_hooks_file(&folder)) {
@@ -120,7 +132,7 @@ pub fn read_only_prepared(home: &Path) -> Result<PathBuf, &'static str> {
         Err(_) => return Err("antigravity_read_only_missing"),
     }
     let spelled = folder.to_str().ok_or("antigravity_read_only_missing")?;
-    let trusted = trusted_entries(home)
+    let trusted = trusted_entries(settings)
         .map_err(|reason| reason.unwrap_or("antigravity_read_only_untrusted"))?
         .iter()
         .any(|entry| entry == spelled);
@@ -131,10 +143,10 @@ pub fn read_only_prepared(home: &Path) -> Result<PathBuf, &'static str> {
     }
 }
 
-/// The folders agy's settings list as trusted; `Err(None)` when there are
-/// no settings to read, `Err(Some(reason))` when they are not agy's JSON.
-fn trusted_entries(home: &Path) -> Result<Vec<String>, Option<&'static str>> {
-    let settings = std::fs::File::open(settings_path(home))
+/// The folders agy's `settings` file lists as trusted; `Err(None)` when there
+/// is none to read, `Err(Some(reason))` when it is not agy's JSON.
+fn trusted_entries(settings: &Path) -> Result<Vec<String>, Option<&'static str>> {
+    let settings = std::fs::File::open(settings)
         .and_then(|file| {
             let mut bytes = Vec::new();
             std::io::Read::read_to_end(&mut std::io::Read::take(file, SETTINGS_LIMIT), &mut bytes)
@@ -157,9 +169,10 @@ fn trusted_entries(home: &Path) -> Result<Vec<String>, Option<&'static str>> {
 
 /// Whether agy trusts `folder` (canonical), so starting agy there asks no
 /// trust question: an entry of agy's list names the same folder, however it
-/// is spelled.
-pub fn trusts(home: &Path, folder: &Path) -> bool {
-    trusted_entries(home).is_ok_and(|entries| {
+/// is spelled. `settings` is the settings file of the account agy runs in
+/// (`AccountPath::FolderTrust`).
+pub fn trusts(settings: &Path, folder: &Path) -> bool {
+    trusted_entries(settings).is_ok_and(|entries| {
         entries.iter().any(|entry| {
             hide_platform::fs::identity::canonical(Path::new(entry))
                 .is_ok_and(|entry| entry == folder)
@@ -231,12 +244,22 @@ impl AntigravityCliBackend {
         ]
     }
 
-    /// Whether agy was ever signed in here: a home without agy's folder
+    /// agy's settings file in this item's account.
+    fn settings(&self) -> Option<PathBuf> {
+        settings_path(self.home.as_deref()?, &self.config.run.env)
+    }
+
+    /// Whether agy was ever signed in here: an account without agy's folder
     /// would only answer by asking to sign in.
     fn signed_in_before(&self) -> bool {
-        self.home
-            .as_deref()
-            .is_some_and(|home| settings_path(home).parent().is_some_and(Path::is_dir))
+        self.settings()
+            .is_some_and(|settings| settings.parent().is_some_and(Path::is_dir))
+    }
+
+    /// [`read_only_prepared`] for this item's account.
+    fn prepared(&self, home: &Path) -> Result<PathBuf, &'static str> {
+        let settings = self.settings().ok_or("antigravity_read_only_untrusted")?;
+        read_only_prepared(home, &settings)
     }
 
     fn probe(
@@ -451,7 +474,7 @@ impl AiBackend for AntigravityCliBackend {
         }
         // Until the kit has made the folder and agy trusts it, nothing keeps
         // a request tool-free, so the agent stays dimmed with the reason.
-        if let Err(reason) = read_only_prepared(home) {
+        if let Err(reason) = self.prepared(home) {
             return Availability::Unsupported {
                 reason: reason.to_owned(),
             };
@@ -501,8 +524,9 @@ impl AiBackend for AntigravityCliBackend {
         if !self.signed_in_before() {
             return Err(AiError::NotAuthenticated);
         }
-        let workspace =
-            read_only_prepared(home).map_err(|reason| AiError::Unsupported(reason.to_owned()))?;
+        let workspace = self
+            .prepared(home)
+            .map_err(|reason| AiError::Unsupported(reason.to_owned()))?;
         let run = self
             .start(
                 &binary,
@@ -715,29 +739,29 @@ mod tests {
     #[test]
     fn a_request_runs_only_where_hide_wrote_the_hook_and_agy_trusts_the_folder() {
         let home = tempfile::tempdir().unwrap();
+        let settings = settings_path(home.path(), &[]).unwrap();
         assert_eq!(
-            read_only_prepared(home.path()),
+            read_only_prepared(home.path(), &settings),
             Err("antigravity_read_only_missing")
         );
         let folder = read_only_workspace(home.path());
         std::fs::create_dir_all(folder.join(".agents")).unwrap();
         std::fs::write(read_only_hooks_file(&folder), READ_ONLY_HOOKS).unwrap();
         assert_eq!(
-            read_only_prepared(home.path()),
+            read_only_prepared(home.path(), &settings),
             Err("antigravity_read_only_untrusted")
         );
         let canonical = hide_platform::fs::identity::canonical(&folder).unwrap();
-        let settings = settings_path(home.path());
         std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
         std::fs::write(
             &settings,
             json!({"trustedWorkspaces": [canonical.to_str().unwrap()]}).to_string(),
         )
         .unwrap();
-        assert_eq!(read_only_prepared(home.path()), Ok(canonical));
+        assert_eq!(read_only_prepared(home.path(), &settings), Ok(canonical));
         std::fs::write(read_only_hooks_file(&folder), "{}").unwrap();
         assert_eq!(
-            read_only_prepared(home.path()),
+            read_only_prepared(home.path(), &settings),
             Err("antigravity_read_only_hook_changed")
         );
     }

@@ -50,7 +50,8 @@ describe("command palette start and bot matches", () => {
     ask(rest, "p-parent", 40);
     ask(rest, "p-dag", 90, { kind: "agent" });
     const section = structuredClone(threads);
-    section.rows = [{ ...row, state: "done", operator_at_unix_ms: 60 }, { ...row, number: 9, opener: { kind: "automation", id: "a", name: "Daily", day: "12-22" } }];
+    // A finished answer over a session at work is one to read, as 읽을 것 lists it.
+    section.rows = [{ ...row, mark: "done", operator_at_unix_ms: 60 }, { ...row, number: 9, opener: { kind: "automation", id: "a", name: "Daily", day: "12-22" } }];
     section.bots![0]!.conversation = { ...row, number: 700, source: "conversation", title: "Deploy", operator_at_unix_ms: 50 };
     const sections = start(rest, section, { project: { id: "w1", device: "local" } });
     expect(sections.map((one) => one.group.id)).toEqual(["recent", "bots", "front-project", "commands"]);

@@ -33,10 +33,11 @@ use crate::{Find, Launch};
 pub use file::{
     ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, Carried, Carries,
     CommandSlot, Desk, ElsewhereRule, Hooks, Input, Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS,
-    LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES, MAX_INTERRUPT_KEYS, McpFormat, PathRule,
-    PermissionKeys, PlanKeys, ProofReference, QuestionKeys, ROW_LABEL, ROW_NUMBER, SCHEMA, Session,
-    SharedRule, SignIn, SignInRule, Switch, Systems, Template, TrustFormat, WhoRule, id_is_valid,
-    is_plain_command, is_typable_word, reserved_variable, switch_effort_is_valid, valid_variable,
+    LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES, MAX_INTERRUPT_KEYS, McpFormat, NewAccountRule,
+    PathRule, PermissionKeys, PlanKeys, PortRule, ProofReference, QuestionKeys, ROW_LABEL,
+    ROW_NUMBER, SCHEMA, Session, SharedRule, SignIn, SignInRule, Switch, Systems, Template,
+    TrustFormat, WhoRule, id_is_valid, is_plain_command, is_typable_word, reserved_variable,
+    switch_effort_is_valid, valid_variable,
 };
 use file::{Fields, Origin, required};
 
@@ -195,7 +196,8 @@ impl Definition {
             && base
                 .account
                 .as_ref()
-                .is_some_and(|rule| rule.by == By::Folder);
+                // A copy's program may not take its base's own argument.
+                .is_some_and(|rule| rule.by == By::Folder && rule.arguments.is_empty());
         Some(if !moves {
             CopyStart::BaseUnsupported
         } else if self.home.as_deref().is_none_or(|own| {

@@ -54,6 +54,10 @@ by = "folder"
 at = "login"
 any = ["/*/key", "/*/env", "/*/access", "/*/refresh"]
 
+# It says `Use /login` once its opening page is closed (1.9.1, 2026-12-30).
+[account.new]
+types = "/login"
+
 [account.vars]
 PI_CODING_AGENT_DIR = { default = "~/.pi/agent", profile = "{account}" }
 

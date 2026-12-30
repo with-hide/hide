@@ -24,9 +24,9 @@ import { settledPrefix, settleIfCurrent, settleThread, waits as waitsForAnswer }
 import { newerRow } from "./botDesk";
 import { giveBack } from "./giveBack";
 import { heldRow, joinedDraft, patch, setBotDraft, startSent, threadLeft, usePhone, type BotDraft, type BotPage, type BotRoomOlder } from "./store";
-import { answered, keepForLater, nextToGo, resume, sendAsked, sentFull, takeBack as takeBackAsked, type Way } from "./later";
+import { answered, goAgain, keepForLater, nextToGo, resume, sendAsked, sentFull, takeBack as takeBackAsked, type Way } from "./later";
 import { botPlace, botShown, changed, isUnsure, newSentId, pressedAt, sentBox, taken, withSent, type SentMessage } from "./sentWords";
-import { dropFilesOf, filesTaken, moveFiles, replyFiles, reuploadFiles, sendFiles, sentFilesTaken } from "./uploads";
+import { dropFilesOf, filesTaken, keepShown, moveFiles, pressedFiles, replyFiles, reuploadFiles, sendFiles, sentFilesTaken } from "./uploads";
 
 /** Sends a message; `tap`: the person pressed it just now, which the phone answers with a tap. */
 type Send = (message: PhoneMessage, tap?: boolean) => boolean;
@@ -302,15 +302,17 @@ export function sendBot(box: BotBox, written: string, draft?: BotDraft, agent: D
   const text = written.trimEnd();
   const state = usePhone.getState();
   const place = boxKey(box);
-  const attached = spoken || box.kind === "answer" ? { ids: [], stages: [] } : replyFiles(place);
-  const says = text.trim() !== "" || (attached?.ids.length ?? 0) > 0;
-  if (!attached || (!says && agent === null)) return false;
+  // What waits on this phone holds its files, as `sendMessage` has it; a post, a change of agent and a card's answer go now or not at all.
+  const waits = box.kind !== "answer" && box.kind !== "post" && agent === null;
+  const files = spoken || box.kind === "answer" ? [] : pressedFiles(place, state.connected || !waits);
+  const says = text.trim() !== "" || (files?.length ?? 0) > 0;
+  if (!files || (!says && agent === null)) return false;
   // A computer whose bots keep a list of posts takes no other agent for one, and refuses a call that names it (contract B25).
   if (agent !== null && !state.bots?.bots.some((bot) => bot.conversation !== undefined)) return false;
   if (!says || box.kind === "answer" || box.kind === "post") return !state.botSending && press(box, place, place, text, { draft, agent, spoken });
   if (sentFull(state, place)) return false;
-  // With no link the words wait on this phone (`later.ts`): not files, nor a change of agent, nor a turn of talk mode.
-  if (!state.connected && (spoken || agent !== null || attached.ids.length > 0)) {
+  // With no link the message waits on this phone (`later.ts`): not a change of agent, nor a turn of talk mode.
+  if (!state.connected && (spoken || agent !== null)) {
     patch({ botRefusal: { box: place, code: "offline" } });
     return false;
   }
@@ -318,7 +320,7 @@ export function sendBot(box: BotBox, written: string, draft?: BotDraft, agent: D
   const { thread, row, page } = conversationOf(box);
   // The words of a press that got no answer, back in the box as they were, are that press's still: they go under its request.
   const last = unanswered.get(unansweredKey(place));
-  const again = last !== undefined && last.text === text && last.agent === agent && (last.spoken ?? false) === spoken && sameParts(last, draft, attached.ids);
+  const again = last !== undefined && last.text === text && last.agent === agent && (last.spoken ?? false) === spoken && sameParts(last, draft, files);
   const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(box, state.sent), wrote: state.inputs } : { state: "later", line: false };
   const message: SentMessage = {
     ...now, id, requestId: again ? last.requestId : requestId(), place, stood: stood(box, draft), shown: false, text, files: spoken ? [] : sendFiles(place, sentBox(id)), at: pressedAt(), ...(spoken ? { spoken: true as const } : {}),
@@ -445,6 +447,8 @@ function sendEnded(id: number | undefined, box: string, code: string): void {
   if (message?.shown) {
     sentFilesTaken(sentBox(message.id));
     patch({ botSending: null, sent: sent.filter((one) => one !== message) });
+  } else if (message && code === "attachment_lost" && goAgain(message.id)) {
+    patch({ botSending: null });
   } else {
     if (message) wordsBack(message.place, code);
     // In the one change that ends the send, which who waits for it (`talkBot`, `answerBot`) reads how it ended from.
@@ -464,7 +468,8 @@ function wordsBack(box: string, code: string | null, which?: (one: SentMessage) 
   if (first?.to.kind !== "bot") return;
   const { text, requestId, to } = first;
   // While an earlier press of the box is still asked about, this one was not sent at all.
-  if (unanswered.has(unansweredKey(box)) || (code !== "uncertain" && code !== "in_flight" && !isUnsure(first))) return;
+  const mayHave = isUnsure(first) || (first.state === "later" && first.wrote !== undefined);
+  if (unanswered.has(unansweredKey(box)) || (code !== "uncertain" && code !== "in_flight" && !mayHave)) return;
   const alone = back.length === 1 && !since;
   unanswered.set(unansweredKey(box), { text, agent: to.agent, draft: alone ? usePhone.getState().botDrafts[box] : to.draft, files: files.filter((file) => file.box === sentBox(first.id)).map((file) => file.id), requestId, intent: requestId });
 }
@@ -529,6 +534,7 @@ function press(box: BotBox, key: string, filesBox: string, text: string, { draft
   const main = state.answersFromConversation ? answers !== null || (box.kind === "answer" && box.main === true) : null;
   const send = answering(sendCall(answers === null ? box : { kind: "reply", thread: answers }, text, intent, attached.stages, agent, spoken && state.spokenPosts, to), spoken ? undefined : draft?.quote, main);
   const went = call(id, send, { kind: "send", from: box, box: key, sent: pressed, unanswered: kept }, tap);
+  if (went && sent !== undefined) keepShown(attached.ids);
   patch(went ? { botSending: { requestId: id, box: key, sent }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return went;
 }

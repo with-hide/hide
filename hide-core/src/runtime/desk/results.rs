@@ -692,6 +692,7 @@ impl Runtime {
             return sent;
         };
         let facts = self.desk_all_thread_facts();
+        let none = Facts::default();
         let pending: std::collections::BTreeSet<_> = self
             .desk
             .threads
@@ -719,8 +720,8 @@ impl Runtime {
                 )
                 && !woken.contains(&line.number)
         }) {
-            let state =
-                desk_thread_state(line, facts.get(&line.number).unwrap_or(&Default::default()));
+            let facts = facts.get(&line.number).unwrap_or(&none).of_turn();
+            let state = desk_thread_state(line, &facts);
             let mark = (state, line.last_reply);
             if self.desk.threads.told_state.get(&line.number) == Some(&mark) {
                 continue;

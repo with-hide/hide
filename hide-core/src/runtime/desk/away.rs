@@ -803,8 +803,12 @@ impl Runtime {
                     reply.reason.is_none().then_some(worked),
                 )
             };
+            // What its agent wrote by itself after its turn answers no one.
+            let wake = said
+                .as_ref()
+                .is_none_or(|said| !body.operator_said(said.item));
             body.conversation
-                .push(reply_of(id, &bot, agent, &reply.text, state, cut));
+                .push(reply_of(id, &bot, agent, &reply.text, (state, cut), wake));
             placed = Some(id);
         } else if !heard {
             body.conversation.spend_no_result();
@@ -1065,6 +1069,12 @@ impl Runtime {
         agent: crate::desk::AdapterId,
         words: &str,
     ) {
+        let asked_by = self
+            .desk
+            .threads
+            .line(thread)
+            .and_then(|line| line.away_seat(bot)?.said.first())
+            .map(|said| said.item);
         let Some(body) = self.desk.threads.body_mut(thread) else {
             return;
         };
@@ -1084,9 +1094,11 @@ impl Runtime {
         if words.trim().is_empty() || said == Some(words) {
             return;
         }
+        let wake = asked_by.is_none_or(|item| !body.operator_said(item));
         let id = body.conversation.next_id();
+        let ended = (DeskReplyState::Done, None);
         body.conversation
-            .push(reply_of(id, bot, agent, words, DeskReplyState::Done, None));
+            .push(reply_of(id, bot, agent, words, ended, wake));
     }
 
     /// Card `card` of bot `bot` as an item of thread `thread`. One a stop
@@ -1573,8 +1585,8 @@ impl Runtime {
                     bot,
                     agent,
                     "",
-                    DeskReplyState::Stopped,
-                    Some(0),
+                    (DeskReplyState::Stopped, Some(0)),
+                    false,
                 ));
                 self.desk.threads.changed(thread);
             }
@@ -1864,14 +1876,15 @@ pub(super) fn asks_room(line: &ThreadLine) -> bool {
 
 /// What bot `bot` of another device wrote, as item `id` of the thread it
 /// takes part in: its words alone, the steps of its turn staying where they
-/// ran. `cut` is how long a turn that was stopped had worked.
+/// ran. `cut` is how long a turn that was stopped had worked, and `wake`
+/// whether it answers no message of the operator's.
 fn reply_of(
     id: u64,
     bot: &str,
     agent: crate::desk::AdapterId,
     text: &str,
-    state: DeskReplyState,
-    cut: Option<u64>,
+    (state, cut): (DeskReplyState, Option<u64>),
+    wake: bool,
 ) -> DeskItem {
     DeskItem::Reply {
         id,
@@ -1880,7 +1893,7 @@ fn reply_of(
         at_ms: crate::links::now_ms(),
         state,
         bot: Some(bot.to_owned()),
-        mission_wake: false,
+        wake,
         thought_ms: None,
         end: cut.map(|worked_ms| crate::model::DeskReplyEnd {
             reason: crate::model::SessionEnd::Interrupted,
