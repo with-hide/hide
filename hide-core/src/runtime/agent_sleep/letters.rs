@@ -1,8 +1,8 @@
 //! Letters to sleeping agents (PRD mission-worker-sleep): the letters that
-//! wake their recipient (`Ledger::wakes`: a `request`, a `block`, a reply to
-//! a letter of its own), and the senders of the letters a failed wake leaves
-//! waiting (PRD letters-missions-simplify B6: the letter
-//! stays pending until its agent is back or ends). Everything here is
+//! wake their recipient (`Ledger::wakes`: every kind but `progress`), and
+//! the senders of the letters a failed wake leaves waiting (PRD
+//! letters-missions-simplify B6: the letter stays pending until its agent is
+//! back or ends). Everything here is
 //! memory beside the sleep records and the published ledger, so a restart
 //! rebuilds it from them; the wakes themselves are the sleep owner's own
 //! (`begin_agent_wake`, `begin_dormant_wake`), and Hide's letter to a sender

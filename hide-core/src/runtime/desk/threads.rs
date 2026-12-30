@@ -3282,6 +3282,7 @@ impl Runtime {
                 changed = true;
             }
         }
+        self.desk_read_going_bodies();
         // A turn that waits for an adapter not in place fetches it, whatever
         // it waits with: a message placed before the agents were looked at or
         // before an update moved the pin, or what its sessions owe it. A

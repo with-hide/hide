@@ -100,7 +100,6 @@ impl Runtime {
         self.desk_mission_inputs_changed();
         self.tick_desk_mission_inputs();
         self.desk.threads.moved(number);
-        self.desk_load_owed_bodies();
         if self.desk_dispatch() {
             self.compose_desk_live();
         }
