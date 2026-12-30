@@ -81,9 +81,9 @@ usage = false
 mcp = "{GROK_HOME}/config.toml"
 mcp_format = "grok"
 [screen]
-version = "2026.10.05.1"
+version = "2026.12.30.1"
 min_engine_version = 3
-updated_at = "2026-10-05T00:00:00Z"
+updated_at = "2026-12-30T00:00:00Z"
 
 # Added by Hide: the dialog Grok puts over its composer when the account has
 # used up its plan (`You hit your free usage limit.` with its offers of a
