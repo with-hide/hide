@@ -961,24 +961,6 @@ fn antigravity_folder(path: &str) -> Option<PathBuf> {
     crate::root::native_absolute(path)
 }
 
-/// This machine's accounts with agy read in `account` alone, the one the
-/// forked pane runs in.
-fn antigravity_fork_accounts(
-    env: &Env,
-    account: &hide_agent_adapter::AccountKey,
-) -> HostResult<hide_session::Accounts> {
-    accounts(env, "antigravity_fork_home_unavailable")?
-        .reading(hide_session::Agent::Antigravity, account)
-        .map_err(antigravity_fork_refusal)
-}
-
-/// The checkout an agy fork is looked for in, as agy's index names it.
-fn antigravity_fork_cwd(cwd: &str) -> HostResult<PathBuf> {
-    antigravity_folder(cwd)
-        .and_then(|cwd| hide_platform::fs::identity::canonical(&cwd).ok())
-        .ok_or_else(|| HostError::new(ErrorCode::InvalidPath, "session_route_cwd_unconfirmed"))
-}
-
 fn session_file_agent(
     accounts: &hide_session::Accounts,
     path: &Path,
@@ -1046,16 +1028,6 @@ fn session_refusal(refusal: hide_session::ReadRefusal) -> HostError {
             reason if reason.starts_with("session_capacity:") => ErrorCode::TooLarge,
             _ => ErrorCode::Io,
         },
-    };
-    HostError::new(code, refusal.reason())
-}
-
-/// An agy fork's index read refused: busy while it met agy writing its
-/// index, which the fork reads again, and otherwise the fork's reason.
-fn antigravity_fork_refusal(refusal: hide_session::ReadRefusal) -> HostError {
-    let code = match refusal {
-        hide_session::ReadRefusal::InMotion(_) => ErrorCode::Busy,
-        hide_session::ReadRefusal::Refused(_) => ErrorCode::Io,
     };
     HostError::new(code, refusal.reason())
 }
@@ -1776,44 +1748,15 @@ pub fn handle_with_progress(
             account,
             source,
             cwd,
-        } => {
-            let accounts = antigravity_fork_accounts(env, &account)?;
-            let cwd = antigravity_fork_cwd(&cwd)?;
-            // A pane agy resumes in a folder it does not trust opens on its
-            // trust question, which the screen rules read as idle; `/fork` and Enter
-            // would answer it.
-            let trusted = accounts
-                .resolved()
-                .find(|(agent, _)| *agent == hide_session::Agent::Antigravity)
-                .and_then(|(_, account)| account.path(hide_agent_adapter::AccountPath::FolderTrust))
-                .is_some_and(|settings| hide_ai::antigravity_trusts(settings, &cwd));
-            if !trusted {
-                return Err(HostError::new(ErrorCode::Io, "antigravity_fork_untrusted"));
-            }
-            let mark = hide_session::antigravity::fork_mark(&accounts, &source, &cwd)
-                .map_err(antigravity_fork_refusal)?;
-            to_value(crate::protocol::AntigravityForkMark {
-                known: mark.known,
-                steps: mark.steps,
-            })
-        }
+        } => to_value(crate::antigravity::fork_mark(env, &account, &source, &cwd)?),
         Call::AntigravityFork {
             account,
             source,
             cwd,
             mark,
-        } => {
-            let accounts = antigravity_fork_accounts(env, &account)?;
-            let cwd = antigravity_fork_cwd(&cwd)?;
-            let mark = hide_session::antigravity::ForkMark {
-                known: mark.known,
-                steps: mark.steps,
-            };
-            to_value(
-                hide_session::antigravity::forked(&accounts, &source, &cwd, &mark)
-                    .map_err(antigravity_fork_refusal)?,
-            )
-        }
+        } => to_value(crate::antigravity::forked(
+            env, &account, &source, &cwd, mark,
+        )?),
         Call::AgentTrust {
             agent: kind,
             path,
