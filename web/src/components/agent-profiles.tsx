@@ -223,7 +223,7 @@ export function InlineProfiles({ view, machine = "live", off = false, signIn, au
             <label className="flex min-w-0 items-center gap-sm px-xs text-caption text-muted-foreground" data-auto-switch={view.agent}>
               <span className="min-w-0 break-keep">{t("agents.autoSwitch.short")}</span>
               <Hint label={t("agents.autoSwitch.note")}>
-                <Switch checked={autoSwitch.on} onCheckedChange={onAutoSwitch} />
+                <Switch checked={autoSwitch.on} onCheckedChange={onAutoSwitch} aria-label={t("agents.autoSwitch.short")} />
               </Hint>
             </label>
           ) : null}
