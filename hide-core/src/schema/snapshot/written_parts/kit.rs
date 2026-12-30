@@ -20,7 +20,7 @@ use hide_kit::RefusalCause;
 use hide_kit::agents::Availability;
 use hide_kit::{CodexDaemonOffFailure, ComponentId, ComponentState};
 use hide_kit::{PartCause, PartWhy};
-use hide_node_link::profiles::{ProfileField, ProfileLogin, ProfileReason};
+use hide_node_link::profiles::{AccountWho, ProfileField, ProfileLogin, ProfileReason};
 
 #[test]
 fn every_value_is_what_the_contract_describes() {
@@ -159,6 +159,16 @@ fn profiles_snapshot() -> ProfilesSnapshot {
         version: 1,
         profiles: vec![profile_snapshot()],
         defaults: BTreeMap::from([(text("defaults"), text("defaults"))]),
+        who: BTreeMap::from([(
+            text("who"),
+            BTreeMap::from([(
+                text("who"),
+                AccountWho {
+                    name: text("name"),
+                    same_as: Some(text("same_as")),
+                },
+            )]),
+        )]),
     }
 }
 

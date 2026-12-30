@@ -261,6 +261,26 @@
       ],
       "description": "Where a conversation, or the work in it, moves to."
     },
+    "AgentAccountWho": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "What the operator knows it by, an email. Never logged."
+        },
+        "same_as": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The agent's profile listed before it that is signed in as the same\none, so the two spend one limit."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "Whose an account is, as its agent keeps it beside the sign-in."
+    },
     "AgentActionRefusal": {
       "oneOf": [
         {
@@ -20344,6 +20364,16 @@
             "type": "string"
           },
           "description": "Each agent's default profile where it is not the built-in one, by\nagent id."
+        },
+        "who": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/AgentAccountWho"
+            }
+          },
+          "description": "Whose sign-in each account is, by agent id and then by profile id,\nthe built-in one's included; one the machine cannot say is left out."
         }
       },
       "required": [

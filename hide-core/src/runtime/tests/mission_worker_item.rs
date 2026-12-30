@@ -71,6 +71,7 @@ fn work_listed(runtime: &mut Runtime) {
             account_variables: Vec::new(),
         }],
         defaults: Default::default(),
+        who: Default::default(),
     });
     runtime.kit_states.insert(node, kit);
 }
@@ -539,6 +540,49 @@ fn a_nodes_worker_planned_on_the_default_does_not_take_its_conductors_profile() 
         .spawn_mission(node_worker(&mission, None), |_| {})
         .expect("the planned default starts");
     assert_eq!(node_started_profile(&spawner, &mission), None);
+}
+
+/// Operator decision 2026-12-30: the planned account gives way to the next
+/// one while it is all but used up and the agent may go on by itself.
+#[test]
+fn a_nodes_worker_starts_in_the_next_account_while_its_planned_one_is_all_but_used_up() {
+    use crate::usage::model::*;
+    let spawner = conducting();
+    let mission = mission_id(&spawner);
+    plan_worker(&spawner, json!({"agent": "codex"})).unwrap();
+    let mut runtime = spawner.runtime.lock().unwrap();
+    let on = json!({"op": "enable", "agent": "codex", "enabled": true});
+    assert!(runtime.set_auto_switch(serde_json::from_value(on).unwrap()));
+    let planned = |runtime: &Runtime| {
+        runtime
+            .planned_request(&spawner.actor, None, "codex", &format!("{mission}:fix"))
+            .unwrap()
+            .expect("the planned worker's start")
+            .target
+            .profile
+            .0
+    };
+    assert_eq!(planned(&runtime), "default");
+    runtime.ingest_usage(vec![AgentUsage {
+        agent: "codex".to_owned(),
+        limits: Cell::Reading {
+            value: LimitReading {
+                windows: vec![WindowReading {
+                    kind: WindowKind::FiveHour,
+                    scope: Scope::All,
+                    outcome: WindowOutcome::Open {
+                        used_percent: 100.0,
+                        resets_at_s: unix_milliseconds() / 1000 + 3_600,
+                    },
+                }],
+            },
+            freshness: Freshness::Fresh,
+            observed_at_ms: 0,
+        },
+        consumption: Cell::Unsupported,
+        profiles: Vec::new(),
+    }]);
+    assert_eq!(planned(&runtime), "p-work");
 }
 
 /// This machine's profile `p-work` now goes by `name`, or is gone for none.

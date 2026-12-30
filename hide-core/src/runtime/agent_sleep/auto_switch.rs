@@ -10,6 +10,10 @@
 //! none left the agent stands at its limit with `이어하기`, so no agent goes
 //! round its accounts for ever.
 //!
+//! A start nobody named an account for follows the same list: it goes to the
+//! account it would take while that has room, else to the next one that has
+//! (`start_with_room`).
+//!
 //! While it moves the row reads as an agent at work (`read_as_moving`), so a
 //! mission, an automation, a parent and the operator hear of no stop that ends
 //! by itself.
@@ -21,6 +25,7 @@ use serde_json::json;
 
 use super::super::{Runtime, unix_milliseconds};
 use super::switch::Began;
+use crate::launch::Request;
 use crate::model::{AgentTurnSnapshot, AskSubject, SidebarAgentSnapshot, TurnEnd, TurnPhase};
 use hide_agent_adapter::{AccountKey, ProfileId};
 
@@ -82,6 +87,7 @@ impl Runtime {
             "change": format!("{payload:?}"),
         }));
         self.persist_ui_state();
+        self.refresh_start_profiles();
         // An agent that stands at its limit now goes on, or stands again.
         self.refresh_agent_sleep_rows();
         let devices: Vec<String> = self
@@ -111,7 +117,7 @@ impl Runtime {
         let machine = device.unwrap_or(self.node.as_str());
         if stop.failed.is_some()
             || stop.elsewhere.is_empty()
-            || !self.switches_by_itself(agent)
+            || !self.switches_by_itself(&agent.agent_kind)
             || !self.device_answers(machine)
             || self.halted_panes().contains(&agent.pane_id)
         {
@@ -133,8 +139,8 @@ impl Runtime {
             .map(|to| (to.profile, to.name))
     }
 
-    fn switches_by_itself(&self, agent: &SidebarAgentSnapshot) -> bool {
-        hide_agent_adapter::adapter(&agent.agent_kind).is_some_and(|adapter| {
+    fn switches_by_itself(&self, kind: &str) -> bool {
+        hide_agent_adapter::adapter(kind).is_some_and(|adapter| {
             self.snapshot
                 .ui_state
                 .auto_switch
@@ -143,42 +149,96 @@ impl Runtime {
         })
     }
 
-    /// The profiles `agent` may go on in by itself, each with its account: the
-    /// one after its own first, then from the top of the list. An account is
-    /// kept out by any profile of it the operator kept out, and is known to be
-    /// signed out by its machine's list, or, the default one here, by Hide
-    /// AI's read.
-    fn accounts_after(&self, agent: &SidebarAgentSnapshot) -> Vec<NextAccount> {
-        let Some(kind) = hide_agent_adapter::adapter(&agent.agent_kind).map(|adapter| adapter.id)
+    /// `start` of an agent on `machine` that nobody named an account for, in
+    /// the account it takes while that has room, else in the next one that has,
+    /// for an agent the operator lets go on by itself. With none left, or
+    /// nothing read of the account, it stays: its limit moves it later.
+    pub(in crate::runtime) fn start_with_room(&self, machine: &str, start: Request) -> Request {
+        let kind = start.kind().to_owned();
+        let kind = kind.as_str();
+        let own = start
+            .profile()
+            .map_or_else(ProfileId::default_profile, |(id, _)| id);
+        if !self.switches_by_itself(kind) || !self.nearly_spent(machine, kind, &own.0) {
+            return start;
+        }
+        let profiles = self.listed_accounts(machine, kind);
+        let Some(account) = profiles
+            .iter()
+            .find(|(id, _)| *id == own.0)
+            .and_then(|(_, key)| key.clone())
         else {
+            return start;
+        };
+        self.next_accounts(machine, kind, profiles, account)
+            .into_iter()
+            .find(|to| !self.nearly_spent(machine, kind, &to.profile))
+            .map_or(start, |to| {
+                Request::new(kind, to.name.map(|name| (ProfileId(to.profile), name)))
+            })
+    }
+
+    /// Whether the account of `kind`'s profile `id` on `machine` is all but
+    /// used up, as its last read said. Only this machine's accounts are read.
+    fn nearly_spent(&self, machine: &str, kind: &str, id: &str) -> bool {
+        let profile = (id != crate::model::BUILT_IN_PROFILE).then_some(id);
+        machine == self.node.as_str()
+            && hide_agent_adapter::adapter(kind).is_some_and(|adapter| {
+                self.snapshot.usage.nearly_spent(
+                    adapter.engine_kind,
+                    profile,
+                    unix_milliseconds() / 1000,
+                )
+            })
+    }
+
+    /// The profiles `agent` may go on in by itself, each with its account.
+    fn accounts_after(&self, agent: &SidebarAgentSnapshot) -> Vec<NextAccount> {
+        let machine = crate::address::pane_device(&agent.pane_id).unwrap_or(self.node.as_str());
+        let (profiles, account) = self.agent_accounts(agent);
+        self.next_accounts(machine, &agent.agent_kind, profiles, account)
+    }
+
+    /// The profiles among `profiles`, `agent`'s on `machine`, that one in the
+    /// account `account` may go on in by itself: the one after its own first,
+    /// then from the top of the list. An account is kept out by any profile of
+    /// it the operator kept out, is known to be signed out by its machine's
+    /// list, or, the default one here, by Hide AI's read, and is no other when
+    /// it is signed in as the same one.
+    fn next_accounts(
+        &self,
+        machine: &str,
+        agent: &str,
+        profiles: Vec<(String, Option<AccountKey>)>,
+        account: AccountKey,
+    ) -> Vec<NextAccount> {
+        let Some(kind) = hide_agent_adapter::adapter(agent).map(|adapter| adapter.id) else {
             return Vec::new();
         };
         let settings = &self.snapshot.ui_state.auto_switch;
-        let device = crate::address::pane_device(&agent.pane_id);
-        let here = device.is_none();
-        let machine = device.unwrap_or(self.node.as_str());
-        let (profiles, account) = self.agent_accounts(agent);
+        let here = machine == self.node.as_str();
+        let own = profiles
+            .iter()
+            .position(|(_, key)| key.as_ref() == Some(&account));
+        let same = |id: &str| {
+            own.zip(self.machine_profiles(machine))
+                .is_some_and(|(own, listed)| listed.one_sign_in(kind, &profiles[own].0, id))
+        };
         let mut out: BTreeSet<AccountKey> = profiles
             .iter()
             .filter(|(id, _)| {
-                settings.skips(kind, id) || (here && self.default_signed_out(kind, id))
+                settings.skips(kind, id) || (here && self.default_signed_out(kind, id)) || same(id)
             })
             .filter_map(|(_, key)| key.clone())
             .collect();
-        let own = profiles
-            .iter()
-            .position(|(_, key)| key.as_ref() == Some(&account))
-            .map_or(0, |at| at + 1);
         out.insert(account);
-        let (before, after) = profiles.split_at(own);
+        let (before, after) = profiles.split_at(own.map_or(0, |at| at + 1));
         after
             .iter()
             .chain(before)
             .filter_map(|(id, key)| {
                 let account = key.clone().filter(|key| !out.contains(key))?;
-                let to = self
-                    .switch_profile_by_id(machine, &agent.agent_kind, id)
-                    .ok()?;
+                let to = self.switch_profile_by_id(machine, agent, id).ok()?;
                 Some(NextAccount {
                     profile: id.clone(),
                     name: to.map(|to| to.name),
@@ -208,7 +268,7 @@ impl Runtime {
 
     /// Whether every account `agent` may go on in by itself refused it too.
     pub(super) fn accounts_spent(&self, agent: &SidebarAgentSnapshot) -> bool {
-        self.switches_by_itself(agent)
+        self.switches_by_itself(&agent.agent_kind)
             && self
                 .auto_switch_tried
                 .get(&agent.pane_id)
