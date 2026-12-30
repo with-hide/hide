@@ -1852,6 +1852,13 @@ pub struct AccountRule {
     pub folder_trust_format: Option<TrustFormat>,
     /// Variables a profile's own environment may not set.
     pub forbid: Vec<String>,
+    /// Variables every start in an account of its own sets to one value
+    /// (`[account.set]`), such as the one that keeps its sign-in in the
+    /// account's folder.
+    pub set: Vec<(String, String)>,
+    /// Arguments every run in an account of its own starts with, for an agent
+    /// no variable moves: a word may end in `{account}`, the account's folder.
+    pub arguments: Vec<String>,
     pub login: Option<LoginRule>,
     pub sign_in: Option<SignInRule>,
     pub shared: Option<SharedRule>,
@@ -1990,6 +1997,10 @@ pub struct AccountFile {
     sign_in: Option<SignInRule>,
     #[serde(default)]
     shared: Option<SharedRule>,
+    #[serde(default)]
+    set: BTreeMap<String, String>,
+    #[serde(default)]
+    arguments: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2288,8 +2299,34 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
             ));
         }
     }
+    if file.by != By::Folder && !(file.set.is_empty() && file.arguments.is_empty()) {
+        return Err(fail(
+            ".set and .arguments are for an account that is a folder".into(),
+        ));
+    }
+    for (name, value) in &file.set {
+        let known = vars.iter().any(|var: &AccountVar| var.name == *name);
+        if known || !valid_variable(name) || reserved_variable(name) || value.is_empty() {
+            return Err(fail(format!(
+                ".set: {name:?} is not another variable of the agent's own with a value"
+            )));
+        }
+    }
+    for word in &file.arguments {
+        let plain = word.strip_suffix(ACCOUNT_PART).unwrap_or(word);
+        let ok = plain
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '='));
+        if word.is_empty() || !ok {
+            return Err(fail(format!(
+                ".arguments: {word:?} is not a plain word, or one that ends in {ACCOUNT_PART}"
+            )));
+        }
+    }
     Ok(AccountRule {
         by: file.by,
+        set: file.set.into_iter().collect(),
+        arguments: file.arguments,
         reason: file.reason,
         vars,
         paths,

@@ -255,7 +255,7 @@ pub(crate) fn observe_guidance(
                 // after it went missing or lost agy's trust writes it again.
                 Some(_)
                     if agent == GuidanceAgent::Antigravity
-                        && hide_agent_hooks::antigravity_trust::read_only_due(&target.home) =>
+                        && hide_agent_hooks::antigravity_trust::read_only_due(at) =>
                 {
                     Observed::Stale(Reason::new(
                         PartCause::AiFolder,

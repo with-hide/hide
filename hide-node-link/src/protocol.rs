@@ -533,7 +533,11 @@ use crate::error::HostError;
 /// 119: a profile's account shares the default one's rules, skills and
 /// commands (`ProfileOp::Share`, `ProfileOp::Add::shares`); a node on 118
 /// would leave them out unsaid, so it is refused at Hello and upgraded.
-pub const PROTOCOL_VERSION: u32 = 119;
+/// 120: agy keeps accounts of its own (`[account] arguments`), and a fork of
+/// one names the account its conversation is in (`AntigravityForkMark`,
+/// `AntigravityFork`); a node on 119 would start it in the default account
+/// and look for its fork there, so it is refused at Hello and upgraded.
+pub const PROTOCOL_VERSION: u32 = 120;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -1285,10 +1289,11 @@ pub enum Call {
     PromptFileRemove {
         start: String,
     },
-    /// What agy's index holds in `cwd` before Hide types `/fork` into a
-    /// pane that resumed `source`, an [`AntigravityForkMark`]
+    /// What agy's index in `account` holds in `cwd` before Hide types `/fork`
+    /// into a pane that resumed `source`, an [`AntigravityForkMark`]
     /// (`hide_session::antigravity::fork_mark`).
     AntigravityForkMark {
+        account: hide_agent_adapter::AccountKey,
         source: String,
         cwd: String,
     },
@@ -1296,6 +1301,7 @@ pub enum Call {
     /// `mark`, as an id, or `null` while agy has not written it
     /// (`hide_session::antigravity::forked`).
     AntigravityFork {
+        account: hide_agent_adapter::AccountKey,
         source: String,
         cwd: String,
         mark: AntigravityForkMark,

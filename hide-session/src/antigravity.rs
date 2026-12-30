@@ -13,10 +13,11 @@ use hide_agent_adapter::AccountKey;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
+use crate::account::{Accounts, Root};
 use crate::catalog::Catalog;
 use crate::label_owner::prove_file;
 use crate::links::Links;
-use crate::native_file::owner;
+use crate::native_file::{owner, root_holding};
 use crate::source::facts::Header;
 use crate::sqlite::SEARCH_ROWS;
 use crate::store::{Records, SessionFiles, Store};
@@ -46,27 +47,35 @@ const REASONS: crate::sqlite::Reasons = crate::sqlite::Reasons {
 
 pub(crate) static STORE: Store = Store {
     below_home: None,
-    checked_path: |root, path| checked_path(&root.anchor, path),
+    checked_path,
     locate,
     // agy finds a conversation by its id alone, in no folder of its cwd.
     proof: |accounts, path, reported_id, cwd| {
         prove_file(Agent::Antigravity, path, reported_id, |_| {
+            let accounts = accounts.ok_or_else(|| anyhow!(OUTSIDE))?;
+            let root = holding(accounts, path)?;
             owner(
-                header(path)?,
+                header(root, path)?,
                 cwd,
-                accounts,
+                Some(accounts),
                 directory_of(path),
-                |accounts, id, _| Ok(directory(accounts.home(), id)),
+                |_, id, _| Ok(root.place.join(id)),
             )
         })
     },
-    header: Some(|_, path| header(path)),
-    route: Some(|accounts, path, id, cwd| confirm_route(accounts.home(), path, id, cwd)),
+    header: Some(|accounts, path| header(holding(accounts, path)?, path)),
+    route: Some(|accounts, path, id, cwd| {
+        confirm_route(
+            holding(accounts, path).map_err(|_| anyhow!("session_route_unconfirmed"))?,
+            path,
+            id,
+            cwd,
+        )
+    }),
     activity: crate::session_activity::of_file,
-    // Its sessions stay in the default account: it keeps no profile account.
-    account: |_, _, _| Ok(AccountKey::Default),
+    account,
     records: Records::Lines,
-    catalog: Catalog::Folders(|root, since_unix_ms| worked_folders(&root.anchor, since_unix_ms)),
+    catalog: Catalog::Folders(worked_folders),
     links: Links::Files {
         depth: 0,
         files: SessionFiles::InEach(listed),
@@ -80,46 +89,57 @@ pub(crate) static STORE: Store = Store {
             // not place yet is still counted, under no project until it does. An
             // index that cannot be read now (agy holding it) refuses the read,
             // which the next pass repeats, rather than losing the project.
-            let cwd = checkout(accounts.home(), id).map_err(|IndexBusy| Refusal::Database)?;
+            let root = root_holding(accounts, agent, path).ok_or(Refusal::OutsideRoot)?;
+            let cwd = checkout(root, id).map_err(|IndexBusy| Refusal::Database)?;
             context.of_session(id, cwd.and_then(|cwd| cwd.to_str().map(str::to_owned)));
             Ok(Calls::in_records(agent))
         },
     })),
     // agy keeps a conversation's title in its index, not its transcript.
-    title: |_, _, path, _| title(path),
+    title: |accounts, _, path, _| title(holding(accounts, path).ok()?, path),
     unread_forms: &[],
     standing: None,
     subagents: None,
 };
 
-/// The folder of agy's conversation folders below the home: its account's
-/// `sessions` place. agy keeps no account of its own (`by = "none"`), so the
-/// place is the same below every home.
-fn sessions() -> &'static Path {
-    static SESSIONS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    SESSIONS.get_or_init(|| {
-        let adapter = hide_agent_adapter::AgentId::Antigravity.adapter();
-        adapter
-            .account_rule()
-            .and_then(|rule| {
-                hide_agent_adapter::default_folder(
-                    rule,
-                    hide_agent_adapter::AccountPath::Sessions,
-                    hide_agent_adapter::Os::current(),
-                )
-            })
-            .expect("agy's definition keeps its sessions below the home")
-            .iter()
-            .collect()
-    })
+const OUTSIDE: &str = "label_session_outside_roots";
+
+/// The account whose conversations `path` is one of.
+fn holding<'a>(accounts: &'a Accounts, path: &Path) -> Result<&'a Root> {
+    root_holding(accounts, Agent::Antigravity, path).ok_or_else(|| anyhow!(OUTSIDE))
 }
 
-/// agy's own folder below the home: the one its conversation folders sit in,
+/// agy's own folder in the account: the one its conversation folders sit in,
 /// beside its index and its conversation stores.
-fn app() -> &'static Path {
-    sessions()
+fn app(root: &Root) -> &Path {
+    root.place
         .parent()
         .expect("agy's conversation folders sit in its own folder")
+}
+
+/// The account that keeps conversation `id`, by its transcript; the default
+/// one while the node keeps no other.
+fn account(
+    accounts: &Accounts,
+    agent: Agent,
+    id: &str,
+) -> std::result::Result<AccountKey, ReadRefusal> {
+    if !valid_id(id) {
+        return Err("session_id_invalid".into());
+    }
+    if accounts.default_alone(agent)? {
+        return Ok(AccountKey::Default);
+    }
+    let mut keeping = accounts
+        .roots(agent)
+        .filter(|(_, root)| checked_path(root, &transcript(&root.place, id)).is_ok());
+    let (key, _) = keeping
+        .next()
+        .ok_or_else(|| ReadRefusal::from(crate::RootRefusal::Missing.reason()))?;
+    if keeping.next().is_some() {
+        return Err(crate::session_account::AMBIGUOUS.into());
+    }
+    Ok(key.clone())
 }
 
 /// agy names a conversation by a lowercase UUID.
@@ -134,13 +154,12 @@ pub fn valid_id(id: &str) -> bool {
         })
 }
 
-/// The transcript of conversation `id`, built from the id alone.
-pub fn transcript(home: &Path, id: &str) -> PathBuf {
-    transcript_in(directory(home, id))
-}
-
-fn transcript_in(folder: PathBuf) -> PathBuf {
-    TRANSCRIPT.iter().fold(folder, |path, name| path.join(name))
+/// The transcript of conversation `id` below `sessions`, an account's
+/// `sessions` place, built from the id alone.
+pub fn transcript(sessions: &Path, id: &str) -> PathBuf {
+    TRANSCRIPT
+        .iter()
+        .fold(sessions.join(id), |path, name| path.join(name))
 }
 
 /// The session file a listing of agy's conversations folder takes for
@@ -180,27 +199,16 @@ fn id_of(path: &Path) -> Option<&str> {
         .filter(|id| valid_id(id))
 }
 
-/// Conversation `id`'s own folder.
-fn directory(home: &Path, id: &str) -> PathBuf {
-    home.join(sessions()).join(id)
-}
-
 /// The conversation folder a transcript path lies in.
 fn directory_of(path: &Path) -> Option<&Path> {
     path.ancestors().nth(TRANSCRIPT.len())
 }
 
-/// The home folder a transcript path lies in.
-fn home_of(path: &Path) -> Option<&Path> {
-    path.ancestors()
-        .nth(TRANSCRIPT.len() + 1 + sessions().components().count())
-}
-
 /// `path` resolved, refused unless it is exactly a conversation's
-/// transcript under agy's folder with no link anywhere below the home.
-fn checked_path(home: &Path, path: &Path) -> std::result::Result<PathBuf, crate::RootRefusal> {
-    let checked = crate::native_file::checked_path_under(home, sessions(), path)?;
-    let root = hide_platform::fs::identity::canonical(home.join(sessions()))
+/// transcript of the account with no link anywhere below its anchor.
+fn checked_path(root: &Root, path: &Path) -> std::result::Result<PathBuf, crate::RootRefusal> {
+    let checked = crate::native_file::checked_below(root, path)?;
+    let root = hide_platform::fs::identity::canonical(&root.place)
         .map_err(|_| crate::RootRefusal::Outside)?;
     let relative = checked
         .strip_prefix(root)
@@ -266,13 +274,13 @@ fn to_row((id, uris, parent, title): Columns) -> Option<Row> {
 }
 
 fn with_index<T>(
-    home: &Path,
+    root: &Root,
     read: impl FnOnce(&Connection) -> T,
 ) -> std::result::Result<T, ReadRefusal> {
     crate::sqlite::with_read(
-        home,
-        app(),
-        &home.join(app()).join(DATABASE),
+        &root.anchor,
+        root.suffix().parent().expect("agy's own folder"),
+        &app(root).join(DATABASE),
         &REASONS,
         SQL_STEPS,
         read,
@@ -280,8 +288,8 @@ fn with_index<T>(
 }
 
 /// Conversation `id`'s row, `None` when the index has none for this app.
-pub(crate) fn row(home: &Path, id: &str) -> Result<Option<Row>> {
-    let found = with_index(home, |db| {
+fn row(root: &Root, id: &str) -> Result<Option<Row>> {
+    let found = with_index(root, |db| {
         db.query_row(
             &format!(
                 "SELECT {COLUMNS} FROM conversation_summaries \
@@ -311,25 +319,18 @@ struct IndexBusy;
 /// for `id`, or a row whose workspace Hide cannot place, since none of those
 /// changes by reading again; [`IndexBusy`] only for a read that may succeed
 /// next time.
-fn checkout(home: &Path, id: &str) -> std::result::Result<Option<PathBuf>, IndexBusy> {
-    let found = crate::sqlite::with_read(
-        home,
-        app(),
-        &home.join(app()).join(DATABASE),
-        &REASONS,
-        SQL_STEPS,
-        |db| {
-            db.query_row(
-                &format!(
-                    "SELECT {COLUMNS} FROM conversation_summaries \
-                     WHERE conversation_id = ?1 AND app_data_dir = '{APP}'"
-                ),
-                rusqlite::params![id, COLUMN_LIMIT_BYTES],
-                read_row,
-            )
-            .optional()
-        },
-    );
+fn checkout(root: &Root, id: &str) -> std::result::Result<Option<PathBuf>, IndexBusy> {
+    let found = with_index(root, |db| {
+        db.query_row(
+            &format!(
+                "SELECT {COLUMNS} FROM conversation_summaries \
+                 WHERE conversation_id = ?1 AND app_data_dir = '{APP}'"
+            ),
+            rusqlite::params![id, COLUMN_LIMIT_BYTES],
+            read_row,
+        )
+        .optional()
+    });
     match found.and_then(|row| row.map_err(|error| crate::sqlite::refusal(&REASONS, &error))) {
         Ok(columns) => Ok(columns.and_then(to_row).map(|row| row.cwd)),
         Err(ReadRefusal::InMotion(_)) => Err(IndexBusy),
@@ -339,9 +340,9 @@ fn checkout(home: &Path, id: &str) -> std::result::Result<Option<PathBuf>, Index
 
 /// The newest conversation the operator started in `cwd` (canonical),
 /// among the newest rows the index holds.
-fn newest_root(home: &Path, cwd: &Path) -> Result<Option<Row>> {
+fn newest_root(root: &Root, cwd: &Path) -> Result<Option<Row>> {
     let rows =
-        with_index(home, roots)?.map_err(|error| crate::sqlite::refusal(&REASONS, &error))?;
+        with_index(root, roots)?.map_err(|error| crate::sqlite::refusal(&REASONS, &error))?;
     Ok(in_checkout(rows, cwd).next())
 }
 
@@ -357,14 +358,22 @@ pub struct ForkMark {
     pub steps: i64,
 }
 
+/// The account a fork is read in: the one `accounts` reads agy in
+/// ([`Accounts::reading`]).
+fn forking(accounts: &Accounts) -> std::result::Result<&Root, ReadRefusal> {
+    accounts
+        .root(Agent::Antigravity)
+        .ok_or_else(|| crate::account::ACCOUNT_UNREGISTERED.into())
+}
+
 /// [`ForkMark`] for `source` in `cwd`; `session_route_missing` when agy's
 /// index has no row for `source`.
 pub fn fork_mark(
-    home: &Path,
+    accounts: &Accounts,
     source: &str,
     cwd: &Path,
 ) -> std::result::Result<ForkMark, ReadRefusal> {
-    let (steps, rows) = with_index(home, |db| -> rusqlite::Result<_> {
+    let (steps, rows) = with_index(forking(accounts)?, |db| -> rusqlite::Result<_> {
         let steps: Option<i64> = db
             .query_row(
                 &format!(
@@ -392,7 +401,7 @@ pub fn fork_mark(
 /// prompt; a new conversation or another fork with more steps is not it. `None` while no such row is written; more than one
 /// is refused, since Hide could not tell which one is its fork.
 pub fn forked(
-    home: &Path,
+    accounts: &Accounts,
     source: &str,
     cwd: &Path,
     mark: &ForkMark,
@@ -402,7 +411,7 @@ pub fn forked(
     if mark.known.len() > SEARCH_ROWS as usize {
         return Err("antigravity_fork_mark_invalid".into());
     }
-    let rows = with_index(home, |db| -> rusqlite::Result<_> {
+    let rows = with_index(forking(accounts)?, |db| -> rusqlite::Result<_> {
         let mut statement = db.prepare(&format!(
             "SELECT {COLUMNS} FROM conversation_summaries \
              WHERE app_data_dir = '{APP}' AND coalesce(parent_conversation_id, '') = '' \
@@ -445,13 +454,13 @@ fn roots(db: &Connection) -> rusqlite::Result<Vec<Columns>> {
 /// worked in (`SessionCatalog::worked_folders`). No index means no folders;
 /// an index Hide cannot read answers why.
 fn worked_folders(
-    home: &Path,
+    root: &Root,
     since_unix_ms: u64,
 ) -> std::result::Result<Vec<(PathBuf, u64)>, String> {
-    if crate::sqlite::absent(&home.join(app()).join(DATABASE)) {
+    if crate::sqlite::absent(&app(root).join(DATABASE)) {
         return Ok(Vec::new());
     }
-    let rows = with_index(home, roots)
+    let rows = with_index(root, roots)
         .map_err(String::from)?
         .map_err(|error| String::from(crate::sqlite::refusal(&REASONS, &error)))?;
     Ok(rows
@@ -459,7 +468,7 @@ fn worked_folders(
         .filter_map(to_row)
         .filter(|row| valid_id(&row.id))
         .filter_map(|row| {
-            let changed = std::fs::metadata(transcript(home, &row.id))
+            let changed = std::fs::metadata(transcript(&root.place, &row.id))
                 .and_then(|metadata| metadata.modified())
                 .ok()?
                 .duration_since(std::time::UNIX_EPOCH)
@@ -481,10 +490,9 @@ fn in_checkout(rows: Vec<Columns>, cwd: &Path) -> impl Iterator<Item = Row> + '_
 
 /// The id and checkout of the conversation whose transcript is `path`,
 /// refused for a subagent's conversation: it is never an operator's session.
-fn header(path: &Path) -> Result<Header> {
+fn header(root: &Root, path: &Path) -> Result<Header> {
     let id = id_of(path).ok_or_else(|| anyhow!("label_session_id_invalid"))?;
-    let home = home_of(path).ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
-    let row = row(home, id)?.ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
+    let row = row(root, id)?.ok_or_else(|| anyhow!("label_session_metadata_unconfirmed"))?;
     if !row.parent.is_empty() {
         return Err(anyhow!("label_session_not_root"));
     }
@@ -496,22 +504,22 @@ fn header(path: &Path) -> Result<Header> {
 }
 
 /// The title agy gave conversation `id`, if its index row has one.
-fn title(path: &Path) -> Option<String> {
+fn title(root: &Root, path: &Path) -> Option<String> {
     let id = id_of(path)?;
-    row(home_of(path)?, id).ok().flatten()?.title
+    row(root, id).ok().flatten()?.title
 }
 
 /// `agy --conversation <id>` resumes the conversation agy stores under that
 /// id wherever it was started, so the route holds when this transcript is
 /// that conversation's, its row names `cwd`, and agy still has its store.
-fn confirm_route(home: &Path, path: &Path, id: &str, cwd: &Path) -> Result<()> {
-    let checked = checked_path(home, path).map_err(|_| anyhow!("session_route_unconfirmed"))?;
+fn confirm_route(root: &Root, path: &Path, id: &str, cwd: &Path) -> Result<()> {
+    let checked = checked_path(root, path).map_err(|_| anyhow!("session_route_unconfirmed"))?;
     if id_of(&checked) != Some(id) {
         return Err(anyhow!("session_route_missing"));
     }
     // Meeting agy writing its index proves nothing about the route, so the
     // caller may read again; every other refusal leaves it unconfirmed.
-    let row = row(home, id)
+    let row = row(root, id)
         .map_err(|error| match ReadRefusal::of(&error) {
             motion @ ReadRefusal::InMotion(_) => anyhow::Error::new(motion),
             ReadRefusal::Refused(_) => anyhow!("session_route_unconfirmed"),
@@ -529,10 +537,7 @@ fn confirm_route(home: &Path, path: &Path, id: &str, cwd: &Path) -> Result<()> {
     if !same(&row.cwd, cwd) {
         return Err(anyhow!("session_route_unconfirmed"));
     }
-    let store = home
-        .join(app())
-        .join("conversations")
-        .join(format!("{id}.db"));
+    let store = app(root).join("conversations").join(format!("{id}.db"));
     if !std::fs::symlink_metadata(store).is_ok_and(|metadata| metadata.is_file()) {
         return Err(anyhow!("session_route_missing"));
     }
@@ -542,12 +547,14 @@ fn confirm_route(home: &Path, path: &Path, id: &str, cwd: &Path) -> Result<()> {
 /// The transcript of the reported conversation, or with none reported the
 /// newest one the operator started in `cwd`.
 fn locate(
-    accounts: &crate::Accounts,
+    accounts: &Accounts,
     identity: Option<&crate::SessionIdentity>,
     cwd: Option<&str>,
     budget: &mut DiscoveryBudget,
 ) -> crate::Result<PathBuf> {
-    let home = accounts.home();
+    let root = accounts
+        .root(Agent::Antigravity)
+        .ok_or(SessionError::SessionFileMissing)?;
     budget.directory()?;
     let cwd = cwd.ok_or(SessionError::CwdUnavailable)?;
     let id = match identity {
@@ -559,13 +566,13 @@ fn locate(
         None => {
             let expected = hide_platform::fs::identity::canonical(Path::new(cwd))
                 .map_err(|_| SessionError::CwdUnavailable)?;
-            newest_root(home, &expected)
+            newest_root(root, &expected)
                 .map_err(|error| SessionError::unproven(&error))?
                 .ok_or(SessionError::SessionFileMissing)?
                 .id
         }
     };
-    let path = transcript(home, &id);
+    let path = transcript(&root.place, &id);
     crate::confirm_session_file(accounts, Agent::Antigravity, &path, Some(&id), Some(cwd))
         .map_err(|error| SessionError::unproven(&error))?;
     Ok(path)
@@ -749,13 +756,11 @@ mod tests {
     }
 
     #[test]
-    fn a_transcript_path_names_its_conversation_and_home() {
-        let home = Path::new("/home/me");
+    fn a_transcript_path_names_its_conversation() {
+        let sessions = Path::new("/home/me/.gemini/antigravity-cli/brain");
         let id = "7956974a-cd2e-41c0-bd3b-4c12822badd5";
-        let path = transcript(home, id);
-        assert_eq!(id_of(&path), Some(id));
-        assert_eq!(home_of(&path), Some(home));
-        assert_eq!(id_of(&transcript(home, "not-a-uuid")), None);
+        assert_eq!(id_of(&transcript(sessions, id)), Some(id));
+        assert_eq!(id_of(&transcript(sessions, "not-a-uuid")), None);
     }
 
     #[test]
@@ -801,10 +806,12 @@ mod tests {
     fn a_route_read_that_meets_agy_writing_its_index_is_in_motion() {
         let home = tempfile::tempdir().unwrap();
         let id = "7956974a-cd2e-41c0-bd3b-4c12822badd5";
-        let path = transcript(home.path(), id);
+        let accounts = Accounts::new(home.path());
+        let root = accounts.root(Agent::Antigravity).unwrap();
+        let path = transcript(&root.place, id);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"").unwrap();
-        let index = home.path().join(app()).join(DATABASE);
+        let index = app(root).join(DATABASE);
         Connection::open(&index)
             .unwrap()
             .execute_batch(include_str!(
@@ -816,7 +823,7 @@ mod tests {
             b"agy writing its index",
         )
         .unwrap();
-        let refused = confirm_route(home.path(), &path, id, home.path()).unwrap_err();
+        let refused = confirm_route(root, &path, id, home.path()).unwrap_err();
         assert_eq!(
             ReadRefusal::of(&refused),
             ReadRefusal::InMotion(REASONS.busy)

@@ -246,11 +246,13 @@ const AGENTS: [Agent; 8] = [
             At::None,
         ],
     },
+    // No variable of agy's moves its folder: the one here is Hide's, and an
+    // argument moves it (`agy_starts_in_its_account_by_an_argument`).
     Agent {
         kind: "antigravity",
-        by: By::None,
-        vars: &[],
-        forbid: &[],
+        by: By::Folder,
+        vars: &[("AGY_ACCOUNT_DIR", "")],
+        forbid: &["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"],
         windows: ".gemini/config",
         default: [
             At::Home(".gemini/config/hooks.json"),
@@ -259,14 +261,25 @@ const AGENTS: [Agent; 8] = [
             At::Home(".gemini/config/skills"),
             At::Home(".gemini/antigravity-cli/settings.json"),
             At::Home(".gemini/antigravity-cli/brain"),
-            At::None,
+            At::Home(".gemini/antigravity-cli/antigravity-oauth-token"),
             At::Home(".gemini/config"),
             At::None,
             At::Home(".gemini/config/mcp_config.json"),
             At::None,
         ],
-        // agy has no profile of its own account (D-14).
-        profile: [At::None; 11],
+        profile: [
+            At::Account("config/hooks.json"),
+            At::None,
+            At::None,
+            At::Account("config/skills"),
+            At::Account("antigravity-cli/settings.json"),
+            At::Account("antigravity-cli/brain"),
+            At::Account("antigravity-cli/antigravity-oauth-token"),
+            At::Account("config"),
+            At::None,
+            At::Account("config/mcp_config.json"),
+            At::None,
+        ],
     },
     // Its folder is in the local application data on Windows
     // (`_platform_default_hermes_home`, 1.1.1).
@@ -478,6 +491,12 @@ fn a_profile_of_its_own_account_sets_its_variables_and_reads_there() {
                 ((*var).to_owned(), value)
             })
             .collect();
+        if agent.kind == "antigravity" {
+            env.push((
+                "AGY_CLI_FORCE_FILE_TOKEN_STORAGE".to_owned(),
+                "1".to_owned(),
+            ));
+        }
         env.push(("EXTRA".to_owned(), "1".to_owned()));
         assert_eq!(account.env, env, "{}", agent.kind);
         for (path, at) in AccountPath::ALL.into_iter().zip(agent.profile) {
@@ -679,15 +698,7 @@ fn each_agent_refuses_an_account_it_cannot_run_in() {
                     Refusal::AccountKind { by: By::Name }
                 );
             }
-            By::None => {
-                let refusal = refused(AccountRef::Folder(
-                    absolute("/accounts/agy").to_string_lossy().into_owned(),
-                ));
-                assert!(
-                    matches!(&refusal, Refusal::AccountUnsupported { reason } if reason.contains("HOME")),
-                    "{refusal:?}"
-                );
-            }
+            By::None => unreachable!("every built-in agent keeps its accounts apart"),
         }
     }
     // The default place itself, spelled with or without a final separator.
@@ -713,6 +724,29 @@ fn each_agent_refuses_an_account_it_cannot_run_in() {
             );
         }
     }
+}
+
+/// agy runs in an account by an argument before any other, with its sign-in
+/// kept in the account's folder; the default account starts as it always has.
+#[test]
+fn agy_starts_in_its_account_by_an_argument() {
+    let folder = absolute("/accounts/agy").to_string_lossy().into_owned();
+    let of = |account: Option<AccountRef>| {
+        let profile = profile("antigravity", account, &[]);
+        resolve(builtin("antigravity").unwrap(), &profile, &node()).unwrap()
+    };
+    let own = of(Some(AccountRef::Folder(folder.clone())));
+    assert_eq!(own.arguments, [format!("--gemini_dir={folder}")]);
+    let variables = [
+        ("AGY_ACCOUNT_DIR".to_owned(), folder),
+        (
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE".to_owned(),
+            "1".to_owned(),
+        ),
+    ];
+    assert_eq!(own.env, variables);
+    let default = of(None);
+    assert!(default.arguments.is_empty() && default.env.is_empty());
 }
 
 /// The variables a profile may add (D-29), for every agent: none of the

@@ -179,6 +179,9 @@ pub enum Place {
 pub struct Account {
     pub key: AccountKey,
     pub env: Vec<(String, String)>,
+    /// The words the agent's program starts with in this account, before any
+    /// other: none for the default one.
+    pub arguments: Vec<String>,
     paths: BTreeMap<AccountPath, Place>,
 }
 
@@ -193,6 +196,16 @@ impl Account {
 
     pub fn place(&self, feature: AccountPath) -> &Place {
         self.paths.get(&feature).unwrap_or(&Place::Absent)
+    }
+
+    /// The folder an account of a profile is: the one the profile names, which
+    /// holds the agent's own folder ([`AccountPath::State`]) or is it. The
+    /// agent's own folder where none was named, as in the default account.
+    pub fn folder(&self) -> Option<&Path> {
+        match &self.key {
+            AccountKey::Folder(folder) => Some(Path::new(folder)),
+            AccountKey::Default | AccountKey::Name(_) => self.path(AccountPath::State),
+        }
     }
 }
 
@@ -459,6 +472,15 @@ pub fn resolve_rule(
         (Some(account), _) => Some(account.clone()),
         (None, inherited) => inherited.transpose()?,
     };
+    let mut arguments = Vec::new();
+    if let (Some(rule), Some(Checked::Folder(folder))) = (rule, &account) {
+        env.extend(rule.set.iter().cloned());
+        let word = |word: &String| match word.strip_suffix(ACCOUNT_PART) {
+            Some(before) => format!("{before}{folder}"),
+            None => word.clone(),
+        };
+        arguments.extend(rule.arguments.iter().map(word));
+    }
     env.extend(checked_env(rule, &profile.env, node.os)?);
     let mut paths = BTreeMap::new();
     for feature in AccountPath::ALL {
@@ -475,7 +497,12 @@ pub fn resolve_rule(
         };
         paths.insert(feature, place);
     }
-    Ok(Account { key, env, paths })
+    Ok(Account {
+        key,
+        env,
+        arguments,
+        paths,
+    })
 }
 
 /// Where the agent puts `var`'s folder on `os` when the variable is unset.
@@ -599,6 +626,7 @@ fn checked_env(
             rule.vars
                 .iter()
                 .map(|var| var.name.as_str())
+                .chain(rule.set.iter().map(|(name, _)| name.as_str()))
                 .chain(rule.forbid.iter().map(String::as_str))
         })
         .collect();

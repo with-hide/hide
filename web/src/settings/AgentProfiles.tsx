@@ -321,7 +321,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
         onClose={() => { end(); close(); }}
         onManual={() => { end(); openAdd(open.agent); }}
         onAgain={() => startSignIn(open.agent)}
-        onSubmit={() => slot?.folder && send({ ...addChange(open.agent, shown.way, { name, account: slot.folder, program: "", env: [] }), shares: canShare(open.agent) && open.shares })}
+        onSubmit={() => slot?.folder && send({ ...addChange(open.agent, { name, account: slot.folder, program: "", env: [] }), shares: canShare(open.agent) && open.shares })}
       />
     );
   } else if (open && open.kind !== "sign_in" && shown && (open.kind === "add" || profile)) {
@@ -363,7 +363,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
           onChooseFolder={() => void chooseFolder()}
           onDraft={(draft) => setOpen((now) => (now && now.kind !== "delete" && now.kind !== "sign_in" ? { ...now, draft } : now))}
           onCommit={(draft) => editing && commit(editing.id, editing.saved, draft)}
-          onSubmit={() => send(addChange(open.agent, shown.way, open.draft))}
+          onSubmit={() => send(addChange(open.agent, open.draft))}
           switchedTo={editing && autoSwitch(open.agent)?.on ? !autoSwitch(open.agent)?.skipped(editing.id) : undefined}
           onSwitchedTo={(on) => editing && actions.skipAutoSwitch(open.agent, editing.id, !on)}
           shares={canShare(open.agent) && profile?.account ? profile.shares : undefined}

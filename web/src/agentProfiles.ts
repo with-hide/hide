@@ -235,8 +235,8 @@ function draftEnv(draft: ProfileDraft): [string, string][] {
 
 const blank = (text: string) => text.trim() || null;
 
-export function addChange(kind: string, way: ProfileAccountWay, draft: ProfileDraft): Extract<ProfileChange, { op: "add" }> {
-  return { op: "add", kind, name: draft.name.trim(), account: way === "none" ? null : blank(draft.account), program: blank(draft.program), env: draftEnv(draft) };
+export function addChange(kind: string, draft: ProfileDraft): Extract<ProfileChange, { op: "add" }> {
+  return { op: "add", kind, name: draft.name.trim(), account: blank(draft.account), program: blank(draft.program), env: draftEnv(draft) };
 }
 
 export function editChange(id: string, draft: ProfileDraft): ProfileChange {

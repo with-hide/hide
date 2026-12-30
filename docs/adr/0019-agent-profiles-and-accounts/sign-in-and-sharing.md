@@ -6,14 +6,15 @@
 ## An account made by its own sign-in
 
 A definition's `[account.sign_in]` says how the agent signs a new account in without its own screen: `run`, its arguments that open the page and wait; `without`, the variables of the operator's terminal it runs without, since they would keep the sign-in elsewhere (Claude Code's `CLAUDE_SECURESTORAGE_CONFIG_DIR` names the keychain item, so a new sign-in would replace the one in use); `browser_variable`, for an agent that hands its page to the program `BROWSER` names; and `who`, where the account's login file says whose it is (`id`, the values that together tell two accounts apart, and `name`, the email the operator knows it by, read under `/claims` when they stand in a signed token).
-Claude Code, Codex and Grok have one; another agent gets one once its own sign-in was measured.
-`run` is left out for an agent whose page never comes back to it (Grok's device code): `elsewhere` is its way on every machine, and no browser opens before the window's press.
+Claude Code, Codex, Grok and agy have one; another agent gets one once its own sign-in was measured.
+`run` is left out for an agent whose page never comes back to it (Grok's device code, agy's code to paste): `elsewhere` is its way on every machine, and no browser opens before the window's press.
 
-`elsewhere` is the same for an operator who sits at another machine: its own `run`, and `pasted_code_has`, what stands inside a whole code of a page that gives one (Claude Code's `#`); without it the agent prints the code its page asks for (Codex's `--device-auth`).
+`elsewhere` is the same for an operator who sits at another machine: its own `run`, and `pasted_code_has`, what stands inside a whole code of a page that gives one (Claude Code's `#`, agy's `/`, which the address of its last page has too); without it the agent prints the code its page asks for (Codex's `--device-auth`).
 
 The node runs it (`Call::AccountSignIn`, protocol 117, `hide-host/src/account_sign_in.rs`) in a new private folder under `~/.hide/accounts/<agent>` (`hide_kit::layout::accounts`), one at a time, for at most ten minutes, reporting at least once a second; a report answered with false, or the node's end, ends the agent's whole process tree.
 An agent with `run` opens the browser itself. On macOS and Linux a script of the folder stands in `BROWSER`, which keeps the address for the window to copy and then opens it: the address Claude Code prints is another one, which wants a code pasted back.
-Two sign-ins are one account when every `id` is the same: Claude Code's person and organization, since a limit is one organization's, Codex's team and email, since a team's id is every member's, and Grok's person and team, read in the first scope of its file that names a person (`/*/`). An account with no team or organization is known by its person alone.
+Two sign-ins are one account when every `id` is the same: Claude Code's person and organization, since a limit is one organization's, Codex's team and email, since a team's id is every member's, and Grok's person and team, read in the first scope of its file that names a person (`/*/`), and agy's email. An account with no team or organization is known by its person alone.
+agy's default account keeps its sign-in in the keychain, which Hide does not read, so the same Google account signed in again is not known for it.
 
 The folder carries a mark until a profile names it, and only a marked folder that no profile names, by whatever spelling, is ever removed, with Claude Code's keychain item for that folder first (`login::forget`).
 The agent's own sign-out is never run: it ends the sign-in at the provider too, and nobody measured whether that ends another sign-in of the same account, such as the one the operator works in.

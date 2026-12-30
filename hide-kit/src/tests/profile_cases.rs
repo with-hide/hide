@@ -1044,6 +1044,69 @@ fn a_profile_account_trust_that_could_not_go_stays_owned_until_a_later_pass_take
     assert_eq!(recorded_targets(&fixture), Value::Null);
 }
 
+/// An agent whose folder trust Hide writes itself keeps it in its account's
+/// folder, wherever below it the file is (agy's is beside the folder of its
+/// hook): Hide writes it there and takes it out again, and writes nothing in
+/// a folder there that others can change.
+#[test]
+fn a_folder_is_trusted_and_let_go_in_a_profile_account_of_each_agent() {
+    use hide_agent_hooks::account::AccountAt;
+    use hide_agent_hooks::folder_trust::{self, Agent, Tools};
+    for (agent, kind) in [
+        (Agent::ClaudeCode, "claude-code"),
+        (Agent::Antigravity, "antigravity"),
+        (Agent::Grok, "grok"),
+        (Agent::Pi, "pi"),
+    ] {
+        let fixture = Fixture::new();
+        let home = fixture.home().to_path_buf();
+        let folder = fixture.root.join("accounts/work");
+        let profile = Profile {
+            kind: kind.to_owned(),
+            ..claude("p-work", &folder.display().to_string())
+        };
+        added(&fixture, &profile);
+        crate::trust_writable(&home, &profile).unwrap();
+        let account = hide_agent_adapter::adapter(kind)
+            .unwrap()
+            .resolve(
+                &profile,
+                &hide_agent_adapter::NodeEnv::new(Some(home.clone())),
+            )
+            .unwrap();
+        let at = AccountAt::Account {
+            home: &home,
+            account: &account,
+        };
+        let automations = fixture.root.join("automations");
+        let folder_of_a_run = automations.join("run");
+        std::fs::create_dir_all(&folder_of_a_run).unwrap();
+        folder_trust::trust_started_folder(
+            agent,
+            at,
+            &folder_of_a_run,
+            &automations,
+            Tools::none(),
+        )
+        .unwrap();
+        assert!(
+            agent.settings_path(at).starts_with(&folder) && agent.settings_path(at).is_file(),
+            "{kind}"
+        );
+        let taken = folder_trust::forget_account(agent, &home, &account, Tools::none()).unwrap();
+        assert_eq!(taken, 1, "{kind}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = agent.settings_path(at);
+            let beside = file.parent().unwrap();
+            std::fs::set_permissions(beside, std::fs::Permissions::from_mode(0o777)).unwrap();
+            let refused = crate::trust_writable(&home, &profile).unwrap_err();
+            assert!(refused.contains("another account"), "{kind}: {refused}");
+        }
+    }
+}
+
 #[test]
 fn a_profile_account_whose_trust_file_leads_out_of_it_is_refused_a_trust() {
     let mut fixture = Fixture::new();

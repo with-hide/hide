@@ -1442,7 +1442,7 @@
       "fork": true,
       "title": true,
       "usage": true,
-      "profile": false
+      "profile": true
     },
     "letter": "bell",
     "busy_letter": [
@@ -1644,13 +1644,15 @@
       }
     ],
     "stop_observer": null,
-    "account_vars": [],
+    "account_vars": [
+      "AGY_ACCOUNT_DIR"
+    ],
     "input": [
       "typed"
     ],
     "wake": "pane",
     "title": "automatic",
-    "request_budget": 24,
+    "request_budget": 33,
     "fake_home": {
       "status": "exception",
       "auto_update": {

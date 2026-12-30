@@ -139,7 +139,7 @@ pub fn discard(env: &Env, kind: &str, folder: &str) -> HostResult<()> {
 /// `account` is a profile's: whatever happens to the profile later, its folder
 /// is the operator's.
 pub(crate) fn named(account: &Account) {
-    let Some(folder) = account.path(AccountPath::State) else {
+    let Some(folder) = account.folder() else {
         return;
     };
     match std::fs::remove_file(folder.join(MARK)) {
@@ -246,7 +246,8 @@ fn run(
     };
     let account = account_at(agent, home, &folder).map_err(|error| io("account", &error))?;
     let mut command = Command::new(&program.file);
-    command.args(&program.leading).args(arguments);
+    command.args(&program.leading).args(&account.arguments);
+    command.args(arguments);
     command.envs(environment.iter().map(|(name, value)| (name, value)));
     command.envs(account.env.iter().map(|(name, value)| (name, value)));
     for name in &agent.rule.without {
@@ -556,9 +557,8 @@ fn signed_in(agent: &Agent, account: &Account) -> ProfileLogin {
 /// its path is spelled. One that cannot be told apart is not left.
 fn is_left(folder: &Path, known: &[Known]) -> bool {
     let runs_there = |(_, account): &Known| {
-        let state = account.path(AccountPath::State);
-        state.is_some_and(|state| {
-            match hide_platform::fs::identity::same_file(state, folder) {
+        account.folder().is_some_and(|own| {
+            match hide_platform::fs::identity::same_file(own, folder) {
                 Ok(same) => same,
                 // A profile's folder that is gone is no other one.
                 Err(error) => error.kind() != std::io::ErrorKind::NotFound,
@@ -784,6 +784,23 @@ esac"#;
         assert!(!is_left(&folder, &fixture.known(&[&folder])));
         named(&fixture.known(&[&folder])[1].1);
         assert!(!is_left(&folder, &fixture.known(&[])));
+    }
+
+    /// The folder is the account's whatever the agent keeps in it: agy's own is
+    /// one below, and an account a profile runs in is never a leftover.
+    #[test]
+    fn an_account_a_profile_runs_in_is_no_leftover_for_any_agent() {
+        for kind in ["claude-code", "codex", "grok", "antigravity"] {
+            let fixture = Fixture::new(kind, "");
+            let folder = hide_kit::layout::accounts(&fixture.home(), kind).join("work");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(MARK), "").unwrap();
+            assert!(is_left(&folder, &fixture.known(&[])), "{kind}");
+            let known = fixture.known(&[&folder]);
+            assert!(!is_left(&folder, &known), "{kind}");
+            named(&known[1].1);
+            assert!(!folder.join(MARK).exists(), "{kind}");
+        }
     }
 
     /// An account the machine has, the agent's own here, is named and not made
