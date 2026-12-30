@@ -21,7 +21,8 @@ fn event(kind: &str, payload: serde_json::Value) -> Vec<u8> {
 }
 
 /// The two-tab session with t1 in front, and, when `seq` is given, an
-/// idle Claude agent in t2 that the engine lists with that state sequence.
+/// idle Claude agent in t2 that the engine lists as that run, at that state
+/// sequence.
 fn session(seq: Option<u64>) -> SessionSnapshotPayload {
     session_in(CHECKOUT, seq)
 }
@@ -33,7 +34,7 @@ fn session_in(path: &str, seq: Option<u64>) -> SessionSnapshotPayload {
         let owned: SessionSnapshotPayload =
             crate::sidebar::owned_label_fixture(serde_json::json!({"agents": [{
                 "id": "reviewer", "pane_id": SLEEPER, "agent": "claude",
-                "agent_status": "idle", "state_change_seq": seq, "cwd": path,
+                "agent_status": "idle", "run": seq, "state_change_seq": seq, "cwd": path,
                 "agent_session": {"kind": "id", "value": "11111111-2222-3333-4444-555555555555"},
                 "tokens": {"task": "Review the parser"}
             }]}))
@@ -3091,13 +3092,17 @@ fn a_woken_pane_of_another_conversation_inherits_nothing_and_the_registration_en
 }
 
 // 2026-11-14: an ask the operator had read rose to the top of 내 차례 when
-// its agent slept, with a desktop notice, as if it had just asked. The end
-// reads the engine itself, and its sequence was ahead of the turn the
-// operator had read; the sleeping row carried that sequence, so the read axis
-// took the sleep for a new turn. The row keeps the turn it slept with, and
-// the end's sequence only names the ended agent still listed (B18).
+// its agent slept, with a desktop notice, as if it had just asked. The agent
+// had changed state after the turn the operator read, and the sleeping row
+// carried that later sequence, so the read axis took the sleep for a new
+// turn. The row keeps the turn it slept with.
+//
+// with-hide/hide#4703: a session read before the ended agent left can still
+// list it, in a state it passed through while it quit. That is the agent
+// that ended, not a new one: read as one, the record went, and the next
+// session ended the registration of an agent nothing woke again.
 #[test]
-fn a_read_agent_stays_read_when_its_end_reads_a_later_sequence() {
+fn an_agent_whose_state_moved_while_it_quit_stays_asleep_and_read() {
     let (mut runtime, _) = live_tab_order_runtime(CHECKOUT);
     runtime.ingest_session(Ok(session(Some(4))));
     runtime.dispatch_json(&event(
@@ -3109,15 +3114,16 @@ fn a_read_agent_stays_read_when_its_end_reads_a_later_sequence() {
         "agent_sleep",
         serde_json::json!({"pane_id": SLEEPER}),
     ));
-    runtime.ingest_session(Ok(session(None)));
-    assert!(runtime.ingest_agent_sleep_end(SLEEPER, Ok(5)));
-    runtime.ingest_session(Ok(session(None)));
+    assert!(runtime.ingest_agent_sleep_end(SLEEPER, Ok(4)));
+
+    let mut quitting = session(Some(4));
+    quitting.agents[0].state_change_seq = Some(5);
+    quitting.agents[0].agent_status = "blocked".into();
+    runtime.ingest_session(Ok(quitting));
     assert_eq!(row(&runtime)["sleep"]["state"], "sleeping");
     assert_eq!(row(&runtime)["unread"], false, "a sleep is not news");
 
-    // The engine still listing the ended agent at the end's sequence is that
-    // agent, not a new one.
-    runtime.ingest_session(Ok(session(Some(5))));
+    runtime.ingest_session(Ok(session(None)));
     assert_eq!(row(&runtime)["sleep"]["state"], "sleeping");
     assert_eq!(row(&runtime)["unread"], false);
 }
