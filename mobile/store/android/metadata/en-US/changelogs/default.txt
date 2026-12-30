@@ -1,5 +1,4 @@
-- A conversation no longer jumps or goes blank as you scroll it or pull past its end, and the button to the newest message takes you there at once.
-- Swipe back, and the conversation behind stands just as you left it.
-- The reply box has more room: your words use its whole width and grow to six lines.
-- Long conversations open faster.
-- Starting an agent leaves the list where you were reading.
+- Photos and files no longer start over when the connection drops while you send them.
+- A file that did not upload is named, with the reason.
+- A message with files sends itself once your phone is connected again.
+- A bot's thread stays out of To read while its agents still work.
