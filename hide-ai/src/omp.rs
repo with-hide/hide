@@ -121,7 +121,7 @@ impl OmpSdkBackend {
             &Spec {
                 binary: &runtime,
                 args: &args,
-                cwd: request.dir(),
+                cwd: Some(request.dir()),
                 stdin: None,
                 environment: Environment::Login,
                 set: &self.config.cli.set(&[]),

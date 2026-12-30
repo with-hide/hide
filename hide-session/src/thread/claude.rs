@@ -14,7 +14,8 @@ use super::build::{
 };
 use crate::claude_attachment::Attachment;
 use crate::turns::wake::{
-    TaskEnd, TaskStart, TaskStatus, followed, start_unknown, task_ends, task_start, usage_number,
+    TaskEnd, TaskStart, TaskStatus, followed, start_unknown, task_ends, task_start, task_stopped,
+    usage_number,
 };
 
 pub(super) const LINES: Lines = Lines {
@@ -460,6 +461,15 @@ fn result(record: &Value, block: &Value, thread: &mut Thread) {
         start.kind = kind;
         start.call = Some(id.to_owned());
         thread.background_started(start);
+    }
+    // A call that stopped such work says so in its result, where the work
+    // ended. A subagent's stop may be notified of as well, which is the same
+    // end told again.
+    if let Some(stopped) = task_stopped(record, block) {
+        let kind = stopped.subagent.then_some(BackgroundKind::Subagent);
+        let mut end = BackgroundEnd::new(stopped.id, kind, BackgroundResult::Stopped);
+        end.description = stopped.command.map(str::to_owned);
+        thread.background_end(end);
     }
 }
 

@@ -244,25 +244,27 @@ export type DeskJobCardActions = {
  */
 export function StartTrail({ job, actions }: { job: DeskJob; actions: Pick<DeskJobCardActions, "onCancel" | "onRetry" | "onRequeue"> }) {
   const { t } = useInterfaceTranslation();
-  const trail = (state: string, kind: string, label: string, onPress: () => void, tone?: string) => (
+  const trail = (state: string, action: { kind: string; label: string; onPress: () => void } | null, tone?: string) => (
     <span className="flex min-w-0 items-center gap-xs text-caption" data-desk-job-trail={job.state}>
       <span aria-hidden="true">·</span>
       <span className={cn("min-w-0 truncate", tone)}>{state}</span>
-      <span aria-hidden="true">·</span>
-      <Button variant="text" size="inline" className="shrink-0 text-caption text-foreground" data-desk-job-action={kind} onClick={onPress}>{label}</Button>
+      {action && <span aria-hidden="true">·</span>}
+      {action && <Button variant="text" size="inline" className="shrink-0 text-caption text-foreground" data-desk-job-action={action.kind} onClick={action.onPress}>{action.label}</Button>}
     </span>
   );
   switch (job.state) {
     case "queued":
-      return trail(jobStateWords(t, job), "cancel", t("desk.job.cancel"), () => actions.onCancel(job));
+      return trail(jobStateWords(t, job), { kind: "cancel", label: t("desk.job.cancel"), onPress: () => actions.onCancel(job) });
     case "failed": {
-      // A failed job is a start the queue still holds, which can start again (`desk_job_requeue`); a session that
-      // started and then ended is `ended`, its name alone, which opens it or its record.
+      // A failed job is a start that has not completed, which starts again (`desk_job_requeue`) unless the core says it
+      // cannot go on (`no_retry`); a session that started and then ended is `ended`, its name alone, which opens it or
+      // its record.
       const why = failedWords(t, job);
-      return trail(why ? `${t("desk.job.failed")}: ${why}` : t("desk.job.failed"), "retry", t("desk.action.retry"), () => actions.onRetry(job), "text-destructive");
+      const retry = job.no_retry ? null : { kind: "retry", label: t("desk.action.retry"), onPress: () => actions.onRetry(job) };
+      return trail(why ? `${t("desk.job.failed")}: ${why}` : t("desk.job.failed"), retry, "text-destructive");
     }
     case "cancelled":
-      return trail(t("desk.job.cancelled"), "requeue", t("desk.job.requeue"), () => actions.onRequeue(job));
+      return trail(t("desk.job.cancelled"), { kind: "requeue", label: t("desk.job.requeue"), onPress: () => actions.onRequeue(job) });
     default:
       return null;
   }

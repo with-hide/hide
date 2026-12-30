@@ -28,7 +28,7 @@ fn backend() -> ClaudeCliBackend {
     ClaudeCliBackend::new(ClaudeConfig {
         binary: fixture(),
         model: "haiku".to_owned(),
-        cwd: std::env::temp_dir(),
+        cwd: None,
         search_path: None,
         run: hide_ai::ItemRun::default(),
     })
@@ -104,6 +104,42 @@ fn a_verbose_accounts_array_of_events_still_returns_the_answer() {
         assert_eq!(response.value["summary"], "fixture");
         assert_eq!(response.usage.input_tokens, Some(1188));
         assert_eq!(response.usage.output_tokens, Some(468));
+    });
+}
+
+/// Claude Code lists every file below its working folder at each turn, so no
+/// child may start in the temporary folder itself, which holds this test's own
+/// record among much else (with-hide/hide#4675).
+#[test]
+fn a_turn_the_login_read_and_the_model_list_run_in_one_empty_temporary_folder() {
+    with_mode("ok", || {
+        let seen = tempfile::tempdir().unwrap();
+        let record = seen.path().join("cwd.jsonl");
+        unsafe { std::env::set_var("FAKE_CWD_FILE", &record) };
+        let backend = backend();
+        let ready = backend.availability();
+        backend.models();
+        let turn = backend.execute(&request(Duration::from_secs(30)), &CancelToken::new());
+        unsafe { std::env::remove_var("FAKE_CWD_FILE") };
+        assert_eq!(ready, Availability::Ready);
+        turn.unwrap();
+
+        let starts: Vec<Value> = std::fs::read_to_string(&record)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(starts.len(), 3, "{starts:?}");
+        for start in &starts {
+            assert_eq!(start["names"], json!([]), "{start}");
+            assert_eq!(start["cwd"], starts[0]["cwd"]);
+        }
+        let folder = PathBuf::from(starts[0]["cwd"].as_str().unwrap());
+        assert_eq!(
+            hide_platform::fs::identity::canonical(folder.parent().unwrap()).unwrap(),
+            hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap(),
+            "no folder above it holds a project's or the account's instructions"
+        );
     });
 }
 
@@ -560,7 +596,7 @@ mod usage {
         ClaudeCliBackend::new(ClaudeConfig {
             binary: fixture(),
             model: "haiku".to_owned(),
-            cwd: cwd.to_path_buf(),
+            cwd: Some(cwd.to_path_buf()),
             search_path: None,
             run: hide_ai::ItemRun::default(),
         })
@@ -776,7 +812,7 @@ fn models_of(run: hide_ai::ItemRun) -> (hide_ai::ModelCatalog, Value) {
     let catalog = ClaudeCliBackend::new(ClaudeConfig {
         binary: fixture(),
         model: "haiku".to_owned(),
-        cwd: std::env::temp_dir(),
+        cwd: None,
         // The wrapper runs with the account's search, which a test gives as
         // its own `PATH` rather than asking the login shell.
         search_path: std::env::var_os("PATH"),
@@ -926,7 +962,7 @@ fn a_cli_that_says_no_effort_leaves_the_list_and_its_default_as_they_were() {
                 let asked = std::time::Instant::now();
                 let catalog = ClaudeCliBackend::new(ClaudeConfig {
                     binary: fixture(),
-                    cwd: std::env::temp_dir(),
+                    cwd: None,
                     run,
                     ..ClaudeConfig::default()
                 })
@@ -1081,7 +1117,7 @@ fn a_read_list_is_held_and_a_second_ask_starts_no_child() {
         ClaudeCliBackend::new(ClaudeConfig {
             binary: fixture(),
             model: "haiku".to_owned(),
-            cwd: std::env::temp_dir(),
+            cwd: None,
             search_path: std::env::var_os("PATH"),
             run,
         })

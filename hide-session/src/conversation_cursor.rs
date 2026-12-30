@@ -3,10 +3,8 @@ use crate::source::frame::{Frame, Framer};
 use crate::source::{FileIdentity, SessionFile};
 use crate::store::Records;
 use crate::turns::native::TOOL_MARK_LIMIT;
-use crate::turns::wake::{Record, starts_work, stops_work};
-use crate::turns::{
-    NATIVE_ID_LIMIT_BYTES, StopOutcome, ToolTurnMark, TurnMark, TurnMode, WakeMark,
-};
+use crate::turns::wake::{Record, moves_work};
+use crate::turns::{NATIVE_ID_LIMIT_BYTES, ToolTurnMark, TurnMark, TurnMode, WakeMark};
 use crate::{
     Agent, ParsedSession, Result, SESSION_LINE_LIMIT_BYTES, SessionError, SkipReason,
     parse_record_followed,
@@ -719,14 +717,14 @@ pub(crate) struct LargeRecord {
     /// start (`ConversationCursor::restore`).
     #[serde(default)]
     wake_aware: bool,
-    /// The ids of the calls in the record to a tool that can start background
-    /// work (`wake::starts_work`), bounded like a parsed record's marks.
+    /// The ids of the calls in the record to a tool that can start or stop
+    /// background work (`wake::moves_work`), bounded like a parsed record's
+    /// marks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     wake_calls: Vec<String>,
     /// The record holds a call or a result the wake reader cannot pair with
-    /// its other half: a `TaskStop` (whose task is in a field the scan does
-    /// not keep), a call or result with no id it can keep, or more calls than
-    /// the bound.
+    /// its other half: one with no id it can keep, or more calls than the
+    /// bound.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     wake_lost: bool,
     /// Scanned by a build that keeps the top-level `step_index` below. A
@@ -769,12 +767,9 @@ struct JsonFrame {
     block_use: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     block_question: bool,
-    /// The block's `name` is a tool that can start background work.
+    /// The block's `name` is a tool that can start or stop background work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     block_start: bool,
-    /// The block's `name` is the tool that stops a task.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    block_stop: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     block_result: bool,
     /// A block's `id` or `tool_use_id`.
@@ -929,8 +924,7 @@ impl LargeRecord {
                                 if let Some(frame) = self.frames.last_mut() {
                                     frame.block_question =
                                         token.value == crate::calls::CLAUDE_QUESTION_TOOL;
-                                    frame.block_start = starts_work(&token.value);
-                                    frame.block_stop = stops_work(&token.value);
+                                    frame.block_start = moves_work(&token.value);
                                 }
                             }
                             _ => (),
@@ -993,7 +987,6 @@ impl LargeRecord {
                         block_use: false,
                         block_question: false,
                         block_start: false,
-                        block_stop: false,
                         block_result: false,
                         call: None,
                         plan_item,
@@ -1084,7 +1077,7 @@ impl LargeRecord {
                 }
                 _ => self.wake_lost = true,
             }
-        } else if (frame.block_use && frame.block_stop) || (frame.block_result && id.is_none()) {
+        } else if frame.block_result && id.is_none() {
             self.wake_lost = true;
         }
     }
@@ -1096,7 +1089,7 @@ impl LargeRecord {
     /// said something, so no device is proven until the process starts again,
     /// for the kinds that carry a task's words (a notification, a hook) and
     /// for a record this scan cannot follow; the calls it names to tools that
-    /// can start work; and the answers it gives to the calls it names, which
+    /// can start or stop work; and the answers it gives to the calls it names, which
     /// the tracker knows to be unreadable (a screenshot answers a call that
     /// started nothing, a command's output may have been the start of a
     /// task).
@@ -1128,7 +1121,7 @@ impl LargeRecord {
                 .filter_map(|tool| match tool {
                     LargeTool::Result(call) => Some(WakeMark::Answered {
                         call: call.clone(),
-                        outcome: StopOutcome::Unreadable,
+                        read: false,
                     }),
                     LargeTool::Question(_) => None,
                 })

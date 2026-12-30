@@ -1041,6 +1041,33 @@ impl SpawnRecord {
             && (running == Some(self.id.as_str()) || identity_wait::owes(ledger, &self.id))
     }
 
+    /// The spawn this record was reserved for, asked again by its parent: the
+    /// same intent, so a start that failed goes on from what the record
+    /// holds. The mission's and the plan's admissions, which only the core
+    /// sets, are left out, as they are of a command read back from a file.
+    pub(crate) fn command(&self) -> Command {
+        Command::Spawn {
+            parent: self.mode.responsibility(&self.parent),
+            machine: self.machine.clone(),
+            name: self.name.clone(),
+            intent: self.intent.clone(),
+            kind: self.kind.clone(),
+            repo: Some(self.repo.clone()),
+            branch: self.branch().map(str::to_owned),
+            path: self.requested_path.clone(),
+            args: self.args.clone(),
+            launch: self.launch.clone(),
+            profile: self.profile.clone(),
+            task: self.task.clone(),
+            brief: self.brief.clone(),
+            beside: self.beside,
+            mission: None,
+            plan_node: None,
+            plan: None,
+            pick: None,
+        }
+    }
+
     /// The branch the child's worktree has out; none when the child works
     /// in a plain folder.
     pub(crate) fn branch(&self) -> Option<&str> {

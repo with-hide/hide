@@ -173,7 +173,7 @@ impl AiBackend for PiCliBackend {
                     &request.system_prompt(),
                     &request.output_schema,
                 ),
-                cwd: &self.config.cwd,
+                cwd: self.config.cwd.as_deref(),
                 stdin: Some(&request.input),
                 environment: Environment::Inherit,
                 set: &self.config.set(&[]),

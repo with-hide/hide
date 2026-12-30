@@ -841,6 +841,10 @@ pub struct DeskJobSnapshot {
     pub mission: Option<DeskJobMission>,
     /// The panes of a Conductor's workers, each its thread's key.
     pub workers: Vec<String>,
+    /// A failed start that cannot go on, since the pane it made is gone:
+    /// `다시 시도` is not offered. Absent for every other card.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_retry: bool,
     /// The Hide Bot thread that started it (D-06, D-28); none for a card
     /// that is no thread's (a named or worker card, or one from before
     /// threads).

@@ -7,9 +7,8 @@
 //! an agent that started a turn between the check and the end is tried again
 //! the next minute; a node opened again drops its marks, and a child's next
 //! letter to its parent that is not a report, or a letter sent to it that
-//! would wake it asleep (a `request` or `block`, a reply to a letter of its
-//! own, or any letter from the agent it waits on), drops its report's. A mission checker's record of its line is its
-//! report (`Origin::Record`).
+//! would wake it asleep (`Ledger::wakes`), drops its report's. A mission
+//! checker's record of its line is its report (`Origin::Record`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -218,14 +217,12 @@ impl Runtime {
     /// Reads the letters `next` holds that `previous` did not, in the order
     /// they were sent: a delegated child's `report` to its parent marks it
     /// to sleep, and its later letter to its parent of any other kind, or a
-    /// letter sent to it that would wake it asleep (`Ledger::wakes`: one
-    /// that asks something of it, a reply to a letter of its own, or one
-    /// from the agent it waits on), drops that mark. Run by every
-    /// publish of the ledger. The ledger this runtime started on is the
-    /// first `previous`, so a restart marks nothing for a report it already
-    /// held; with none (the ledger could not be read) nothing is new. A
-    /// root, a spawn beside its caller (which never has a parent) and an
-    /// open mission's Conductor are never marked.
+    /// letter sent to it that would wake it asleep (`Ledger::wakes`), drops
+    /// that mark. Run by every publish of the ledger. The ledger this runtime
+    /// started on is the first `previous`, so a restart marks nothing for a
+    /// report it already held; with none (the ledger could not be read)
+    /// nothing is new. A root, a spawn beside its caller (which never has a
+    /// parent) and an open mission's Conductor are never marked.
     pub(in crate::runtime) fn note_reports(&mut self, previous: Option<&Ledger>, next: &Ledger) {
         let Some(first) = previous.map(|previous| previous.next_id) else {
             return;
@@ -509,8 +506,8 @@ impl Runtime {
             Some(AgentActionRefusal::NoConversation) => return Verdict::Drop("no_conversation"),
             None => {}
         }
-        // A child still moving under it would report to it asleep, and a
-        // report wakes no one. A root's row already reads that as working
+        // A child still moving under it may end without a word, and the cell
+        // that says so wakes no one. A root's row already reads that as working
         // (`children_moving`); a delegated row's does not.
         if agent.descendant_counts.working > 0 {
             return Verdict::Keep;

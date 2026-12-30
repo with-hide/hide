@@ -124,8 +124,7 @@ impl Runtime {
                 target: record.actor.pane_id.clone(),
                 intent: human_turn::done_intent(&turn),
                 body: human_turn::done_letter(&turn, self.interface_language()),
-                // A report waits for no answer; the operator's Done still
-                // wakes a sleeping agent (`Letter::wakes_a_sleeper`).
+                // A report wakes a sleeping agent and waits for no answer.
                 kind: "report".into(),
                 now: false,
                 force: false,

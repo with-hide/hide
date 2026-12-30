@@ -52,9 +52,8 @@ pub(crate) enum Environment {
 pub(crate) struct Spec<'a> {
     pub binary: &'a Program,
     pub args: &'a [String],
-    /// A neutral directory keeps a project's own instruction files out of the
-    /// prompt.
-    pub cwd: &'a Path,
+    /// The folder the child runs in; `None` is Hide AI's own ([`folder`]).
+    pub cwd: Option<&'a Path>,
     pub stdin: Option<&'a str>,
     pub environment: Environment,
     /// Variables set on the child after the base environment.
@@ -81,10 +80,31 @@ impl Run {
     }
 }
 
+/// The folder a child runs in: the one `named`, else the one empty folder
+/// every backend shares.
+///
+/// It is in the temporary folder, because a CLI reads the instruction files of
+/// its working folder and of every folder above it, so one under the account's
+/// home or a project would put theirs in the prompt. It is not the temporary
+/// folder itself, because Claude Code lists every file below its working
+/// folder at each turn, which took seconds of CPU there
+/// (with-hide/hide#4675). It is one folder for good, not one per request,
+/// because a CLI may file a session or a trust answer under each folder it ran
+/// in and never remove it.
+pub(crate) fn folder(named: Option<&Path>) -> Result<PathBuf, RunError> {
+    match named {
+        Some(named) => Ok(named.to_path_buf()),
+        None => hide_platform::fs::private::own_temp_dir("hide-ai-empty")
+            .map_err(|error| RunError::Folder(error.kind())),
+    }
+}
+
 /// Why a child produced no output. Every variant but the last two happened
 /// before the prompt reached the model: the child is killed before its stdin
 /// closes, so an EOF can never submit a partial prompt.
 pub(crate) enum RunError {
+    /// The folder it was to run in cannot be made.
+    Folder(std::io::ErrorKind),
     Spawn(std::io::ErrorKind),
     NoPipe(&'static str),
     Write(std::io::ErrorKind),
@@ -97,6 +117,7 @@ pub(crate) enum RunError {
 impl RunError {
     pub fn diagnostic(&self, stage: &str) -> String {
         match self {
+            Self::Folder(kind) => format!("{stage}_folder_unavailable:{kind}"),
             Self::Spawn(kind) => format!("{stage}_spawn_failed:{kind}"),
             Self::NoPipe(pipe) => format!("{stage}_no_{pipe}"),
             Self::Write(kind) => format!("{stage}_stdin_write_failed:{kind}"),
@@ -277,7 +298,7 @@ fn run_answering(
     }
     command
         .args(spec.args)
-        .current_dir(spec.cwd)
+        .current_dir(folder(spec.cwd)?)
         .stdin(if spec.stdin.is_some() {
             Stdio::piped()
         } else {
@@ -460,8 +481,7 @@ impl PrivateFile {
         &self.path
     }
 
-    /// The folder the file lives in, which holds nothing else: a request
-    /// runs there so no project instruction file is found beside it.
+    /// The folder the file lives in, which holds nothing else.
     pub fn dir(&self) -> &Path {
         &self.dir
     }
