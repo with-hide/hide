@@ -216,6 +216,48 @@ fn a_helper_path_that_spells_a_placeholder_keeps_it_and_the_constants_still_go_i
     }
 }
 
+/// A checkout that turned the templates' line ends into CRLF builds the same
+/// scripts (issue #4699: Pi ended at its start on a placeholder left in).
+#[test]
+fn templates_with_crlf_line_ends_make_the_same_files() {
+    let helper = Path::new("/kit/hide-agent-hooks");
+    for file in files() {
+        // The parts are put in first, so theirs turn too.
+        let template = file
+            .template
+            .replacen("__HIDE_HELPER_CALL__", HELPER_CALL.trim_end(), 1)
+            .replacen("__HIDE_GUARD_LOOK__", GUARD_LOOK.trim_end(), 1)
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n");
+        let turned = PluginFile {
+            template: Box::leak(template.into_boxed_str()),
+            ..*file
+        };
+        assert_eq!(
+            turned.text(helper),
+            file.text(helper),
+            "{}",
+            file.name(None)
+        );
+    }
+}
+
+#[test]
+fn a_script_with_a_placeholder_left_in_it_is_refused_and_nothing_is_written() {
+    static BROKEN: Plugin = Plugin {
+        files: &[PluginFile {
+            template: "const HELPER = __HIDE_HELPER__;\n__HIDE_UNKNOWN_PART__\n",
+            ..crate::pi_extension::PI
+        }],
+        listing: None,
+        replaces: None,
+    };
+    let fixture = Fixture::new(&BROKEN);
+    let refused = fixture.install().unwrap_err();
+    assert!(refused.contains("__HIDE_UNKNOWN_PART__"), "{refused}");
+    assert_eq!(fixture.observe(), PluginObserved::Missing);
+}
+
 #[test]
 fn pi_and_omp_get_one_source_that_differs_only_in_the_agents_name() {
     let pi = &crate::pi_extension::PI;
