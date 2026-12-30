@@ -17,7 +17,7 @@ A window with no percent (not read, not started, past its reset) draws no ring, 
 The rings are one press as tall as a finger, named `사용량` and then each ring's agent, window and percent; they keep their size, and a long computer name is cut short before them.
 On 모든 기기 they are every computer's together, an agent several of them read once, at the fuller reading, whichever of them pins it.
 A press opens the 사용량 sheet: the computer's name and how long ago it read (its oldest fresh reading), then each agent with its accounts, each window with its percent used, a bar and when it resets, the time of day today, with the weekday within the week and with the date from a week on.
-An agent's default account goes unnamed while it is the only one shown, and is `기본` beside a profile's, which goes by its name; a profile in the account of a row before it is not repeated, and an account or an agent with nothing to show is left out.
+An agent's own account goes unnamed while it is the only one shown, and by whose sign-in it is (`원래 로그인` where the computer cannot say) beside a profile's, which goes by its name; a profile in the account of a row before it is not repeated, and an account or an agent with nothing to show is left out.
 An account whose last read failed keeps the values it had, or those of an older record on the computer, and says `새로 읽지 못함 · 40분 전 값`.
 On 모든 기기 the sheet has a part per computer that sent usage, under its name, in the order the phone keeps them.
 The sheet stays open while it has a window to show, though the rings went, and closes when the last one resets.

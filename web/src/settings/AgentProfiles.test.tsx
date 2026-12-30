@@ -23,7 +23,7 @@ const ok: KitPiece = { state: "installed", why: null, location: null, repairs: f
 const agent = (id: string, label: string, over: Partial<KitAgent> = {}): KitAgent => ({ id, label, availability: "available", enabled: true, chosen: true, skill: ok, hook: ok, doc_url: "", partial: false, features: [], sessions: null, update: null, ...over });
 const AGENTS = [agent("claude-code", "Claude Code"), agent("codex", "Codex"), agent("antigravity", "Antigravity"), agent("omp", "omp", { availability: "not_installed", enabled: false, chosen: false })];
 
-const listed = (profiles: MachineAgentProfiles["profiles"] = [], defaults: Record<string, string> = {}): MachineAgentProfiles => ({ state: "listed", version: 3, profiles, defaults });
+const listed = (profiles: MachineAgentProfiles["profiles"] = [], defaults: Record<string, string> = {}, who?: MachineAgentProfiles["who"]): MachineAgentProfiles => ({ state: "listed", version: 3, profiles, defaults, ...(who ? { who } : {}) });
 const work = { id: "p-work", kind: "claude-code", name: "work", account: "/home/me/accounts/work", program: null, env_keys: ["A"], version: 1, install: "own" as const, folder: "/home/me/accounts/work", hook: ok, skill: ok, startable: true, login: null };
 
 function device(profiles: MachineAgentProfiles | undefined): Device {
