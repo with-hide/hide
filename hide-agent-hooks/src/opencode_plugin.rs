@@ -120,7 +120,7 @@ mod tests {
         });
         let pinned = [
             "de8236623d9973b27542c4af3bbb6e0c1a468d07820158c444e0bded07b873a5",
-            "60a31d1c766f34ac868e86d903a16403a35b6cfbe1990249c1224434dda4f77d",
+            "4e45442c81407274a911af89a49d5de47e8cf66cbef53067be3501e7dc579c9c",
         ]
         .map(|pinned| format!("// {SOURCE_NAME}@{VERSION} sha256={pinned}"));
         assert_eq!(written, pinned);

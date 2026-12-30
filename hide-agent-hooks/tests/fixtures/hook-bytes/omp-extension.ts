@@ -1,4 +1,4 @@
-// hide-extension@22 sha256=cedfa82fa5b3e62365869bb9743311773b65e2b22af06d80399de823ac2dce1d
+// hide-extension@22 sha256=b013d74248719367e4f9a6ab655c166c2922e2e03f881361be3564435d92f130
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -829,7 +829,8 @@ export default function hide(pi) {
   });
   on("agent_settled", (event, ctx) => {
     if (!root(ctx)) return;
-    // Stopped while it waited to try again: the failure before is no end of the turn's.
+    // A run the host aborted is no failure. Escape while Pi waits to try again only drops the retry, which it
+    // settles with `aborted` false (1.12.0), so that turn ends with the failure it had.
     if (event?.aborted === true) state.failed = null;
     if (state.turn === "working") setTurn(state, ctx, event?.aborted === true ? "idle" : "done");
   });

@@ -607,7 +607,8 @@ export default function hide(pi) {
   });
   on("agent_settled", (event, ctx) => {
     if (!root(ctx)) return;
-    // Stopped while it waited to try again: the failure before is no end of the turn's.
+    // A run the host aborted is no failure. Escape while Pi waits to try again only drops the retry, which it
+    // settles with `aborted` false (1.12.0), so that turn ends with the failure it had.
     if (event?.aborted === true) state.failed = null;
     if (state.turn === "working") setTurn(state, ctx, event?.aborted === true ? "idle" : "done");
   });

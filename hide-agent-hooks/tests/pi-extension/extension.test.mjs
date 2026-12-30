@@ -603,7 +603,7 @@ test("a turn that failed says why with its end, and the next one says nothing of
   assert.ok(made("turn").every((call) => call.input.turn === "done" || call.input.failed === undefined));
 });
 
-test("a failure is told anew once, and never of a run stopped before it was tried again or of another conversation", async () => {
+test("a failure is told anew once, and never of an aborted run or of another conversation", async () => {
   const host = await extension();
   await started(host, "");
   answer({ prompt: { context: "", letters: [] }, session: { reported: true }, turn: { reported: true } });
@@ -624,7 +624,7 @@ test("a failure is told anew once, and never of a run stopped before it was trie
   await dialog("ui_prompt_end");
   await until("turn", 1, (input) => input.turn === "done" && input.failed.again === true);
   if (process.env.HIDE_EXTENSION_AGENT === "pi") {
-    // Pi waits before it tries again, and a person who stops it there ended the turn themselves.
+    // The host says it aborted the run after the failed answer.
     await start();
     await fails();
     await settle(true);
