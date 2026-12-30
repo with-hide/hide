@@ -401,6 +401,18 @@ pub struct RegisterCheck {
     pub pane: String,
 }
 
+/// `hide letter send`, `reply`, `show`, `ack` and `cancel`: the letter.
+#[derive(Serialize, JsonSchema)]
+pub struct LetterAnswer {
+    #[serde(flatten)]
+    pub letter: Letter,
+    /// Why the caller's own letter does not wake its recipient, and what
+    /// reads it, in one line, while the letter waits; absent for any other
+    /// letter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waits: Option<String>,
+}
+
 /// `hide inbox`: the caller's letters as one bundle, as a handover gives
 /// them (`docs/delivery.md`, One bundle per handover).
 #[derive(Default, Serialize, JsonSchema)]
@@ -464,7 +476,7 @@ pub fn answer_schemas() -> Value {
         "agent_list": answer_schema::<AgentList>(),
         "agent_register_check": answer_schema::<RegisterCheck>(),
         "ps": answer_schema::<Ps>(),
-        "letter": answer_schema::<Letter>(),
+        "letter": answer_schema::<LetterAnswer>(),
         "inbox": answer_schema::<Inbox>(),
         "acknowledged": answer_schema::<Acknowledged>(),
         "watch": answer_schema::<Watch>(),
@@ -490,6 +502,7 @@ const OMITTED: &[&str] = &[
     "resting_since_unix_ms",
     "return_acknowledged_at_unix_ms",
     "sent_to",
+    "waits",
 ];
 
 /// Marks every property of every object schema in `schema` required, but
@@ -542,6 +555,17 @@ mod tests {
         }
         let watch = &schemas["agent"]["definitions"]["Watch"]["required"];
         assert!(watch.as_array().unwrap().contains(&json!("generation")));
+        let letter = &schemas["letter"];
+        assert_eq!(
+            letter["properties"]["waits"]["type"],
+            json!(["string", "null"])
+        );
+        assert!(
+            !letter["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("waits"))
+        );
         let inbox = schemas["inbox"]["required"].as_array().unwrap();
         assert!(inbox.contains(&json!("folded")));
         assert!(!inbox.contains(&json!("ack_command")));

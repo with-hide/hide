@@ -234,7 +234,7 @@ impl Runtime {
             .take_while(|letter| sequence(letter).is_some_and(|sequence| sequence >= first))
             .collect::<Vec<_>>();
         for letter in new.into_iter().rev() {
-            if next.wakes(letter, |recipient| self.turn_asks(recipient)) {
+            if self.letter_wakes_recipient(next, letter).is_ok() {
                 self.drop_report_marks(next, letter, |actor| letter.recipient.same_identity(actor));
             }
             let Some(child) = next.agents.iter().rev().find(|record| {
