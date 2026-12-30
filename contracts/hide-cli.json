@@ -198,6 +198,13 @@
                 "device_id": {
                     "type": "string"
                 },
+                "group_unplaced": {
+                    "description": "On the answer of `hide agent spawn --group` alone: why the agent's tab is not in that group (`group_limit`, the checkout holds as many groups as it can). The agent runs in a tab outside every group, which goes in the group once the checkout has room for it; absent otherwise.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "hostScope": {
                     "type": "string"
                 },
@@ -588,6 +595,13 @@
                 "device_id": {
                     "type": "string"
                 },
+                "group_unplaced": {
+                    "description": "On the answer of `hide agent spawn --group` alone: why the agent's tab is not in that group (`group_limit`, the checkout holds as many groups as it can). The agent runs in a tab outside every group, which goes in the group once the checkout has room for it; absent otherwise.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "hostScope": {
                     "type": "string"
                 },
@@ -732,6 +746,13 @@
                         },
                         "device_id": {
                             "type": "string"
+                        },
+                        "group_unplaced": {
+                            "description": "On the answer of `hide agent spawn --group` alone: why the agent's tab is not in that group (`group_limit`, the checkout holds as many groups as it can). The agent runs in a tab outside every group, which goes in the group once the checkout has room for it; absent otherwise.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
                         },
                         "hostScope": {
                             "type": "string"
@@ -1518,6 +1539,13 @@
                 },
                 "device_id": {
                     "type": "string"
+                },
+                "group_unplaced": {
+                    "description": "On the answer of `hide agent spawn --group` alone: why the agent's tab is not in that group (`group_limit`, the checkout holds as many groups as it can). The agent runs in a tab outside every group, which goes in the group once the checkout has room for it; absent otherwise.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "hostScope": {
                     "type": "string"
@@ -7115,10 +7143,6 @@
                     "value": null
                 },
                 {
-                    "conflicts": [
-                        "--beside",
-                        "--parent"
-                    ],
                     "name": "--group",
                     "required": false,
                     "requires": [],
@@ -7321,6 +7345,7 @@
                 "group_with_beside",
                 "group_with_parent",
                 "invalid_group_name",
+                "group_limit",
                 "plan_missing",
                 "plan_node_unknown",
                 "plan_node_finished",
@@ -15659,7 +15684,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:b69b8e56dd24b36f0a7784410786c777f7335ad5c2b835f3fb05b1dceb154cac",
+    "digest": "sha256:86c869cb64f0c773a47f40b93b12bb0159ddec0d68d44398ecb840760872eaa0",
     "envelopes": {
         "access": {
             "answer": "value",

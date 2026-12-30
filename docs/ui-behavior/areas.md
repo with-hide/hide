@@ -1,16 +1,16 @@
 # Agent areas, focus mode and the pane floor
 
-- Code: `hide-core/src/agent_groups.rs`, `web/src/TabBar.tsx`, `web/src/PaneGrid.tsx`, `web/src/PairLayer.tsx`, `web/src/pairView.ts`, `hide-core/src/runtime/pair_view.rs`, `hide-core/src/runtime/pane_floor.rs`, `hided/src/pane_sizes.rs`
+- Code: `hide-core/src/agent_groups.rs`, `hide-core/src/runtime/spawn_group.rs`, `web/src/TabBar.tsx`, `web/src/PaneGrid.tsx`, `web/src/PairLayer.tsx`, `web/src/pairView.ts`, `hide-core/src/runtime/pair_view.rs`, `hide-core/src/runtime/pane_floor.rs`, `hided/src/pane_sizes.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Agent areas
 
 Each checkout has an ungrouped collection and up to 32 named groups, one level deep.
-A spawn's tab goes among the ungrouped tabs unless `hide agent spawn --group <name>` names one of the operator's groups ([Registering and spawning](../delivery/registration.md#agent-registration-and-spawning)): its tab goes in the operator's group of that name in the child's checkout, on this machine or a device, found by name and never a bot's group, and made when missing as the group menu makes one, so a long-lived agent a script respawns lands in the group made for it (with-hide/hide#4265).
-The group in front stays, and so does the tab each of the group's areas shows: the tab joins the group's active area behind it, as an ordinary arrival does, by the placement a created tab's group is applied by (`Runtime::place_spawned_tab_in_group`, `agent_placements`), at once when its tab is already listed.
-It is placed when the spawn opens or finds its tab, before the spawn records its pane, so a later move of the operator's stands and a retry whose spawn already recorded its pane places nothing.
-`--group` with `--beside`, whose child opens in the caller's tab, is refused `group_with_beside`, with `--parent`, whose child's tab is drawn under its parent's, `group_with_parent`, and a name a group cannot take `invalid_group_name`, all before anything is registered, reserved or created; a checkout whose groups cannot take the tab once the agent started (32 groups) leaves it ungrouped, with the diagnostic `spawn.group_refused`.
-Moving a tab to another group is its menu's Move to group; a drag moves a tab only between the areas of the group on screen.
+A spawned agent's tab goes among the ungrouped tabs, unless `hide agent spawn --group <name>` named one of the operator's groups ([Registering and spawning](../delivery/registration.md#agent-registration-and-spawning)): then it goes in the group of that name in the checkout the sidebar lists the tab under, on this machine or a device, made when missing and never a bot's group, so an agent a script starts every day lands in the group made for it (with-hide/hide#4265).
+It joins the end of that group's active area unseen: the group in front, the tab or delegated child each area shows, an ungrouping still to undo and the keyboard stay.
+Only a tab already on screen keeps the screen and the keyboard, so its group comes to the front with it.
+The step that places a pane Hide did not open where it goes does this from the spawn's own record once the tab is listed under its checkout (`Runtime::place_grouped_spawns`), so a worktree listed late or a restart in between only delays it; once the tab is placed, or the operator put it in a group or its pane in another tab first, it is theirs to move.
+A checkout with 32 groups takes no new one: the tab stays ungrouped, the log says `spawn.group_refused` once, and the tab goes in the group once there is room.
 Existing tabs, named or unnamed, stay ungrouped; a tab name never creates a group.
 The group selector, actual tabs and New tab share the existing tab-bar row, with no Add agent button and no additional group header above the canvas, on local and connected devices.
 Each group owns its Agent area tree, tab order and selection; selecting a group restores that tree, while Files keeps the checkout's own View tree and per-tab bookmarks.

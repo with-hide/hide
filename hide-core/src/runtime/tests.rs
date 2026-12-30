@@ -221,6 +221,7 @@ mod settings_copy;
 mod shortcut_import;
 #[path = "tests/snapshot_delta.rs"]
 mod snapshot_delta;
+mod spawn_group;
 #[cfg(unix)]
 #[path = "tests/ssh_hosts.rs"]
 mod ssh_hosts_list;

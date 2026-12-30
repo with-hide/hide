@@ -2088,6 +2088,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "invalid_group_name" => {
             "--group takes a group name of 1 to 80 characters without line breaks or control characters"
         }
+        "group_limit" => {
+            "The checkout the agent would work in has 32 groups, as many as it can hold; name one of them with --group, ask the operator to ungroup one, or leave out --group"
+        }
         // A spawn's agent profile (docs/ARCHITECTURE.md, Starting an agent
         // with a profile): only an unanswered machine is worth the same
         // intent again as it is.
@@ -8552,6 +8555,7 @@ mod tests {
             "group_with_beside",
             "group_with_parent",
             "invalid_group_name",
+            "group_limit",
             "spawn_incomplete",
         ] {
             let (reason, next) = refusal_answer(code.to_owned(), delivery_next_action(code));

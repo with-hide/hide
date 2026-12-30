@@ -64,10 +64,12 @@ Choose where the agent opens:
     or, in a plain folder, both are left out.
     A spawn that would work in another worktree or branch, or on another device, is refused before
     anything is created; run it again without --beside to open it in a new tab.
-  With --group <name> its tab goes in the sidebar group of that name in the checkout it works in,
-    made when missing, so an agent respawned every day lands in the group made for it.
+  With --group <name> its tab goes in the operator's sidebar group of that name in the checkout it
+    works in, made when missing; the group in front stays, and later moves of the tab are theirs.
     Not with --beside, which opens it in your tab, nor with --parent, whose child is drawn under you.
-    Later moves of the tab are the operator's.
+    A checkout holds 32 groups: one known to be full is refused as group_limit before anything is
+    created; one found full after the agent started is told by group_unplaced in the answer, and
+    the tab goes in the group once there is room.
 Neither changes the current screen or keyboard focus.
 The origin field records who spawned the agent in both modes; it grants no authority.
 Use delegation for work you will collect and report, and handoff for independent work the operator will handle.
@@ -264,13 +266,6 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
                 return Err("Give --brief or --brief-file, not both".into());
             }
             let brief = brief.map(checked_brief).transpose()?;
-            let group = flags.remove("--group");
-            if group.is_some() && beside {
-                return Err("Give --group or --beside, not both: --beside opens the agent in your own tab".into());
-            }
-            if group.is_some() && flags.contains_key("--parent") {
-                return Err("Give --group or --parent, not both: a child with --parent is drawn under its parent".into());
-            }
             return Ok(Parsed {
                 brief_file,
                 command: Delivery::Agents {
@@ -296,7 +291,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
                         // Only Hide's own identity gives a task; no flag names one.
                         task: None,
                         beside,
-                        group,
+                        group: flags.remove("--group"),
                         profile: flags.remove("--profile"),
                     },
                 },
@@ -890,10 +885,9 @@ mod tests {
     }
 
     /// `--group` names the sidebar group the spawn's own tab goes in
-    /// (with-hide/hide#4265); it is refused beside `--beside`, which opens
-    /// the agent in the caller's tab.
+    /// (with-hide/hide#4265); what it cannot go with is the core's to refuse.
     #[test]
-    fn group_names_the_sidebar_group_and_is_refused_beside_beside() {
+    fn group_names_the_sidebar_group_of_the_spawns_tab() {
         let group_of = |extra: &[&str]| {
             let mut args = vec![
                 "spawn", "--name", "worker", "--intent", "one", "--kind", "codex", "--repo",
@@ -916,15 +910,9 @@ mod tests {
             group_of(&["--group", "a", "--group", "b"]),
             Err("--group is given twice".into())
         );
-        for other in [&["--beside"][..], &["--parent", "here"][..]] {
-            let mut args = vec!["--group", "commander"];
-            args.extend_from_slice(other);
-            assert!(
-                group_of(&args).unwrap_err().contains("not both"),
-                "{other:?}"
-            );
+        for code in ["group_limit", "group_unplaced"] {
+            assert!(SPAWN_HELP.contains(code), "{code}");
         }
-        assert!(SPAWN_HELP.contains("With --group <name> its tab goes in the sidebar group"));
     }
 
     #[test]

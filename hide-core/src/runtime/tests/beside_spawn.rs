@@ -21,8 +21,8 @@ use crate::node_access::{LinkAnswer, LinkError, NodeLink};
 use hide_node_link::protocol::Call;
 use serde_json::{Value, json};
 
-const DEVICE: &str = "mini";
-const CHECKOUT: &str = "/srv/repo.worktrees/topic";
+pub(super) const DEVICE: &str = "mini";
+pub(super) const CHECKOUT: &str = "/srv/repo.worktrees/topic";
 const CALLER: &str = "w2:p0";
 
 /// The device's node: its panes start the engine's own shell. It reads
@@ -269,6 +269,9 @@ fn device_engine(device: Arc<Mutex<Device>>) -> Fake {
                 device.panes.retain(|(pane, _)| *pane != params["pane"]);
                 reply(())
             }
+            // The pane a checkout the operator chose brings forward: the
+            // core keeps its own choice when the engine has no answer.
+            "pane_layout" => refused("pane_not_found", "no such pane"),
             other => panic!("unexpected {other}"),
         }
     })
@@ -300,7 +303,7 @@ pub(super) struct Spawner {
 
 /// A registered caller agent in pane `w2:p0` of the connected device `mini`,
 /// working in `CHECKOUT`.
-fn spawner() -> Spawner {
+pub(super) fn spawner() -> Spawner {
     let turn = crate::coordination::SPAWN_TURN
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -492,7 +495,6 @@ pub(super) struct Ask<'a> {
     pub(super) branch: &'a str,
     pub(super) path: Option<&'a str>,
     pub(super) brief: Option<&'a str>,
-    pub(super) group: Option<&'a str>,
 }
 
 pub(super) const BESIDE: Ask<'static> = Ask {
@@ -502,7 +504,6 @@ pub(super) const BESIDE: Ask<'static> = Ask {
     branch: "topic",
     path: None,
     brief: None,
-    group: None,
 };
 
 impl Spawner {
@@ -549,10 +550,16 @@ impl Spawner {
                 task: None,
                 brief: ask.brief.map(str::to_owned),
                 beside: ask.beside,
-                group: ask.group.map(str::to_owned),
+                group: None,
                 profile: None,
             },
         )
+    }
+
+    /// Whether the branch the next spawn asks for has no worktree yet, so
+    /// the spawn makes it.
+    pub(super) fn unmade(&self, unmade: bool) {
+        self.device.lock().unwrap().unmade = unmade;
     }
 
     pub(super) fn ledger(&self) -> ledger::Ledger {
@@ -683,112 +690,6 @@ fn a_beside_spawn_with_a_parent_creates_nothing() {
     for method in ["split_beside", "create_tab", "start_agent"] {
         assert_eq!(spawner.count(method), 0, "{method}");
     }
-}
-
-/// A group holds the operator's own tabs, so `--group` beside `--beside` or
-/// `--parent`, and a name no group can take, are refused before anything is
-/// registered, reserved or created (with-hide/hide#4265).
-#[test]
-fn a_group_spawn_that_cannot_hold_creates_nothing() {
-    let spawner = spawner();
-    for (ask, refusal) in [
-        (
-            Ask {
-                group: Some("commander"),
-                ..BESIDE
-            },
-            "group_with_beside",
-        ),
-        (
-            Ask {
-                beside: false,
-                parent: Some("here"),
-                group: Some("commander"),
-                ..BESIDE
-            },
-            "group_with_parent",
-        ),
-        (
-            Ask {
-                beside: false,
-                group: Some("two\nlines"),
-                ..BESIDE
-            },
-            "invalid_group_name",
-        ),
-        (
-            Ask {
-                beside: false,
-                group: Some("   "),
-                ..BESIDE
-            },
-            "invalid_group_name",
-        ),
-    ] {
-        assert_eq!(spawner.spawn("grouped", ask), Err(refusal.to_owned()));
-    }
-    assert!(spawner.ledger().spawns.is_empty());
-    for method in [
-        "split_beside",
-        "create_worktree",
-        "create_tab",
-        "start_agent",
-    ] {
-        assert_eq!(spawner.count(method), 0, "{method}");
-    }
-}
-
-/// A spawn that names a group puts the tab it opens in the operator's group
-/// of that name in the child's checkout, made when missing, and leaves the
-/// group in front as it was (with-hide/hide#4265).
-#[test]
-fn a_group_spawn_puts_its_own_tab_in_the_named_group() {
-    let spawner = local_spawner();
-    let front = |spawner: &Spawner| {
-        let runtime = spawner.runtime.lock().unwrap();
-        let node = runtime.node.as_str().to_owned();
-        runtime
-            .workspace_views
-            .as_ref()
-            .unwrap()
-            .views
-            .get(&node, "/srv/fresh")
-            .map(|view| view.agent_groups.selected.clone())
-    };
-    let before = front(&spawner);
-    spawner
-        .spawn(
-            "grouped",
-            Ask {
-                beside: false,
-                branch: "fresh",
-                group: Some("commander"),
-                ..BESIDE
-            },
-        )
-        .unwrap();
-    let runtime = spawner.runtime.lock().unwrap();
-    let node = runtime.node.as_str().to_owned();
-    let store = runtime.workspace_views.as_ref().unwrap();
-    let view = store
-        .views
-        .get(&node, "/srv/fresh")
-        .expect("the child's checkout");
-    let group = view
-        .agent_groups
-        .items
-        .iter()
-        .find(|group| group.name == "commander" && group.role.is_none())
-        .expect("the named group, made");
-    // The tab is in the group, or waits for the engine's listing to go there.
-    let placed = group.layout.tree.displays().count() == 1
-        || store.agent_placements.values().any(|(key, placed, _, _)| {
-            key == &(node.clone(), "/srv/fresh".to_owned())
-                && placed.as_deref() == Some(group.id.as_str())
-        });
-    assert!(placed, "the spawn's tab goes in the group");
-    drop(runtime);
-    assert_eq!(front(&spawner).flatten(), before.flatten());
 }
 
 /// The caller's tab as its device lays it out, the caller alone in it, on
@@ -1339,7 +1240,7 @@ fn a_spawn_without_repo_or_branch_starts_the_child_in_the_callers_folder() {
 }
 
 /// `CHECKOUT` as a device's helper reads it: a Project of `kind`.
-fn project(kind: hide_project::ProjectKind) -> hide_project::ProjectFacts {
+pub(super) fn project(kind: hide_project::ProjectKind) -> hide_project::ProjectFacts {
     hide_project::ProjectFacts {
         root: CHECKOUT.into(),
         checkout_root: CHECKOUT.into(),
@@ -1351,7 +1252,7 @@ fn project(kind: hide_project::ProjectKind) -> hide_project::ProjectFacts {
 
 /// The device's helper answers `fact` for `CHECKOUT`, and its catalog
 /// follows.
-fn device_read(spawner: &Spawner, fact: Fact) {
+pub(super) fn device_read(spawner: &Spawner, fact: Fact) {
     let mut runtime = spawner.runtime.lock().unwrap();
     let facts = runtime.device_facts.entry(DEVICE.into()).or_default();
     facts.facts.insert(CHECKOUT.into(), fact);
@@ -1540,7 +1441,7 @@ fn a_folder_of_a_device_whose_projects_have_not_arrived_is_loading() {
     assert_temporary(&spawner.runtime, DEVICE, FOLDER);
 }
 
-fn owner(spawner: &Spawner, device: &str, path: &str) {
+pub(super) fn owner(spawner: &Spawner, device: &str, path: &str) {
     let mark = crate::checkout_owner::owner_mark(device, path);
     spawner.device.lock().unwrap().owners = vec![("w2".into(), Some(mark))];
 }

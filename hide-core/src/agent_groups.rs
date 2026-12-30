@@ -345,24 +345,27 @@ impl WorkspaceView {
         self.push_agent_group(name, None, None)
     }
 
-    /// The operator's own group named `name`, made when missing, without
-    /// changing the group in front: where a spawn that names a group puts
-    /// its tab (`hide agent spawn --group`). A bot's group is never matched,
-    /// whatever it is named.
-    pub fn ensure_own_group(&mut self, name: &str) -> Result<String, GroupError> {
-        let name = group_name_text(name)?;
-        if let Some(group) = self
-            .agent_groups
+    /// The operator's own group named `name`: never a bot's, whatever it is
+    /// named.
+    fn own_group(&self, name: &str) -> Option<&Group> {
+        self.agent_groups
             .items
             .iter()
             .find(|g| g.role.is_none() && g.name == name)
-        {
+    }
+
+    /// The operator's own group named `name`, made when missing; making it
+    /// selects it, as making any group does.
+    pub fn ensure_own_group(&mut self, name: &str) -> Result<String, GroupError> {
+        if let Some(group) = self.own_group(name) {
             return Ok(group.id.clone());
         }
-        let selected = self.agent_groups.selected.clone();
-        let id = self.push_agent_group(name, None, None)?;
-        self.agent_groups.selected = selected;
-        Ok(id)
+        self.create_agent_group(name)
+    }
+
+    /// Whether `ensure_own_group` would have no room to make `name`.
+    pub fn own_group_full(&self, name: &str) -> bool {
+        self.agent_groups.items.len() >= GROUP_LIMIT && self.own_group(name).is_none()
     }
 
     /// Bot `bot`'s group, by the bot's id whatever it is named now.
@@ -578,6 +581,30 @@ impl WorkspaceView {
         }
         self.agent_groups.selected = target.map(str::to_owned);
         self.agent_groups.undo = None;
+        Ok(())
+    }
+
+    /// Ungrouped tab `tab` joins the end of group `target`'s active area
+    /// behind what each area shows, as an arriving tab does
+    /// (`Layout::reconcile`): nobody asked to see it, so the group in front,
+    /// a delegated canvas and an ungrouping still to undo stay.
+    pub fn file_ungrouped_tab(&mut self, tab: &str, target: &str) -> Result<(), GroupError> {
+        let item = self
+            .agent_layout
+            .tree
+            .display(tab)
+            .ok_or(GroupError::MissingTab)?
+            .clone();
+        let destination = self
+            .group_layout_mut(Some(target))
+            .ok_or(GroupError::MissingGroup)?;
+        let area = destination.tree.active_area.clone();
+        destination.tree.append(&area, item)?;
+        let source = &mut self.agent_layout;
+        source.tree.remove(tab);
+        source
+            .canvases
+            .retain(|area, _| source.tree.area(area).is_some());
         Ok(())
     }
 
@@ -940,5 +967,46 @@ mod tests {
             assert_eq!(view.selected_agent_layout().active(), tab.as_deref());
             assert!(view.agent_layout.canvases.is_empty());
         }
+    }
+
+    /// A tab nobody asked to see joins a group behind what it shows: the
+    /// group in front, a delegated child's canvas, what comes forward when
+    /// the tab in front closes and an ungrouping still to undo all stay.
+    #[test]
+    fn a_filed_tab_joins_its_group_behind_everything_on_screen() {
+        let mut view = WorkspaceView::new("local", "/checkout");
+        let tabs = ["t1", "t2", "t3", "t4"].map(|tab| (tab.to_owned(), false));
+        let mut topology = tabs.to_vec();
+        topology.push(("child".into(), true));
+        reconcile(&mut view, &topology);
+        let undone = view.create_agent_group("Old").unwrap();
+        let group = view.create_agent_group("commander").unwrap();
+        view.move_agent_to_group("t1", Some(&group), 1).unwrap();
+        view.move_agent_to_group("t2", Some(&group), 2).unwrap();
+        view.selected_agent_layout_mut()
+            .select("child", true, 3)
+            .unwrap();
+        view.dissolve_agent_group(&undone).unwrap();
+
+        view.file_ungrouped_tab("t3", &group).unwrap();
+        assert_eq!(view.agent_tab_group("t3"), Some(Some(group.as_str())));
+        assert_eq!(view.agent_groups.selected.as_deref(), Some(group.as_str()));
+        assert_eq!(view.selected_agent_layout().active(), Some("child"));
+        let layout = view.selected_agent_layout_mut();
+        layout.select("t2", false, 4).unwrap();
+        layout.tree.remove("t2");
+        assert_eq!(layout.active(), Some("t1"), "t3 was never looked at");
+        assert!(view.can_undo_agent_group());
+
+        assert_eq!(
+            view.file_ungrouped_tab("t3", &group),
+            Err(GroupError::MissingTab),
+            "it is no longer ungrouped"
+        );
+        assert_eq!(
+            view.file_ungrouped_tab("t4", "gone"),
+            Err(GroupError::MissingGroup)
+        );
+        assert_eq!(view.agent_tab_group("t4"), Some(None));
     }
 }

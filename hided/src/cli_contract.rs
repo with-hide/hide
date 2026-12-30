@@ -1533,11 +1533,9 @@ pub const COMMANDS: &[Spec] = &[
             optional("--parent", Text),
             optional("--device", Text),
             switch("--beside"),
-            // A group holds the operator's own tabs; a spawn beside its
-            // caller opens in the caller's tab (`group_with_beside`), and a
-            // supervised child's is drawn under its parent's
-            // (`group_with_parent`).
-            cleared("--group", Text, &["--beside", "--parent"]),
+            // What it cannot go with, `--beside` and `--parent`, the core
+            // refuses with its reason, as it does `--beside` with `--parent`.
+            optional("--group", Text),
             required("--name", Text),
             // One of the two: a plan step's intent is the core's to make.
             cleared("--intent", Text, &["--plan-node"]),
@@ -1626,6 +1624,7 @@ pub const COMMANDS: &[Spec] = &[
             "group_with_beside",
             "group_with_parent",
             "invalid_group_name",
+            "group_limit",
             "plan_missing",
             "plan_node_unknown",
             "plan_node_finished",

@@ -44,6 +44,12 @@ pub struct AgentView {
     /// work`); null for its agent's built-in default (PRD agent-profiles
     /// B17).
     pub profile: Option<String>,
+    /// On the answer of `hide agent spawn --group` alone: why the agent's tab
+    /// is not in that group (`group_limit`, the checkout holds as many groups
+    /// as it can). The agent runs in a tab outside every group, which goes in
+    /// the group once the checkout has room for it; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_unplaced: Option<String>,
     pub runtime: Runtime,
     pub connection: Connection,
     pub registered: bool,
@@ -478,6 +484,7 @@ pub fn answer_schemas() -> Value {
 const OMITTED: &[&str] = &[
     "ack_command",
     "bell_failure",
+    "group_unplaced",
     "last_write_mark",
     "names",
     "resting_since_unix_ms",
@@ -598,6 +605,7 @@ mod tests {
                 origin: origin.map(str::to_owned),
                 origin_tool: None,
                 project: None,
+                group_unplaced: None,
                 runtime: Runtime::Running,
                 connection: Connection::Connected,
                 registered: true,

@@ -20,6 +20,7 @@ Do not copy those contracts here.
 | A program name shown beside the operator on a local post or reply | `--from <name>` on `bot send` and `bot reply`, with the same naming rules as a new bot connection | `--name`. On `session read`, `--from` is a position and keeps its existing type. |
 | Moving an agent to another profile of its agent, its conversation with it | `hide agent switch <id> --profile <name>`, verb `switch`, as `device switch` moves a device to another connection | `move`, which moves a View; `wake`: any letter but a `progress` wakes a sleeping agent |
 | An agent family | `--kind <kind>` | `--agent`, retired on `skill` and `mcp` `on`/`off` |
+| The operator's sidebar group a new agent's tab goes in, by its name | `--group <name>` on `agent spawn`, made when missing | `--tab-group`; `--beside`, which gives the agent no tab of its own |
 | The text an agent starts with | `--brief <text>` | `--task`, retired on `automation add` and `edit` |
 | A message one agent sends another, kept with its answer | topic `letter` (`hide letter send\|reply\|show\|cancel\|ack`) | `request`, which names a letter's kind (`--kind request`) and the verb of `device request` and `bot request`; the topic word `request` is the letters' retired spelling |
 | The checkout a pane works in | topic `checkout` (`show`, `purpose`, `remove`) | `workspace`, the engine's word, which only a program's own command keeps (`workspace bootstrap`) |

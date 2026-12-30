@@ -3611,8 +3611,10 @@ impl Runtime {
         // A plan step's child moved by its letters or its end (PRD
         // hide-plan-delegate B16, B17).
         let plans = self.fold_delegations();
+        let grouped = self.place_grouped_spawns(now);
         changed
             | graph_changed
+            | grouped
             | reopened
             | feedback
             | desk_letters
@@ -3672,6 +3674,7 @@ impl Runtime {
                 || *actor == Actor::hide(super::blocked_children::BLOCKED_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::heal_letters::HEAL_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::mission_net::SAFETY_NET_ROLE, self.node.as_str())
+                || *actor == Actor::hide(super::spawn_group::PLACE_ROLE, self.node.as_str())
                 || (*actor == Actor::hide(crate::delivery::HIDE_DESK_ROLE, self.node.as_str())
                     && self.desk_installed())
                 || (actor.desk_thread_number().is_some_and(|thread| {
