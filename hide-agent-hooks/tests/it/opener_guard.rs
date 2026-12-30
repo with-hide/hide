@@ -207,7 +207,7 @@ fn a_grok_opener_is_refused_in_the_envelope_grok_reads() {
 /// nothing.
 #[test]
 fn a_hide_bot_seat_s_opener_is_refused_as_a_pane_s() {
-    const SEAT: (&str, &str) = ("HIDE_CAP_REF", "/state/pane-capabilities/seat.json");
+    const SEAT: (&str, &str) = ("HIDE_CAP_REF", crate::SEAT_REFERENCE);
     for (runtime, grok) in [("claude-code", false), ("codex", false), ("grok", true)] {
         let machine = Machine::new("registered");
         let payload = if grok {

@@ -201,7 +201,7 @@ impl Machine {
             // The reference itself is the daemon's to read: a missing one
             // sends the request to the daemon of the route, as a pane's does.
             Who::Seat => {
-                command.env("HIDE_CAP_REF", "/state/pane-capabilities/seat.json");
+                command.env("HIDE_CAP_REF", crate::SEAT_REFERENCE);
             }
             Who::Conversation(conversation) => {
                 command.env("HIDE_SESSION", conversation);

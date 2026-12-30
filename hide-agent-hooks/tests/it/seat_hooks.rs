@@ -101,7 +101,7 @@ impl Machine {
             Who::Pane => command.env("HIDE_PANE_ID", PANE),
             // The reference itself is the daemon's to read: a missing one
             // sends the request to the daemon of the route, as a pane's does.
-            Who::Seat => command.env("HIDE_CAP_REF", "/state/pane-capabilities/seat.json"),
+            Who::Seat => command.env("HIDE_CAP_REF", crate::SEAT_REFERENCE),
         };
         if runtime == "grok" {
             command

@@ -244,10 +244,11 @@ fn under_agy_in(folder: &Path, hook: &Path, arguments: &[&str]) -> Command {
     let mut shell = {
         use std::os::windows::process::CommandExt;
         // `/s` takes off the outer quotes alone, so what is inside them is
-        // the line as written.
+        // the line as written. The second `cmd` is named whole, since the
+        // hook's PATH holds none.
         let line = format!("\"{}\" {}", hook.display(), arguments.join(" "));
         let mut shell = Command::new("cmd.exe");
-        shell.raw_arg(format!("/d /s /c \"cmd.exe /d /s /c \"{line}\"\""));
+        shell.raw_arg(format!("/d /s /c \"%ComSpec% /d /s /c \"{line}\"\""));
         shell
     };
     shell.current_dir(folder);

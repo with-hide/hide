@@ -84,6 +84,14 @@ const HOOK_STATE: &str = if cfg!(windows) {
     "/captured-state"
 };
 
+/// A Hide Bot seat's reference (`HIDE_CAP_REF`) with no file behind it: it
+/// says the caller is a seat, and the request goes to the daemon of the route.
+const SEAT_REFERENCE: &str = if cfg!(windows) {
+    r"C:\state\pane-capabilities\seat.json"
+} else {
+    "/state/pane-capabilities/seat.json"
+};
+
 fn routed_script(pinned: &str) -> String {
     use base64::Engine;
     use sha2::{Digest, Sha256};
