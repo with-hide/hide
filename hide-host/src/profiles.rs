@@ -1522,7 +1522,7 @@ fn new_place(
             ..Profile::builtin_default(kind)
         };
         resolved(adapter, home, &profile).is_ok_and(|account| {
-            let state = account.path(AccountPath::State);
+            let state = account.path(hide_agent_adapter::AccountPath::State);
             state.is_some_and(|state| std::fs::symlink_metadata(state).is_err())
         })
     };
@@ -1579,6 +1579,7 @@ fn own_port(home: &Path, file: &File, profile: &Profile) -> std::io::Result<()> 
         text.as_bytes(),
         hide_platform::fs::Access::Private,
     )
+    .map(drop)
 }
 
 fn new_id(file: &File, kind: &str, name: &str) -> ProfileId {
