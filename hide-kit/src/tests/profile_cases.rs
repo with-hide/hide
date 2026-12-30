@@ -1078,8 +1078,17 @@ fn a_folder_is_trusted_and_let_go_in_a_profile_account_of_each_agent() {
             home: &home,
             account: &account,
         };
-        let tree = made_worktree(&fixture.root);
-        folder_trust::trust_worktree(agent, at, &tree, Tools::none()).unwrap();
+        let automations = fixture.root.join("automations");
+        let folder_of_a_run = automations.join("run");
+        std::fs::create_dir_all(&folder_of_a_run).unwrap();
+        folder_trust::trust_started_folder(
+            agent,
+            at,
+            &folder_of_a_run,
+            &automations,
+            Tools::none(),
+        )
+        .unwrap();
         assert!(
             agent.settings_path(at).starts_with(&folder) && agent.settings_path(at).is_file(),
             "{kind}"
