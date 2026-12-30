@@ -79,7 +79,7 @@ These already draw a thing Hide shows in several places; use them instead of dra
 | An account's limit windows | `UsageWindows` (`usage-windows.tsx`), at `size` `compact` (the sidebar's popover), `full` (Overview) or `phone` (the phone's 사용량 sheet) |
 | Time since something | `Elapsed`, `useElapsed` (`elapsed.tsx`) |
 | A row's second line that must keep its leading word | `RowLineText` |
-| A settings form | `Group`, `Row`, `Disclosure`, `Value`, `Status`, `Note` (`settings-rows.tsx`); `Status` tone `live` is a connection that is up (`● 연결됨`), `ok` a check that passed |
+| A settings form | `Group`, `Row`, `Disclosure`, `Value`, `Status`, `Note` (`settings-rows.tsx`); `Status` is a state in words of its colour with no sign before them; only a connection wears a lamp, tone `live` when it is up (`● 연결됨`), and `ok` is a check that passed |
 | A pull request's mark or card | `pr-mark.tsx`, `pr-card.tsx` |
 | A file or folder mark | `FileMark` |
 | A device | `DeviceChip`, `device-rail.tsx`; the chip's `variant="inline"` puts its icon and name in a caption line without a border or padding, and `variant="remote"` fills it in the other-device colour (`--device-remote`) for the mission map's card and panel |
