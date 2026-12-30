@@ -210,10 +210,12 @@ fn started(entry: &Value, shell: &[&str]) -> Command {
     command
 }
 
-/// On a Unix system both agents hand the entry's command to `sh -c`; Windows
-/// has no `sh`, and `windows_hook_command` starts the entries as it does there.
-#[cfg(unix)]
+/// On a Unix system both agents hand the entry's command to `sh -c`.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "no agent runs an entry through `sh` there; windows_hook_command.rs starts the same entries as each does"
+)]
 fn a_guests_entries_say_nothing_anywhere_but_in_that_guests_panes() {
     let account = Account::with_a_guests_entries();
     for runtime in AgentRuntime::ALL {

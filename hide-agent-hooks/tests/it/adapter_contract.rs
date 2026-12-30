@@ -193,9 +193,11 @@ fn every_installed_hook_dialect_resolves_through_the_shared_adapter() {
 /// installed script. Dropping the result handler must fail here, even when
 /// the helper still accepts a hand-written observation request.
 /// One host at a time keeps their bounded helper deadlines independent.
-// Not on Windows: the stand-in helper is a script, which Node starts there only through a shell; `windows_scripts` runs both files with the real helper.
-#[cfg(unix)]
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in helper is started by its `#!` line; windows_scripts.rs runs both files with the real helper"
+)]
 fn every_installed_plugin_runs_its_host_contract() {
     for row in ADAPTERS {
         let HookInstall::Plugin(dialect) = row.hook else {

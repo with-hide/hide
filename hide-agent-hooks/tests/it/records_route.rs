@@ -343,7 +343,7 @@ fn each_way_a_state_route_fails_is_the_diagnosiss_own_error_and_never_the_accoun
         "{error}"
     );
 
-    // Not on Windows: a mode is Unix's way to keep a process out of its own folder; an owner reads its own there.
+    // Windows has no mode that keeps an owner out of its own folder.
     #[cfg(unix)]
     a_permission_refuses_the_state_or_its_record(root.path(), diagnose);
 }

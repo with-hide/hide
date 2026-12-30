@@ -497,9 +497,11 @@ fn hide_quitting_while_codex_is_being_waited_on_ends_it_and_its_child() {
     assert!(!hide_platform::process::is_alive(child), "its child");
 }
 
-// Not on Windows: the job Codex is started in holds every process it starts, so none leaves its tree.
-#[cfg(unix)]
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "no process leaves the tree there: the job Codex is started in holds every one it starts"
+)]
 fn a_process_outside_the_childs_tree_holding_its_output_does_not_hold_the_check() {
     let fixture = Fixture::new();
     fixture.install();
