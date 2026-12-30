@@ -33,6 +33,7 @@ import { useShellStore } from "../store";
 export const AGENT_PROFILES_STATES = [
   "list-a",
   "list-a-edit",
+  "sign-in-choose",
   "sign-in-waiting",
   "sign-in-paste",
   "sign-in-type",
@@ -117,6 +118,8 @@ function Scene({ state, long, device }: { state: State; long: boolean; device: D
       return <>{machines}{list()}</>;
     case "list-a-edit":
       return <>{machines}{list()}<ProfileFormDialog open view={claude} mode="edit" profile={work} draft={workDraft} /></>;
+    case "sign-in-choose":
+      return <>{list()}<AccountSignInDialog view={claude} machine={long ? "회의실-공용-맥-미니-2층" : undefined} step={{ step: "choose" }} name="" /></>;
     case "sign-in-waiting":
       return <>{list()}<AccountSignInDialog view={claude} step={{ step: "waiting", address: "https://sign.in/example" }} name="" /></>;
     case "sign-in-paste":

@@ -42,6 +42,7 @@ A file may only go down: a new raw control fails, and a file with fewer than its
 | A menu on right-click | `ContextMenu` | |
 | A floating panel with controls | `Popover` | It grows to at most 70% of the window and never past its edge, and scrolls what does not fit, as `DropdownMenu` and `ContextMenu` do (`menuHeight` and `popoverHeight` in `menu-styles.ts`), so a caller sets no height of its own; a popover that holds a `Command` adds `flex flex-col`, which keeps the field or head in place and scrolls the list. |
 | A modal task | `Dialog` | `DialogHeader`, `DialogBody`, `DialogFooter`. `DialogContent variant="viewer"` is a picture opened large over the window rather than a card. |
+| The ways to do what a dialog is for, picked first | `WayButton` (`components/way-button.tsx`) tiles, then a page for each headed by `DialogPageHead` (`components/dialog-page-head.tsx`) | Add project and `계정 추가`. The first tile holds the keyboard; a `note` says what the way takes, and nothing starts before one is picked. |
 | Confirming an irreversible effect | `AlertDialog` | Prefer an undo (design principle 6); confirm only what cannot be undone. |
 | Guarding a destructive choice that can be undone, in a row of choices | The same `Button`, pressed twice | The first press turns it into its confirm word (`제외 확인`) in the `destructive` variant in place, a press elsewhere puts it back, and only the second press sends; no layer opens (`AttentionChoices`, `components/mission-attention.tsx`). |
 | A side or large panel | `Sheet` | |
