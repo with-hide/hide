@@ -1884,7 +1884,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Hide could not read the recipient's input as empty (a menu or dialog may be open), so nothing was typed or recorded; send it again without --force"
         }
         "force_target_asleep" => {
-            "The recipient is asleep; send it again without --force, and a request, a block or a reply to its own letter wakes it"
+            "The recipient has no input box to read (it is asleep, a Hide Bot thread or on another machine); send it again without --force, and any letter but a progress wakes it"
         }
         "machine_not_permitted" => hide_core::access::MACHINE_NOT_PERMITTED_NEXT,
         "recipient_not_agent" => {

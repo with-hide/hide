@@ -450,14 +450,6 @@ fn done_sends_one_letter_that_waits_for_no_answer_and_takes_the_turn_down() {
         letter.wakes_a_sleeper(),
         "the operator's Done wakes a sleeping agent"
     );
-    // Only the operator's Done: another report of the operator's, such as a
-    // View's comment, and the same words from an agent wait as before.
-    let mut other = letter.clone();
-    other.intent = "view-feedback:1".into();
-    assert!(!other.wakes_a_sleeper());
-    let mut from_agent = letter.clone();
-    from_agent.sender = sender.clone();
-    assert!(!from_agent.wakes_a_sleeper());
     // No row waits on a reply to it: the operator has no row.
     let guard = runtime.lock().unwrap();
     let ledger = guard.delivery_state().unwrap();

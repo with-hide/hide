@@ -335,7 +335,11 @@ pub(super) fn text_bytes(items: &[DeskItem]) -> u64 {
 }
 
 pub(super) fn recover(dir: &Path, thread: u64, allowed: u64) -> Within<ThreadBody> {
-    let failed = |reason: String| Within::Failed { reason, bytes: 0 };
+    let failed = |reason: String| Within::Failed {
+        reason,
+        bytes: 0,
+        held: false,
+    };
     let folder = match below::dir_below(dir, &[&hide_kit::layout::desk_thread_parts(thread)], false)
     {
         Ok(Some(folder)) => folder,
@@ -565,17 +569,29 @@ impl ThreadBody {
                     decode_part(bytes, thread, number).map(Cow::Owned)
                 })
             }
-            Err(reason) => Within::Failed { reason, bytes: 0 },
+            Err(reason) => Within::Failed {
+                reason,
+                bytes: 0,
+                held: false,
+            },
         };
-        let (reason, bytes) = match read {
-            Within::Missing => ("missing history part".to_owned(), 0),
-            Within::Failed { reason, bytes } => (reason, bytes),
+        let (reason, bytes, held) = match read {
+            Within::Missing => ("missing history part".to_owned(), 0, false),
+            Within::Failed {
+                reason,
+                bytes,
+                held,
+            } => (reason, bytes, held),
             read => return read,
         };
         crate::diagnostic!(
             serde_json::json!({"component":"desk","kind":"desk.history_gap","thread":thread,"part":number,"reason":reason})
         );
-        Within::Failed { reason, bytes }
+        Within::Failed {
+            reason,
+            bytes,
+            held,
+        }
     }
 
     /// Locate by id, walk by placement. A distant find returns a bounded

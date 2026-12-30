@@ -872,10 +872,12 @@ pub(crate) enum Capped {
     Missing,
     /// It holds more than the cap, this much when it was last measured.
     Over(u64),
-    /// It could not be read past `bytes`.
+    /// It could not be read past `bytes`; `held` says another program held
+    /// it, which a later read may not meet.
     Failed {
         reason: String,
         bytes: u64,
+        held: bool,
     },
     Bytes(Vec<u8>),
 }
@@ -899,9 +901,10 @@ pub(crate) fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, Stri
 /// file is measured and the read itself held to the cap, so one that grows
 /// or is replaced meanwhile costs no more.
 pub(crate) fn read_within(path: &Path, cap: u64) -> Capped {
-    let failed = |reason: String, bytes: usize| Capped::Failed {
-        reason,
+    let failed = |doing: &str, error: std::io::Error, bytes: usize| Capped::Failed {
+        reason: format!("could not be {doing}: {error}"),
         bytes: bytes as u64,
+        held: hide_platform::fs::in_use::held_by_another(&error),
     };
     let file = match hide_platform::fs::atomic::open_when_free(path) {
         Ok(file) => file,
@@ -915,11 +918,11 @@ pub(crate) fn read_within(path: &Path, cap: u64) -> Capped {
         {
             return Capped::Missing;
         }
-        Err(error) => return failed(format!("could not be opened: {error}"), 0),
+        Err(error) => return failed("opened", error, 0),
     };
     let length = match file.metadata() {
         Ok(file) => file.len(),
-        Err(error) => return failed(format!("could not be measured: {error}"), 0),
+        Err(error) => return failed("measured", error, 0),
     };
     if length > cap {
         return Capped::Over(length);
@@ -927,7 +930,7 @@ pub(crate) fn read_within(path: &Path, cap: u64) -> Capped {
     let mut bytes = Vec::with_capacity(length as usize);
     let mut file = std::io::Read::take(file, cap.saturating_add(1));
     if let Err(error) = std::io::Read::read_to_end(&mut file, &mut bytes) {
-        return failed(format!("could not be read: {error}"), bytes.len());
+        return failed("read", error, bytes.len());
     }
     if bytes.len() as u64 > cap {
         return Capped::Over(bytes.len() as u64);
