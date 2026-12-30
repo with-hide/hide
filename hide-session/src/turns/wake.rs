@@ -4,7 +4,7 @@
 //!
 //! Only a record the agent's own process wrote proves a device: in Claude
 //! Code, the start text its tool returned, the `task-notification` that ends
-//! it, a `TaskStop` call whose result says it stopped the task, and the
+//! it, the result of a `TaskStop` call that says it stopped the task, and the
 //! `SessionStart` hook record that marks a new process (a device never
 //! outlives the process that started it); in agy, the step it leaves running
 //! for a call it moved to the background, the message the task sends when it
@@ -13,13 +13,13 @@
 //!
 //! A record too large to keep is read by structure, never by its words: which
 //! record kind it is, which tool a call names and which call a result answers
-//! (`conversation_cursor::LargeRecord`). The calls to tools that can start
-//! work are marked here, so the result of one that cannot be read is known to
-//! be one that may have started a device.
+//! (`conversation_cursor::LargeRecord`). The calls to tools that can start or
+//! stop work are marked here, so the result of one that cannot be read is
+//! known to be one that may have started or stopped a device.
 
 use serde_json::Value;
 
-use super::{NATIVE_ID_LIMIT_BYTES, StopOutcome, TurnMark, WakeMark, native::TOOL_MARK_LIMIT};
+use super::{NATIVE_ID_LIMIT_BYTES, TurnMark, WakeMark, native::TOOL_MARK_LIMIT};
 use crate::SkipReason;
 use crate::claude_attachment::Attachment;
 
@@ -39,15 +39,18 @@ const BACKGROUND_TASK: &str = " the background as task ";
 const MONITOR_STARTED: &str = "Monitor started (task ";
 const AGENT_LAUNCHED: &str = "Async agent launched successfully";
 const NOTIFICATION: &str = "<task-notification>";
-const TASK_STOP: &str = "TaskStop";
 
-/// Whether a call to the tool `name` may return the start of background work:
-/// a shell command that runs on or moves to the background, a monitor, a
-/// launched agent (`Task` is the name an older Claude Code gave `Agent`). The
-/// result of any other tool is not read for a start by a record too large to
-/// keep; a record that is kept is read for a start whatever tool wrote it.
-pub(crate) fn starts_work(name: &str) -> bool {
-    matches!(name, "Bash" | "PowerShell" | "Monitor" | "Agent" | "Task")
+/// Whether the result of a call to the tool `name` may say that background
+/// work started or was stopped: a shell command that runs on or moves to the
+/// background, a monitor, a launched agent (`Task` is the name an older Claude
+/// Code gave `Agent`), a `TaskStop`. The result of any other tool is not read
+/// for either by a record too large to keep; a record that is kept is read for
+/// both whatever tool wrote it.
+pub(crate) fn moves_work(name: &str) -> bool {
+    matches!(
+        name,
+        "Bash" | "PowerShell" | "Monitor" | "Agent" | "Task" | "TaskStop"
+    )
 }
 
 /// Whether the records follow what a call to the tool `name` starts: it ends
@@ -60,7 +63,7 @@ pub(crate) fn starts_work(name: &str) -> bool {
 /// to the background is read, and what the server does by itself after its
 /// answer is not the agent's work and is not seen.
 pub(crate) fn followed(name: &str) -> bool {
-    starts_work(name)
+    moves_work(name)
         || name.starts_with("mcp__")
         || matches!(
             name,
@@ -83,7 +86,6 @@ pub(crate) fn followed(name: &str) -> bool {
                 | "TaskGet"
                 | "TaskList"
                 | "TaskOutput"
-                | "TaskStop"
                 | "TaskUpdate"
                 | "TodoWrite"
                 | "ToolSearch"
@@ -91,11 +93,6 @@ pub(crate) fn followed(name: &str) -> bool {
                 | "WebSearch"
                 | "Write"
         )
-}
-
-/// Whether a call to the tool `name` asks to stop a task.
-pub(crate) fn stops_work(name: &str) -> bool {
-    name == TASK_STOP
 }
 
 pub(crate) type Parser = fn(&Value) -> Result<Option<TurnMark>, SkipReason>;
@@ -110,9 +107,9 @@ pub(crate) enum Record {
     Attachment,
     /// A queued notification that ends a task.
     QueueOperation,
-    /// A tool's result, whose text may start a task.
+    /// A tool's result, which may start or stop a task.
     User,
-    /// A call to a tool that may start a task, or a `TaskStop`.
+    /// A call to a tool that may start or stop a task.
     Assistant,
 }
 
@@ -315,6 +312,39 @@ pub(crate) fn start_unknown(record: &Value) -> bool {
     }
 }
 
+/// A task a call stopped, as the call's result names it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TaskStopped<'a> {
+    pub id: &'a str,
+    /// The task was a subagent. A command and a monitor are both `local_bash`
+    /// to a stop, which does not say which of the two it stopped.
+    pub subagent: bool,
+    /// What it ran: a command's or a monitor's command line, a subagent's
+    /// description.
+    pub command: Option<&'a str>,
+}
+
+/// The task the tool result `block` of the user record `record` says its call
+/// stopped, in the record's own fields: the one reading of a stop, which the
+/// wait and the thread's end line both take. A refused stop is an error and
+/// stops nothing. The result says it by itself, with no need of its call, since
+/// a page of the thread may begin between the two; and it is often all that
+/// does: Claude Code writes no `<task-notification>` for a command or a monitor
+/// its agent stopped, nor for a subagent stopped while it waited on its own
+/// work (2.1.312 and 2.1.358, `tests/fixtures/thread/background-end`).
+pub(crate) fn task_stopped<'a>(record: &'a Value, block: &Value) -> Option<TaskStopped<'a>> {
+    if block["is_error"] == true {
+        return None;
+    }
+    let result = &record["toolUseResult"];
+    let (id, kind) = (result["task_id"].as_str()?, result["task_type"].as_str()?);
+    Some(TaskStopped {
+        id,
+        subagent: kind == "local_agent",
+        command: result["command"].as_str(),
+    })
+}
+
 /// What a tool result's `text` says its call started.
 fn started_by(text: &str) -> Option<TaskStart<'_>> {
     let timed_out = opening(text, TIMED_OUT).and_then(|rest| after(rest, MOVED_TO_BACKGROUND));
@@ -373,19 +403,17 @@ fn user(item: &Value, marks: &mut Vec<WakeMark>) {
         if block.get("type").and_then(Value::as_str) != Some("tool_result") {
             continue;
         }
-        let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
-        // A call id too long to keep names no stop this tracker holds.
+        // A call id too long to keep names no call this tracker holds.
         if let Some(call) = block
             .get("tool_use_id")
             .and_then(Value::as_str)
             .and_then(id_of)
         {
-            let outcome = if failed {
-                StopOutcome::Failed
-            } else {
-                StopOutcome::Succeeded
-            };
-            push(marks, Some(WakeMark::Answered { call, outcome }));
+            push(marks, Some(WakeMark::Answered { call, read: true }));
+        }
+        if let Some(stopped) = task_stopped(item, block) {
+            push(marks, id_of(stopped.id).map(|id| WakeMark::Ended { id }));
+            continue;
         }
         let Some(start) = task_start(item, block) else {
             continue;
@@ -435,10 +463,10 @@ fn duration_ms(text: &str) -> Option<u64> {
     value.checked_mul(unit)
 }
 
-/// A call to a tool that can start work, and a `TaskStop` call. A `TaskStop`
-/// stops nothing by itself: the result of the call says whether the task
-/// stopped (a refusal, or no result yet, leaves it running). A call whose id
-/// cannot be kept cannot be paired with its result, so what it says is lost.
+/// A call to a tool that can start or stop work. It does neither by itself:
+/// the result of the call says so (a refused stop, or one with no result yet,
+/// leaves its task running). A call whose id cannot be kept cannot be paired
+/// with its result, so what it says is lost.
 fn assistant(item: &Value, marks: &mut Vec<WakeMark>) {
     let Some(blocks) = item.pointer("/message/content").and_then(Value::as_array) else {
         return;
@@ -450,18 +478,9 @@ fn assistant(item: &Value, marks: &mut Vec<WakeMark>) {
         let Some(name) = block.get("name").and_then(Value::as_str) else {
             continue;
         };
-        let call = || block.get("id").and_then(Value::as_str).and_then(id_of);
-        if starts_work(name) {
-            push(marks, call().map(|call| WakeMark::Call { call }));
-        } else if stops_work(name)
-            && let Some(task) = block.pointer("/input/task_id").and_then(Value::as_str)
-        {
-            push(
-                marks,
-                call()
-                    .zip(id_of(task))
-                    .map(|(call, id)| WakeMark::Stop { call, id }),
-            );
+        if moves_work(name) {
+            let call = block.get("id").and_then(Value::as_str).and_then(id_of);
+            push(marks, call.map(|call| WakeMark::Call { call }));
         }
     }
 }
@@ -620,18 +639,14 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Every mark the record carries.
-    fn all_marks(item: &Value) -> Vec<WakeMark> {
-        match claude(item).unwrap() {
+    /// The marks about devices, without the answer every tool result gives.
+    fn marks(item: Value) -> Vec<WakeMark> {
+        let marks = match claude(&item).unwrap() {
             Some(TurnMark::Wake(marks)) => marks,
             None => Vec::new(),
             other => panic!("{other:?}"),
-        }
-    }
-
-    /// The marks about devices, without the answer every tool result gives.
-    fn marks(item: Value) -> Vec<WakeMark> {
-        all_marks(&item)
+        };
+        marks
             .into_iter()
             .filter(|mark| !matches!(mark, WakeMark::Answered { .. }))
             .collect()
@@ -815,40 +830,38 @@ mod tests {
         assert!(marks(json!({"type": "queue-operation", "operation": "dequeue", "content": notification("completed")})).is_empty());
     }
 
-    fn stop(call: Value, task: Value) -> Value {
-        json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": call,
-            "name": "TaskStop", "input": {"task_id": task}}]}})
-    }
-
+    /// A `TaskStop`'s result, as Claude Code writes it for a command and for a
+    /// subagent; a refused one is an error whose record keeps its words alone.
     #[test]
-    fn a_task_stop_names_its_call_and_ends_nothing_until_answered() {
+    fn a_stop_ends_the_task_its_result_names_and_a_refused_one_ends_nothing() {
+        let stopped = |kind: &str, task: &str| {
+            json!({"type": "user", "toolUseResult": {"message": format!("Successfully stopped task: {task} (sleep 9)"),
+                "task_id": task, "task_type": kind, "command": "sleep 9"},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "{}"}]}})
+        };
+        for kind in ["local_bash", "local_agent"] {
+            assert_eq!(
+                marks(stopped(kind, "bz0nfp0pu")),
+                [WakeMark::Ended {
+                    id: "bz0nfp0pu".into()
+                }],
+                "{kind}"
+            );
+        }
+        // What it stopped is not known when its id cannot be kept.
         assert_eq!(
-            marks(stop(json!("toolu_1"), json!("bz0nfp0pu"))),
-            [WakeMark::Stop {
-                call: "toolu_1".into(),
-                id: "bz0nfp0pu".into()
-            }]
-        );
-        // A call that names no task stops nothing, and one whose ids cannot be
-        // kept cannot be paired with its result, so what it says is lost.
-        assert!(
-            marks(
-                json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
-            "id": "toolu_1", "name": "TaskStop", "input": {}}]}})
-            )
-            .is_empty()
-        );
-        assert_eq!(
-            marks(stop(json!(null), json!("bz0nfp0pu"))),
-            [WakeMark::Lost]
-        );
-        assert_eq!(
-            marks(stop(
-                json!("toolu_1"),
-                json!("x".repeat(NATIVE_ID_LIMIT_BYTES + 1))
+            marks(stopped(
+                "local_bash",
+                &"x".repeat(NATIVE_ID_LIMIT_BYTES + 1)
             )),
             [WakeMark::Lost]
         );
+        // An error stops nothing, whatever fields stand beside it.
+        let mut refused = stopped("local_bash", "bz0nfp0pu");
+        refused["message"]["content"][0]["is_error"] = json!(true);
+        assert!(marks(refused.clone()).is_empty());
+        refused["toolUseResult"] = json!("Error: No task found with ID: bz0nfp0pu");
+        assert!(marks(refused).is_empty());
     }
 
     fn call(name: &str, id: Value) -> Value {
@@ -858,8 +871,8 @@ mod tests {
     }
 
     #[test]
-    fn a_call_to_a_tool_that_can_start_work_names_its_call() {
-        for name in ["Bash", "Monitor", "Agent", "Task"] {
+    fn a_call_to_a_tool_that_can_start_or_stop_work_names_its_call() {
+        for name in ["Bash", "Monitor", "Agent", "Task", "TaskStop"] {
             assert_eq!(
                 marks(call(name, json!("toolu_1"))),
                 [WakeMark::Call {
@@ -868,9 +881,8 @@ mod tests {
                 "{name}"
             );
         }
-        // Any other tool's result is not read for a start, a stop that names
-        // no task stops nothing, and a call whose id cannot be kept cannot be
-        // paired with its result.
+        // Any other tool's result is read for neither, and a call whose id
+        // cannot be kept cannot be paired with its result.
         assert!(marks(call("Read", json!("toolu_1"))).is_empty());
         assert!(marks(call("mcp__x__screenshot", json!("toolu_1"))).is_empty());
         assert_eq!(marks(call("Bash", json!(null))), [WakeMark::Lost]);
@@ -878,32 +890,6 @@ mod tests {
         assert_eq!(
             marks(call("Bash", json!("x".repeat(NATIVE_ID_LIMIT_BYTES + 1)))),
             [WakeMark::Lost]
-        );
-    }
-
-    #[test]
-    fn a_tool_result_answers_its_call_as_stopped_or_refused() {
-        let answer = |is_error: bool| {
-            let mut block =
-                json!({"type": "tool_result", "tool_use_id": "toolu_1", "content": "x"});
-            if is_error {
-                block["is_error"] = json!(true);
-            }
-            json!({"type": "user", "message": {"content": [block]}})
-        };
-        assert_eq!(
-            all_marks(&answer(false)),
-            [WakeMark::Answered {
-                call: "toolu_1".into(),
-                outcome: StopOutcome::Succeeded
-            }]
-        );
-        assert_eq!(
-            all_marks(&answer(true)),
-            [WakeMark::Answered {
-                call: "toolu_1".into(),
-                outcome: StopOutcome::Failed
-            }]
         );
     }
 

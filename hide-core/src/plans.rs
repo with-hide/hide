@@ -1279,7 +1279,7 @@ pub fn next_action(code: &str) -> &'static str {
             "A step is handed to your own child: run hide agent spawn --parent here --plan-node <key> ..."
         }
         "plan_delegate_full" => {
-            "Three children of your plans are working already; nothing was started or sent, so run the same command again once one has ended or gone to sleep, as finishing its step makes it, or do this step yourself"
+            "Three children of your plans are working already; nothing was started or sent, so run the same command again once one has ended or gone to sleep, as finishing its step makes it, or do this step yourself; a letter that can wait for the child's next wake goes through as --kind progress"
         }
         "plan_delegate_not_permitted" => {
             "An agent a plan or a mission started does its own work and starts no agents; do the step yourself, or tell your parent with hide letter send"

@@ -267,3 +267,77 @@ fn the_chip_of_a_mission_taken_over_gives_the_thread_neither_its_answer_nor_a_tu
     assert!(runtime.test_seat_turn().is_none());
     assert_eq!(runtime.mission_answers_due().len(), 1);
 }
+
+/// A start asked again from the ledger's record, or read back from Desk's
+/// file, names no mission: the queue starts it as its thread's mission's
+/// worker all the same, and where the mission starts none now the job fails
+/// with the mission's own refusal and nothing runs.
+#[test]
+fn a_mission_worker_started_again_from_its_record_is_its_missions_again() {
+    use crate::coordination::{Command, Mutation, apply, started::tests::register};
+    const WORKER: &str = "mission-1:fix";
+    let _turn = crate::recover::lock(&crate::coordination::SPAWN_TURN);
+    let fixture = super::missions::conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let (thread, _) = asking(&mut runtime);
+    let caller = crate::delivery::Actor::desk_thread(thread, crate::node::TEST_NODE);
+    let mut ledger = crate::delivery::ledger::Ledger::default();
+    let parent = register(&mut ledger, &caller);
+    let command = Command::Spawn {
+        pick: None,
+        mission: None,
+        plan_node: None,
+        plan: None,
+        parent: Some(parent.clone()),
+        machine: None,
+        name: "fixer".into(),
+        intent: WORKER.into(),
+        kind: "claude".into(),
+        repo: Some("/checkouts/fixture".into()),
+        branch: Some("fix".into()),
+        path: None,
+        args: Vec::new(),
+        launch: Default::default(),
+        brief: Some("fix it".into()),
+        task: None,
+        beside: false,
+        profile: None,
+    };
+    apply(
+        &mut ledger,
+        &caller,
+        &Mutation::Reserve { parent, command },
+        1,
+    )
+    .unwrap();
+    let record = ledger.spawns[0].clone();
+    runtime.delivery_ledger = Ok(std::sync::Arc::new(ledger));
+    runtime.test_thread_started(thread, None, WORKER);
+
+    let Command::Spawn { mission, .. } = runtime
+        .test_admitted_start(thread, record.command())
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let mission = mission.expect("its thread's mission");
+    assert_eq!(mission.mission, "mission-1");
+    assert!(mission.node_worker);
+
+    runtime.missions.book.get_mut("mission-1").unwrap().status =
+        crate::missions::MissionStatus::Planning;
+    runtime.dispatch_json(&explorer_event("desk_job_requeue", json!({"id": WORKER})));
+    let queue = &runtime.test_desk_stored().queue;
+    assert_eq!(
+        queue
+            .iter()
+            .map(|job| (job.state, job.code.as_deref()))
+            .collect::<Vec<_>>(),
+        [(
+            crate::desk::QueuedState::Failed,
+            Some("mission_not_started")
+        )]
+    );
+    let card = runtime.snapshot.desk_jobs.as_ref().unwrap().jobs[0].clone();
+    assert_eq!(card.state, crate::model::DeskJobState::Failed);
+}

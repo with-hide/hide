@@ -10,6 +10,13 @@ Hide's integration code reads no token file: the codex backend references the us
 It sets three environment variables: that `CODEX_HOME`, pointing the app-server at the private directory or the account's folder, and `MAX_THINKING_TOKENS=0` and `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` on a claude model turn (see the claude bullet and [Where the tokens go](usage.md#where-the-tokens-go)).
 `hide-ai` is also the only code that starts a background AI child of any agent: the Weekly Usage reader below asks the same `ClaudeCliBackend` for its `/usage` text rather than running the CLI itself.
 
+Every child runs in one empty folder, `hide-ai-empty-<account id>` in the system's temporary folder, unless its caller names another (`runner::folder`, `hide_platform::fs::private::own_temp_dir`).
+It is not under the account's home or a project, because Claude Code and Codex read the instruction files of the working folder and of every folder above it.
+It is not the temporary folder itself, because Claude Code lists every file below its working folder at each model turn: on claude 2.1.358 (2026-12-30) a turn took 0.3 to 0.4 s of CPU in an empty folder and 3.4 to 4.3 s in a temporary folder of 67,000 files (with-hide/hide#4675).
+It is the same folder every time, because a CLI may file a session or a trust answer under each folder it ran in, as Grok does under `~/.grok/sessions/<folder>/`, and a new folder per request would leave one entry per request there.
+It is asked for again at every start and every Codex thread, because the system may remove a temporary folder nothing used for days; a folder that cannot be made, or that is a link or another account's, fails the request with `<provider>_folder_unavailable:<kind>` before anything starts.
+Three children run elsewhere: Antigravity's in its read-only folder (see [Antigravity](#antigravity)), Oh My Pi's in the private folder of its request file, and the `/usage` reads in Hide's state folder ([Weekly Usage](usage.md)), where Claude Code lists no files (2.1.358, 2026-12-30: the same CPU in all three kinds of folder).
+
 Which agents are providers is each agent's declaration (`hide_agent_adapter::AgentAdapter::ai`): a provider id, or the reason the agent is not one, as retired Cursor's is.
 Hermes and OpenCode are the two supported agents that are no providers.
 Hermes's run for one question (`chat -Q`) goes through its background process with the account's own tools, plugins and memory and is kept among the person's conversations, and no option of 1.1.1 holds it to reading and keeps nothing.
@@ -115,7 +122,7 @@ A request reports progress once a second while it runs, and a cancel in the core
   A cancelled or expired request kills the child, which is safe because print mode holds no state worth draining.
 
   The model list is the CLI's own.
-  `ClaudeCliBackend::models()` starts `claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --tools '' --setting-sources user --settings '{"disableAllHooks":true}' --strict-mcp-config --disable-slash-commands` with the same neutral directory, writes one `initialize` control request to stdin, reads the `control_response`, and ends the child; no model turn is made.
+  `ClaudeCliBackend::models()` starts `claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --tools '' --setting-sources user --settings '{"disableAllHooks":true}' --strict-mcp-config --disable-slash-commands` in the same empty folder, writes one `initialize` control request to stdin, reads the `control_response`, and ends the child; no model turn is made.
   Each entry of `response.response.models[]` gives its `value`, the model a start passes, and its `displayName`, the name a menu shows where it differs from the value: a gateway's `ANTHROPIC_DEFAULT_OPUS_MODEL` leaves the value `opus` and names the gateway's model (`Model::label`).
   Each entry's `resolvedModel`, where it differs from the value, is the model a session started with it records (`opus` runs as `claude-opus-5-5`, claude 2.1.340 on 2026-12-09, `Model::runs`), by which a session's bar finds the entry its records name ([ADR 0026, What a reply ran with](../adr/0026-session-threads.md#what-a-reply-ran-with)).
   Entries that show one name are one choice, so the first is kept; `default` is left out because it is the empty choice every menu already has.

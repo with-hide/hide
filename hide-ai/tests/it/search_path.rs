@@ -118,7 +118,7 @@ fn pi(stage: &Stage, search_path: Option<OsString>, binary: Option<PathBuf>) -> 
     PiCliBackend::new(TextCliConfig {
         binary,
         model: String::new(),
-        cwd: stage.root.clone(),
+        cwd: Some(stage.root.clone()),
         search_path,
         run: hide_ai::ItemRun::default(),
     })
@@ -162,7 +162,7 @@ fn claude_found_by_name_answers_its_probe_its_usage_read_and_its_request() {
     );
     let backend = ClaudeCliBackend::new(ClaudeConfig {
         search_path: Some(stage.search()),
-        cwd: stage.root.clone(),
+        cwd: Some(stage.root.clone()),
         ..ClaudeConfig::default()
     });
 
@@ -189,7 +189,7 @@ fn the_codex_app_server_is_started_with_the_search_it_was_found_on() {
     let backend = CodexAppServerBackend::new(
         CodexConfig {
             search_path: Some(stage.search()),
-            cwd: stage.root.clone(),
+            cwd: Some(stage.root.clone()),
             ..CodexConfig::default()
         },
         Arc::new(NoopLogSink),

@@ -1,8 +1,8 @@
 //! Letters to sleeping agents (PRD mission-worker-sleep): the letters that
-//! wake their recipient (`Ledger::wakes`: a `request`, a `block`, a reply to
-//! a letter of its own), and the senders of the letters a failed wake leaves
-//! waiting (PRD letters-missions-simplify B6: the letter
-//! stays pending until its agent is back or ends). Everything here is
+//! wake their recipient (`Ledger::wakes`: every kind but `progress`), and
+//! the senders of the letters a failed wake leaves waiting (PRD
+//! letters-missions-simplify B6: the letter stays pending until its agent is
+//! back or ends). Everything here is
 //! memory beside the sleep records and the published ledger, so a restart
 //! rebuilds it from them; the wakes themselves are the sleep owner's own
 //! (`begin_agent_wake`, `begin_dormant_wake`), and Hide's letter to a sender
@@ -34,6 +34,17 @@ pub(crate) const WAKE_ROLE: &str = "wake";
 /// before the third, since the same refusals of a pane's input (a device's
 /// node that could not hold it, a busy node) pass in seconds for both.
 pub(in crate::runtime) const WAKE_TRIES: u8 = crate::delivery::ledger::BELLS;
+
+/// How long a letter waits before the wake after its `started`th try in a
+/// row, refused for a cause that can pass.
+pub(in crate::runtime) fn wake_retry_ms(started: u8) -> u64 {
+    crate::delivery::doorbell::RETRY_FIRST_MS << started.saturating_sub(1).min(4)
+}
+
+/// Why no turn of a Hide Bot thread starts for its letters: its saved words
+/// could not be read (`Runtime::desk_letters_unread`), the code its log line
+/// has too.
+pub(in crate::runtime) const THREAD_UNREADABLE: &str = "desk.thread_unreadable";
 
 /// Where an asleep recipient sleeps: in its pane, or as a dormant
 /// conversation whose pane was closed.
@@ -615,7 +626,7 @@ impl Runtime {
             self.fail_letters(ledger, &route, reason);
             return;
         }
-        let wait = crate::delivery::doorbell::RETRY_FIRST_MS << started.saturating_sub(1).min(4);
+        let wait = wake_retry_ms(started);
         crate::diagnostic!(json!({
             "component": "agent_sleep",
             "kind": "agent_sleep.letter_wake_retry",
@@ -653,7 +664,14 @@ impl Runtime {
             "reason": reason,
             "letters": letters,
         }));
-        for id in letters {
+        self.letters_unwoken(letters, reason);
+    }
+
+    /// Letters `ids` started no turn of their recipient, for `reason`: they
+    /// stay pending, and a pass tells each one's sender once
+    /// (`note_failed_letters`).
+    pub(in crate::runtime) fn letters_unwoken(&mut self, ids: Vec<String>, reason: &str) {
+        for id in ids {
             self.letter_wakes.failed.entry(id).or_insert(Failure {
                 reason: reason.to_owned(),
                 noted: false,
@@ -709,8 +727,9 @@ impl Runtime {
     }
 
     /// Tells each sender whose letter a failed wake left waiting who was not
-    /// woken and why, once. A sender that is Hide's or the operator's own
-    /// reads no letters.
+    /// woken and why, once: a pane agent, awake or asleep, or a Hide Bot
+    /// thread, which reads the cell with its next turn. Hide's other
+    /// identities and the operator's own read no cells.
     fn note_failed_letters(&mut self, ledger: &Ledger) {
         let mut notes = Vec::new();
         let due = self
@@ -725,28 +744,29 @@ impl Runtime {
             })
             .collect::<Vec<_>>();
         for (id, reason, letter) in due {
-            if letter.sender.code_owned() {
+            let sender = &letter.sender;
+            let thread = self
+                .conductor_thread(sender)
+                .is_some_and(|number| self.desk_conducts(number));
+            if sender.code_owned() && !thread {
                 continue;
             }
-            let target = self
-                .delivery_observations
-                .get(&letter.sender.pane_id)
-                .filter(|observation| observation.actor.same_identity(&letter.sender))
-                .cloned()
-                .or_else(|| {
-                    self.asleep_route(&letter.sender)
-                        .map(|_| asleep_observation(letter.sender.clone()))
-                });
-            let Some(target) = target else {
+            let reached = thread
+                || self
+                    .delivery_observations
+                    .get(&sender.pane_id)
+                    .is_some_and(|observation| observation.actor.same_identity(sender))
+                || self.asleep_route(sender).is_some();
+            if !reached {
                 crate::diagnostic!(json!({
                     "component": "agent_sleep", "kind": "agent_sleep.wake_note_unsent",
                     "letter_id": id, "code": "sender_unavailable",
                 }));
                 continue;
-            };
+            }
             notes.push((
                 id.clone(),
-                target.actor,
+                sender.clone(),
                 super::super::status_cells::letter_subject(&id),
                 note_body(&letter.recipient.name, &letter.kind, &id, &reason),
             ));
@@ -816,9 +836,19 @@ fn note_body(recipient: &str, kind: &str, letter: &str, reason: &str) -> String 
         crate::agent_sleep_engine::WAKE_LAUNCH_CHOICE => {
             "the model or effort it was started with is refused"
         }
+        THREAD_UNREADABLE => "its saved conversation could not be read",
         _ => "Hide could not wake it",
     };
+    let next = match reason {
+        // Another letter meets the same file, and costs its sender a turn.
+        THREAD_UNREADABLE => format!(
+            "Do not send it another letter: cancel this one with `hide letter cancel {letter}`, or tell the operator."
+        ),
+        _ => format!(
+            "Send another letter with a new --intent, of any kind but progress, to try waking {recipient} once more, or give the work to another agent."
+        ),
+    };
     format!(
-        "{recipient} was asleep and could not be woken: {why} ({reason}). Your {kind} letter {letter} waits for it and is handed over once it is back.\nSend another request with a new --intent to try waking {recipient} once more, or give the work to another agent."
+        "{recipient} was asleep and could not be woken: {why} ({reason}). Your {kind} letter {letter} waits for it and is handed over once it is back.\n{next}"
     )
 }
