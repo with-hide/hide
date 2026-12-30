@@ -210,6 +210,31 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .rooms button:hover { background: #d3dcdf; }
 .rooms [aria-pressed="true"] { background: var(--night); color: var(--ivory); }
 
+/* ---- The whole computer: hide's own windows over an app, which is the one thing here that is drawn ---- */
+.anywhere { padding: 20px 0 110px; background: var(--ivory); }
+.anywhere .cards { margin-top: 56px; }
+.anywhere .scene { box-shadow: 0 0 0 8px var(--field), 0 5px 0 8px #9fb3b7, 0 30px 40px -22px rgba(16, 17, 18, .6); }
+.beta { margin-top: 46px; text-align: center; color: var(--body); }
+.sheet { position: absolute; left: 6%; top: 8%; width: 62%; border-radius: 14px; background: #fff; box-shadow: 0 0 0 5px var(--ivory), 0 24px 30px -14px rgba(16, 17, 18, .6); font: 16px/1 var(--ui); }
+.desk .sheet { box-shadow: 0 0 0 4px var(--lime), 0 0 26px 4px rgba(185, 255, 102, .75), 0 24px 30px -14px rgba(16, 17, 18, .6); }
+.sheet header { display: flex; align-items: center; gap: 6px; padding: 11px 14px; border-radius: 14px 14px 0 0; background: #e9eef0; }
+.sheet i { width: 10px; height: 10px; border-radius: 50%; background: #c2cdd0; }
+.sheet b { margin-left: 8px; font-size: 14px; font-weight: 600; }
+.sheet table { width: 100%; border-collapse: collapse; }
+.sheet :is(td, th) { height: 34px; padding: 0 12px; border-top: 1px solid #dfe6e8; border-left: 1px solid #dfe6e8; text-align: right; font-weight: 450; font-variant-numeric: tabular-nums; }
+.sheet :is(td, th):first-child { border-left: 0; text-align: left; color: #5b6b6f; }
+.sheet .now td:not(:first-child) { background: #e2f3c9; box-shadow: inset 0 0 0 2px #7da234; }
+.sheet u { font-weight: 700; text-decoration: none; transition: opacity .2s 1.2s; }
+.arrow { position: absolute; left: 34%; top: 88%; z-index: 2; width: 50px;     /* on the cell it fills, and over hide's own window */
+  fill: var(--lime); stroke: var(--night); stroke-width: 1.5; stroke-linejoin: round; filter: drop-shadow(0 5px 5px rgba(16, 17, 18, .45)); transition: transform .7s cubic-bezier(.3, 1.1, .4, 1) .6s; }
+.ask-window { position: absolute; right: 4%; bottom: 5%; width: 61%; height: auto; filter: drop-shadow(0 18px 18px rgba(16, 17, 18, .5)); transition: transform .45s cubic-bezier(.2, 1.3, .4, 1), opacity .2s; }
+.using { position: absolute; left: 6%; bottom: 9%; width: 46%; height: auto; filter: drop-shadow(0 12px 12px rgba(16, 17, 18, .45)); transition: opacity .3s .5s; }
+.handset { position: absolute; right: 5%; top: 9%; width: 40%; height: auto; border-radius: 26px; box-shadow: 0 0 0 7px var(--ivory), 0 5px 0 7px #b9c6c4, 0 28px 40px -10px rgba(16, 17, 18, .7); transition: transform .5s cubic-bezier(.2, 1.2, .4, 1); }
+.js [data-play]:not(.play) .arrow { transform: translate(-110px, 130px); }
+.js [data-play]:not(.play) .sheet u, .js .out:not(.play) .using { opacity: 0; }
+.js .desk:not(.play) .ask-window { opacity: 0; transform: translateY(24px) scale(.94); }
+.js .out:not(.play) .handset { transform: translateY(60px); }
+
 /* ---- They keep going ---- */
 .keep { position: relative; padding: 40px 0 130px; overflow-x: clip; background: linear-gradient(var(--ivory), var(--sky) 22%, var(--sky) 80%, var(--ivory)); }
 .run { position: relative; height: 330px; }
@@ -357,6 +382,11 @@ details p { margin-top: 9px; color: var(--body); }
   .mem ul { grid-column: 1 / -1; grid-template-columns: repeat(3, 1fr); margin-top: 0; }
   .mem-ui { max-height: 420px; object-fit: cover; object-position: top; }
   .card-grid { grid-template-columns: minmax(0, 1fr); }
+  .sheet { font-size: 13.5px; }
+  .sheet :is(td, th) { height: 28px; padding: 0 8px; }
+  .ask-window { bottom: 4%; width: 51%; }
+  .sheet tr:nth-child(2) { display: none; }     /* room between the sheet and the window over it */
+  .arrow { left: 28%; top: 86%; width: 40px; }
 }
 @media (max-width: 860px) { .top nav { display: none; } }
 @media (max-width: 740px) {
@@ -423,6 +453,10 @@ details p { margin-top: 9px; color: var(--body); }
   .mem ul { grid-template-columns: 1fr; }
   .mem-ui { border-radius: 16px; }
   .after b { flex-basis: 100%; }
+  .desk .ask-window { width: 77%; }
+  .out .handset { width: 47%; }
+  .sheet { width: 70%; }
+  .using { width: 41%; }
   .slate { width: 80%; padding-inline: 15px; font-size: 15px; }
   .swap { width: 92%; }
   .swap small { width: 52px; }
