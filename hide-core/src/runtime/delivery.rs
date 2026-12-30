@@ -993,6 +993,12 @@ impl Runtime {
                 self.delivery_observations
                     .insert(rebind.to.pane_id.clone(), observation);
             }
+            if let (Some(from), Some(to)) = (&rebind.from.session, &rebind.to.session)
+                && from != to
+                && self.snapshot.ui_state.agent_sleep.follow_parent(from, to)
+            {
+                self.persist_ui_state();
+            }
             self.registrations_gone.remove(&id);
             self.registration_rebinds.insert(id, rebind);
         }

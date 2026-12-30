@@ -706,6 +706,19 @@ impl AgentSleepStore {
             .collect()
     }
 
+    /// The sleeping children of a parent whose conversation is named `to` now
+    /// instead of `from`, each a digest, stay its children; whether any moved.
+    pub(crate) fn follow_parent(&mut self, from: &str, to: &str) -> bool {
+        let mut moved = false;
+        for record in self.records.values_mut() {
+            if record.parent_session.as_deref() == Some(from) {
+                record.parent_session = Some(to.to_owned());
+                moved = true;
+            }
+        }
+        moved
+    }
+
     /// Keeps `session` as one Hide carried to another account.
     pub(crate) fn note_carried(&mut self, session: &str) {
         self.carried.retain(|kept| kept != session);
