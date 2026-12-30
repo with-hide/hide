@@ -2345,7 +2345,7 @@ fn account_rule(name: &str, file: AccountFile) -> Result<AccountRule, String> {
             below: new.below.map(|text| in_place("below", &text)).transpose()?,
             types: new.types,
             port: new.port.map(|port| {
-                Ok(PortRule { file: in_place("port.file", &port.file)?, key: port.key })
+                Ok::<_, String>(PortRule { file: in_place("port.file", &port.file)?, key: port.key })
             }).transpose()?,
         })
     }).transpose()?;
