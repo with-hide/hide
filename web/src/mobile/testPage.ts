@@ -14,6 +14,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { beforeAll, vi } from "vitest";
 import type { StateCreator } from "zustand";
 import type { PairingQr } from "../../../hide-relay-protocol/web";
+import { FIRST_LISTS_PING } from "./keptList";
 
 /**
  * How long a test file's import of the phone app may take: it transforms the app's whole module graph, which on a Windows runner
@@ -30,6 +31,18 @@ const starts: (() => void)[] = [];
 let heard: (() => void)[] = [];
 let shown: { root: Root; container: HTMLElement }[] = [];
 let pages = 0;
+
+/**
+ * Every computer answers a `ping`, and the phone counts on it for all it sends (`outgoing.ts`): a socket's stand-in calls this with
+ * what it was sent, and keeps what is no such `ping` for its test. The one behind the first lists (`FIRST_LISTS_PING`) is the test's to
+ * answer, once it said them.
+ */
+export function answersPing(socket: { onmessage: ((event: { data: string }) => void) | null }, data: string): boolean {
+  const message = JSON.parse(data) as { type: string; id?: number };
+  if (message.type !== "ping" || message.id === FIRST_LISTS_PING) return false;
+  queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify({ type: "pong", id: message.id }) }));
+  return true;
+}
 
 /** The computer this test's page pairs with. */
 export function pageQr(): PairingQr {

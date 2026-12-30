@@ -7334,6 +7334,52 @@ mod tests {
         (credential, format!("{stage}-a.png"))
     }
 
+    /// What a phone's count of all it has out rests on
+    /// (`relay::INBOUND_QUEUE`): the answer to a `ping` or an upload frame
+    /// leaves only once every message sent before that frame was taken from
+    /// the queue, one that waits for the core included. The relay hands a
+    /// phone's frames on in their order, so its own places are free by then.
+    #[tokio::test]
+    async fn an_answer_says_that_all_sent_before_was_read() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile(directory.path(), &gate);
+        let (credential, _) = with_sent_picture(&mobile, 64);
+        let mut line = Line::connect(&mobile, &credential, 1, Road::Relay, json!({}));
+        line.until(|frame| frame["type"] == "notices").await;
+        let stage = "11111111-0123-4123-8123-0123456789ab";
+        let begin = json!({"type": "attach_begin", "stage": stage, "name": "a.jpg", "size": 1});
+        for (last, answer) in [
+            (json!({"type": "ping", "id": 7}), "pong"),
+            (begin, "attach_ack"),
+        ] {
+            while line.next().await.is_some() {
+                line.confirm(line.received).await;
+            }
+            let places = line.incoming.max_capacity();
+            assert_eq!(line.incoming.capacity(), places, "all is read");
+            // Put there with nothing awaited between them, so the phone's
+            // loop, on this one thread, finds the queue full.
+            let mut burst = vec![json!({"type": "thread_looks", "thread": 1})];
+            burst.resize(places - 1, json!({"type": "more"}));
+            burst.push(last);
+            for message in burst {
+                for frame in line
+                    .phone
+                    .send_message(message.to_string().as_bytes())
+                    .unwrap()
+                {
+                    line.incoming.try_send(frame).unwrap();
+                }
+            }
+            assert_eq!(line.incoming.capacity(), 0, "all wait to be read");
+            while line.next().await.expect("the answer")["type"] != answer {}
+            assert_eq!(line.incoming.capacity(), line.incoming.max_capacity());
+            line.confirm(line.received).await;
+        }
+        mobile.shutdown().await;
+    }
+
     /// A View being sent never holds up a frame of anything else: with a
     /// large one under way to a phone that reads slowly, what the open
     /// conversation's agent asks and a list that changes each leave before

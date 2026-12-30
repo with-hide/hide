@@ -40,7 +40,11 @@ const PHONE_AUTH_DEADLINE: Duration = Duration::from_secs(10);
 /// (`direct::Door`), so a phone can reach a full relay link by the door.
 pub(super) const MAX_PEERS: usize = 8;
 /// The frames hided takes from one phone before it reads them; a phone that
-/// sends past them is closed (`receive_limit`).
+/// sends past them is closed (`receive_limit`). A phone keeps all it has out
+/// within them by its own count (`web/src/mobile/outgoing.ts`), and that count
+/// rests on one thing here: the phone's loop reads its messages in their
+/// order and answers a `ping` and an upload frame as it reads it
+/// (`an_answer_says_that_all_sent_before_was_read`).
 pub(super) const INBOUND_QUEUE: usize = 8;
 pub(super) const OUTBOUND_QUEUE: usize = 32;
 /// The phone application contract, independent of relay wire version. 2 is

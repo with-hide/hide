@@ -9,7 +9,7 @@ import { missionOpen } from "../missions";
 import type { MissionAttentionReason } from "../snapshot";
 import { missionEntries } from "./missionModel";
 import type { PhoneMission, PhoneMissionNode, ServerFrame } from "./protocol";
-import { freshPage, importPhoneApp, pageRoot, pairOn, ON_VIEW } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, pageRoot, pairOn, ON_VIEW } from "./testPage";
 import { notice } from "../../test/notices";
 
 vi.hoisted(() => {
@@ -30,7 +30,7 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close() {}
 }

@@ -1,6 +1,6 @@
 # Device admission, routing and the server's limits
 
-- Code: `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs`, `hided/src/mobile/pace.rs`, `hided/src/mobile/look_budget.rs`, `web/src/mobile/acks.ts`
+- Code: `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs`, `hided/src/mobile/pace.rs`, `hided/src/mobile/look_budget.rs`, `web/src/mobile/acks.ts`, `web/src/mobile/outgoing.ts`
 - Index: [RELAY_PROTOCOL.md](../RELAY_PROTOCOL.md)
 
 ## Device admission and routing
@@ -93,7 +93,7 @@ Every application message hided sends one phone connection therefore passes one 
 
 | Phone | What it confirms | What waits in hided |
 | --- | --- | --- |
-| A bundle whose first frame says `acks: true` | Every message: `{type: "ack", received}`, the count of messages it has received on the session, `paired` and `hello` included, one for every four messages and for the rest within 50 ms | Every message, until at most seven envelopes are out unconfirmed (`pace::WINDOW`) |
+| A bundle whose first frame says `acks: true` | Every message: `{type: "ack", received}`, the count of messages it has received on the session, `paired` and `hello` included, once three envelopes are unconfirmed (`ACK_AT`) | Every message, until at most seven envelopes are out unconfirmed (`pace::WINDOW`) |
 | An older bundle, which says nothing | A View's chunks, by `look_ack` | Only a View's frames, at most three (`pace::LOOK_FRAMES`); everything else goes at once, as before |
 
 The window is the relay's eight less one, kept for the `refused` that ends a connection, the one message that leaves without waiting, and the largest message (`FRAME_LIMIT`, five envelopes) fits in it once what is out drains.
@@ -104,12 +104,30 @@ hided's own queue to the carrier (32 envelopes per relay link or direct socket) 
 
 The two sides agree in the first exchange, with no change to `PHONE_PROTOCOL`: a phone asks with `acks: true` in its first frame, and a computer that paces by it says `acks: true` in its `hello`, after which the phone sends `ack` and no longer `look_ack`.
 Every socket a phone opens to a computer asks the same way and counts its own messages (`web/src/mobile/acks.ts`): its session, and each computer's list observer while the gathered view is on screen, which is sent the same first lists.
-An `ack` is one of the phone's own envelopes, of which the relay and hided hold eight, so the phone sends one for a burst of messages, never one for each (`ACK_EVERY`, `ACK_WITHIN_MS`): beside an upload's four frames, one for each of a window's seven messages would pass the eight and end the connection.
+An `ack` is one of the phone's own envelopes, of which the relay and hided hold eight, so it goes only when hided may be waiting for it, by count and never by a timer: with two envelopes unconfirmed the largest message still fits in the window (`pace::UNCONFIRMED`), and since hided has at most seven out, no more than two `ack`s are ever on their way, however long the phone's link stalls and however far apart the messages came (2026-12-30, with-hide/hide#4670; before, one went 50 ms after each).
 An older computer ignores the field, says nothing, and the phone keeps sending `look_ack` alone; an older phone never asks, so a computer never waits for an `ack` that will not come.
 An older phone is still sent its first lists and list changes back to back and can still be refused over a large burst until its bundle updates; that transition path, and `look_ack` with it, is removed when `PHONE_PROTOCOL` is next raised.
 An `ack` past what was sent, or from a phone that did not ask, is refused and recorded as `scope.refused`.
 The `refused` that ends a connection is confirmed by the same `ack` whether or not the two agreed on pacing (`Acks.refused`), and the computer closes the connection once it hears that, or after three seconds; an older phone confirms it only on a connection it already paces.
 A bot connection from another computer (`hided/src/mobile/bot_relay.rs`) answers one command with one message of at most five envelopes, so it stays within the eight without a ledger.
+
+### What a phone has out
+
+The other six of the eight places are counted by one owner of everything else a socket of the phone sends (`Outgoing` in `web/src/mobile/outgoing.ts`), its session's and each list observer's alike, since a mobile link hands over in one burst all that a stall held back and the ninth envelope ends the connection.
+
+| What | Places | When there is none |
+| --- | --- | --- |
+| Files and dictated sound (`BULK`) | Four, together | They wait where they are and go on as places come, the sound first |
+| A person's press, and a read the page needs | A fifth beside those | It waits in its order, ahead of files and sound; past 32 waiting (`WAITING`) the next is refused and says so as with no link |
+| A `ping` | The sixth | One is out already, and its answer says the same |
+
+A place is free again only once hided is known to have read the frame that took it: by its answer to a `ping` or to an upload frame, which it gives as it reads them, in the order they were sent, so all sent before was taken out of both queues (`an_answer_says_that_all_sent_before_was_read`).
+Nothing else counts, neither a frame hided sends by itself nor time.
+Three frames out behind the last one that will be answered ask for a `ping`, so its answer is there before a press has to wait.
+An `ack` never waits here, since the answers may wait for the room it makes in hided's window; that is why the two can never hold each other up.
+What waits ends with its socket, and a computer that does not answer a `ping` within ten seconds is given up as before; there is no other timer.
+The eight places toward the computer are the room's, shared by all its phones, so two phones whose links stall and come back in the same instant can still pass them; the one that sends the ninth is refused and connects again, and its upload starts over.
+That is accepted rather than halving each phone's places, which every phone would pay for (2026-12-30): two phones uploading three photos each, their links stalling together, lost no connection in 10 runs.
 
 ### The Views' share
 
