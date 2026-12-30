@@ -27,6 +27,23 @@ pub(crate) fn integrated_shell(home: &std::path::Path) -> hide_host::shell_integ
     }
 }
 
+/// A program that does nothing for a minute, for a test that ends a running
+/// one. Each system's own; a test ends it long before.
+#[cfg(test)]
+pub(crate) fn waiting_program() -> std::process::Command {
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("ping");
+        command.args(["-n", "60", "127.0.0.1"]);
+        command
+    } else {
+        let mut command = std::process::Command::new("sleep");
+        command.arg("60");
+        command
+    };
+    command.stdout(std::process::Stdio::null());
+    command
+}
+
 /// Synthetic fixtures live below the canonical OS temp directory. These
 /// bucket spellings come from Pi 1.0.4 and omp 18.7.0, independently of the
 /// product's locator, so a wrong locator cannot move the expected fixture.

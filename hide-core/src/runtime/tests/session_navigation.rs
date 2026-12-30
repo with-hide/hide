@@ -681,8 +681,8 @@ fn pane_focus_request_moves_to_the_checkout_that_owns_the_target() {
     let root_b = fixture_root.join("beta");
     std::fs::create_dir_all(&root_a).expect("first registered checkout");
     std::fs::create_dir_all(&root_b).expect("second registered checkout");
-    let path_a = root_a.to_string_lossy().into_owned();
-    let path_b = root_b.to_string_lossy().into_owned();
+    let path_a = wire_path(&root_a);
+    let path_b = wire_path(&root_b);
     let project_a = "project:a";
     let project_b = "project:b";
     let checkout_a = workspace::checkout_id_for_path(project_a, &root_a);
@@ -2941,7 +2941,7 @@ fn tab_strip_reorder_index_counts_positions_before_the_tab_leaves_the_list() {
 #[test]
 fn tab_strip_reorder_asks_the_engine_and_lands_only_once_the_engine_reports_the_order() {
     let (mut runtime, checkout_id, directory) = strip_checkout("ws-move");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     let tabs = ["w-order:t1", "w-order:t2"];
     assert!(runtime.ingest_session(Ok(tab_order_payload(
         &checkout_path,
@@ -3004,8 +3004,8 @@ fn tab_strip_reorder_asks_the_engine_and_lands_only_once_the_engine_reports_the_
 #[test]
 fn tab_strip_reorder_indexes_a_move_in_the_whole_workspace_not_one_checkout() {
     let (mut runtime, checkout_id, repository, worktree) = split_workspace_checkouts("index-scope");
-    let repository_path = repository.to_string_lossy().into_owned();
-    let worktree_path = worktree.to_string_lossy().into_owned();
+    let repository_path = wire_path(&repository);
+    let worktree_path = wire_path(&worktree);
     // The engine's list leads with the worktree's tab, so this checkout's tabs
     // do not start at the workspace's first position.
     let order = [
@@ -3076,7 +3076,7 @@ fn tab_strip_reorder_indexes_a_move_in_the_whole_workspace_not_one_checkout() {
 #[test]
 fn tab_strip_reorder_keeps_the_engine_s_order_and_reports_when_a_move_is_refused() {
     let (mut runtime, checkout_id, directory) = strip_checkout("ws-refused");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     let tabs = ["w-order:t1", "w-order:t2"];
     assert!(runtime.ingest_session(Ok(tab_order_payload(
         &checkout_path,
@@ -3141,7 +3141,7 @@ fn tab_strip_reorder_keeps_the_engine_s_order_and_reports_when_a_move_is_refused
 #[test]
 fn tab_strip_reorder_a_refused_drag_can_simply_be_dragged_again() {
     let (mut runtime, checkout_id, directory) = strip_checkout("ws-retry");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     let tabs = ["w-order:t1", "w-order:t2"];
     assert!(runtime.ingest_session(Ok(tab_order_payload(
         &checkout_path,
@@ -3241,7 +3241,7 @@ fn tab_strip_reorder_ignores_a_result_a_later_drag_has_replaced() {
     let (mut runtime, checkout_id, directory) = strip_checkout("ws-superseded");
     let tabs = ["w-order:t1", "w-order:t2"];
     assert!(runtime.ingest_session(Ok(tab_order_payload(
-        &directory.to_string_lossy(),
+        &wire_path(&directory),
         &tabs,
         &tabs,
         "w-order:t1"
@@ -3451,10 +3451,7 @@ fn an_exited_panes_root_directory_does_not_become_a_checkout() {
 fn a_returned_pane_id_selects_its_layout_when_other_panes_share_the_cwd() {
     let mut runtime = runtime();
     let directory = scratch_dir("hide-selected-checkout-");
-    let path = hide_platform::fs::identity::canonical(directory.path())
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    let path = wire_path(&hide_platform::fs::identity::canonical(directory.path()).unwrap());
     let checkout_path = path.as_str();
     runtime.test_dirs.push(directory);
     let workspace_id = workspace::workspace_id_for_path(Path::new(checkout_path));
@@ -3667,7 +3664,7 @@ fn a_restored_selection_of_another_machine_opens_where_the_engine_has_the_keyboa
 #[test]
 fn restored_checkout_waits_for_initial_path_facts() {
     let (mut runtime, checkout, repository, _) = split_workspace_checkouts("restore-pending");
-    let repository = repository.to_string_lossy().into_owned();
+    let repository = wire_path(&repository);
     let mut payload = split_workspace_payload(&[("w-order:t1", &repository)], "w-order:t1");
     payload.focused_pane_id = Some("w-order:t1:p".to_owned());
     runtime.snapshot.ui_state.focused_checkout_id = Some(checkout.clone());
@@ -3718,7 +3715,7 @@ fn restored_checkout_waits_for_initial_path_facts() {
 #[test]
 fn a_known_saved_checkout_does_not_wait_for_an_unrelated_unknown_path() {
     let (mut runtime, checkout, repository, _) = split_workspace_checkouts("restore-known");
-    let repository = repository.to_string_lossy().into_owned();
+    let repository = wire_path(&repository);
     let unrelated = format!("{repository}/not-yet-answered");
     let mut payload = split_workspace_payload(
         &[("w-order:t1", &repository), ("w-order:t2", &unrelated)],
@@ -3751,8 +3748,8 @@ fn a_known_saved_checkout_does_not_wait_for_an_unrelated_unknown_path() {
 fn a_removed_saved_checkout_restores_the_panes_known_current_checkout() {
     let (mut runtime, checkout, repository, worktree) =
         split_workspace_checkouts("restore-removed");
-    let repository = repository.to_string_lossy().into_owned();
-    let worktree_path = worktree.to_string_lossy().into_owned();
+    let repository = wire_path(&repository);
+    let worktree_path = wire_path(&worktree);
     let mut before = split_workspace_payload(
         &[("w-order:t1", &repository), ("w-order:t2", &worktree_path)],
         "w-order:t2",
@@ -3813,8 +3810,8 @@ fn restored_selection_opens_on_the_engine_s_focus(
     runtime.snapshot.navigator.focused_checkout_id = saved_checkout.map(str::to_owned);
     runtime.snapshot.ui_state.selected_pane_id = saved_pane.map(str::to_owned);
     runtime.snapshot.ui_state.focus_from_engine = moved;
-    let repository = repository.to_string_lossy().into_owned();
-    let worktree = worktree.to_string_lossy().into_owned();
+    let repository = wire_path(&repository);
+    let worktree = wire_path(&worktree);
     let mut payload = split_workspace_payload(
         &[
             ("w-order:t1", repository.as_str()),
@@ -3860,8 +3857,8 @@ fn a_missed_restore_with_the_engine_s_focus_outside_every_checkout_opens_catalog
     runtime.snapshot.navigator.focused_checkout_id =
         Some("remote:old-core:checkout:feature".to_owned());
     runtime.snapshot.ui_state.focus_from_engine = true;
-    let repository = repository.to_string_lossy().into_owned();
-    let worktree = worktree.to_string_lossy().into_owned();
+    let repository = wire_path(&repository);
+    let worktree = wire_path(&worktree);
     let mut payload = split_workspace_payload(
         &[
             ("w-order:t1", repository.as_str()),
@@ -3913,8 +3910,8 @@ fn a_start_with_nothing_saved_skips_a_checkout_whose_folder_is_gone() {
             (root.join("gone"), root.join("kept"))
         };
         std::fs::create_dir_all(&kept).expect("kept folder");
-        let kept = kept.to_string_lossy().into_owned();
-        let gone = gone.to_string_lossy().into_owned();
+        let kept = wire_path(&kept);
+        let gone = wire_path(&gone);
         let mut runtime = runtime();
         runtime.restore_hint_pending = true;
         let mut payload = split_workspace_payload(
@@ -3999,7 +3996,7 @@ fn a_restored_pane_the_session_no_longer_has_retargets_without_reporting() {
 #[test]
 fn tab_strip_reorder_a_drag_past_another_workspaces_tabs_needs_no_engine_move() {
     let (mut runtime, checkout_id, directory) = strip_checkout("split-local");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     assert!(runtime.ingest_session(Ok(split_checkout_payload(
         &checkout_path,
         &[
@@ -4042,7 +4039,7 @@ fn tab_strip_reorder_a_drag_past_another_workspaces_tabs_needs_no_engine_move() 
 #[test]
 fn tab_strip_reorder_a_drag_within_one_workspace_uses_that_workspaces_index() {
     let (mut runtime, checkout_id, directory) = strip_checkout("split-ws");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     assert!(runtime.ingest_session(Ok(split_checkout_payload(
         &checkout_path,
         &[
@@ -4123,7 +4120,7 @@ fn tab_strip_reorder_a_drag_within_one_workspace_uses_that_workspaces_index() {
 #[test]
 fn tab_strip_reorder_a_drag_that_interleaves_two_workspaces_still_lands() {
     let (mut runtime, checkout_id, directory) = strip_checkout("split-interleaved");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     let workspaces: [(&str, &[&str], &str); 2] = [
         ("w-left", &["w-left:t1"][..], "w-left:t1"),
         ("w-right", &["w-right:t1", "w-right:t2"][..], "w-right:t1"),

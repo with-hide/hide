@@ -48,7 +48,7 @@ pub(super) fn tree() -> Tree {
         format!("{}\n", linked.join(".git").display()),
     )
     .unwrap();
-    let text = |path: PathBuf| path.to_string_lossy().into_owned();
+    let text = |path: PathBuf| wire_path(&path);
     Tree {
         _dir: dir,
         main: text(main),
@@ -1035,7 +1035,7 @@ fn a_windowless_device_spawn_keeps_only_unlisted_and_still_catalogued_clones_aft
     let repo = super::device_worktrees::repo();
     let plain = Path::new(&repo.root).with_file_name("plain");
     std::fs::create_dir(&plain).unwrap();
-    let plain = plain.to_string_lossy().into_owned();
+    let plain = wire_path(&plain);
     let (mut runtime, _views) = catalog_device_runtime(vec![engine_workspace(
         TARGET,
         "w2",
@@ -1327,12 +1327,13 @@ fn a_device_registration_is_listed_without_panes_pinned_and_removed_on_that_devi
 #[test]
 fn a_device_folder_outside_its_home_is_registered_only_with_its_confirmation() {
     let t = tree();
+    let home = tempfile::tempdir().unwrap();
     let mut runtime = runtime();
     runtime.device_hosts.insert(
         TARGET.to_owned(),
         hosts::DeviceHost::new(
             hosts::HostPhase::Ready {
-                host: FakeDevice::new(),
+                host: FakeDevice::at_home(home.path()),
                 platform: "macos aarch64".to_owned(),
                 helper_path: Some("/fake/hided".to_owned()),
                 windows_drives: None,
@@ -1340,9 +1341,6 @@ fn a_device_folder_outside_its_home_is_registered_only_with_its_confirmation() {
             1,
         ),
     );
-    // The double answers with this process's home; the fixture is a
-    // temporary folder outside it.
-    assert!(!Path::new(&t.other).starts_with(std::env::var("HOME").unwrap()));
 
     dispatch(
         &mut runtime,
@@ -1398,12 +1396,13 @@ fn a_device_folder_outside_its_home_is_registered_only_with_its_confirmation() {
 #[test]
 fn a_device_folder_hide_opens_is_judged_by_the_device_s_helper() {
     let t = tree();
+    let home = tempfile::tempdir().unwrap();
     let mut runtime = runtime();
     runtime.device_hosts.insert(
         TARGET.to_owned(),
         hosts::DeviceHost::new(
             hosts::HostPhase::Ready {
-                host: FakeDevice::new(),
+                host: FakeDevice::at_home(home.path()),
                 platform: "macos aarch64".to_owned(),
                 helper_path: Some("/fake/hided".to_owned()),
                 windows_drives: None,
@@ -1411,7 +1410,6 @@ fn a_device_folder_hide_opens_is_judged_by_the_device_s_helper() {
             1,
         ),
     );
-    assert!(!Path::new(&t.other).starts_with(std::env::var("HOME").unwrap()));
 
     runtime
         .project_open(
@@ -1438,12 +1436,13 @@ fn a_device_folder_hide_opens_is_judged_by_the_device_s_helper() {
 #[test]
 fn a_removed_device_project_outside_its_home_is_asked_about_again() {
     let t = tree();
+    let home = tempfile::tempdir().unwrap();
     let mut runtime = runtime();
     runtime.device_hosts.insert(
         TARGET.to_owned(),
         hosts::DeviceHost::new(
             hosts::HostPhase::Ready {
-                host: FakeDevice::new(),
+                host: FakeDevice::at_home(home.path()),
                 platform: "macos aarch64".to_owned(),
                 helper_path: Some("/fake/hided".to_owned()),
                 windows_drives: None,
@@ -1451,7 +1450,6 @@ fn a_removed_device_project_outside_its_home_is_asked_about_again() {
             1,
         ),
     );
-    assert!(!Path::new(&t.other).starts_with(std::env::var("HOME").unwrap()));
     let add = |runtime: &mut Runtime, confirmed: bool| {
         let mut event = serde_json::json!({"device_id": TARGET, "path": t.other, "label": "Other", "initialize_git": false});
         if confirmed {
