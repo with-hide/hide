@@ -346,3 +346,14 @@ it("leaves out a photo the phone cannot make smaller with its line, and never se
 });
 
 
+
+it("holds no more files than the computer keeps until their messages go, so the first of a pick is not let go for the last", () => {
+  for (const [maxFiles, holds] of [[64, 512], [8, 128]] as const) {
+    resetUploads();
+    usePhone.setState({ files: [], fileNotices: {}, maxFiles });
+    const slots = Array.from({ length: holds + 1 }, (_, at) => reserveFile(REPLY_BAR, `${at}.txt`, "file"));
+    expect(slots.filter((slot) => slot === null)).toHaveLength(1);
+    expect(slots.at(-1)).toBeNull();
+    expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", limit: holds, left: 1 });
+  }
+});

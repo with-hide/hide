@@ -12,7 +12,7 @@
 
 import { useMemo } from "react";
 import { keepSent } from "../deskComposer";
-import type { PhoneMessage } from "./protocol";
+import { OLDER_MAX_FILES, OLDER_STAGED_FILES, STAGED_FILES, type PhoneMessage } from "./protocol";
 import { patch, usePhone } from "./store";
 
 /** The largest file one reply attaches, after a photo was made smaller (hided `uploads::FILE_BYTES`). */
@@ -160,15 +160,18 @@ export function messageParts(box: string): string[][] {
   return parts;
 }
 
+/** The files this phone holds at once: the computer keeps as many until their messages go, and lets the oldest go past them. */
+const heldFiles = (): number => (usePhone.getState().maxFiles > OLDER_MAX_FILES ? STAGED_FILES : OLDER_STAGED_FILES);
+
 /** `count` files of one pick found `box` full; a pick that all went in takes the last one's count away. */
 export function leftOut(box: string, count: number): void {
-  if (count > 0) say(box, { kind: "too_many", limit: usePhone.getState().maxFiles, left: count });
+  if (count > 0) say(box, { kind: "too_many", limit: follows(box) ? heldFiles() : usePhone.getState().maxFiles, left: count });
   else if (usePhone.getState().fileNotices[box]?.kind === "too_many") say(box, null);
 }
 
-/** A slot in `box` for a file being read or made smaller; null when its message already attaches as many as it can. */
+/** A slot in `box` for a file being read or made smaller; null when its message already attaches as many as it can, or the phone holds as many as the computer keeps. */
 export function reserveFile(box: string, name: string, kind: ComposerFile["kind"]): string | null {
-  if (!follows(box) && filesIn(box).length >= usePhone.getState().maxFiles) {
+  if ((!follows(box) && filesIn(box).length >= usePhone.getState().maxFiles) || files().length >= heldFiles()) {
     leftOut(box, 1);
     return null;
   }

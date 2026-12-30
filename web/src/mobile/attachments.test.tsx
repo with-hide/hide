@@ -189,6 +189,92 @@ it("sends twenty files to a computer that takes eight as replies one behind the 
   }
 });
 
+it("keeps what is past the waiting line's files on the phone while the agent works, and sends it by itself once the line has room", async () => {
+  const page = await openDetail({ attachments: true, queue: true });
+  const { container, serve, type, submit, of, unmount } = page;
+  const answer = (at: number, queued: boolean) => serve({ type: "input_result", request_id: (of("input")[at] as { request_id: string }).request_id, ok: true, reason: null, queued });
+  const line = (files: string[]) => serve({ type: "queue", device_id: "local", pane_id: "w1:p1", queue: files.length > 0 ? { state: "waiting", lines: [{ id: 1, text: "", files, sending: false }], max: 8, full: false } : null });
+  const names = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => `${from + index}.txt`);
+  try {
+    const stages = await uploadAll(page, 20);
+    await type("순서대로 봐 줘");
+    await submit();
+    await answer(0, false);
+    // Said after the files, so it goes after them.
+    await type("다 보면 알려 줘");
+    await submit();
+    expect(of("input")).toHaveLength(2);
+    await answer(1, true);
+    expect(of("input")).toHaveLength(2);
+    await line(names(8, 16));
+    expect(of("input")).toHaveLength(2);
+    // The agent rested and took the line: no press sends the rest.
+    await line([]);
+    expect(of("input")[2]).toEqual(expect.objectContaining({ text: "", stages: stages.slice(16) }));
+    await answer(2, true);
+    expect(of("input")[3]).toEqual(expect.objectContaining({ text: "다 보면 알려 줘" }));
+    expect(container.querySelectorAll("[data-phone-attached]")).toHaveLength(0);
+  } finally {
+    await unmount();
+  }
+});
+
+it("sends sixty-five files to an older computer from one press, past the eight messages it keeps for a conversation", async () => {
+  const page = await openDetail({ attachments: true });
+  const { container, serve, submit, of, unmount } = page;
+  try {
+    const stages = await uploadAll(page, 65);
+    await submit();
+    expect(container.querySelectorAll("[data-phone-attached]")).toHaveLength(0);
+    for (let at = 0; at < 9; at += 1) await serve({ type: "input_result", request_id: (of("input")[at] as { request_id: string }).request_id, ok: true, reason: null });
+    expect((of("input") as unknown as { stages: string[] }[]).flatMap((input) => input.stages)).toEqual(stages);
+  } finally {
+    await unmount();
+  }
+});
+
+it("sends a reply whose answer was lost under the same request again, though more files follow it", async () => {
+  const page = await openDetail({ attachments: true });
+  const { serve, type, submit, of, unmount } = page;
+  try {
+    const stages = await uploadAll(page, 20);
+    await type("순서대로 봐 줘");
+    await submit();
+    const [first] = of("input") as unknown as { request_id: string }[];
+    await serve({ type: "input_result", request_id: first!.request_id, ok: false, reason: "uncertain" });
+    await submit();
+    expect(of("input")).toHaveLength(2);
+    expect(of("input")[1]).toEqual(expect.objectContaining({ request_id: first!.request_id, text: "순서대로 봐 줘", stages: stages.slice(0, 8) }));
+  } finally {
+    await unmount();
+  }
+});
+
+it("sends every file of a reply typed over the terminal, each message once the one before was taken and no files wait in the line", async () => {
+  const page = await openDetail({ attachments: true, queue: true });
+  const { container, serve, type, submit, of, unmount } = page;
+  const answer = (at: number, queued: boolean) => serve({ type: "input_result", request_id: (of("input")[at] as { request_id: string }).request_id, ok: true, reason: null, queued });
+  try {
+    await act(async () => container.querySelector<HTMLElement>('[data-phone-view="terminal"]')!.click());
+    const stages = await uploadAll(page, 20);
+    await type("순서대로 봐 줘");
+    await submit();
+    expect(of("input")).toHaveLength(1);
+    await answer(0, false);
+    expect(of("input")).toHaveLength(2);
+    await serve({ type: "queue", device_id: "local", pane_id: "w1:p1", queue: { state: "waiting", lines: [{ id: 1, text: "", files: ["8.txt"], sending: false }], max: 8, full: false } });
+    await answer(1, true);
+    expect(of("input")).toHaveLength(2);
+    await serve({ type: "queue", device_id: "local", pane_id: "w1:p1", queue: null });
+    await answer(2, false);
+    expect((of("input") as unknown as { stages: string[] }[]).flatMap((input) => input.stages)).toEqual(stages);
+    expect((of("input") as unknown as { text: string }[]).map((input) => input.text)).toEqual(["순서대로 봐 줘", "", ""]);
+    expect(container.querySelectorAll("[data-phone-attached]")).toHaveLength(0);
+  } finally {
+    await unmount();
+  }
+});
+
 it("offers the same + on a page the agent opened, sending a photo and a log with the page's name in front (Doop 11)", async () => {
   const { container, serve, type, submit, of, uploads, unmount } = await openDetail({ attachments: true });
   try {

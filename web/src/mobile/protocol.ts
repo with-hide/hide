@@ -1268,6 +1268,10 @@ export const MAX_FRAME_BYTES = 16 * 1024;
 /** The files one message carries to a computer whose hello names no `max_files`. */
 export const OLDER_MAX_FILES = 8;
 
+/** The uploaded files a computer keeps until their messages go (`MAX_STAGED_FILES`), and one before `max_files` did. */
+export const STAGED_FILES = 512;
+export const OLDER_STAGED_FILES = 128;
+
 /**
  * More than the request id `newRequestId` makes for the next decades (`<time in base 36>-<counter>-<16 hex>`), so a reply measured
  * while it is written, before its id exists, is measured at least as large as the message that leaves.

@@ -44,6 +44,8 @@ export type SentMessage = {
   /** The words as they go, a question's or a View's name before them. */
   text: string;
   files: readonly { name: string; path: string }[];
+  /** It carries the files one message before it had no place for (`messageParts`): it goes once the pane's line has room for them. */
+  follows?: true;
   /** This phone's clock at the press (`pressedAt`). */
   at: number;
   spoken?: true;

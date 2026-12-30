@@ -85,9 +85,11 @@ export function keepForLater(kind: Kind): void {
   patch({ sent: usePhone.getState().sent.map((one) => (!mine(one) || one.state === "asks" ? one : { ...one, state: "later", wrote: one.state === "waiting" ? undefined : one.wrote })) });
 }
 
-/** The message of `kind` that goes next: it waits its turn, and none said before it in its conversation still waits for the link. */
-export const nextToGo = (sent: readonly SentMessage[], kind: Kind): SentMessage | undefined =>
-  sent.find((one, at) => one.to.kind === kind && one.state === "waiting" && !holding.has(one.id) && !sent.slice(0, at).some((before) => before.place === one.place && (before.state === "later" || holding.has(before.id))));
+/** The message of `kind` that goes next: it waits its turn, and none said before it in its conversation still waits for the link or for room (`held`). */
+export function nextToGo(sent: readonly SentMessage[], kind: Kind, held: (message: SentMessage) => boolean = () => false): SentMessage | undefined {
+  const stays = (one: SentMessage) => holding.has(one.id) || (one.state === "waiting" && held(one));
+  return sent.find((one, at) => one.to.kind === kind && one.state === "waiting" && !stays(one) && !sent.slice(0, at).some((before) => before.place === one.place && (before.state === "later" || stays(before))));
+}
 
 /** The computer said something new: what waited for the link goes, asks, or waits on. */
 export function resume(way: Way): void {

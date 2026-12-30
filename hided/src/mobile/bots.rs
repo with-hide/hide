@@ -1104,11 +1104,13 @@ mod tests {
             (&send["ask"], &send["stages"]),
             (&json!(4), &json!([stage(1)]))
         );
-        let nine: Vec<String> = (0..9).map(stage).collect();
+        let too_many: Vec<String> = (0..=hide_node_link::attachments::MAX_FILES)
+            .map(stage)
+            .collect();
         for refused in [
             json!({"send": {"bot": "hide", "text": "x", "stages": ["../a.png"]}}),
             json!({"send": {"bot": "hide", "text": "x", "stages": [stage(1), stage(1)]}}),
-            json!({"send": {"bot": "hide", "text": "x", "stages": nine}}),
+            json!({"send": {"bot": "hide", "text": "x", "stages": too_many}}),
         ] {
             let refused = call(refused).unwrap();
             assert!(core_call(&refused, &bots(&["hide"])).is_err());

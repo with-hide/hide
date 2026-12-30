@@ -3,7 +3,7 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { answerBot, bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, sendBot, stopBot, talkBot, type BotBox } from "./botThreads";
+import { answerBot, bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, resumeBotWords, sendBot, stopBot, talkBot, type BotBox } from "./botThreads";
 import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { readList } from "./keptStore";
 import type { PhoneMessage } from "./protocol";
@@ -475,4 +475,25 @@ it("leaves the screen a person went to alone when the thread they stopped leaves
   answer({ ok: true, value: { thread: 14 } });
   expect(usePhone.getState()).toMatchObject({ botOpen: "deploy", threadOpen: null, threadsOpen: false });
   expect(popBack()).toEqual({ kind: "list", tab: "agents" });
+});
+
+it("sends a pick past one message to a bot from one press, and the same again when nobody can tell of the first", () => {
+  const box: BotBox = { kind: "reply", thread: 14 };
+  const names = Array.from({ length: 20 }, (_, at) => `${at}.txt`);
+  for (const name of names) pick("thread:14", name);
+  const stages = uploads.map((upload) => upload.stage);
+  setBotDraft("thread:14", { text: "순서대로 봐 줘" });
+  press(box);
+  nobodyKnows();
+  expect(filesOf("thread:14")).toEqual(names);
+  press(box);
+  expect(calls).toHaveLength(2);
+  expect(calls[1]).toEqual(calls[0]);
+  answer({ ok: true, value: { thread: 14 } });
+  // The bot is at work on the first: the rest wait on the phone, and go by themselves once its thread shows that one.
+  expect(calls).toHaveLength(2);
+  patch({ sent: usePhone.getState().sent.filter((one) => one.state !== "taken") });
+  resumeBotWords();
+  expect(last()).toMatchObject({ thread: 14, text: "", stages: stages.slice(8, 16) });
+  expect(calls[0]!.call.send).toMatchObject({ text: "순서대로 봐 줘", stages: stages.slice(0, 8) });
 });

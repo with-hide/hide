@@ -320,12 +320,12 @@ export function sendBot(box: BotBox, written: string, draft?: BotDraft, agent: D
   // The words of a press that got no answer, back in the box as they were, are that press's still: they go under its request.
   const last = unanswered.get(unansweredKey(place));
   const again = last !== undefined && last.text === text && last.agent === agent && (last.spoken ?? false) === spoken && sameParts(last, draft, attached.ids);
-  const say = (request: string, text: string, draft: BotDraft | undefined, agent: DeskAgentId | null, ids: readonly string[]): number => {
+  const say = (request: string, text: string, draft: BotDraft | undefined, agent: DeskAgentId | null, ids: readonly string[], follows = false): number => {
     const id = newSentId();
     const { sent } = usePhone.getState();
     const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(box, sent), wrote: state.inputs } : { state: "later", line: false };
     const message: SentMessage = {
-      ...now, id, requestId: request, place, stood: stood(box, draft), shown: false, text, files: spoken ? [] : sendFiles(place, sentBox(id), ids), at: pressedAt(), ...(spoken ? { spoken: true as const } : {}),
+      ...now, id, requestId: request, place, stood: stood(box, draft), shown: false, text, files: spoken ? [] : sendFiles(place, sentBox(id), ids), at: pressedAt(), ...(spoken ? { spoken: true as const } : {}), ...(follows ? { follows: true as const } : {}),
       after: botPlace(page, row?.last_at_unix_ms ?? null), to: { kind: "bot", box, draft, agent, begins: thread === undefined, elsewhere: !spoken && answeredThread(draft?.quote) !== null },
     };
     patch({ sent: withSent(sent, message) });
@@ -335,10 +335,7 @@ export function sendBot(box: BotBox, written: string, draft?: BotDraft, agent: D
   // They go where the first went: the thread a question of it is answered in, and its card is answered once. One that calls other
   // bots makes a thread of its own, which has no number yet, so what is past it stays in the box.
   const follow = draft?.quote ? { text: "", quote: { ...draft.quote, card: undefined } } : undefined;
-  for (const ids of draft?.bots?.length ? [] : more) {
-    if (sentFull(usePhone.getState(), place)) break;
-    say(requestId(), "", follow, null, ids);
-  }
+  for (const ids of draft?.bots?.length ? [] : more) say(requestId(), "", follow, null, ids, true);
   if (!spoken) setBotDraft(place, EMPTIED);
   patch({ botRefusal: state.botRefusal?.box === place ? null : state.botRefusal });
   sendNextToBot(id);
@@ -352,6 +349,16 @@ function conversationOf(box: BotBox): { thread: number | undefined; row: PhoneTh
   const thread = box.kind === "reply" ? box.thread : talk?.number;
   const page = thread === undefined ? null : (heldPage(thread)?.page ?? null);
   return { thread, page, row: newerRow(talk?.row ?? (thread === undefined ? null : heldRow(state, thread)), page?.page?.row) };
+}
+
+/** Whether `message` waits on this phone until the bot's line is empty: it follows another with more files, and the line holds only so many messages. */
+function waitsForRoom({ follows, to, id, place }: SentMessage): boolean {
+  if (!follows || to.kind !== "bot") return false;
+  const { sent } = usePhone.getState();
+  const before = sent.slice(0, sent.findIndex((one) => one.id === id));
+  const { page } = conversationOf(to.box);
+  if (!page?.page) return willWait(to.box, before);
+  return page.page.queued.length > 0 || before.some((one) => one.place === place && one.line && one.state === "taken");
 }
 
 /** Whether words said in box `box` now wait in the computer's line: while its turn runs or is held up, or others wait before them. */
@@ -434,7 +441,7 @@ export const takeKeptFromBot = (id: number): void => takeBackAsked(id, botWay);
 /** Sends the oldest message that waits to a bot, once no other send of this phone is on its way. `pressed` is the one pressed just now. */
 function sendNextToBot(pressed: number | null = null): void {
   const { botSending, sent } = usePhone.getState();
-  const next = nextToGo(sent, "bot");
+  const next = nextToGo(sent, "bot", waitsForRoom);
   if (botSending || next?.to.kind !== "bot") {
     if (pressed !== null) tapFelt();
     return;
@@ -469,7 +476,7 @@ function sendEnded(id: number | undefined, box: string, code: string): void {
 }
 
 /**
- * Gives messages of box `box` back to it (`giveBack`). One the core may have, back alone as it was, is its press's still: sent again
+ * Gives messages of box `box` back to it (`giveBack`). One the core may have, back as it was, alone or with only the files that follow it, is its press's still: sent again
  * it goes under the same request, and one that began a new thread is asked about first (`askReceipt`).
  */
 function wordsBack(box: string, code: string | null, which?: (one: SentMessage) => boolean): void {
@@ -480,7 +487,7 @@ function wordsBack(box: string, code: string | null, which?: (one: SentMessage) 
   const { text, requestId, to } = first;
   // While an earlier press of the box is still asked about, this one was not sent at all.
   if (unanswered.has(unansweredKey(box)) || (code !== "uncertain" && code !== "in_flight" && !isUnsure(first))) return;
-  const alone = back.length === 1 && !since;
+  const alone = back.slice(1).every((one) => one.follows) && !since;
   unanswered.set(unansweredKey(box), { text, agent: to.agent, draft: alone ? usePhone.getState().botDrafts[box] : to.draft, files: files.filter((file) => file.box === sentBox(first.id)).map((file) => file.id), requestId, intent: requestId });
 }
 

@@ -512,6 +512,12 @@ function connect(): void {
       reopenListed();
       resume(agentWay);
     }
+    // The pane's line may have room now for what follows (`waitsForRoom`).
+    if (frame.type === "queue") {
+      if (restOfReply) restOfReply.queued = false;
+      sendNext();
+    }
+    if (frame.type === "queue" || frame.type === "agents") sendRest();
     if (frame.type === "bots") resumeBotWords();
     // Reconcile this phone's receiving choice after hello.
     if (frame.type === "meta") { void syncPush(); void syncAppPush(); }
@@ -1346,18 +1352,50 @@ function rememberReply(tag: string, reply: SentReply): void {
 
 /**
  * Types a reply over the terminal with Enter after it, with the files on the bar; its words leave the field only once the computer
- * took them (B26, B27, `replyLanded`), since the terminal draws them itself. Files past one message stay on the bar for the next press.
+ * took them (B26, B27, `replyLanded`), since the terminal draws them itself. Files past one message stay on the bar until those before
+ * them were taken, and then go by themselves (`sendRest`).
  */
 export function sendReply(text: string): boolean {
   if (usePhone.getState().pendingInput) return false;
   const pressed = pressedReply(text);
   if (!pressed) return false;
-  const { detail, attached, intent, tag, requestId, draft } = pressed;
+  const { detail, attached, more, intent, tag, requestId, draft } = pressed;
   rememberReply(tag, { intent, files: attached.ids, requestId, key: detail.key, words: draft.text });
   const sent = send(replyMessage(detail.key, text, requestId, attached.stages));
+  restOfReply = sent && more.length > 0 ? { key: detail.key, parts: more, after: requestId, queued: false } : null;
   if (sent) refusalRead(detail.key);
   patch(sent ? { pendingInput: { requestId, kind: "text" }, inputError: null } : { inputError: inputFailure("offline") });
   return sent;
+}
+
+/** The files past the reply sent over the terminal, as the messages that carry them: they go in order, each once the one before, sent as `after`, was taken. `queued`: that one went to the pane's line. */
+let restOfReply: { key: AgentKey; parts: string[][]; after: string; queued: boolean } | null = null;
+
+/** Sends the next of `restOfReply`, once nothing else is on its way and no files wait in the pane's line, which takes one message's in all. */
+function sendRest(): void {
+  const { detail, pendingInput, groups, folded } = usePhone.getState();
+  if (!restOfReply || pendingInput) return;
+  const { key, parts: [ids = [], ...parts], after, queued } = restOfReply;
+  if ([...sentReplies.values()].some((reply) => reply.requestId === after)) return;
+  if (!sameKey(detail?.key ?? null, key)) {
+    restOfReply = null;
+    return;
+  }
+  if (detail?.queue?.lines.some((line) => line.files.length > 0)) return;
+  // The line's own frame may come after the answer: until it does, only an agent at rest says it is empty.
+  const agent = agentOf(groups, key, folded);
+  if (queued && agent !== null && agentWorking(agent)) return;
+  const files = replyFiles(REPLY_BAR, ids);
+  restOfReply = null;
+  if (!files) return;
+  const requestId = newRequestId();
+  if (files.ids.length > 0) {
+    rememberReply(keyTag(key), { intent: `\u0000${files.ids.join(",")}`, files: files.ids, requestId, key, words: "" });
+    if (!send(replyMessage(key, "", requestId, files.stages), false)) return;
+    patch({ pendingInput: { requestId, kind: "text" } });
+  }
+  if (parts.length > 0) restOfReply = { key, parts, after: requestId, queued: false };
+  if (files.ids.length === 0) sendRest();
 }
 
 /**
@@ -1369,6 +1407,20 @@ function willWait(key: AgentKey, said: readonly SentMessage[]): boolean {
   const agent = agentOf(groups, key, folded);
   const queue = sameKey(detail?.key ?? null, key) ? detail?.queue : null;
   return queues && ((agent !== null && agentWorking(agent)) || (queue?.state === "waiting" && queue.lines.length > 0) || said.some((one) => one.place === agentPlace(key) && one.state !== "asks" && !one.shown && !(one.state === "taken" && isCommand(one))));
+}
+
+/**
+ * Whether `message` waits on this phone for room in its pane's line: it follows another with more files, and files wait there already.
+ * The line takes one message's files in all, and a computer that refuses some has let go of them, so they would go up again. Where the
+ * line is not read (the detail is closed), it waits until the agent rests.
+ */
+function waitsForRoom({ follows, to, id, place }: SentMessage): boolean {
+  if (!follows || to.kind !== "agent") return false;
+  const { queues, detail, sent } = usePhone.getState();
+  if (!queues) return false;
+  const before = sent.slice(0, sent.findIndex((one) => one.id === id));
+  if (!sameKey(detail?.key ?? null, to.key)) return willWait(to.key, before);
+  return (detail?.queue?.lines.some((line) => line.files.length > 0) ?? false) || before.some((one) => one.place === place && one.line && one.state === "taken" && one.files.length > 0);
 }
 
 /** Words to an agent as `later.ts` asks about and sends them. */
@@ -1407,7 +1459,7 @@ export const takeKept = (id: number): void => takeBack(id, agentWay);
  * end, or in the waiting line where the computer will put them, until its own record shows them (`sentWords.ts`). One pressed while
  * another input is on its way goes once that is answered, in the order pressed (`sendNext`); one not taken comes back (`wordsBack`).
  * With no link the words, and never files, wait on this phone (`later.ts`). Files past what the computer takes at once go right behind
- * as messages of their own, the words with the first; those the conversation has no room for stay on the bar.
+ * as messages of their own, the words with the first, each once the pane's line has room (`waitsForRoom`).
  */
 export function sendMessage(written: string): boolean {
   // Blank lines at the end go nowhere: some records keep them and some do not, and what is drawn is what the record will hold.
@@ -1426,19 +1478,16 @@ export function sendMessage(written: string): boolean {
   // What is said goes at the session's end, so the conversation goes back there from where a find took it.
   if (detail.conversation && detail.conversation !== "none" && detail.conversation.apart) readLatest();
   const agent = agentOf(state.groups, key, state.folded);
-  const say = (requestId: string, text: string, draft: ReplyDraft, ids: readonly string[]): number => {
+  const say = (requestId: string, text: string, draft: ReplyDraft, ids: readonly string[], follows = false): number => {
     const id = newSentId();
     const { sent } = usePhone.getState();
     const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(key, sent), wrote: state.inputs } : { state: "later", line: false };
-    const message: SentMessage = { ...now, id, requestId, place, stood: typeof detail.said === "string" && detail.asks !== undefined ? { said: detail.said, asks: detail.asks } : null, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id), ids), at: pressedAt(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, draft } };
+    const message: SentMessage = { ...now, id, requestId, place, stood: typeof detail.said === "string" && detail.asks !== undefined ? { said: detail.said, asks: detail.asks } : null, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id), ids), ...(follows ? { follows: true as const } : {}), at: pressedAt(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, draft } };
     patch({ sent: withSent(sent, message), inputError: null });
     return id;
   };
   const id = say(requestId, text, draft, attached.ids);
-  for (const ids of more) {
-    if (sentFull(usePhone.getState(), place)) break;
-    say(newRequestId(), "", { text: "" }, ids);
-  }
+  for (const ids of more) say(newRequestId(), "", { text: "" }, ids, true);
   setReplyDraft(key, { text: "", question: undefined, unsent: undefined });
   sendNext(id);
   return true;
@@ -1452,7 +1501,7 @@ function refusalRead(key: AgentKey): void {
 /** Sends the oldest message that waits, once nothing else is on its way: the computer types one input at a time. `pressed` is the one pressed just now, which the phone answers with a tap. */
 function sendNext(pressed: number | null = null): void {
   const { pendingInput, sent } = usePhone.getState();
-  const next = nextToGo(sent, "agent");
+  const next = nextToGo(sent, "agent", waitsForRoom);
   if (pendingInput || sent.some((one) => one.to.kind === "agent" && one.state === "going") || next?.to.kind !== "agent") {
     if (pressed !== null) tapFelt();
     return;
@@ -1467,7 +1516,7 @@ function sendNext(pressed: number | null = null): void {
   // Else the link is gone, and the message waits for it (`keepForLater`).
 }
 
-/** Gives the messages of `place` back to their agent's field (`giveBack`). The same words sent again are the same reply (B27), so one that came back alone keeps its request. */
+/** Gives the messages of `place` back to their agent's field (`giveBack`). The same words sent again are the same reply (B27), so one that came back alone, or with only the files that follow it, keeps its request. */
 function wordsBack(place: string, code: string | null, which?: (one: SentMessage) => boolean): void {
   const { files, replyDrafts } = usePhone.getState();
   const [first, ...rest] = giveBack(place, code, which);
@@ -1475,7 +1524,7 @@ function wordsBack(place: string, code: string | null, which?: (one: SentMessage
   const { requestId } = first;
   const { key, draft } = first.to;
   const tag = keyTag(key);
-  if (rest.length > 0 || replyDrafts[tag]?.text || replyDrafts[tag]?.question) return;
+  if (rest.some((one) => !one.follows) || replyDrafts[tag]?.text || replyDrafts[tag]?.question) return;
   const ids = files.filter((file) => file.box === sentBox(first.id)).map((file) => file.id);
   rememberReply(tag, { intent: `${first.text}\u0000${ids.join(",")}`, files: ids, requestId, key, words: draft.text });
 }
@@ -1650,9 +1699,11 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
     onAsked(about, ok, reason, stands);
     return;
   }
+  if (restOfReply && (requestId === undefined || restOfReply.after === requestId)) restOfReply = ok ? { ...restOfReply, queued } : null;
   settleInput(requestId, ok, reason, queued);
   sendWaitingStop();
   sendNext();
+  sendRest();
 }
 
 /** The computer said whether it has message `id`; of one it is still writing, or cannot tell of, it says that. */
@@ -2213,6 +2264,7 @@ export function leaveHost(listScope: "all" | "one"): void {
 /** The requests of the computer that was open: an answer to one of them can no longer come, and a resend of one must not reach another. */
 function forgetRequests(): void {
   sentReplies.clear();
+  restOfReply = null;
   askedInputs.clear();
   lastMissionAnswer = null;
   lastMaterial = null;
