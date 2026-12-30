@@ -106,7 +106,24 @@ it("leaves out a file past 10 MB, or past the reply's 40 MB, with one line, and 
   // An eighth file is the last one a reply attaches.
   for (let index = 0; index < 4; index += 1) attach(`n-${index}.txt`, 1);
   expect(reserveFile(REPLY_BAR, "ninth.txt", "file")).toBeNull();
-  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many" });
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", left: 1 });
+});
+
+it("attaches the first eight of a pick past the cap and says how many it left out, for that pick alone", async () => {
+  const picked = (count: number) => Array.from({ length: count }, (_, index) => new File(["a"], `${index}.txt`, { type: "text/plain" }));
+  await attachPicked(REPLY_BAR, picked(11));
+  expect(usePhone.getState().files.map((file) => file.name)).toEqual(picked(8).map((file) => file.name));
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", left: 3 });
+  await attachPicked(REPLY_BAR, picked(2));
+  expect(usePhone.getState().files).toHaveLength(8);
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", left: 2 });
+  // A picker closed without a pick: those files are still left out.
+  await attachPicked(REPLY_BAR, []);
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toEqual({ kind: "too_many", left: 2 });
+  removeFile(usePhone.getState().files[0]!.id);
+  await attachPicked(REPLY_BAR, picked(1));
+  expect(usePhone.getState().files).toHaveLength(8);
+  expect(usePhone.getState().fileNotices[REPLY_BAR]).toBeUndefined();
 });
 
 /** Answers the oldest upload frame not yet answered, as the computer does, in order; returns false when none is out. */
@@ -175,9 +192,57 @@ it("uploads every unsent file again under new stages once a lost connection is b
   uploadsConnected();
   const restarted = ofType("attach_begin")[0]!;
   expect(restarted.name).toBe("a.log");
-  expect(restarted.stage).not.toBe(first);
-  onAttachAck({ stage: restarted.stage, done: true });
+  // The computer had this one whole: it is named again, and no byte of it goes until the computer says it no longer holds it.
+  expect(restarted.stage).toBe(first);
+  expect(sent).toEqual([restarted]);
+  onAttachAck({ stage: first, done: true });
   expect(state(done)!.state).toBe("ready");
+  expect(ofType("attach_chunk").every((chunk) => chunk.stage !== first)).toBe(true);
+  const half = ofType("attach_begin")[1]!;
+  expect(half.name).toBe("b.log");
+  expect(ofType("attach_chunk").map((chunk) => [chunk.stage, chunk.seq])).toEqual([[half.stage, 0], [half.stage, 1]]);
+});
+
+it("asks about a file whose last answer was lost before it sends any byte of it again", () => {
+  const id = attach("a.log", CHUNK);
+  const first = ofType("attach_begin")[0]!.stage;
+  expect(ofType("attach_end")).toHaveLength(1);
+  patch({ connected: false });
+  uploadsLost(null);
+  sent = [];
+  patch({ connected: true });
+  uploadsConnected();
+  expect(sent).toEqual([{ type: "attach_begin", stage: first, name: "a.log", size: CHUNK }]);
+  onAttachAck({ stage: first, done: true });
+  expect(state(id)!.state).toBe("ready");
+});
+
+it("uploads a finished file again when the computer no longer holds it, or does not take its stage up", () => {
+  const id = attach("a.log", CHUNK);
+  const first = ofType("attach_begin")[0]!.stage;
+  onAttachAck({ stage: first, done: true });
+  const back = () => {
+    patch({ connected: false });
+    uploadsLost(null);
+    sent = [];
+    patch({ connected: true });
+    uploadsConnected();
+  };
+  back();
+  // A second loss before the answer asks again.
+  back();
+  expect(sent.map((message) => message.type)).toEqual(["attach_begin"]);
+  onAttachAck({ stage: first, begun: true });
+  expect(ofType("attach_chunk").map((chunk) => chunk.stage)).toEqual([first]);
+  onAttachAck({ stage: first, seq: 0 });
+  onAttachAck({ stage: first, done: true });
+  expect(state(id)!.state).toBe("ready");
+  back();
+  onAttachAck({ stage: first, failed: "invalid_request_id" });
+  const anew = ofType("attach_begin")[1]!;
+  expect(anew.stage).not.toBe(first);
+  expect(state(id)!.state).toBe("uploading");
+  expect(usePhone.getState().fileNotices).toEqual({});
 });
 
 it("ends the uploads with the daily limit's line when the relay's day is spent, and starts none on the retries", () => {

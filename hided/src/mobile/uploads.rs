@@ -9,7 +9,9 @@
 //!
 //! - `attach_begin {stage, name, size}` opens a stage of `size` bytes, at
 //!   most [`FILE_BYTES`], answered `attach_ack {stage, begun: true}`;
-//!   `stage` is a UUID the phone makes;
+//!   `stage` is a UUID the phone makes. A stage this phone finished on an
+//!   earlier connection, named again with its name and size, is answered
+//!   `attach_ack {stage, done: true}` instead and no byte of it crosses again;
 //! - `attach_chunk {stage, seq, data}` appends the next bytes, answered
 //!   `attach_ack {stage, seq}` once they are on disk;
 //! - `attach_end {stage}` says every byte was sent: the stage closes, its
@@ -70,12 +72,13 @@ fn stage_of(message: &Value) -> Option<&str> {
         .filter(|stage| attachments::valid_request_id(stage))
 }
 
-/// One upload frame of `connection` and its one answer. An error for a
+/// One upload frame of `phone_id` on `connection` and its one answer. An error for a
 /// frame that names no stage the phone could match an answer to: the caller
 /// records it as refused.
 pub fn handle(
     store: &Attachments,
     connection: u64,
+    phone_id: &str,
     kind: &str,
     message: &Value,
 ) -> Result<Value, &'static str> {
@@ -92,8 +95,9 @@ pub fn handle(
             if size > FILE_BYTES {
                 return Ok(failed(stage, "too_large"));
             }
-            match store.begin(connection, stage, name, size, false) {
-                Ok(_) => ack(stage, json!({"begun": true})),
+            match store.begin_phone(connection, phone_id, stage, name, size) {
+                Ok(true) => ack(stage, json!({"done": true})),
+                Ok(false) => ack(stage, json!({"begun": true})),
                 Err(reason) => failed(stage, reason),
             }
         }
@@ -152,7 +156,7 @@ mod tests {
     }
 
     fn send(store: &Attachments, connection: u64, kind: &str, fields: Value) -> Value {
-        handle(store, connection, kind, &frame(kind, fields)).unwrap()
+        handle(store, connection, "phone", kind, &frame(kind, fields)).unwrap()
     }
 
     fn begun() -> Value {
@@ -260,34 +264,47 @@ mod tests {
         assert_eq!(left, 0, "the cancelled stage's file went with it");
     }
 
-    /// A lost connection releases its uploads that were not committed, as
-    /// the store releases a desktop window's: the phone uploads them again.
+    /// A lost connection drops what was still on its way and keeps a file
+    /// the phone had finished: named again by the same phone it is answered
+    /// done with no byte crossing, and its reply commits it on the new
+    /// connection. Another phone, or another size, never takes it up.
     #[test]
-    fn a_lost_connection_releases_its_open_uploads() {
-        let (_dir, store) = store();
-        send(
-            &store,
-            1,
-            "attach_begin",
-            json!({"name": "a.log", "size": 2}),
-        );
+    fn a_lost_connection_keeps_a_finished_file_for_its_phone_alone() {
+        let (dir, store) = store();
+        let begin = |connection: u64, phone: &str, stage: &str, size: u64| {
+            let frame =
+                json!({"type": "attach_begin", "stage": stage, "name": "a.log", "size": size});
+            handle(&store, connection, phone, "attach_begin", &frame).unwrap()
+        };
+        assert_eq!(begin(1, "phone", STAGE, 2), begun());
         chunk(&store, 0, b"ab");
         send(&store, 1, "attach_end", json!({}));
+        let half = "11111111-1111-4111-8111-111111111111";
+        begin(1, "phone", half, 2);
         store.release(1);
+        let left = std::fs::read_dir(dir.path().join("attachments"))
+            .unwrap()
+            .count();
+        assert_eq!(left, 1, "the unfinished file went with the connection");
+        // Until its phone takes it up, no reply may name it.
         assert_eq!(
-            store.commit_reply(1, &[STAGE.to_owned()]),
+            store.commit_reply(2, &[STAGE.to_owned()]),
             Err("unknown_stage")
         );
-        // The same stage may be uploaded again once it was released.
         assert_eq!(
-            send(
-                &store,
-                2,
-                "attach_begin",
-                json!({"name": "a.log", "size": 2})
-            ),
-            begun()
+            begin(2, "other", STAGE, 2),
+            failed(STAGE, "invalid_request_id")
         );
+        assert_eq!(
+            begin(2, "phone", STAGE, 3),
+            failed(STAGE, "invalid_request_id")
+        );
+        let done = json!({"type": "attach_ack", "stage": STAGE, "done": true});
+        assert_eq!(begin(2, "phone", STAGE, 2), done);
+        let paths = store.commit_reply(2, &[STAGE.to_owned()]).unwrap();
+        assert_eq!(std::fs::read(&paths[0]).unwrap(), b"ab");
+        // The unfinished one starts over.
+        assert_eq!(begin(2, "phone", half, 2)["begun"], json!(true));
     }
 
     /// A reply that did not land may be sent again naming the same stages:
@@ -368,7 +385,7 @@ mod tests {
         );
         let read: Value = serde_json::from_str(&largest).unwrap();
         assert_eq!(
-            handle(&store, 1, "attach_chunk", &read).unwrap(),
+            handle(&store, 1, "phone", "attach_chunk", &read).unwrap(),
             json!({"type": "attach_ack", "stage": STAGE, "seq": u32::MAX})
         );
     }
@@ -382,6 +399,7 @@ mod tests {
             handle(
                 &store,
                 1,
+                "phone",
                 "attach_begin",
                 &json!({"stage": "../x", "name": "a", "size": 1})
             )

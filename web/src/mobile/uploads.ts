@@ -4,8 +4,8 @@
 // and sent with the words as one `input`, `start_agent` or `bot_thread` send naming their stages. The computer answers every upload frame once, so the phone counts the
 // frames of every kind it has out on the connection, whichever file they belong to, and keeps at most `WINDOW` unanswered: it never
 // fills the eight frames hided takes from it at once, not even across a cancel and the next file. A lost connection takes the
-// computer's copies with it (hided releases a connection's uploads no reply committed), so every file not yet sent is uploaded again
-// under a new stage once the phone is back; the relay's daily limit ends the upload with its own line. A reply owns the files it
+// copies still on their way with it, so such a file is uploaded again under a new stage once the phone is back, while one the computer
+// had whole is named again under its own stage first and goes up again only when the computer no longer holds it (`finished`); the relay's daily limit ends the upload with its own line. A reply owns the files it
 // named when it was sent, in a box of the message's own from the press (`sendFiles`) where the message stands in its conversation
 // meanwhile: a file picked while it was on its way is the next one's; each photo is kept by its stage as the desktop keeps a file it
 // sent (`keepSent`), so the message draws it at once (`lineFiles` in `deskComposer.ts`).
@@ -56,7 +56,7 @@ export type DrawnFile = Omit<ComposerFile, "box">;
 /** The one line under the files: what was left out, or why an upload stopped. */
 export type FileNotice =
   | { kind: "too_large"; name: string; size: number }
-  | { kind: "too_many" }
+  | { kind: "too_many"; /** The files of the pick that were left out. */ left: number }
   | { kind: "too_much" }
   | { kind: "unreadable"; name: string }
   | { kind: "photo_failed"; name: string }
@@ -66,12 +66,14 @@ export type FileNotice =
 /** A file as `addFile` takes it, once a photo was made smaller. */
 export type PreparedFile = { name: string; bytes: Uint8Array; kind: "photo" | "file"; thumb: string | null };
 
-type Upload = { id: string; stage: string; bytes: Uint8Array; chunks: number; next: number; acked: number; ended: boolean };
+type Upload = { id: string; stage: string; bytes: Uint8Array; chunks: number; next: number; acked: number; ended: boolean; /** The stage was finished on an earlier connection: no chunk goes until the computer says whether it still holds it. */ asking: boolean };
 
 let sender: (message: PhoneMessage) => boolean = () => false;
 const held = new Map<string, Uint8Array>();
 /** The stage each file was uploaded under on this connection. */
 const stages = new Map<string, string>();
+/** The stage of each file the computer had whole when the connection went, until it says whether it still holds it. */
+const finished = new Map<string, string>();
 let active: Upload | null = null;
 /** Upload frames sent on this connection that the computer has not answered yet. */
 let unanswered = 0;
@@ -125,16 +127,26 @@ const filesIn = (box: string): ComposerFile[] => files().filter((file) => file.b
 /** Whether any file stands in `box`. */
 export const hasFiles = (box: string): boolean => filesIn(box).length > 0;
 
+/** Whether any file of `box` is still going up, and whether one could not. */
+export const filesOnTheirWay = (box: string): boolean => filesIn(box).some((file) => file.state === "preparing" || file.state === "uploading");
+export const filesFailed = (box: string): boolean => filesIn(box).some((file) => file.state === "failed");
+
 /** The one line under `box`'s files; null clears it. */
 function say(box: string, notice: FileNotice | null): void {
   const others = Object.entries(usePhone.getState().fileNotices).filter(([one]) => one !== box);
   patch({ fileNotices: Object.fromEntries(notice ? [...others, [box, notice]] : others) });
 }
 
+/** `count` files of one pick found `box` full; a pick that all went in takes the last one's count away. */
+export function leftOut(box: string, count: number): void {
+  if (count > 0) say(box, { kind: "too_many", left: count });
+  else if (usePhone.getState().fileNotices[box]?.kind === "too_many") say(box, null);
+}
+
 /** A slot in `box` for a file being read or made smaller; null when its message already attaches as many as it can. */
 export function reserveFile(box: string, name: string, kind: ComposerFile["kind"]): string | null {
   if (filesIn(box).length >= MAX_FILES) {
-    say(box, { kind: "too_many" });
+    leftOut(box, 1);
     return null;
   }
   fileCounter += 1;
@@ -176,11 +188,17 @@ function cancel(stage: string | undefined): void {
   if (stage) cancels.push(stage);
 }
 
+/** The computer drops what it has of a file, which goes up under a new stage if it goes up again. */
+function forgetStage(id: string): void {
+  cancel(stages.get(id) ?? finished.get(id));
+  stages.delete(id);
+  finished.delete(id);
+}
+
 /** The `×` of one file: only that file leaves, and the computer drops what it took of it. */
 export function removeFile(id: string): void {
   if (active?.id === id) active = null;
-  cancel(stages.get(id));
-  stages.delete(id);
+  forgetStage(id);
   held.delete(id);
   patch({ files: files().filter((file) => file.id !== id) });
   pump();
@@ -213,8 +231,7 @@ export function dropFilesOf(box: string): void {
   generation += 1;
   for (const { id } of filesIn(box)) {
     if (active?.id === id) active = null;
-    cancel(stages.get(id));
-    stages.delete(id);
+    forgetStage(id);
     held.delete(id);
   }
   patch({ files: files().filter((file) => file.box !== box) });
@@ -268,15 +285,17 @@ function pump(): void {
     const next = files().find((file) => file.state === "uploading");
     const bytes = next ? held.get(next.id) : undefined;
     if (!next || !bytes) return;
-    const stage = newStage();
+    const again = finished.get(next.id);
+    const stage = again ?? newStage();
     stages.set(next.id, stage);
-    active = { id: next.id, stage, bytes, chunks: Math.ceil(bytes.length / CHUNK), next: 0, acked: 0, ended: false };
+    active = { id: next.id, stage, bytes, chunks: Math.ceil(bytes.length / CHUNK), next: 0, acked: 0, ended: false, asking: again !== undefined };
     if (!sendUpload({ type: "attach_begin", stage, name: next.name, size: bytes.length })) {
       active = null;
       return;
     }
   }
   const upload = active;
+  if (upload.asking) return;
   while (upload.next < upload.chunks && unanswered < WINDOW) {
     const start = upload.next * CHUNK;
     const data = base64(upload.bytes.subarray(start, start + CHUNK));
@@ -306,6 +325,17 @@ export function onAttachAck(frame: { stage: string; seq?: number; begun?: boolea
     pump();
     return;
   }
+  if (upload.asking) {
+    upload.asking = false;
+    finished.delete(upload.id);
+    if (frame.failed) {
+      // The computer has the stage in a state it does not take up: the file goes up under a new one.
+      active = null;
+      stages.delete(upload.id);
+      pump();
+      return;
+    }
+  }
   if (frame.failed) {
     active = null;
     update(upload.id, { state: "failed", reason: frame.failed });
@@ -333,17 +363,24 @@ export function uploadsConnected(): void {
 }
 
 /**
- * The connection is gone, and with it what the computer held of this phone's uploads: every file not yet sent is uploaded again
- * once the phone is back. The relay's daily limit (`daily_limit`) ends the uploads instead, with its line: no retry gets past it
+ * The connection is gone, and with it what the computer held of an upload on its way: every such file is uploaded again once the
+ * phone is back, and one the computer had whole is asked about first (`finished`). The relay's daily limit (`daily_limit`) ends the uploads instead, with its line: no retry gets past it
  * until the relay's day turns.
  */
 export function uploadsLost(reason: string | null): void {
+  // Its last answer may be what was lost: the computer can have it whole.
+  if (active && (active.ended || active.asking)) finished.set(active.id, active.stage);
   active = null;
   unanswered = 0;
   cancels.length = 0;
+  for (const file of files()) {
+    const stage = stages.get(file.id);
+    if (file.state === "ready" && stage) finished.set(file.id, stage);
+  }
   stages.clear();
   if (files().length === 0) return;
   if (reason === "daily_limit") {
+    finished.clear();
     patch({ files: files().map((file) => (file.state === "preparing" ? file : { ...file, state: "failed", sent: 0, reason })), fileNotices: Object.fromEntries(files().map((file) => [file.box, { kind: "daily_limit" as const }])) });
     return;
   }
@@ -354,8 +391,7 @@ export function uploadsLost(reason: string | null): void {
 export function reuploadFiles(box: string): void {
   for (const { id } of filesIn(box)) {
     if (active?.id === id) active = null;
-    cancel(stages.get(id));
-    stages.delete(id);
+    forgetStage(id);
   }
   patch({ files: files().map((file) => (file.box !== box || file.state === "preparing" || !held.has(file.id) ? file : { ...file, state: "uploading", sent: 0, reason: null })) });
   pump();
@@ -379,6 +415,7 @@ function letGo(ids: readonly string[]): void {
   for (const id of ids) {
     held.delete(id);
     stages.delete(id);
+    finished.delete(id);
   }
   const boxes = new Set(files().flatMap((file) => (ids.includes(file.id) ? [file.box] : [])));
   patch({ files: files().filter((file) => !ids.includes(file.id)) });
@@ -417,6 +454,7 @@ export function forgetUploads(): void {
   cancels.length = 0;
   held.clear();
   stages.clear();
+  finished.clear();
 }
 
 /** Forgets what this module holds; for tests. */

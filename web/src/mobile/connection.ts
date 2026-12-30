@@ -68,7 +68,7 @@ import { bindBoxes, leaveWords, restoreWords } from "./keptBoxes";
 import { bindComputerVoice, computerVoiceConnected, computerVoiceLost, onVoiceFrame } from "./computerVoice";
 import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, hasFiles, replyFiles, REPLY_BAR, reuploadFiles, sendFiles, sentFilesTaken, START_BOX, uploadsConnected, uploadsLost } from "./uploads";
 import { followBars, giveBack, openBar } from "./giveBack";
-import { answered, keepForLater, nextToGo, notKept, resume, sendAsked, sentFull, takeBack, type Way } from "./later";
+import { answered, filesAnswered, keepForLater, nextToGo, notKept, resume, sendAsked, sentFull, takeBack, type Way } from "./later";
 import { agentPlace, changed, isCommand, newSentId, pressedAt, sentBox, sessionPlace, sessionShown, taken, withSent, type SentMessage } from "./sentWords";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
@@ -453,6 +453,10 @@ function connect(): void {
     }
     if (frame.type === "attach_ack") {
       onAttachAck(frame);
+      if (frame.done || frame.failed) {
+        filesAnswered(agentWay);
+        filesAnswered(botWay);
+      }
       return;
     }
     if (frame.type === "human_turn_result") {
@@ -1431,7 +1435,7 @@ export function sendMessage(written: string): boolean {
   const agent = agentOf(state.groups, key, state.folded);
   const id = newSentId();
   const now: Pick<SentMessage, "state" | "line" | "wrote"> = state.connected ? { state: "waiting", line: willWait(key, state.sent), wrote: state.inputs } : { state: "later", line: false };
-  const message: SentMessage = { ...now, id, requestId, place, stood: typeof detail.said === "string" && detail.asks !== undefined ? { said: detail.said, asks: detail.asks } : null, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id)), at: pressedAt(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, draft } };
+  const message: SentMessage = { ...now, id, requestId, place, stood: typeof detail.said === "string" && detail.asks !== undefined ? { said: detail.said, asks: detail.asks } : null, shown: false, text, files: sendFiles(REPLY_BAR, sentBox(id)), ...(agent?.session ? { session: agent.session } : {}), at: pressedAt(), after: sessionPlace(detail, agent?.changed_at_unix_ms ?? null), to: { kind: "agent", key, draft } };
   patch({ sent: withSent(usePhone.getState().sent, message), inputError: null });
   setReplyDraft(key, { text: "", question: undefined, unsent: undefined });
   sendNext(id);
@@ -1454,8 +1458,13 @@ function sendNext(pressed: number | null = null): void {
   const { requestId } = next;
   const { key } = next.to;
   const files = replyFiles(sentBox(next.id));
+  const runs = agentOf(usePhone.getState().groups, key, usePhone.getState().folded)?.session;
   if (!files) {
     wordsBack(next.place, "attachment_lost");
+    sendNext();
+  } else if (next.files.length > 0 && next.session !== undefined && runs !== undefined && runs !== next.session) {
+    // Another session runs in the pane by now: its files were not for that one.
+    wordsBack(next.place, null);
     sendNext();
   } else if (send(replyMessage(key, next.text, requestId, files.stages), next.id === pressed)) patch({ pendingInput: { requestId, kind: "message" }, sent: changed(sent, next.id, { state: "going" }) });
   // Else the link is gone, and the message waits for it (`keepForLater`).
