@@ -63,18 +63,10 @@ impl Runtime {
             self.desk_thread_admitted(thread, intent);
             return Ok(None);
         }
-        let queue = &mut self.desk.stored.queue;
-        if queue.len() >= MAX_QUEUE
-            && let Some(ended) = queue.iter().position(|job| {
-                job.state != QueuedState::Waiting && job.state != QueuedState::Starting
-            })
-        {
-            queue.remove(ended);
-        }
-        if queue.len() >= MAX_QUEUE {
+        if !self.desk_queue_room() {
             return Err("desk_queue_full".into());
         }
-        queue.push(QueuedJob {
+        self.desk.stored.queue.push(QueuedJob {
             intent: intent.clone(),
             command: spawn.clone(),
             queued_at_ms: crate::links::now_ms(),
@@ -150,6 +142,21 @@ impl Runtime {
             .filter(|job| job.state == QueuedState::Waiting)
             .position(|job| job.intent == intent)
             .map(|index| index + 1)
+    }
+
+    /// Makes room in the queue for one more job, its oldest cancelled or
+    /// failed one going first; whether there is any. A failed start that
+    /// goes is still the ledger's (`desk_card`).
+    fn desk_queue_room(&mut self) -> bool {
+        let queue = &mut self.desk.stored.queue;
+        if queue.len() >= MAX_QUEUE
+            && let Some(ended) = queue
+                .iter()
+                .position(|job| matches!(job.state, QueuedState::Cancelled | QueuedState::Failed))
+        {
+            queue.remove(ended);
+        }
+        queue.len() < MAX_QUEUE
     }
 
     fn desk_waiting(&self) -> usize {
@@ -293,20 +300,16 @@ impl Runtime {
             return false;
         };
         let intent = intent.clone();
-        let queue = &mut self.desk.stored.queue;
-        queue.retain(|job| job.intent != intent || job.state == QueuedState::Waiting);
+        self.desk
+            .stored
+            .queue
+            .retain(|job| job.intent != intent || job.state == QueuedState::Waiting);
         let mut queued = false;
         if let Err(code) = &*result {
             let code = code.clone();
             let busy = code == SPAWN_BUSY;
-            if queue.len() >= MAX_QUEUE
-                && let Some(ended) = queue.iter().position(|job| {
-                    matches!(job.state, QueuedState::Cancelled | QueuedState::Failed)
-                })
-            {
-                queue.remove(ended);
-            }
-            if queue.len() < MAX_QUEUE {
+            if self.desk_queue_room() {
+                let queue = &mut self.desk.stored.queue;
                 let job = QueuedJob {
                     intent: intent.clone(),
                     command: spawn,
@@ -480,20 +483,41 @@ impl Runtime {
     }
 
     /// `다시 맡기기` on a cancelled card, or `다시 시도` on a failed one: it
-    /// waits again at the back of the queue (B21, B22).
+    /// waits again at the back of the queue (B21, B22). A failed start the
+    /// queue holds no more is asked again from its ledger record.
     pub(super) fn desk_job_requeue(&mut self, intent: &str) -> bool {
         let queue = &mut self.desk.stored.queue;
-        let Some(index) = queue.iter().position(|job| {
-            job.intent == intent
-                && matches!(job.state, QueuedState::Cancelled | QueuedState::Failed)
-        }) else {
-            return false;
+        let command = match queue.iter().position(|job| job.intent == intent) {
+            Some(at)
+                if matches!(
+                    queue[at].state,
+                    QueuedState::Waiting | QueuedState::Starting
+                ) =>
+            {
+                return false;
+            }
+            Some(at) => queue.remove(at).command,
+            None => {
+                let Some(start) = self
+                    .desk_spawns()
+                    .into_iter()
+                    .find(|spawn| spawn.intent == intent && !spawn.completed)
+                else {
+                    return false;
+                };
+                if !self.desk_queue_room() {
+                    return super::refused("desk_queue_full");
+                }
+                start.command()
+            }
         };
-        let mut job = queue.remove(index);
-        job.state = QueuedState::Waiting;
-        job.code = None;
-        job.queued_at_ms = crate::links::now_ms();
-        queue.push(job);
+        self.desk.stored.queue.push(QueuedJob {
+            intent: intent.to_owned(),
+            command,
+            queued_at_ms: crate::links::now_ms(),
+            state: QueuedState::Waiting,
+            code: None,
+        });
         true
     }
 
@@ -897,29 +921,26 @@ impl Runtime {
         crate::model::DeskJobSnapshot,
         Option<&'a SidebarAgentSnapshot>,
     )> {
-        use crate::model::{DeskJobFailure, DeskJobReason};
         let named = |intent: &str| wanted.is_none_or(|wanted| wanted.contains(intent));
         let mut cards = Vec::new();
         let ledger = self.delivery_state().ok();
         let spawns = self.desk_spawns();
-        // A spawn whose start failed keeps an unfinished ledger record that
-        // a retry resumes; its card is the queue's until it completes.
-        let queued = |intent: &str| {
-            self.desk
-                .stored
-                .queue
-                .iter()
-                .any(|job| job.intent == intent)
-        };
-        let completed = |intent: &str| {
-            spawns
-                .iter()
-                .any(|spawn| spawn.intent == intent && spawn.completed)
+        // A start the ledger holds is told by its record, one that failed
+        // too, whatever the queue still keeps of it; only while the queue has
+        // it waiting, starting or cancelled is its card the queue's.
+        let told_by_ledger = |spawn: &crate::coordination::SpawnRecord| {
+            spawn.completed
+                || !self
+                    .desk
+                    .stored
+                    .queue
+                    .iter()
+                    .any(|job| job.intent == spawn.intent && job.state != QueuedState::Failed)
         };
         for spawn in spawns
             .iter()
             .rev()
-            .filter(|spawn| spawn.completed || !queued(&spawn.intent))
+            .filter(|spawn| told_by_ledger(spawn))
             .take(if wanted.is_some() {
                 usize::MAX
             } else {
@@ -939,51 +960,18 @@ impl Runtime {
         }
         let mut position = 0;
         for job in &self.desk.stored.queue {
-            if completed(&job.intent) {
+            if spawns
+                .iter()
+                .any(|spawn| spawn.intent == job.intent && told_by_ledger(spawn))
+            {
                 continue;
             }
-            // A start that failed after its tab opened (its brief not taken
-            // in time) leaves its agent there: the card follows that pane
-            // while the agent works or asks, and reads failed while it rests,
-            // where `다시 시도` hands the brief over in the same pane.
-            let opened = (job.state == QueuedState::Failed)
-                .then(|| spawns.iter().find(|spawn| spawn.intent == job.intent))
-                .flatten()
-                .filter(|spawn| spawn.machine.is_none())
-                .and_then(|spawn| spawn.pane.as_deref())
-                .filter(|pane| !self.desk_pane_closed(pane));
-            let row = opened.and_then(|pane| index.rows.get(pane).copied());
-            let activity = row.map(DeskJobActivity::of);
-            let following = matches!(
-                activity,
-                Some(DeskJobActivity::Working | DeskJobActivity::Asking)
-            );
             if job.state == QueuedState::Waiting {
                 position += 1;
             }
             if !named(&job.intent) {
                 continue;
             }
-            let (state, reason) = match job.state {
-                QueuedState::Waiting => (DeskJobState::Queued, None),
-                QueuedState::Starting => (DeskJobState::Starting, None),
-                QueuedState::Cancelled => (DeskJobState::Cancelled, None),
-                QueuedState::Failed
-                    if job.code.as_deref().map(DeskJobFailure::of)
-                        == Some(DeskJobFailure::DeviceUnavailable) =>
-                {
-                    (
-                        DeskJobState::Failed,
-                        Some(DeskJobReason::DeviceDisconnected),
-                    )
-                }
-                QueuedState::Failed => (DeskJobState::Failed, Some(DeskJobReason::SpawnFailed)),
-            };
-            let (state, reason) = if following {
-                (DeskJobState::Open, None)
-            } else {
-                (state, reason)
-            };
             let AgentCommand::Spawn {
                 name,
                 kind,
@@ -1007,15 +995,17 @@ impl Runtime {
                 job.queued_at_ms,
                 index,
             );
-            card.state = state;
-            card.activity = activity;
-            card.reason = reason;
-            card.failure = (state == DeskJobState::Failed)
-                .then(|| job.code.as_deref().map(DeskJobFailure::of))
-                .flatten();
-            card.pane_id = opened.map(str::to_owned);
-            card.queue_position = (state == DeskJobState::Queued).then_some(position);
-            cards.insert(0, (card, row));
+            card.state = match job.state {
+                QueuedState::Waiting => DeskJobState::Queued,
+                QueuedState::Starting => DeskJobState::Starting,
+                QueuedState::Cancelled => DeskJobState::Cancelled,
+                QueuedState::Failed => DeskJobState::Failed,
+            };
+            if card.state == DeskJobState::Failed {
+                self.desk_card_failed(&mut card);
+            }
+            card.queue_position = (card.state == DeskJobState::Queued).then_some(position);
+            cards.insert(0, (card, None));
         }
         cards
     }
@@ -1136,12 +1126,14 @@ impl Runtime {
         card.agent_id = spawn.child.clone();
         card.pane_id = spawn.pane.clone();
         let mark = self.desk_mark(&spawn.intent);
-        let pane = registration.map(|registration| registration.actor.pane_id.clone());
+        let pane = registration
+            .map(|registration| registration.actor.pane_id.clone())
+            .or_else(|| self.desk_owed_pane(spawn));
         let row = pane
             .as_deref()
             .and_then(|pane| index.rows.get(pane).copied())
             .filter(|row| {
-                registration.is_some_and(|registration| {
+                registration.is_none_or(|registration| {
                     row.lineage_session.is_none()
                         || row.lineage_session == registration.actor.session
                 })
@@ -1155,14 +1147,26 @@ impl Runtime {
             .as_deref()
             .is_some_and(|child| index.archived.contains(child));
         card.activity = row.map(DeskJobActivity::of);
-        card.state = if archived {
+        card.state = if !spawn.completed {
+            // A start is a fact of the run carrying it (ADR 0032): with none
+            // it failed, or its hided ended under it. The agent it left in
+            // its pane may work or ask all the same, which the card follows.
+            if crate::coordination::running().as_deref() == Some(spawn.id.as_str()) {
+                DeskJobState::Starting
+            } else if matches!(
+                card.activity,
+                Some(DeskJobActivity::Working | DeskJobActivity::Asking)
+            ) {
+                DeskJobState::Open
+            } else {
+                DeskJobState::Failed
+            }
+        } else if archived {
             DeskJobState::Archived
         } else if mark.is_some_and(|mark| mark.closed) {
             DeskJobState::Closed
         } else if mark.is_some_and(|mark| mark.moved_out) {
             DeskJobState::MovedOut
-        } else if !spawn.completed {
-            DeskJobState::Starting
         } else if row.is_none() && !card.disconnected {
             if registration.is_none_or(|registration| registration.ended) {
                 // Its session started and ended, most often by its parent's
@@ -1180,13 +1184,52 @@ impl Runtime {
             // row to say what its agent does.
             DeskJobState::Open
         };
-        if let Some(row) = row {
+        if card.state == DeskJobState::Failed {
+            // It has no session: only the pane its agent still rests in.
+            card.pane_id.clone_from(&pane);
+            card.disconnected = false;
+            self.desk_card_failed(&mut card);
+        } else if let Some(row) = row {
             self.desk_card_from_row(&mut card, row, index);
         }
         if let Some(pane) = &pane {
             desk_card_from_pane(&mut card, pane, index);
         }
         (card, row)
+    }
+
+    /// The pane an unfinished start left its agent in, spelled as the rows
+    /// spell it, while the ledger owes that agent its registration
+    /// (`identity_wait`); past that the pane's id can name another agent's.
+    fn desk_owed_pane(&self, spawn: &crate::coordination::SpawnRecord) -> Option<String> {
+        let ledger = self.delivery_state().ok()?;
+        let made = spawn
+            .pane
+            .as_ref()
+            .filter(|_| crate::coordination::identity_wait::owes(&ledger, &spawn.id))?;
+        let node = self.node.as_str();
+        let machine = spawn.machine.as_deref().unwrap_or(node);
+        let pane = crate::address::named_pane_id(node, machine, made);
+        (!self.desk_pane_closed(&pane)).then_some(pane)
+    }
+
+    /// Why the start of a failed card failed, from the code it answered,
+    /// which the queue keeps with the job; none once the job left it, or
+    /// when hided ended under the start.
+    fn desk_card_failed(&self, card: &mut crate::model::DeskJobSnapshot) {
+        use crate::model::{DeskJobFailure, DeskJobReason};
+        card.failure = self
+            .desk
+            .stored
+            .queue
+            .iter()
+            .find(|job| job.intent == card.id)
+            .and_then(|job| job.code.as_deref())
+            .map(DeskJobFailure::of);
+        card.reason = Some(match card.failure {
+            Some(DeskJobFailure::DeviceUnavailable) => DeskJobReason::DeviceDisconnected,
+            _ => DeskJobReason::SpawnFailed,
+        });
     }
 
     /// What a card reads from its session's sidebar row: its name, its mark,
@@ -3981,3 +4024,6 @@ pub(super) mod tests {
         assert_eq!(runtime.desk.test_items().len(), 3);
     }
 }
+
+#[cfg(test)]
+mod failed_start_tests;

@@ -256,7 +256,7 @@ export function StartTrail({ job, actions }: { job: DeskJob; actions: Pick<DeskJ
     case "queued":
       return trail(jobStateWords(t, job), "cancel", t("desk.job.cancel"), () => actions.onCancel(job));
     case "failed": {
-      // A failed job is a start the queue still holds, which can start again (`desk_job_requeue`); a session that
+      // A failed job is a start that has not completed, which can start again (`desk_job_requeue`); a session that
       // started and then ended is `ended`, its name alone, which opens it or its record.
       const why = failedWords(t, job);
       return trail(why ? `${t("desk.job.failed")}: ${why}` : t("desk.job.failed"), "retry", t("desk.action.retry"), () => actions.onRetry(job), "text-destructive");
