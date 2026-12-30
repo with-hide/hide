@@ -291,8 +291,8 @@
     "example": "hide mission decide --line 'Ship the lens fix in this pull request?' --option yes --option no"
   },
   "mission delay": {
-    "line": "Records why new starts are held for a mission, such as usage near a limit; holding them is the Conductor's job, and --clear removes the reason.",
-    "example": "hide mission delay --line 'Usage is close to the limit.'"
+    "line": "Records why new starts are held for a mission, such as a machine that cannot take another build; holding them is the Conductor's job, and --clear removes the reason.",
+    "example": "hide mission delay --line 'This machine cannot take another build.' --for 1h"
   },
   "mission close": {
     "line": "Closes a mission as done, as waiting for merge, or as cancelled, with a report of what it did.",
