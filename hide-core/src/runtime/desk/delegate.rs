@@ -377,25 +377,23 @@ mod tests {
         .unwrap();
         let room = sent(&rx);
         let adapter = room.adapter;
-        opened(&mut runtime, adapter);
+        let room_grant = opened(&mut runtime, adapter);
         call(&mut runtime, json!({"send":{"text":"merge it"}})).unwrap();
         let work = sent(&rx);
         let seat = runtime.desk.seats.of(work.thread).unwrap();
         let grant = super::super::tests::opened_in(&mut runtime, seat, adapter);
-        let caller = crate::workspace_control::desk_caller_id(grant);
         let device = runtime.node.as_str().to_owned();
         let context = crate::desk::desk_context(&device);
-        let to = Actor::desk_thread(room.thread, &device);
-        // The conversation's own first letter registers it; here it is.
-        let mut ledger = crate::delivery::ledger::Ledger::default();
-        crate::coordination::started::tests::register(&mut ledger, &to);
-        let path = root.path().join("state/delivery.sqlite3");
-        crate::delivery::store::save(&path, &ledger).unwrap();
         let core = Arc::new(Mutex::new(runtime));
-        let (_worker, client) =
-            Worker::store(Arc::downgrade(&core), ChangeNotifier::noop(), path).unwrap();
+        let (_worker, client) = Worker::store(
+            Arc::downgrade(&core),
+            ChangeNotifier::noop(),
+            root.path().join("state/delivery.sqlite3"),
+        )
+        .unwrap();
         core.lock().unwrap().install_delivery_client(client);
-        let run = |command| {
+        let run = |grant: u64, command| {
+            let caller = crate::workspace_control::desk_caller_id(grant);
             let prepared = core
                 .lock()
                 .unwrap()
@@ -403,25 +401,30 @@ mod tests {
                 .unwrap();
             prepared.run(std::time::Duration::from_secs(5)).unwrap()
         };
+        let letter = |to: u64, intent: &str| Command::Send {
+            target: Actor::desk_thread(to, &device).pane_id,
+            intent: intent.into(),
+            body: "merged, ready to deploy".into(),
+            kind: "report".into(),
+            now: false,
+            force: false,
+        };
+        // The conversation's own first letter registers it, and wakes the
+        // thread it goes to.
+        let note = run(room_grant, letter(work.thread, "note"));
+        assert!(note.get("waits").is_none(), "{note}");
         for owed in [true, false] {
             {
                 let mut runtime = core.lock().unwrap();
                 let line = runtime.desk.threads.line_mut(work.thread).unwrap();
                 line.reporting = owed;
             }
-            let answer = run(Command::Send {
-                target: to.pane_id.clone(),
-                intent: format!("merged-{owed}"),
-                body: "merged, ready to deploy".into(),
-                kind: "report".into(),
-                now: false,
-                force: false,
-            });
+            let answer = run(grant, letter(room.thread, &format!("merged-{owed}")));
             let waits = answer["waits"].as_str().expect("what the sender is told");
             assert!(waits.contains("its next turn reads this letter"), "{waits}");
             assert_eq!(waits.contains("your own final answer"), owed, "{waits}");
             let id = answer["id"].as_str().unwrap().to_owned();
-            assert_eq!(run(Command::Show { id })["waits"], waits);
+            assert_eq!(run(grant, Command::Show { id })["waits"], waits);
         }
     }
 

@@ -2942,6 +2942,7 @@
                     "type": "object"
                 }
             },
+            "description": "`hide letter send`, `reply`, `show`, `ack` and `cancel`: the letter.",
             "properties": {
                 "answer_wait_ended": {
                     "anyOf": [
@@ -3177,6 +3178,13 @@
                 "waiting_answer": {
                     "type": "boolean"
                 },
+                "waits": {
+                    "description": "Why the caller's own letter does not wake its recipient, and what reads it, in one line, while the letter waits; absent for any other letter.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "watch_warning": {
                     "anyOf": [
                         {
@@ -3236,7 +3244,7 @@
                 "bell_ended",
                 "core_id"
             ],
-            "title": "Letter",
+            "title": "LetterAnswer",
             "type": "object"
         },
         "mission": {
@@ -15644,7 +15652,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:0ff919b748f9f525e8a1240f102e04f7fd17afd0bafe68363b3f65f9c7afbea4",
+    "digest": "sha256:ada14d4e931d23c0b44eb2e02684172f03cc1faaa45b55ad0853881362595dc5",
     "envelopes": {
         "access": {
             "answer": "value",
