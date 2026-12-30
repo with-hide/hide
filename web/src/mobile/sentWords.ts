@@ -44,6 +44,8 @@ export type SentMessage = {
   /** The words as they go, a question's or a View's name before them. */
   text: string;
   files: readonly { name: string; path: string }[];
+  /** The session an agent's pane ran at the press, by its row's name for it: files go to no other. */
+  session?: string;
   /** This phone's clock at the press (`pressedAt`). */
   at: number;
   spoken?: true;

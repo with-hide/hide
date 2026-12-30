@@ -127,6 +127,10 @@ const filesIn = (box: string): ComposerFile[] => files().filter((file) => file.b
 /** Whether any file stands in `box`. */
 export const hasFiles = (box: string): boolean => filesIn(box).length > 0;
 
+/** Whether any file of `box` is still going up, and whether one could not. */
+export const filesOnTheirWay = (box: string): boolean => filesIn(box).some((file) => file.state === "preparing" || file.state === "uploading");
+export const filesFailed = (box: string): boolean => filesIn(box).some((file) => file.state === "failed");
+
 /** The one line under `box`'s files; null clears it. */
 function say(box: string, notice: FileNotice | null): void {
   const others = Object.entries(usePhone.getState().fileNotices).filter(([one]) => one !== box);

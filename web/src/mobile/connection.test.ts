@@ -246,6 +246,28 @@ it("replaces at once a socket left silent as long as hided keeps one, without as
   expect(usePhone.getState().connected).toBe(true);
 });
 
+it.each([["before", false], ["after", false], ["before", true], ["after", true]] as const)("uploads a photo picked %s the page is seen again, when the picker hid it past hided's silence limit (the relay closed the socket meanwhile: %s)", async (order, closed) => {
+  const { socket, usePhone } = await connectedPhone();
+  const uploads = await import("./uploads");
+  socket.receive({ ...RELAY_HELLO, attachments: true });
+  setVisibility("hidden");
+  await vi.advanceTimersByTimeAsync(60_000);
+  if (closed) { socket.readyState = FakeSocket.CLOSED; socket.onclose?.(); }
+  const pick = () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, "a.jpg", "photo")!, { name: "a.jpg", bytes: new Uint8Array(3), kind: "photo", thumb: null });
+  if (order === "before") pick();
+  setVisibility("visible");
+  if (order === "after") pick();
+  const next = FakeSocket.all[1]!;
+  next.open();
+  next.receive({ ...RELAY_HELLO, attachments: true });
+  const [begun] = next.sent.filter((message) => message.type === "attach_begin") as unknown as { stage: string }[];
+  next.receive({ type: "attach_ack", stage: begun!.stage, begun: true });
+  next.receive({ type: "attach_ack", stage: begun!.stage, seq: 0 });
+  next.receive({ type: "attach_ack", stage: begun!.stage, done: true });
+  expect(usePhone.getState().files.map((file) => [file.name, file.state])).toEqual([["a.jpg", "ready"]]);
+  expect(usePhone.getState().fileNotices).toEqual({});
+});
+
 it("keeps a phone that only listens to a busy list heard: it sends within hided's silence limit and is never replaced", async () => {
   const { socket, usePhone } = await connectedPhone();
   socket.receive(RELAY_HELLO);
