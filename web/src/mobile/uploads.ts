@@ -56,7 +56,7 @@ export type DrawnFile = Omit<ComposerFile, "box">;
 /** The one line under the files: what was left out, or why an upload stopped. */
 export type FileNotice =
   | { kind: "too_large"; name: string; size: number }
-  | { kind: "too_many" }
+  | { kind: "too_many"; /** The files of the pick that were left out. */ left: number }
   | { kind: "too_much" }
   | { kind: "unreadable"; name: string }
   | { kind: "photo_failed"; name: string }
@@ -131,10 +131,16 @@ function say(box: string, notice: FileNotice | null): void {
   patch({ fileNotices: Object.fromEntries(notice ? [...others, [box, notice]] : others) });
 }
 
+/** `count` files of one pick found `box` full; a pick that all went in takes the last one's count away. */
+export function leftOut(box: string, count: number): void {
+  if (count > 0) say(box, { kind: "too_many", left: count });
+  else if (usePhone.getState().fileNotices[box]?.kind === "too_many") say(box, null);
+}
+
 /** A slot in `box` for a file being read or made smaller; null when its message already attaches as many as it can. */
 export function reserveFile(box: string, name: string, kind: ComposerFile["kind"]): string | null {
   if (filesIn(box).length >= MAX_FILES) {
-    say(box, { kind: "too_many" });
+    leftOut(box, 1);
     return null;
   }
   fileCounter += 1;
