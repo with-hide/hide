@@ -127,9 +127,9 @@ it("derives every supported phone start and the existing default from the genera
   const offered = startChoices(null);
   expect(offered).toEqual([
     { id: "claude", label: "Claude" }, { id: "codex", label: "Codex" },
-    { id: "grok", label: "Grok" },
+    { id: "agy", label: "Antigravity" }, { id: "grok", label: "Grok" },
     { id: "pi", label: "Pi" }, { id: "omp", label: "omp" },
-    { id: "agy", label: "Antigravity" }, { id: "hermes", label: "Hermes" }, { id: "opencode", label: "OpenCode" },
+    { id: "hermes", label: "Hermes" }, { id: "opencode", label: "OpenCode" },
   ]);
   expect(offered.map((row) => row.id)).toEqual(PROVIDER_KINDS);
   expect(offered).toEqual(AGENT_ADAPTERS.filter((row) => row.can_start).map((row) => ({ id: row.agent_cli, label: row.picker_label })));
