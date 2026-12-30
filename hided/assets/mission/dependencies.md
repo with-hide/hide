@@ -33,7 +33,7 @@
   Ask once, with the plan or else before the first node that needs the agent, as one `hide mission decide` question that names each such agent, how much of its week is used and when it resets, with the options to go on with it, to use another agent or account, or to wait for the reset, and the one you recommend.
   Meanwhile go on with the nodes that do not need the answer.
   The answer holds for the rest of the mission: do not ask again for another node.
-  To wait for the reset, hold only the nodes that need the agent (`hide mission node <key> --hold`), not the mission.
+  To wait for the reset, hold only the nodes that need the agent (`hide mission node <key> --hold`, at most 24h, so set it again until then), not the mission.
 - A node names at most 16 nodes in `depends_on` and at most 32 `issues` and 32 `paths`: a plan past one is refused `mission_text_invalid` with the node, the list, its count and the limit, so depend on a node that already waits on some of them.
 - Every node other than a waiting one gets `steps`: three to five short lines of how its work goes, each something it delivers or checks (the core change, the screen, the tests, the pull request), in the operator's language, never the node's title restated and never research (at most 8 steps, each one line of at most 80 characters, otherwise `mission_steps_invalid` names the node).
   They show on the node's card as one bar cell per step and in its panel as a list before anyone has started, so the operator reads how each node will be worked when they read the plan.
