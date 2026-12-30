@@ -466,10 +466,11 @@ it("confirms every message, one it cannot read too, to a computer whose hello pa
 
 // The relay and hided each hold eight envelopes of a phone and end its connection at the next (docs/relay-protocol/routing.md, Who
 // paces what). A mobile link hands over what waited in one burst: the answers of a whole upload window and what else a busy
-// computer said. What the phone says to that burst has to fit in the eight with a ping and a request beside it.
-it("answers a burst from the computer during an upload within the eight envelopes it may have out", async () => {
+// computer said. The stand-in computer reads nothing while the phone answers that burst, and lets the phone go at a ninth envelope.
+it("keeps its connection and its upload when a computer's answers and lists arrive in one burst", async () => {
   await freshPage();
   const connection = await import("./connection");
+  const { usePhone } = await import("./store");
   const uploads = await import("./uploads");
   current = connection;
   await pairOn(connection);
@@ -480,16 +481,22 @@ it("answers a burst from the computer during an upload within the eight envelope
   uploads.addFile(id, { name: "a.bin", bytes: new Uint8Array(uploads.CHUNK * 20), kind: "file", thumb: null });
   const begin = socket.sent.find((message) => message.type === "attach_begin") as unknown as { stage: string };
   await vi.advanceTimersByTimeAsync(1_000);
-  const before = socket.sent.length;
+  let unread = 0;
+  const send = socket.send.bind(socket);
+  socket.send = (data) => {
+    send(data);
+    unread += 1;
+    if (unread > 8) socket.onclose?.();
+  };
   socket.receive({ type: "attach_ack", stage: begin.stage, begun: true });
   for (let seq = 0; seq < 3; seq += 1) socket.receive({ type: "attach_ack", stage: begin.stage, seq });
   for (let list = 0; list < 3; list += 1) socket.receive({ type: "meta", push_mode: "app_closed", other_phones: list });
-  await vi.advanceTimersByTimeAsync(1_000);
-  const burst = socket.sent.slice(before);
-  expect(burst.filter((message) => message.type === "attach_chunk")).toHaveLength(uploads.WINDOW);
-  expect(burst.length).toBeLessThanOrEqual(6);
-  // Everything it read is still confirmed.
-  expect(burst.filter((message) => message.type === "ack").at(-1)).toEqual({ type: "ack", received: 8 });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(usePhone.getState().connected).toBe(true);
+  expect(usePhone.getState().files[0]).toMatchObject({ state: "uploading", sent: uploads.CHUNK * 3 });
+  // Room is left for a ping and a request, and everything it read is confirmed.
+  expect(unread).toBeLessThanOrEqual(6);
+  expect(socket.sent.filter((message) => message.type === "ack").at(-1)).toEqual({ type: "ack", received: 8 });
 });
 
 // Operator 2026-12-22: a computer that let the phone go waits to hear that its refusal was read, and only then stops waiting for it.
