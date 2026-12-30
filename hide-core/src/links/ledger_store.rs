@@ -242,6 +242,14 @@ pub(super) const ASK_QUOTE_SCHEMA: &str = "
 ALTER TABLE ledger_missed ADD COLUMN quote TEXT;
 ";
 
+/// When a later answer asked a question again in the sentence it keeps now
+/// (`quote`): `at` stays when it was first asked. It came after stores of
+/// version 20 were released, so it is added by its column, not by the
+/// version, and an earlier build reads past it.
+pub(super) const ASK_QUOTE_TIME_SCHEMA: &str = "
+ALTER TABLE ledger_missed ADD COLUMN quote_at INTEGER;
+";
+
 /// The inverse of [`FLOW_SCHEMA`], for tests that open a version 6 record.
 #[cfg(test)]
 pub(super) const UNDO_FLOW_SCHEMA: &str = "
@@ -373,7 +381,7 @@ fn ledger_missed_rows(
     let (mut missed_items, mut closed_by) = (Vec::new(), Vec::new());
     let mut statement=connection.prepare("SELECT missed,kind,text,status,at,turn_offset,issue_repo,issue_number, \
         EXISTS(SELECT 1 FROM ledger_issue_attempts a WHERE a.device=m.device AND a.agent=m.agent AND a.id=m.id \
-        AND a.missed=m.missed AND a.state='creating'),turn_witness,backlog_key,reason,reopened,given_at IS NOT NULL,quote,operator_only,resolved_turn_offset \
+        AND a.missed=m.missed AND a.state='creating'),turn_witness,backlog_key,reason,reopened,given_at IS NOT NULL,quote,operator_only,resolved_turn_offset,quote_at \
         FROM ledger_missed m WHERE device=?1 AND agent=?2 AND id=?3 ORDER BY at DESC").map_err(failed)?;
     let missed = statement
         .query_map(
@@ -397,6 +405,7 @@ fn ledger_missed_rows(
                     r.get::<_, Option<String>>(14)?,
                     r.get::<_, Option<bool>>(15)?,
                     r.get::<_, Option<u64>>(16)?,
+                    r.get::<_, Option<u64>>(17)?,
                 ))
             },
         )
@@ -420,6 +429,7 @@ fn ledger_missed_rows(
             quote,
             operator_only,
             closed,
+            quoted_at,
         ) = missed.map_err(failed)?;
         closed_by.push(closed);
         missed_items.push(MissedWork {
@@ -439,6 +449,7 @@ fn ledger_missed_rows(
             operator_only,
             given,
             quote,
+            quoted_at_unix_ms: quoted_at,
             first: None,
         });
     }
@@ -1472,13 +1483,16 @@ impl LinkStore {
                         .filter(|_| missed.kind == MissedKind::Ask);
                     // A question the turn names as one still open stays that
                     // one line, however the turn worded it, and takes the
-                    // sentence this answer asks it in. One a reply just
-                    // closed above is not open, so it is listed anew.
+                    // sentence this answer asks it in, with its time. One a
+                    // reply just closed above is not open, so it is listed
+                    // anew.
                     if missed.kind == MissedKind::Ask
                         && let Some(same_as) = &missed.same_as
                         && tx
                             .execute(
-                                "UPDATE ledger_missed SET quote=COALESCE(?7,quote) WHERE device=?1 AND agent=?2 AND id=?3 \
+                                "UPDATE ledger_missed SET quote=COALESCE(?7,quote), \
+                                quote_at=CASE WHEN ?7 IS NULL THEN quote_at ELSE ?8 END \
+                                WHERE device=?1 AND agent=?2 AND id=?3 \
                                 AND missed=?4 AND kind=?5 AND status=?6",
                                 params![
                                     session.device_id,
@@ -1487,7 +1501,8 @@ impl LinkStore {
                                     same_as,
                                     encoded(&MissedKind::Ask)?,
                                     encoded(&MissedStatus::Open)?,
-                                    missed.quote
+                                    missed.quote,
+                                    *at_unix_ms as i64
                                 ],
                             )
                             .map_err(failed)?

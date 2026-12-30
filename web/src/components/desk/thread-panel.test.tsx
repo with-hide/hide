@@ -1925,6 +1925,17 @@ it("shows a question in Hide AI's one sentence above the box, the agent's own on
   }
 });
 
+it("goes to the later message that asked a question again, not to the older turn's progress line", async () => {
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  Element.prototype.scrollIntoView = () => undefined;
+  const quote = "이제 스테이징 배포를 시작해도 될까요?";
+  const { container } = await mount(job, null, { asks: [{ id: "missed-1-0", text: "스테이징에 배포할지", at_unix_ms: 1_200, quote, quoted_at_unix_ms: 5_000 }] });
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: asked(answer("스테이징에 먼저 올릴까요?", 1_000), answer("도구 실행 결과를 확인해 볼게요.", 1_200), answer(`리뷰를 반영했어요. ${quote}`, 5_000)) }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  await act(async () => container.querySelector<HTMLElement>('[data-desk-thread-ask="missed-1-0"]')!.click());
+  const lit = Array.from(container.querySelectorAll("[data-desk-thread-message] [data-markdown-lit]")).map((one) => one.textContent);
+  expect(lit).toEqual([quote]);
+});
+
 it("shows the agent's sentence on a rest without Markdown marks and still lights the same sentence in its message", async () => {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   Element.prototype.scrollIntoView = () => undefined;

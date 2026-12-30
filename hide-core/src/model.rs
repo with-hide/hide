@@ -2587,6 +2587,11 @@ pub struct OpenAskSnapshot {
     /// on one recorded before Hide kept it, whose line shows `text`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
+    /// When the later answer that asks it again in `quote` was written, which
+    /// is where the thread goes for it; absent while that is the answer it
+    /// was first asked in, at `at_unix_ms`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quoted_at_unix_ms: Option<u64>,
     /// Whether only a person can settle it (a sign-in, an approval, a
     /// permission, information to type in), so no surface offers to leave it
     /// to the agent; absent on one recorded before Hide kept it.

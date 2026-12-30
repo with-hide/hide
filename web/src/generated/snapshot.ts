@@ -6392,6 +6392,12 @@ export interface OpenAsk {
    */
   quote?: string;
   /**
+   * When the later answer that asks it again in `quote` was written, which
+   * is where the thread goes for it; absent while that is the answer it
+   * was first asked in, at `at_unix_ms`.
+   */
+  quoted_at_unix_ms?: number;
+  /**
    * Whether only a person can settle it (a sign-in, an approval, a
    * permission, information to type in), so no surface offers to leave it
    * to the agent; absent on one recorded before Hide kept it.
