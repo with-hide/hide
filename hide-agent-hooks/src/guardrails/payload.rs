@@ -254,19 +254,22 @@ pub const OMP_UNJUDGED: [&str; 26] = [
     "yield",
 ];
 
-/// OpenCode 2.6.7's other built-in tools, which no guard judges: they search,
-/// read, ask, reach the web, or name, list and make things of OpenCode's own.
+/// OpenCode 2.6.7's other built-in tools and 2.7.0's `handoff`, which no guard
+/// judges: they search, read, ask, reach the web, or name, list and make
+/// things of OpenCode's own.
 /// Four kinds of them make others act, and what those do is judged by itself:
 ///
 /// - `execute` runs JavaScript whose only way to a file or a program is
 ///   another tool, and each one it calls comes to the guards as a call;
 /// - `subagent` and `opencode_session_*` start, prompt, stop or move a
-///   conversation, whose own calls are judged by the folder they run in;
+///   conversation, whose own calls are judged by the folder they run in, and
+///   `handoff` gives a `/btw` side thread's message to its main conversation
+///   once the person allows it;
 /// - `automation_*` keep a prompt for later, whose conversation runs in the
 ///   same server and through the same guards;
 /// - `opencode_worktree_create` makes a new folder and changes no file that is
 ///   there, as `git worktree add` does, which runs too.
-pub const OPENCODE_UNJUDGED: [&str; 25] = [
+pub const OPENCODE_UNJUDGED: [&str; 26] = [
     "automation_create",
     "automation_delete",
     "automation_list",
@@ -276,6 +279,7 @@ pub const OPENCODE_UNJUDGED: [&str; 25] = [
     "execute",
     "glob",
     "grep",
+    "handoff",
     "opencode_list_mcp_events",
     "opencode_list_mcp_resources",
     "opencode_models",
