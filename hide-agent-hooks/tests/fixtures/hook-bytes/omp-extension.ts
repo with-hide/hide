@@ -1,4 +1,4 @@
-// hide-extension@22 sha256=4d8ac4d9dee86153c94c5b11027adf168e2586bc64c0339613d5dc66d209cf31
+// hide-extension@22 sha256=cedfa82fa5b3e62365869bb9743311773b65e2b22af06d80399de823ac2dce1d
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -378,7 +378,9 @@ function tellTurn(state, ctx) {
   const session = sessionFile(ctx);
   const turn = state.dialog && !state.beside ? "waiting" : (state.turn ?? "idle");
   if (!session || (turn === state.told?.turn && session === state.told.session)) return;
-  state.told = { session, turn, failed: turn === "done" ? (state.failed ?? undefined) : undefined };
+  const failed = turn === "done" && state.failed ? { ...state.failed } : undefined;
+  if (failed) state.failed.again = true;
+  state.told = { session, turn, failed };
   state.nextTurn = state.told;
   state.turning ??= (async () => {
     try {
@@ -440,11 +442,16 @@ function aborted(event) {
   return messages.at(-1)?.stopReason === "aborted";
 }
 
+/** `words` as a report carries them: a character cut in half would have Hide refuse the whole report. */
+function cutWords(words) {
+  return String(words ?? "").slice(0, FAILURE_LIMIT).replace(/[\ud800-\udbff]$/, "");
+}
+
 /** Why the run `agent_end` closes failed, in the words the host kept of it; null for one that did not. */
 function failure(event) {
   const messages = Array.isArray(event?.messages) ? event.messages : [];
   const last = messages.at(-1);
-  return last?.stopReason === "error" ? { message: String(last.errorMessage ?? "").slice(0, FAILURE_LIMIT) } : null;
+  return last?.stopReason === "error" ? { message: cutWords(last.errorMessage) } : null;
 }
 
 /** One subagent's line: a spawn the parent dispatched, then its own session's turns. */
@@ -708,6 +715,8 @@ function onSessionStart(state, ctx) {
   }
   if (!root(ctx)) return;
   state.root = true;
+  // What the conversation before ended with is nothing of this one's.
+  if (shared.rootSession && sessionFile(ctx) !== shared.rootSession) Object.assign(state, { turn: null, failed: null });
   shared.rootSession = sessionFile(ctx);
   shared.rootNative = nativeSession(ctx);
   state.guidance ??= startGuidance(state, ctx);
@@ -818,9 +827,11 @@ export default function hide(pi) {
     // Each turn's end reports the counts again, as Claude Code's Stop does.
     if (AGENT === "omp") void publishCounts(state, true);
   });
-  on("agent_settled", (_event, ctx) => {
+  on("agent_settled", (event, ctx) => {
     if (!root(ctx)) return;
-    if (state.turn === "working") setTurn(state, ctx, "done");
+    // Stopped while it waited to try again: the failure before is no end of the turn's.
+    if (event?.aborted === true) state.failed = null;
+    if (state.turn === "working") setTurn(state, ctx, event?.aborted === true ? "idle" : "done");
   });
   on("ui_prompt_start", (_event, ctx) => {
     if (root(ctx)) onDialog(state, ctx, true);

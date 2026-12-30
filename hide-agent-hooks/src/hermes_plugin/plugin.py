@@ -710,6 +710,9 @@ class Plugin:
 
     def answered(self, session_id=None, api_request_id=None, **call):
         """The model answered a request: what it spent is counted, and what it carried is received."""
+        conversation = self.known(session_id)
+        if conversation is not None:
+            conversation.refusal = ("", "")
         try:
             self.spent(session_id=session_id, api_request_id=api_request_id, **call)
         finally:

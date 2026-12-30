@@ -310,7 +310,8 @@ function watchPane(api) {
     const turn = turnOf(state, api, state.root, family);
     if (turn !== state.turn) {
       state.turn = turn;
-      const failed = turn === "done" ? state.failed : undefined;
+      const failed = turn === "done" && state.failed ? { ...state.failed } : undefined;
+      if (failed) state.failed.again = true;
       reports.tell("turn", { session_id: state.root, turn, failed, tells_cover: covered(api) !== undefined });
     }
   };
@@ -329,7 +330,7 @@ function watchPane(api) {
       if (execution && data.sessionID === state.root) {
         state.ended = execution === "started" ? null : execution;
         const { type, message } = (execution === "failed" && data.error) || {};
-        state.failed = type || message ? { kind: String(type ?? ""), message: String(message ?? "").slice(0, FAILURE_LIMIT) } : undefined;
+        state.failed = type || message ? { kind: String(type ?? ""), message: String(message ?? "").slice(0, FAILURE_LIMIT).replace(/[\ud800-\udbff]$/, "") } : undefined;
         // A turn that fails at once is over before the next look.
         look();
       }

@@ -698,7 +698,11 @@ fn turn(home: &Path, agent: &Agent, input: Input, started: Instant) -> Value {
                 .failed
                 .clone()
                 .filter(|_| turn == report::HookTurn::Done)
-                .map(Into::into),
+                .map(|failed| (failed.again, report::HookRefusal::from(failed)))
+                // An error told again would have the agent sent on its way
+                // once more; a used-up account is as used up as before.
+                .filter(|(again, refused)| !again || refused.kind == report::RefusalKind::Limit)
+                .map(|(_, refused)| refused),
             asked: None,
             background: None,
             tells_cover: Some(input.tells_cover),

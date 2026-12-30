@@ -98,7 +98,7 @@ asks = "usage_limit"
 priority = 1310
 region = "whole_recent"
 visible_blocker = true
-regex = ['(?m)^\s*┃\s+You(?:[’\x{27}]ve)? hit (?:your|the) [\w ]*(?:limit|cap)\b[^\n]*(?:\n\s*┃[^\n]*)*\n\s*(?:Tab:[^\n]*)?Shift\+x:dismiss\s*\z']
+regex = ['(?m)^\s*┃\s+You(?:[’\x{27}]ve)? hit (?:your|the) [\w -]*(?:limit|cap)\b[^\n]*(?:\n\s*┃[^\n]*)*\n\s*(?:Tab:[^\n]*)?Shift\+x:dismiss\s*\z']
 
 [[screen.rules]]
 id = "osc_title_blocked"

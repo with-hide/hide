@@ -242,41 +242,66 @@ fn cut_line(line: &str) -> String {
 }
 
 /// Why the turn a script saw end failed, as its host said it: `kind`, the
-/// host's own name for the failure where it has one (OpenCode's
-/// `provider.quota`), and its message.
+/// host's own name for the failure where it has one, and its message.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct TurnFailure {
     pub kind: Option<String>,
     pub message: String,
+    /// It was told before: the turn is said again because something that
+    /// stood over it closed, and nothing failed anew.
+    pub again: bool,
 }
 
+/// The names a host has for an account that has used up what it may use:
+/// OpenCode's error, Hermes's failure class, and the providers' own types,
+/// which Hermes passes on beside it.
+const USED_UP_KINDS: [&str; 4] = [
+    "provider.quota",
+    "billing",
+    "usage_limit_reached",
+    "insufficient_quota",
+];
+
 /// The words by which the providers behind Pi, omp, Hermes and OpenCode say
-/// that an account has used up what it may use, in a kind or a message: a
-/// plan's window (OpenAI's `usage_limit_reached`, Anthropic's refusal for a
-/// subscription), a quota, or credits that ran out (Hermes's `billing`).
-const USED_UP: [&str; 9] = [
+/// the same in a message: a plan's window (OpenAI's, Anthropic's refusals for
+/// a subscription), a quota, or credits that ran out. A bare `quota` or
+/// `billing` is none of them: a limit of the minute names both.
+const USED_UP: [&str; 11] = [
     "usage limit",
     "usage_limit",
-    "quota",
+    "insufficient_quota",
+    "exceeded your current quota",
+    "quota reached",
     "account's rate limit",
     "out of credits",
+    "out of extra usage",
     "credit balance",
     "insufficient credits",
     "insufficient balance",
-    "billing",
 ];
 
-/// A limit of the minute, which passes by itself, says none of that.
-const PASSING: [&str; 3] = ["per minute", "per-minute", "per second"];
+/// A limit of the minute, which passes by itself, whatever else it says.
+const PASSING: [&str; 7] = [
+    "per minute",
+    "per-minute",
+    "perminute",
+    "per min",
+    "per second",
+    "(rpm)",
+    "(tpm)",
+];
 
 impl From<TurnFailure> for HookRefusal {
     fn from(failed: TurnFailure) -> Self {
         let said = failed.message.trim();
-        let words = format!("{} {said}", failed.kind.as_deref().unwrap_or_default());
-        let words = words.to_lowercase();
+        let words = said.to_lowercase();
         let has = |any: &[&str]| any.iter().any(|word| words.contains(word));
-        let kind = if has(&USED_UP) && !has(&PASSING) {
+        let named = failed.kind.as_deref().unwrap_or_default();
+        let named = named
+            .split_whitespace()
+            .any(|kind| USED_UP_KINDS.contains(&kind));
+        let kind = if (named || has(&USED_UP)) && !has(&PASSING) {
             RefusalKind::Limit
         } else {
             RefusalKind::Error
@@ -688,6 +713,7 @@ mod tests {
             let refused = HookRefusal::from(TurnFailure {
                 kind: kind.map(str::to_owned),
                 message: message.to_owned(),
+                again: false,
             });
             (refused.kind, refused.line)
         };
@@ -721,8 +747,12 @@ mod tests {
                 "503 upstream connect error",
             ),
             (
-                "Quota exceeded for requests per minute",
-                "Quota exceeded for requests per minute",
+                "Rate limit reached for requests per min (RPM): Limit 3. Visit /account/billing",
+                "Rate limit reached for requests per min (RPM): Limit 3. Visit /account/billing",
+            ),
+            (
+                "Resource has been exhausted (e.g. check quota).",
+                "Resource has been exhausted (e.g. check quota).",
             ),
             ("", "error"),
         ] {
