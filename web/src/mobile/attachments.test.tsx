@@ -173,6 +173,33 @@ it("keeps a message with files in its place while the link is out and while they
   }
 });
 
+it("says under the box how many files are in while the others go up again after a lost link, and that they stopped after the third", async () => {
+  const { container, serve, of, uploads, unmount } = await openDetail({ attachments: true });
+  const { patch } = await import("./store");
+  const lines = () => [...container.querySelectorAll("[data-phone-attach-notice]")].map((line) => line.textContent);
+  const drawn = () => [...container.querySelectorAll<HTMLElement>("[data-phone-attached]")].map((file) => file.dataset.phoneAttached);
+  const front = () => (of("attach_begin") as { stage: string }[]).at(-1)!.stage;
+  const lose = () => act(async () => { uploads.uploadsLost(null); patch({ connected: false, away: "retrying" }); });
+  const back = () => act(async () => { patch({ connected: true }); uploads.uploadsConnected(); });
+  try {
+    for (const name of ["a.log", "b.log", "c.log"]) await act(async () => uploads.addFile(uploads.reserveFile(uploads.REPLY_BAR, name, "file")!, { name, bytes: new Uint8Array(uploads.CHUNK * 8), kind: "file", thumb: null }));
+    await serve({ type: "attach_ack", stage: front(), done: true });
+    await lose();
+    expect(drawn()).toEqual(["ready", "uploading", "uploading"]);
+    await back();
+    expect(lines()).toEqual(["Connection lost. Uploading again (1/3)"]);
+    for (let at = 0; at < 2; at += 1) {
+      await serve({ type: "attach_ack", stage: front(), done: true });
+      await lose();
+      await back();
+    }
+    expect(lines()).toEqual(["The connection kept dropping, so uploading stopped. Tap a file to upload it again."]);
+    expect(drawn()).toEqual(["ready", "failed", "failed"]);
+  } finally {
+    await unmount();
+  }
+});
+
 it("names the red file and the computer's reason under the box, and beside it what was left out of the pick", async () => {
   const { container, serve, of, uploads, unmount } = await openDetail({ attachments: true });
   const lines = () => [...container.querySelectorAll("[data-phone-attach-notice]")].map((line) => line.textContent);

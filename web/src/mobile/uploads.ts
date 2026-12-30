@@ -5,7 +5,8 @@
 // frames of every kind it has out on the connection, whichever file they belong to, and keeps at most `WINDOW` unanswered: it never
 // fills the eight frames hided takes from it at once, not even across a cancel and the next file. A lost connection takes the
 // copies still on their way with it, so such a file is uploaded again under a new stage once the phone is back, while one the computer
-// had whole is named again under its own stage first and goes up again only when the computer no longer holds it (`finished`); the relay's daily limit ends the upload with its own line. A reply owns the files it
+// had whole is named again under its own stage first and goes up again only when the computer no longer holds it (`finished`), the box saying how many are in; links lost `MAX_CUTS` times with no file up in between
+// stop the uploads until a press, and the relay's daily limit ends them with its own line. A reply owns the files it
 // named when it was sent, in a box of the message's own from the press (`sendFiles`) where the message stands in its conversation
 // meanwhile: a file picked while it was on its way is the next one's. One the link was lost under waits there with its files, which go
 // up again as every other does, and goes once they are in (`later.ts`). Each photo is kept by its stage as the desktop keeps a file it
@@ -30,6 +31,8 @@ export const BATCH_BYTES = 40 * 1024 * 1024;
  * as each file is put in (`addFile`, one at a time whatever is being read beside it), never over it. Past it nothing is dropped, since each is the operator's and not sent yet; the new file is left out with its line.
  */
 export const HELD_BYTES = 2 * BATCH_BYTES;
+/** Lost connections in a row that each cut an upload, with no file in between, before the uploads stop: a link that cannot carry a file would spend the relay's day on it. */
+const MAX_CUTS = 3;
 /** The longest name the computer keeps for a file, in UTF-8 bytes (hided `attachments::safe_component`). */
 const NAME_BYTES = 96;
 
@@ -48,7 +51,10 @@ export type ComposerFile = {
   state: "preparing" | "uploading" | "ready" | "failed";
   /** The bytes the computer acknowledged. */
   sent: number;
+  /** Why it failed: the computer's code, `daily_limit`, or `cut` past `MAX_CUTS`. */
   reason: string | null;
+  /** What the lost link left of it while it is `uploading`: it was in, and the computer is asked whether it still is (`kept`), or it goes up again. */
+  lost?: "kept" | "again";
 };
 
 /** A file as its box draws it (`ComposerFiles`), the scenes' and the practice's made-up ones too. */
@@ -62,8 +68,8 @@ export type LeftOutKind = "too_large" | "too_many" | "too_much" | "too_held" | "
 /** The files of the last pick that were left out for one reason. */
 export type LeftOut = { kind: LeftOutKind; files: readonly { name: string; size: number }[] };
 
-/** A line under a box's files: why the first one that is red is, by the computer's code, or what was left out. */
-export type FileNotice = LeftOut | { kind: "failed"; name: string; reason: string | null } | { kind: "daily_limit" };
+/** A line under a box's files: why the first one that is red is (`ComposerFile.reason`), how many are in while the others go up again after a lost link, or what was left out. */
+export type FileNotice = LeftOut | { kind: "failed"; name: string; reason: string | null } | { kind: "daily_limit" } | { kind: "again"; in: number; of: number };
 
 /** A file as `addFile` takes it, once a photo was made smaller. */
 export type PreparedFile = { name: string; bytes: Uint8Array; kind: "photo" | "file"; thumb: string | null };
@@ -79,6 +85,8 @@ const finished = new Map<string, string>();
 let active: Upload | null = null;
 /** Upload frames sent on this connection that the computer has not answered yet. */
 let unanswered = 0;
+/** The links lost in a row under an upload, since a file last went up whole. */
+let cuts = 0;
 /** Stages to drop on the computer, sent ahead of any other upload frame once the window has room. */
 const cancels: string[] = [];
 let fileCounter = 0;
@@ -209,7 +217,7 @@ export function retryFile(id: string): void {
   const file = files().find((candidate) => candidate.id === id);
   if (!file || file.state !== "failed" || !held.has(id)) return;
   stages.delete(id);
-  update(id, { state: "uploading", sent: 0, reason: null });
+  update(id, { state: "uploading", sent: 0, reason: null, lost: undefined });
   pump();
 }
 
@@ -250,18 +258,23 @@ export function moveFiles(from: string, to: string): void {
 
 const NO_FILES: readonly ComposerFile[] = [];
 
-/** The lines under `list`, a box's files: why the first that is red is, while one is, and what the last pick left out (`leftOut`). */
-export function boxNotices(list: readonly ComposerFile[], leftOut: readonly LeftOut[] = []): FileNotice[] {
+/** How many of `list` are in, and how many there are: one the computer had stays in until it says it has it no more. */
+const countIn = (list: readonly ComposerFile[]) => ({ in: list.filter((file) => file.state === "ready" || file.lost === "kept").length, of: list.length });
+
+/** The lines under `list`, a box's files: why the first that is red is, while one is; that the others go up again, over the link that is back; and what the last pick left out (`leftOut`). */
+export function boxNotices(list: readonly ComposerFile[], connected: boolean, leftOut: readonly LeftOut[] = []): FileNotice[] {
   const failed = list.find((file) => file.state === "failed");
   const red: FileNotice[] = failed ? [failed.reason === "daily_limit" ? { kind: "daily_limit" } : { kind: "failed", name: failed.name, reason: failed.reason }] : [];
-  return [...red, ...leftOut];
+  const again: FileNotice[] = connected && list.some((file) => file.lost === "again") ? [{ kind: "again", ...countIn(list) }] : [];
+  return [...red, ...again, ...leftOut];
 }
 
 /** The files on `box` and the lines under them. */
 export function useBoxFiles(box: string): { files: readonly ComposerFile[]; notices: readonly FileNotice[] } {
   const all = usePhone((s) => s.files);
+  const connected = usePhone((s) => s.connected);
   const files = useMemo(() => { const own = all.filter((file) => file.box === box); return own.length > 0 ? own : NO_FILES; }, [all, box]);
-  return { files, notices: boxNotices(files, usePhone((s) => s.fileNotices[box])) };
+  return { files, notices: boxNotices(files, connected, usePhone((s) => s.fileNotices[box])) };
 }
 
 /** The files a message from `box` names, in its order, by what was picked and by the stage each is uploaded under, once the computer has every one; null while any still uploads or failed. `only` keeps to the files of an earlier press. */
@@ -287,9 +300,9 @@ export function pressedFiles(box: string, linked: boolean): string[] | null {
  */
 export function boxFiles(box: string): { state: "none" | "going" | "failed" | "in"; count: { in: number; of: number } } {
   const list = filesIn(box);
-  const count = { in: list.filter((file) => file.state === "ready").length, of: list.length };
+  const count = countIn(list);
   if (list.length === 0) return { state: "none", count };
-  return { state: list.some((file) => file.state === "failed") ? "failed" : count.in === count.of ? "in" : "going", count };
+  return { state: list.some((file) => file.state === "failed") ? "failed" : list.every((file) => file.state === "ready") ? "in" : "going", count };
 }
 
 /** Sends one upload frame, counted until the computer answers it. */
@@ -351,9 +364,12 @@ export function onAttachAck(frame: { stage: string; seq?: number; begun?: boolea
     pump();
     return;
   }
-  if (upload.asking) {
+  const asked = upload.asking;
+  if (asked) {
     upload.asking = false;
     finished.delete(upload.id);
+    // Taken up as it was, or it goes up again.
+    update(upload.id, { lost: frame.done ? undefined : "again" });
     if (frame.failed) {
       // The computer has the stage in a state it does not take up: the file goes up under a new one.
       active = null;
@@ -364,13 +380,14 @@ export function onAttachAck(frame: { stage: string; seq?: number; begun?: boolea
   }
   if (frame.failed) {
     active = null;
-    update(upload.id, { state: "failed", reason: frame.failed });
+    update(upload.id, { state: "failed", reason: frame.failed, lost: undefined });
     pump();
     return;
   }
   if (frame.done) {
     active = null;
-    update(upload.id, { state: "ready", sent: upload.bytes.length });
+    if (!asked) cuts = 0;
+    update(upload.id, { state: "ready", sent: upload.bytes.length, lost: undefined });
     pump();
     return;
   }
@@ -388,10 +405,11 @@ export function uploadsConnected(): void {
 
 /**
  * The connection is gone, and with it what the computer held of an upload on its way: every such file is uploaded again once the
- * phone is back, and one the computer had whole is asked about first (`finished`). The relay's daily limit (`daily_limit`) ends the uploads instead, with its line: no retry gets past it
- * until the relay's day turns.
+ * phone is back, and one the computer had whole is asked about first (`finished`). Past `MAX_CUTS` what is not in waits for a press,
+ * and the relay's daily limit (`daily_limit`) ends every upload with its line: no retry gets past it until the relay's day turns.
  */
 export function uploadsLost(reason: string | null): void {
+  if (active && !active.asking) cuts += 1;
   // Its last answer may be what was lost: the computer can have it whole.
   if (active && (active.ended || active.asking)) finished.set(active.id, active.stage);
   active = null;
@@ -405,10 +423,18 @@ export function uploadsLost(reason: string | null): void {
   if (files().length === 0) return;
   if (reason === "daily_limit") {
     finished.clear();
-    patch({ files: files().map((file) => (file.state === "preparing" ? file : { ...file, state: "failed", sent: 0, reason })) });
+    patch({ files: files().map((file) => (file.state === "preparing" ? file : { ...file, state: "failed", sent: 0, reason, lost: undefined })) });
     return;
   }
-  patch({ files: files().map((file) => (file.state === "ready" || file.state === "uploading" ? { ...file, state: "uploading", sent: 0 } : file)) });
+  const stops = cuts >= MAX_CUTS;
+  if (stops) cuts = 0;
+  patch({
+    files: files().map((file) => {
+      if (file.state !== "ready" && file.state !== "uploading") return file;
+      if (file.state === "ready" || file.lost === "kept") return { ...file, state: "uploading", sent: 0, lost: "kept" };
+      return stops && !finished.has(file.id) ? { ...file, state: "failed", sent: 0, reason: "cut", lost: undefined } : { ...file, state: "uploading", sent: 0, lost: "again" };
+    }),
+  });
 }
 
 /** A message from `box` was refused because the computer no longer holds a file it named: every file of that box is uploaded again. */
@@ -482,6 +508,7 @@ export function forgetUploads(): void {
   generation += 1;
   active = null;
   unanswered = 0;
+  cuts = 0;
   cancels.length = 0;
   held.clear();
   stages.clear();
