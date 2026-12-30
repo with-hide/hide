@@ -5,14 +5,13 @@
 // snapshot.
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { connectControl, useControl, type HidedControl } from "./hided-control.mjs";
 import { agentIn, areaShowing, closePane, focusPane, openProject, splitPane, startAgentInCheckout, startedAgentIn, tabOfPane, tabPanes, viewPane, waitForPaneInput } from "./daemon-actions";
 import { claudeProjects, panePrompt, paneShellOf, writeFixtureTranscript, type PaneShell } from "./pane-fixture";
 import { startHided, type Daemon, type DaemonEngine, type OpenedDaemon } from "./hided-fixture";
-import { endWindowsProcesses, fixtureExecutable, fixturePrograms } from "./platform-fixture";
+import { endWindowsProcesses, fixtureExecutable, fixturePrograms, shortFixtureRoot } from "./platform-fixture";
 import { installAgentRunner, reportedMarker, type AgentPaneFixture, type AgentRun, type HideAnswer } from "./agent-pane";
 
 /** Runs one `hide` command as an agent from inside its pane. */
@@ -43,9 +42,7 @@ export async function startEngine(): Promise<EngineServer> {
  * same fixed prompt.
  */
 function startOwnEngine(): EngineServer {
-  // `/tmp` as the desktop fixture's: the daemon reads a test-only setting only under a HOME there, and macOS's own temporary
-  // folder is another (`hide_kit::layout::fixture_home`).
-  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "hide-e2e-own-")));
+  const root = shortFixtureRoot("hide-e2e-own-");
   const after: (() => void)[] = [];
   let stopped = false;
   const { stop } = ownUntilWorkerExit(() => {
