@@ -1759,6 +1759,7 @@ fn projected_agent(
         spawned_from_machine_id: lineage.spawned_from_machine_id,
         declared_parent_session: lineage.declared_parent_session,
         lineage_session: lineage.own_session,
+        run: agent.live.run.0,
         state_change_seq: agent.live.seq,
         completion_seq: agent.live.completion,
         launch_pending: agent.launch_pending(now),

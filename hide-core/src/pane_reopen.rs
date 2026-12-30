@@ -130,7 +130,7 @@ pub(crate) fn reopen(
         WakeOutcome::Started => failure(PaneReopenFailure::StartRefused, "no start"),
     })?;
     note()?;
-    let ended_seq = agent_sleep_engine::end_agent(engine, node, &request.pane_id, &request.kind)
+    let ended_run = agent_sleep_engine::end_agent(engine, node, &request.pane_id, &request.kind)
         .map_err(|error| ReopenFailure {
             code: match &error {
                 // The decision was made on a list up to a second old, so an
@@ -147,7 +147,7 @@ pub(crate) fn reopen(
     match agent_sleep_engine::start_launched(engine, node, &wake, launch) {
         WakeOutcome::Started => Ok(()),
         WakeOutcome::Failed { detail, .. } => Err(ReopenFailure {
-            end: Some(Ok(ended_seq)),
+            end: Some(Ok(ended_run)),
             ..failure(PaneReopenFailure::StartRefused, detail)
         }),
     }
@@ -230,7 +230,7 @@ mod tests {
 
     fn agent_info(kind: &str, status: &str) -> Reply {
         reply(crate::engine::fake::agent_state(&json!({
-            "agent": kind, "agent_status": status, "state_change_seq": 7
+            "agent": kind, "agent_status": status, "run": 7
         })))
     }
 

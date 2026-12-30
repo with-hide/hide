@@ -842,6 +842,7 @@ mod tests {
             spawned_from_machine_id: None,
             declared_parent_session: None,
             lineage_session: record.actor.session.clone(),
+            run: 1,
             state_change_seq: 1,
             completion_seq: None,
             launch_pending: false,

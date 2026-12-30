@@ -99,7 +99,7 @@ pub(super) fn session_with(
     if let Some(status) = worker {
         agents.push(serde_json::json!({
             "id": "worker", "pane_id": WORKER, "agent": "claude", "agent_status": status,
-            "state_change_seq": 4, "cwd": CHECKOUT,
+            "run": 4, "state_change_seq": 4, "cwd": CHECKOUT,
             "agent_session": {"kind": "id", "value": native(WORKER)},
             "lineage_session": crate::engine::tokens::session_digest(&native(WORKER)),
             "tokens": {"task": "Fix the parser"}
@@ -2850,7 +2850,7 @@ fn an_agent_at_its_limit_goes_on_in_the_next_account_by_itself_once_each() {
     assert_eq!(counted(), [Event::FeatureUsed { feature }]);
 
     // The next account refuses it too: the woken agent, seen anew.
-    worker_in(&mut shown).state_change_seq = Some(9);
+    worker_in(&mut shown).run = Some(9);
     show(&mut runtime, shown);
     runtime.drive_auto_switches();
     assert_eq!(limit_row(&runtime), stopped(None, true));
@@ -2889,7 +2889,7 @@ fn a_move_by_itself_that_fails_leaves_no_row_at_work() {
     runtime.ingest_agent_sleep_end(WORKER, Ok(4));
     runtime.ingest_agent_wake(WORKER, WakeMode::Resume, WakeOutcome::Started);
     let worker = worker_in(&mut shown);
-    worker.state_change_seq = Some(9);
+    worker.run = Some(9);
     worker.screen_asks = Some(Asks::SignIn);
     show(&mut runtime, shown);
     assert_eq!(limit_row(&runtime), moving());
@@ -3069,7 +3069,7 @@ fn worker_handed_to_codex() -> (Runtime, tempfile::TempDir, SessionSnapshotPaylo
 fn codex_starts(shown: &mut SessionSnapshotPayload) {
     let worker = worker_in(shown);
     worker.agent = Some("codex".into());
-    worker.state_change_seq = Some(9);
+    worker.run = Some(9);
     worker.agent_session = None;
     worker.lineage_session = None;
     worker.screen_asks = None;

@@ -160,7 +160,7 @@ pub(crate) fn agent_state(agent: &Value) -> AgentState {
         status: crate::agent_state::agent_turn::Screen::reported(
             agent["agent_status"].as_str().map(str::to_owned),
         ),
-        state_change_seq: agent["state_change_seq"].as_u64().unwrap_or_default(),
+        run: agent["run"].as_u64().unwrap_or_default(),
     }
 }
 

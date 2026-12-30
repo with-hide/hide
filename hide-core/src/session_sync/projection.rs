@@ -86,6 +86,9 @@ pub(crate) struct ProjectedAgent {
     pub(crate) spawned_from_machine_id: Option<String>,
     pub(crate) declared_parent_session: Option<String>,
     pub(crate) lineage_session: Option<String>,
+    /// Which run of an agent the pane holds: the same through every state it
+    /// passes, and another for the agent that runs there next.
+    pub(crate) run: u64,
     pub(crate) state_change_seq: u64,
     /// Present while the agent's current stop finished work, whoever has
     /// looked at it since: the engine's `done` turning `idle` when it marks the
@@ -273,6 +276,7 @@ impl ProjectionState {
                     spawned_from_machine_id: agent.spawned_from_machine_id.clone(),
                     declared_parent_session: agent.declared_parent_session.clone(),
                     lineage_session: agent.lineage_session.clone(),
+                    run: Some(agent.run),
                     state_change_seq: Some(agent.state_change_seq),
                     completion_seq: agent.completion_seq,
                     launch_pending: agent.launch_pending,
