@@ -23,6 +23,7 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::json;
 
+use super::super::start_hook::StartHook;
 use super::super::{Runtime, unix_milliseconds};
 use super::switch::Began;
 use crate::launch::Request;
@@ -151,9 +152,10 @@ impl Runtime {
 
     /// `start` of an agent on `machine` that nobody named an account for, in
     /// the account it takes while that has room, else in the next one that has,
-    /// for an agent the operator lets go on by itself. With none left, or
-    /// nothing read of the account, it stays: its limit moves it later.
-    pub(in crate::runtime) fn start_with_room(&self, machine: &str, start: Request) -> Request {
+    /// for an agent the operator lets go on by itself. One whose hook would
+    /// refuse the start is no place to go. With none left, or nothing read of
+    /// the account, it stays: its limit moves it later.
+    pub(crate) fn start_with_room(&self, machine: &str, start: Request) -> Request {
         let kind = start.kind().to_owned();
         let kind = kind.as_str();
         let own = start
@@ -172,7 +174,17 @@ impl Runtime {
         };
         self.next_accounts(machine, kind, profiles, account)
             .into_iter()
-            .find(|to| !self.nearly_spent(machine, kind, &to.profile))
+            .find(|to| {
+                !self.nearly_spent(machine, kind, &to.profile)
+                    && !matches!(
+                        self.start_hook(
+                            machine,
+                            kind,
+                            to.name.as_ref().map(|_| to.profile.as_str())
+                        ),
+                        StartHook::Refused(_)
+                    )
+            })
             .map_or(start, |to| {
                 Request::new(kind, to.name.map(|name| (ProfileId(to.profile), name)))
             })

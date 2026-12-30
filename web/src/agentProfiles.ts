@@ -104,7 +104,7 @@ export function ownAgentUsage(usage: { nodes: { agents: AgentUsage[] }[] } | nul
 export function agentProfilesView(profiles: MachineAgentProfiles | null, agent: string, label: string, usage: AgentUsage | null = null, now = Date.now()): AgentProfilesView | null {
   const way = accountWay(agent);
   if (!way) return null;
-  const chosen = profiles?.defaults[agent] ?? BUILT_IN_PROFILE;
+  const chosen = defaultProfile(profiles, agent);
   const whose = (id: string) => {
     const who = profiles?.who?.[agent]?.[id];
     return { who: who?.name ?? null, sameAs: who?.same_as ?? null };

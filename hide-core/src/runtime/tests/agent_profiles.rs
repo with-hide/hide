@@ -1369,49 +1369,9 @@ fn a_start_begins_in_the_next_account_while_its_own_is_all_but_used_up() {
     assert_eq!(start(&runtime, None), "p-work");
 }
 
-/// A child begins where its parent runs, and gives way the same.
-#[test]
-fn a_child_begins_in_the_next_account_while_its_parents_is_all_but_used_up() {
-    let mut runtime = listed();
-    let node = runtime.node.to_string();
-    runtime.record_pane_launch(
-        "w1:p1",
-        "claude",
-        "boss",
-        &Default::default(),
-        Some(&LaunchProfile {
-            id: ProfileId("p-work".to_owned()),
-            name: "work".to_owned(),
-            account: AccountKey::Folder("/home/me/accounts/work".to_owned()),
-        }),
-        None,
-    );
-    let boss = crate::delivery::Actor {
-        pane_id: "w1:p1".into(),
-        name: "boss".into(),
-        kind: "claude".into(),
-        device_id: node,
-        session: None,
-    };
-    let child = |runtime: &Runtime, named: Option<&str>| {
-        runtime
-            .spawn_request(&boss, None, "claude", named, ROOT)
-            .unwrap()
-            .target
-            .profile
-            .0
-    };
-    goes_on_by_itself(&mut runtime);
-    weeks_used(&mut runtime, 0.0, 50.0, 0.0);
-    assert_eq!(child(&runtime, None), "p-work");
-    weeks_used(&mut runtime, 0.0, 95.0, 0.0);
-    assert_eq!(child(&runtime, None), "p-side");
-    assert_eq!(child(&runtime, Some("work")), "p-work", "it was named");
-}
-
 /// A row says the account its agent runs in only when that is not the
-/// operator's default, the original one by whose sign-in it is; `hide agent
-/// list` goes on naming the profile `--profile` takes.
+/// operator's default, the original one by whose sign-in it is, and says so
+/// again as soon as the machine lists another default or another owner.
 #[test]
 fn a_row_names_its_account_beside_the_operators_default() {
     let mut runtime = listed();
@@ -1426,32 +1386,47 @@ fn a_row_names_its_account_beside_the_operators_default() {
         .get_mut("w1:p3")
         .unwrap()
         .profile = None;
-    let shown = |runtime: &Runtime| {
-        let mut rows = runtime.snapshot.navigator.agents.clone();
-        runtime.lay_profiles(&mut rows);
-        rows.into_iter().map(|row| row.profile).collect::<Vec<_>>()
+    let profile = |id: &str, name: &str| {
+        serde_json::json!({
+            "id": id, "kind": "claude-code", "name": name, "version": 1,
+            "account": {"folder": format!("/home/me/accounts/{name}")},
+            "account_key": {"folder": format!("/home/me/accounts/{name}")},
+        })
+    };
+    let mut version = 3;
+    let mut shown = |default: Option<&str>, who: Option<&str>| {
+        version += 1;
+        let mut list = serde_json::json!({
+            "version": version,
+            "profiles": [profile("p-work", "work"), profile("p-side", "side")],
+        });
+        if let Some(id) = default {
+            list["defaults"] = serde_json::json!({"claude-code": id});
+        }
+        if let Some(name) = who {
+            list["who"] = serde_json::json!({"claude-code": {"default": {"name": name}}});
+        }
+        let list = serde_json::from_value(list).unwrap();
+        runtime.ingest_profiles(&node, crate::runtime::kit::ProfilesRead::Listed(list));
+        let rows = &runtime.snapshot.navigator.agents;
+        rows.iter()
+            .map(|row| row.profile.clone())
+            .collect::<Vec<_>>()
     };
     let named = |name: &str| Some(name.to_owned());
     // Its machine cannot say whose the original account is.
-    assert_eq!(shown(&runtime), [named("p-work"), None, named("default")]);
-    let listed = runtime.kit_states.get_mut(&node).unwrap();
-    let listed = listed.profiles.as_mut().unwrap();
-    let who = hide_node_link::profiles::AccountWho {
-        name: "me@example.invalid".to_owned(),
-        same_as: None,
-    };
-    listed.who = [(
-        "claude-code".to_owned(),
-        [("default".to_owned(), who)].into(),
-    )]
-    .into();
     assert_eq!(
-        shown(&runtime),
+        shown(Some("p-side"), None),
+        [named("p-work"), None, named("default")]
+    );
+    assert_eq!(
+        shown(Some("p-side"), Some("me@example.invalid")),
         [named("p-work"), None, named("me@example.invalid")]
     );
-    let listed = runtime.kit_states.get_mut(&node).unwrap();
-    listed.profiles.as_mut().unwrap().defaults.clear();
-    assert_eq!(shown(&runtime), [named("p-work"), named("p-side"), None]);
+    assert_eq!(
+        shown(None, Some("me@example.invalid")),
+        [named("p-work"), named("p-side"), None]
+    );
 }
 
 /// PRD agent-profiles-phase2 B11, D-09, B9, D-11: `hide agent catalog`

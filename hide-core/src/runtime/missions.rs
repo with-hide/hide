@@ -6101,9 +6101,8 @@ impl Runtime {
     /// for that node's worker, the built-in default for none, when the spawn
     /// starts that agent on the mission's machine, whose profiles the plan
     /// names; otherwise none, and the start picks as any spawn does. A
-    /// profile the machine no longer lists is refused (`profile_gone`). The
-    /// planned account gives way to the next one while it is all but used up
-    /// (`start_with_room`), and the node then shows the one it started in.
+    /// profile the machine no longer lists is refused (`profile_gone`), so
+    /// the worker never starts in another account than one the plan names.
     pub(crate) fn planned_request(
         &self,
         actor: &Actor,
@@ -6127,16 +6126,15 @@ impl Runtime {
             return Ok(None);
         }
         let target = worker.target();
-        let start = |request| Some(self.start_with_room(&mission.device_id, request));
         if target.profile.is_default() {
-            return Ok(start(crate::launch::Request::new(kind, None)));
+            return Ok(Some(crate::launch::Request::new(kind, None)));
         }
         crate::launch::listed(
             kind,
             &target.profile,
             self.machine_profiles(&mission.device_id),
         )
-        .map(|named| start(crate::launch::Request::new(kind, Some(named))))
+        .map(|named| Some(crate::launch::Request::new(kind, Some(named))))
         .ok_or_else(|| {
             format!(
                 "{}: the plan starts this worker with a profile this machine no longer lists; replan the node with a profile hide agent catalog lists",

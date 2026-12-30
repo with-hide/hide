@@ -1909,7 +1909,13 @@ fn spawn(
     } else {
         let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
         let locked = lock(&runtime);
-        Some(locked.spawn_request(actor, machine.as_deref(), kind, profile.as_deref(), repo)?)
+        let request =
+            locked.spawn_request(actor, machine.as_deref(), kind, profile.as_deref(), repo)?;
+        Some(if command.keeps_account() {
+            request
+        } else {
+            locked.start_with_room(machine.as_deref().unwrap_or(&actor.device_id), request)
+        })
     };
     let mut hook_proof = None;
     // The child's hook is judged before anything is made for it, on every

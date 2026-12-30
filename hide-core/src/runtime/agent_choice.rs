@@ -376,9 +376,7 @@ impl Runtime {
     /// same agent on the same machine, else the project's at `repo`, else
     /// the agent's default on the child's machine. The one answer the spawn
     /// starts with and a mission's or plan's admission judges (PRD
-    /// agent-profiles-phase2 D-05, D-08), so the two can never differ. One the
-    /// spawn did not name gives way to the next account while its own is all
-    /// but used up (`start_with_room`).
+    /// agent-profiles-phase2 D-05, D-08), so the two can never differ.
     pub(crate) fn spawn_request(
         &self,
         actor: &crate::delivery::Actor,
@@ -394,23 +392,16 @@ impl Runtime {
         } else {
             crate::launch::Parent::None
         };
-        let chosen = profile
-            .map(|name| crate::launch::chosen(kind, name, profiles))
-            .transpose()?;
-        let named = chosen.is_some();
-        let start = crate::launch::pick(
+        Ok(crate::launch::pick(
             kind,
-            chosen,
+            profile
+                .map(|name| crate::launch::chosen(kind, name, profiles))
+                .transpose()?,
             &parent,
             self.project_agent_profile(child_machine, repo, kind)
                 .as_ref(),
             profiles,
-        );
-        Ok(if named {
-            start
-        } else {
-            self.start_with_room(child_machine, start)
-        })
+        ))
     }
 
     /// The profile Project settings choose for `kind` in the project that
