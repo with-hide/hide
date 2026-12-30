@@ -839,7 +839,16 @@ fn note_body(recipient: &str, kind: &str, letter: &str, reason: &str) -> String 
         THREAD_UNREADABLE => "its saved conversation could not be read",
         _ => "Hide could not wake it",
     };
+    let next = match reason {
+        // Another letter meets the same file, and costs its sender a turn.
+        THREAD_UNREADABLE => format!(
+            "Do not send it another letter: cancel this one with `hide letter cancel {letter}`, or tell the operator."
+        ),
+        _ => format!(
+            "Send another letter with a new --intent, of any kind but progress, to try waking {recipient} once more, or give the work to another agent."
+        ),
+    };
     format!(
-        "{recipient} was asleep and could not be woken: {why} ({reason}). Your {kind} letter {letter} waits for it and is handed over once it is back.\nSend another letter with a new --intent, of any kind but progress, to try waking {recipient} once more, or give the work to another agent."
+        "{recipient} was asleep and could not be woken: {why} ({reason}). Your {kind} letter {letter} waits for it and is handed over once it is back.\n{next}"
     )
 }

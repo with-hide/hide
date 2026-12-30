@@ -3423,7 +3423,9 @@ pub(super) mod tests {
 
     /// with-hide/hide#4635: the sender of a letter whose thread's words could
     /// not be read is told as one whose sleeping recipient could not be
-    /// woken, once; a bot thread reads it with a turn of its own.
+    /// woken, once, and to cancel it or tell the operator, since another
+    /// letter meets the same file; a bot thread reads it with a turn of its
+    /// own.
     #[test]
     fn the_sender_of_a_letter_to_an_unreadable_thread_is_told_once() {
         let root = tempfile::tempdir().unwrap();
@@ -3450,6 +3452,11 @@ pub(super) mod tests {
         let (tag, text) = bot.sends().pop().expect("the sender's turn");
         assert!(
             text.contains(&sent.id) && text.contains("its saved conversation could not be read"),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("hide letter cancel {}", sent.id))
+                && !text.contains("Send another letter"),
             "{text}"
         );
         ended(&mut bot.runtime, 0, tag);
