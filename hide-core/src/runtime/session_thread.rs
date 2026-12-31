@@ -6260,6 +6260,10 @@ pub(super) mod tests {
         let fake = crate::engine::fake::FakeEngine::start(respond);
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "working", 1, "t1", true);
+        // The line starts in a state of the agent's turn, as each pass lays one.
+        crate::runtime::delivery::tests::read_nothing_waits(
+            runtime.delivery_observations.get_mut("w1:p1").unwrap(),
+        );
         node.answer(Ok(page(0, 100, false, vec![said("일하는 중")])));
         open(&mut runtime);
         let generation = thread(&runtime).generation;
