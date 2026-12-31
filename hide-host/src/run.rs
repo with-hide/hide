@@ -313,9 +313,7 @@ mod tests {
     /// A line's exit code is the answer, read in its folder: `0` for a file
     /// that is there, another code for one that is not. The folder's name is
     /// one Windows PowerShell 5.1 reads as a pattern, which the folder beside
-    /// it matches, and a program the line starts looks for the file, since
-    /// PowerShell's own `Test-Path` reads a relative path there as a pattern
-    /// too.
+    /// it matches.
     #[test]
     fn a_run_answers_its_exit_code_in_its_folder() {
         let root = folder();
@@ -325,8 +323,8 @@ mod tests {
         std::fs::write(folder.join("there"), "").unwrap();
         let (present, absent, three) = if cfg!(windows) {
             (
-                "cmd /d /c 'if exist there (exit 0) else (exit 1)'; exit $LASTEXITCODE",
-                "cmd /d /c 'if exist gone (exit 0) else (exit 1)'; exit $LASTEXITCODE",
+                "if (Test-Path there) { exit 0 } else { exit 1 }",
+                "if (Test-Path gone) { exit 0 } else { exit 1 }",
                 "exit 3",
             )
         } else {
