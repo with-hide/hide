@@ -1590,7 +1590,7 @@ impl<'a> Heard<'a> {
 /// does not know its own runtime has nothing to report under.
 ///
 /// An event that changes no count and says no turn reports only when it
-/// starts a session; a tool event reports its turn only when the session's
+/// starts a session, which a compaction does not; a tool event reports its turn only when the session's
 /// last report said another one, so a turn's tool calls cost no `hide` run
 /// after its first. `counted` says whether the agent's hooks keep its
 /// subagent counts at all: one that keeps none reports none, rather than a
@@ -1620,7 +1620,7 @@ fn report_pane(
         return;
     };
     let Some(agent) = who.agent else { return };
-    let starts = event == HookEvent::SessionStart;
+    let starts = event == HookEvent::SessionStart && change != Change::Compacted;
     // The record is what the counts and the turn are read from. A record
     // that could not be written is not the end of the event: the session's
     // identity is what a spawn waits for, and it comes from the hook's own
