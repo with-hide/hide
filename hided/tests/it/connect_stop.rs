@@ -111,13 +111,16 @@ fn connect_starts_the_daemon_beside_the_cli_and_stop_ends_it() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let state = dir.path().join("state");
+    // The folder `hide .` is typed in while no Hide runs.
+    let project = dir.path().join("project");
     std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir(&project).unwrap();
     let _stop = StopOnDrop {
         home: &home,
         state: &state,
     };
 
-    let (ok, connected) = json(isolated(&home, &state).arg("connect"));
+    let (ok, connected) = json(isolated(&home, &state).arg("connect").current_dir(&project));
     assert!(ok, "hide connect failed: {connected}");
     assert_eq!(connected["ok"], true, "{connected}");
     let pid = connected["pid"].as_u64().expect("a daemon pid") as u32;
@@ -136,6 +139,12 @@ fn connect_starts_the_daemon_beside_the_cli_and_stop_ends_it() {
         running["pid"], connected["pid"],
         "status names the daemon connect started"
     );
+
+    // Windows renames and removes no folder a process works in, so the daemon
+    // works in none of the operator's.
+    let renamed = dir.path().join("renamed");
+    std::fs::rename(&project, &renamed).expect("the folder is renamed while Hide runs");
+    std::fs::remove_dir(&renamed).expect("the folder is removed while Hide runs");
 
     // `hide stop` answers once the daemon has ended, so its pid no longer
     // names the process that started then.
