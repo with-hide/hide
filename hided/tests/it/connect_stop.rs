@@ -609,7 +609,6 @@ fn an_ordinary_start_leaves_an_administrators_daemon_alone_and_opens_after_it() 
     let (ok, beside) = connect_as_an_ordinary_user(&home, &state, dir.path());
     assert!(!ok, "beside the administrator's daemon: {beside}");
     assert_eq!(beside["reason"], "running_as_administrator", "{beside}");
-    assert_eq!(beside["command"], "hide stop", "{beside}");
     for (word, answers) in [("stop", false), ("status", true)] {
         let (ok, said) = as_an_ordinary_user(&home, &state, dir.path(), word);
         assert_eq!(ok, answers, "hide {word}: {said:?}");
@@ -621,8 +620,15 @@ fn an_ordinary_start_leaves_an_administrators_daemon_alone_and_opens_after_it() 
     let (_, running) = json(isolated(&home, &state).args(["status", "--json"]));
     assert_eq!(running["pid"], first["pid"], "{running}");
 
-    let (stopped, _) = run(isolated(&home, &state).arg("stop"));
-    assert!(stopped, "hide stop failed as administrator");
+    // This test's process is elevated, as a terminal opened as administrator.
+    let command = beside["command"].as_str().expect("a command to run");
+    let (stopped, said) = run(isolated_program("powershell.exe", &home, &state).args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        command,
+    ]));
+    assert!(stopped, "{command}: {}", String::from_utf8_lossy(&said));
     let (ok, after) = connect_as_an_ordinary_user(&home, &state, dir.path());
     assert!(ok, "after the administrator's daemon: {after}");
     assert_ne!(after["pid"], first["pid"], "{after}");

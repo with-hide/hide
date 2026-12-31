@@ -233,7 +233,7 @@ describe("the hide CLI's answers", () => {
   it("carries the commands to run for a Hide run as administrator that made the folders or still runs", () => {
     for (const [reason, command] of [
       ["made_as_administrator", 'takeown /F "C:\\Users\\me\\.hide" /R'],
-      ["running_as_administrator", "hide stop"],
+      ["running_as_administrator", 'cmd /c "C:\\Users\\me\\hide.exe" stop'],
     ]) {
       expect(parseConnect(result(JSON.stringify({ ok: false, reason, detail: "d", command }), { code: 2 }))).toEqual({ kind: "failed", reason, detail: "d", file: command });
     }

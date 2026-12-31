@@ -2618,10 +2618,7 @@ impl ConnectError {
             ConnectError::MadeAsAdministrator { commands, detail } => format!(
                 "{detail}. Run this in a terminal opened as administrator, then open Hide again as usual:\n{commands}"
             ),
-            ConnectError::RunningAsAdministrator { pid } => format!(
-                "{}, then open Hide again as usual",
-                administrators_daemon(*pid)
-            ),
+            ConnectError::RunningAsAdministrator { pid } => administrators_daemon(*pid),
             ConnectError::CoreNewer(newer) => format!(
                 "the core on {} runs {}, newer than this app's {}",
                 newer.machine, newer.core, newer.app
@@ -3349,7 +3346,7 @@ fn connect_json(env: &Env) -> Result<(), String> {
                         "ok": false,
                         "reason": error.reason(),
                         "detail": error.detail(),
-                        "command": END_ADMINISTRATORS_DAEMON,
+                        "command": end_administrators_daemon(),
                     }),
                     ConnectError::CoreNewer(builds) | ConnectError::UpdateFailed(builds) => {
                         serde_json::json!({
@@ -3749,15 +3746,22 @@ fn stop(home: &Path, state_dir: &Path, bots: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// What ends a daemon that runs as administrator, in a terminal opened as
-/// administrator.
-const END_ADMINISTRATORS_DAEMON: &str = "hide stop";
+/// `hide stop` for a terminal opened as administrator, naming this program:
+/// Hide puts no folder of its own on a Windows account's `Path`. Through
+/// `cmd /c`, which PowerShell and cmd read alike with a space in the path.
+fn end_administrators_daemon() -> String {
+    std::env::current_exe().map_or_else(
+        |_| "hide stop".to_owned(),
+        |hide| format!("cmd /c \"{}\" stop", hide.display()),
+    )
+}
 
 /// What a `hide` that does not run as administrator says of a daemon that
 /// does, and how that one ends.
 fn administrators_daemon(pid: u32) -> String {
     format!(
-        "Hide is still running as administrator (pid {pid}): run `{END_ADMINISTRATORS_DAEMON}` in a terminal opened as administrator, or wait for it to end by itself"
+        "Hide is still running as administrator (pid {pid}). Run this in a terminal opened as administrator, or wait for it to end by itself:\n{}",
+        end_administrators_daemon()
     )
 }
 
