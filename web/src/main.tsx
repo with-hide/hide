@@ -1,9 +1,14 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { hostPlatform } from "./host";
 import { ASK_PARAM } from "./hostAsk";
 import { MINI_PARAM } from "./ask/hostMini";
+import { systemName } from "./settings/agentRows";
 import "./index.css";
+
+// What the styles draw by the system the page runs on, which CSS cannot ask: Windows' own monospace fonts (`index.css`).
+document.documentElement.dataset.system = (systemName(hostPlatform()) ?? "").toLowerCase();
 
 const container = document.getElementById("root");
 if (!container) throw new Error("root missing");

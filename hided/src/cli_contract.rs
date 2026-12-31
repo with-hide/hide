@@ -2666,10 +2666,11 @@ pub const COMMANDS: &[Spec] = &[
         words: &["letter", "send"],
         arguments: TARGET,
         repeats: None,
-        needs_one_of: &[],
+        needs_one_of: &["--body", "--body-file"],
         options: &[
             required("--intent", Key),
-            required("--body", Body),
+            cleared("--body", Body, &["--body-file"]),
+            cleared("--body-file", Text, &["--body"]),
             optional("--kind", OneOf(&["request", "block", "report", "progress"])),
             clearing("--now", &["--force"]),
             clearing("--force", &["--now"]),
@@ -2693,12 +2694,19 @@ pub const COMMANDS: &[Spec] = &[
             "target_in_background",
         ],
     },
-    spec(
-        &["letter", "reply"],
-        ID,
-        &[required("--intent", Key), required("--body", Body)],
-        &["letter"],
-    ),
+    Spec {
+        needs_one_of: &["--body", "--body-file"],
+        ..spec(
+            &["letter", "reply"],
+            ID,
+            &[
+                required("--intent", Key),
+                cleared("--body", Body, &["--body-file"]),
+                cleared("--body-file", Text, &["--body"]),
+            ],
+            &["letter"],
+        )
+    },
     spec(&["letter", "ack"], ID, &[], &["letter"]),
     spec(&["letter", "cancel"], ID, &[], &["letter"]),
     spec(&["letter", "show"], ID, &[], &["letter"]),
@@ -5650,7 +5658,7 @@ mod tests {
         matches!(
             parse_args(argv),
             Ok(CommandKind::Delivery(_)
-                | CommandKind::AgentSpawnBriefFile { .. }
+                | CommandKind::DeliveryTextFile { .. }
                 | CommandKind::Mission(_)
                 | CommandKind::Plan(_)
                 | CommandKind::Wait(_)

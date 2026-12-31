@@ -1,6 +1,7 @@
 // The status page reads its state from its hash (`#connecting`,
 // `#failed=<reason>`, with `&file=<path>` when a stored file stopped the
-// daemon, and `&said=<sentence>&builds=<line>` when the core is newer than
+// daemon or `&file=<commands>` when a Hide run as administrator made its
+// folder or still runs, and `&said=<sentence>&builds=<line>` when the core is newer than
 // this app or its update failed) and asks for Retry by setting `#retry`, and
 // for Copy diagnostics by adding `&copy=1`, which the host sees as an in-page
 // navigation; the host answers a copy with `&copied=1`, or with
@@ -28,7 +29,7 @@ document.getElementById("connecting-text").textContent = words("connecting");
 const motion = startOwlMotion();
 document.getElementById("retry").textContent = words("retry");
 const copy = document.getElementById("copy");
-const REASONS = ["cli_missing", "start_failed", "no_response", "other_build", "state_refused", "core_newer", "update_failed"];
+const REASONS = ["cli_missing", "start_failed", "no_response", "other_build", "state_refused", "made_as_administrator", "running_as_administrator", "core_newer", "update_failed"];
 // The reasons a build names its own title for: the app or the core is the one to update, not a failure to connect.
 const TITLES = { core_newer: "core_newer_title", update_failed: "update_failed_title" };
 

@@ -467,8 +467,7 @@ fn run_action(env: &Env, action: &str, id: &str, actor: Option<&str>) -> Result<
 /// refuses it before the daemon is asked when it cannot be read, is blank or
 /// is past a letter's body limit.
 pub fn read_brief_file(path: &str) -> Result<String, String> {
-    let brief = std::fs::read_to_string(path)
-        .map_err(|error| format!("--brief-file {path} could not be read: {error}"))?;
+    let brief = crate::text_file::read(path).map_err(|reason| format!("--brief-file: {reason}"))?;
     checked_brief(brief)
 }
 

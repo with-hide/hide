@@ -80,8 +80,8 @@ Agents run these in their own pane, on every system:
 
 | Do | Run |
 | --- | --- |
-| Send a letter | `hide letter send <target> --intent <key> --body <text> [--kind request\|block\|report\|progress] [--now \| --force]` |
-| Answer a letter | `hide letter reply <id> --intent <key> --body <text>` |
+| Send a letter | `hide letter send <target> --intent <key> (--body <text> \| --body-file <path>) [--kind request\|block\|report\|progress] [--now \| --force]` |
+| Answer a letter | `hide letter reply <id> --intent <key> (--body <text> \| --body-file <path>)` |
 | Acknowledge, cancel or read one | `hide letter ack <id>`, `hide letter cancel <id>`, `hide letter show <id>` |
 | Read your letters | `hide inbox` |
 | Start, hand over, stop or list watches | `hide watch start <target>`, `hide watch assign <watch-or-target-id> --observer <id>`, `hide watch stop <id>`, `hide watch list` |

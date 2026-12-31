@@ -21,9 +21,6 @@ pub const HELP: &str = include_str!("../assets/task/help.md");
 
 pub const USAGE: &str = "hide task help\nhide task set (--file <plan.json> | --inline <plan>) [--ask [why]] [--reason <text>] [--json]\nhide task node <key> [--status planned|working|done|dropped] [--line <text>] [--pr <number> | --file <path>]\nhide task approve [<agent>]\nhide task drop [<agent>]\nhide task show [<agent>]";
 
-/// The largest plan file read from disk.
-const FILE_LIMIT: u64 = 96 * 1024;
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PlanCli {
     Help,
@@ -246,19 +243,6 @@ pub fn parse<'a>(args: impl Iterator<Item = &'a String>) -> Result<PlanCli, Stri
     Ok(PlanCli::Command(command))
 }
 
-fn read_file(path: &str) -> Result<String, String> {
-    use std::io::Read;
-    let file = std::fs::File::open(path).map_err(|error| format!("{path}: {error}"))?;
-    let mut text = String::new();
-    file.take(FILE_LIMIT + 1)
-        .read_to_string(&mut text)
-        .map_err(|error| format!("{path}: {error}"))?;
-    if text.len() as u64 > FILE_LIMIT {
-        return Err(format!("{path} is larger than {FILE_LIMIT} bytes"));
-    }
-    Ok(text)
-}
-
 fn refuse(reason: &str, next: &str) -> Result<(), String> {
     crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
     Err(reason.to_owned())
@@ -318,7 +302,9 @@ pub fn run(env: &Env, command: PlanCli) -> Result<(), String> {
             why,
             reason,
         } => match match source {
-            PlanSource::File(path) => read_file(&path).and_then(|text| plan_input(&text)),
+            PlanSource::File(path) => {
+                crate::text_file::read(&path).and_then(|text| plan_input(&text))
+            }
             PlanSource::Json(text) => plan_input(&text),
         } {
             Ok(plan) => PlanCommand::Set {

@@ -230,6 +230,16 @@ describe("the hide CLI's answers", () => {
     expect(parseConnect(result('{"ok":false,"reason":"state_refused","detail":"x"}', { code: 2 }))).toMatchObject({ reason: "start_failed" });
   });
 
+  it("carries the commands to run for a Hide run as administrator that made the folders or still runs", () => {
+    for (const [reason, command] of [
+      ["made_as_administrator", 'takeown /F "C:\\Users\\me\\.hide" /R'],
+      ["running_as_administrator", 'cmd /c "C:\\Users\\me\\hide.exe" stop'],
+    ]) {
+      expect(parseConnect(result(JSON.stringify({ ok: false, reason, detail: "d", command }), { code: 2 }))).toEqual({ kind: "failed", reason, detail: "d", file: command });
+    }
+    expect(parseConnect(result('{"ok":false,"reason":"made_as_administrator","detail":"d"}', { code: 2 }))).toMatchObject({ reason: "start_failed" });
+  });
+
   it("carries the core's machine and both builds for a newer core or a failed update, and reads one without them as unreadable", () => {
     const builds = { machine: "Mac mini", core: "0.4.2 (3f1c2a9)", app: "0.4.1 (b520d6e)" };
     for (const reason of ["core_newer", "update_failed"] as const) {

@@ -35,7 +35,7 @@ use hide_node_link::protocol::Call;
 use hide_session::session_activity::{SessionActivity, SessionActivityRequest};
 use hide_session::thread::{
     Field, HideCall, LetterAnswer, PageChoice, SessionChoice, ThreadCursor, ThreadPage, ThreadRead,
-    ThreadRequest, Unread, hide_call, opened_view, recorded_syntax, spawned_agent,
+    ThreadRequest, Unread, hide_call, letter_body, opened_view, recorded_syntax, spawned_agent,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -2519,9 +2519,17 @@ pub fn page_parts(
                         target,
                         view_id: Some(view_id),
                     }),
-                    mut letter @ HideCall::Letter { .. } => LetterAnswer::of(update)
-                        .filter(|answer| answer.apply(&mut letter))
-                        .map(|_| letter),
+                    mut letter @ HideCall::Letter { .. } => {
+                        let mut told = LetterAnswer::of(update)
+                            .is_some_and(|answer| answer.apply(&mut letter));
+                        if let HideCall::Letter { body, .. } = &mut letter
+                            && body.is_none()
+                        {
+                            *body = texts().find_map(letter_body);
+                            told |= body.is_some();
+                        }
+                        told.then_some(letter)
+                    }
                     _ => None,
                 };
                 if let Some(answered) = answered {
@@ -2864,6 +2872,27 @@ pub(super) mod tests {
         )
         .unwrap();
         assert_eq!(ThreadReference::capability(&agent), None);
+    }
+
+    /// A letter whose text was given in a file (`--body-file`) shows that
+    /// text once its answer names it: a report's as its writer gave it,
+    /// without the Views Hide added.
+    #[test]
+    fn a_letter_sent_from_a_file_shows_the_words_its_answer_names() {
+        let call = json!({"sessionUpdate": "tool_call", "toolCallId": "c", "kind": "execute",
+            "title": "hide letter send agent-7 --kind report --intent m:a --body-file notes.md"});
+        let words = "두 줄\n\"끝\"";
+        let answer = json!({"ok": true, "value": {"id": "letter-1", "to": "agent-7",
+            "body": format!("{words}\n\nViews: d1"), "written": words.len()}});
+        let ended = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c",
+            "status": "completed", "content": [{"type": "content",
+                "content": {"type": "text", "text": answer.to_string()}}]});
+        let shown = |updates: &[Value]| match page_parts(updates, &BTreeMap::new()).remove("c") {
+            Some(HideCall::Letter { body, .. }) => body,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(shown(std::slice::from_ref(&call)), None);
+        assert_eq!(shown(&[call, ended]).as_deref(), Some(words));
     }
 
     #[test]

@@ -49,8 +49,8 @@ mod pi;
 
 pub use choice::{Field, PageChoice, Ran, Replied, Replies, SessionChoice, Taken, Unread};
 pub use hide_call::{
-    HideCall, LetterAnswer, ViewKind, hide_call, letter_addressee, letter_refused, opened_view,
-    recorded_syntax, spawned_agent,
+    HideCall, LetterAnswer, ViewKind, hide_call, letter_addressee, letter_body, letter_refused,
+    opened_view, recorded_syntax, spawned_agent,
 };
 
 use crate::source::frame::{Forward, Frame};

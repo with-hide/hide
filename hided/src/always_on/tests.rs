@@ -61,6 +61,7 @@ impl Machine {
                 token: "t".to_owned(),
                 started_at: String::new(),
                 pid_started: Some(hide_platform::process::start_time(pid).unwrap()),
+                administrator: false,
             },
         )
         .unwrap();

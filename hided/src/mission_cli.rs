@@ -17,10 +17,6 @@ pub use crate::mission_help::HELP;
 
 pub const USAGE: &str = "hide mission help [<topic>]\nhide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>]\nhide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>) [--json]\nhide mission node <key> [--mission <id>] [--status <status>] [--agent-id <id> | --no-agent-id] [--pr <n> | --no-pr] [--base-pr <n> | --no-base-pr] [--branch <name> | --no-branch] [--attempts <n>] [--line <text> | --no-line] [--change <text> | --no-change] [--review <text> | --no-review] [--commit <sha> | --no-commit] [--verdict pass|fail | --no-verdict] [--checks <passed>/<total> | --no-checks]\nhide mission node <key> [--mission <id>] [--reviewer <agent-id>] [--verifier <agent-id>]\nhide mission node <key> [--mission <id>] (--hold <why> --for <30m|2h> | --no-hold)\nhide mission record <node> <line> [--mission <id>] (--pass | --fail) --evidence <text> [--summary <text>] [--commit <sha>] [--rerun]\nhide mission skip <node> <line> [--mission <id>] --reason <text> [--decision <key>] [--follow-up <node>]\nhide mission defect <node> [--mission <id>] --found-by <node> --line <text>\nhide mission gate <node> [--mission <id>] ((--pass | --fix) --said <the operator's words> | --show <view-id|path>...)\nhide mission start [--mission <id>]\nhide mission decide [--mission <id>] (--line <text> [--why <text>] [--option <text>]... [--recommend <n>] [--node <key>]... [--show <view-id|path>]... | --clear)\nhide mission delay [--mission <id>] (--line <text> --for <30m|2h> | --clear)\nhide mission close [--mission <id>] --as done|merge_wait|cancelled [--report <text> | --report-file <path>]\nhide mission reopen [--mission <id>]\nhide mission rename (<title> | --clear) [--node <key>] [--mission <id>]\nhide mission take <id> [--handover <token>]\nhide mission show [<node-or-mission-id>] [--mission <id>] [--json]\nhide mission list\nhide mission settings";
 
-/// The largest plan or report file read from disk; the daemon refuses a
-/// frame past its own limit anyway.
-const FILE_LIMIT: u64 = 96 * 1024;
-
 /// The statuses a Conductor sets (PRD mission-node-simple D-16); a plan
 /// sets `planned`.
 pub const STATUSES: &[&str] = &["working", "done", "dropped"];
@@ -755,19 +751,6 @@ fn plan_input(text: &str) -> Result<PlanInput, String> {
         .map_err(|error| format!("the plan is not valid mission plan JSON: {error}"))
 }
 
-fn read_file(path: &str) -> Result<String, String> {
-    use std::io::Read;
-    let file = std::fs::File::open(path).map_err(|error| format!("{path}: {error}"))?;
-    let mut text = String::new();
-    file.take(FILE_LIMIT + 1)
-        .read_to_string(&mut text)
-        .map_err(|error| format!("{path}: {error}"))?;
-    if text.len() as u64 > FILE_LIMIT {
-        return Err(format!("{path} is larger than {FILE_LIMIT} bytes"));
-    }
-    Ok(text)
-}
-
 fn refuse(reason: &str, next: &str) -> Result<(), String> {
     crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
     Err(reason.to_owned())
@@ -803,13 +786,13 @@ pub fn run(env: &Env, command: MissionCli) -> Result<(), String> {
         }
         MissionCli::Command(command) => shown_as_views(env, command)?,
         MissionCli::PlanFile { mission, path } => {
-            let plan = match read_file(&path).and_then(|text| plan_input(&text)) {
+            let plan = match crate::text_file::read(&path).and_then(|text| plan_input(&text)) {
                 Ok(plan) => plan,
                 Err(message) => return refuse("mission_plan_invalid", &message),
             };
             MissionCommand::Plan { mission, plan }
         }
-        MissionCli::CloseFile { mission, end, path } => match read_file(&path) {
+        MissionCli::CloseFile { mission, end, path } => match crate::text_file::read(&path) {
             Ok(report) => MissionCommand::Close {
                 mission,
                 end,

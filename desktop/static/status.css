@@ -136,8 +136,9 @@ h1 {
   color: var(--color-muted-foreground);
 }
 
-/* The file a refused start names, or the two builds of a core newer than
-   this app, sit between the reason and Retry. */
+/* The file a refused start names or the commands that end the refusal, or
+   the two builds of a core newer than this app, sit between the reason and
+   Retry. */
 #reason:has(+ #file:not([hidden])),
 #reason:has(+ #file[hidden] + #builds:not([hidden])) {
   margin-bottom: var(--spacing-xs);
@@ -146,7 +147,8 @@ h1 {
 #file,
 #builds {
   margin: 0 0 var(--spacing-lg);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
   -webkit-user-select: text;
   user-select: text;
@@ -196,7 +198,7 @@ button:hover {
   border-radius: var(--radius-md);
   background: var(--color-card);
   font-size: var(--text-caption);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   text-align: left;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

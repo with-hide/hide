@@ -232,6 +232,7 @@ mod tests {
             token: String::new(),
             started_at: String::new(),
             pid_started,
+            administrator: false,
         };
         assert!(state(Some(started)).is_proven_running());
         for unproven in [Some(started + 1), None] {
