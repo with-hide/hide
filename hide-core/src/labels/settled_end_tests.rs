@@ -8,6 +8,7 @@ use crate::labels::worker::FOLLOW_UP_READ;
 use crate::links::ledger::{LedgerContext, LedgerUpdate};
 
 const QUESTION: &str = "A와 B 중 어느 쪽으로 할까요?";
+const PERMISSION: &str = "파일을 옮기는 명령을 승인해 주세요";
 
 /// One agent with a session file and a ledger, judged by a scripted Hide AI.
 struct Bench {
@@ -24,15 +25,23 @@ impl Bench {
     /// An agent whose turn ended on [`QUESTION`]; `recorded` says its file
     /// holds the end of that turn, as Claude Code's does.
     fn new(target: &'static str, recorded: bool) -> Self {
-        let harness = Harness::new();
-        let path = later_session(
-            &harness,
+        let bench = Self::over(
+            target,
             &[("user", "배포 방법을 정해줘"), ("assistant", QUESTION)],
         );
+        if recorded {
+            bench.end_recorded(2);
+        }
+        bench
+    }
+
+    fn over(target: &'static str, turns: &[(&str, &str)]) -> Self {
+        let harness = Harness::new();
+        let path = later_session(&harness, turns);
         let client = crate::links::worker::LinkClient::open_mailbox_for_test();
         let store = harness.store();
         let (worker, woken) = Self::worker(&harness, &client, &store, target);
-        let bench = Self {
+        Self {
             harness,
             client,
             store,
@@ -40,11 +49,7 @@ impl Bench {
             worker,
             woken,
             path,
-        };
-        if recorded {
-            bench.end_recorded(2);
         }
-        bench
     }
 
     fn worker(
@@ -105,13 +110,7 @@ impl Bench {
                 "origin": {"kind": "task-notification"}, "message": {"role": "user", "content":
                     "<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n</task-notification>"}}),
         );
-        append_line(
-            &self.path,
-            &json!({"type": "assistant", "sessionId": "native-a",
-                "timestamp": "2099-10-01T00:00:07Z", "message": {"role": "assistant",
-                    "content": [{"type": "tool_use", "id": "call-1", "name": "Bash",
-                        "input": {"command": "git status"}}]}}),
-        );
+        self.calls_a_tool(7, "call-1");
     }
 
     /// The next answer reads an end that asks `question`.
@@ -123,6 +122,33 @@ impl Bench {
                 "quote": question, "ask_type": "decision", "addressed_to": "operator"}],
                 "resolved": []},
         }));
+    }
+
+    /// The next answer reads what a permission prompt waits on.
+    fn permission_read(&self) {
+        self.harness.respond(json!({
+            "goal": "파일 정리 작업", "goal_update": "keep", "line": PERMISSION, "end": "blocked",
+            "work": {"missed": [], "resolved": []},
+        }));
+    }
+
+    fn calls_a_tool(&self, second: u32, id: &str) {
+        append_line(
+            &self.path,
+            &json!({"type": "assistant", "sessionId": "native-a",
+                "timestamp": format!("2099-10-01T00:00:{second:02}Z"), "message": {"role": "assistant",
+                    "content": [{"type": "tool_use", "id": id, "name": "Bash",
+                        "input": {"command": "mv a b"}}]}}),
+        );
+    }
+
+    fn tool_answered(&self, second: u32, id: &str, answer: &str) {
+        append_line(
+            &self.path,
+            &json!({"type": "user", "sessionId": "native-a",
+                "timestamp": format!("2099-10-01T00:00:{second:02}Z"), "message": {"role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": id, "content": answer}]}}),
+        );
     }
 
     fn seen(&mut self, status: &str, seq: u64) -> ObservedAgent {
@@ -159,6 +185,13 @@ impl Bench {
         shown(&self.worker, agent)
             .filter(|label| label.question)
             .and_then(|label| label.expected_reply)
+    }
+
+    /// What a prompt on the row waits on, in Hide AI's words.
+    fn waits_on(&self, agent: &ObservedAgent) -> Option<String> {
+        shown(&self.worker, agent)
+            .and_then(|label| label.progress)
+            .filter(|line| line == PERMISSION)
     }
 
     /// The ends the session's record was handed, each with where its turn
@@ -511,62 +544,101 @@ fn a_rest_that_begins_after_the_one_before_was_judged_keeps_its_question() {
     }
 }
 
-/// Permission asked on the way ends no turn: however often the agent asks, a
-/// word before each, one message costs its start and its end, and the end is
-/// of the agent's last words.
+/// The agent asks for permission on the way, a word before each. The first
+/// prompt of a message is read so its row says what it waits on, and no other
+/// is; whatever becomes of that reading, the end is judged once by the agent's
+/// last words and is the one end the session's record is handed.
 #[test]
-fn a_permission_asked_on_the_way_is_no_end_to_judge() {
-    for prompts in [1_u64, 4] {
-        let harness = Harness::new();
-        let (mut worker, woken, _) = harness.worker(harness.store());
-        let path = later_session(&harness, &[("user", "정리해줘")]);
-        harness.backend.begin("파일 정리 작업");
-        for _ in 0..12 {
-            harness.backend.answer("파일 정리 작업", "done", "");
-        }
-        observe(&mut worker, &agent(&path, "working", 1));
-        settle_with_ticks(&mut worker, &woken);
-        let mut second = 1;
-        let mut write = |mut record: serde_json::Value| {
-            second += 1;
-            record["sessionId"] = json!("native-a");
-            record["isSidechain"] = json!(false);
-            record["timestamp"] = json!(format!("2099-10-01T00:00:{second:02}Z"));
-            append_line(&path, &record);
-        };
+fn a_permission_asked_on_the_way_is_read_once_and_ends_no_turn() {
+    for (target, prompts, first) in [
+        (LOCAL_TARGET, 1_u32, "read"),
+        (LOCAL_TARGET, 4, "read"),
+        (LOCAL_TARGET, 4, "answered before it is read"),
+        (LOCAL_TARGET, 4, "timed out"),
+        (LOCAL_TARGET, 4, "read before a restart"),
+        ("device:mini", 4, "read before a restart"),
+    ] {
+        let case = format!("{target}, {prompts} prompts, the first {first}");
+        let mut bench = Bench::over(target, &[("user", "정리해줘")]);
+        bench.harness.backend.begin("파일 정리 작업");
+        bench.seen("working", 1);
+        bench.settle();
         for prompt in 0..prompts {
+            let seq = 2 + 2 * u64::from(prompt);
             let call = format!("toolu_{prompt}");
-            write(
-                json!({"type": "assistant", "message": {"role": "assistant", "content": [
-                {"type": "text", "text": format!("{prompt}번째 파일을 옮길게요")}]}}),
+            bench.says(2 + prompt, &format!("{prompt}번째 파일을 옮길게요"));
+            bench.calls_a_tool(2 + prompt, &call);
+            match (prompt, first) {
+                (0, "timed out") => bench.harness.backend.time_out_in_turn(),
+                (0, "answered before it is read") => {
+                    bench.permission_read();
+                    bench.harness.backend.hold();
+                }
+                (0, _) => bench.permission_read(),
+                _ => {}
+            }
+            let mut asks = bench.seen("blocked", seq);
+            if (prompt, first) == (0, "answered before it is read") {
+                let backend = Arc::clone(&bench.harness.backend);
+                drain_until(&mut bench.worker, &bench.woken, |worker| {
+                    backend.calls() == 2 && worker.reader_idle()
+                });
+            } else {
+                bench.settle();
+            }
+            if (prompt, first) == (0, "read before a restart") {
+                bench.restart();
+                asks = bench.seen("blocked", seq);
+                bench.settle();
+            }
+            let says = (prompt == 0 && first.starts_with("read")).then_some(PERMISSION);
+            assert_eq!(
+                bench.waits_on(&asks).as_deref(),
+                says,
+                "{case}: prompt {prompt}"
             );
-            write(
-                json!({"type": "assistant", "message": {"role": "assistant", "content": [
-                {"type": "tool_use", "id": call, "name": "Bash", "input": {"command": "mv a b"}}]}}),
-            );
-            observe(&mut worker, &agent(&path, "blocked", 2 + 2 * prompt));
-            settle_with_ticks(&mut worker, &woken);
-            write(
-                json!({"type": "user", "message": {"role": "user", "content": [
-                {"type": "tool_result", "tool_use_id": call, "content": "ok"}]}}),
-            );
-            observe(&mut worker, &agent(&path, "working", 3 + 2 * prompt));
-            settle_with_ticks(&mut worker, &woken);
+            bench.tool_answered(2 + prompt, &call, "ok");
+            let works = bench.seen("working", seq + 1);
+            bench.harness.backend.release();
+            bench.settle();
+            assert_eq!(bench.waits_on(&works), None, "{case}: prompt {prompt}");
         }
-        write(
-            json!({"type": "assistant", "message": {"role": "assistant", "content": [
-            {"type": "text", "text": "다 옮겼습니다"}]}}),
-        );
-        write(json!({"type": "system", "subtype": "turn_duration", "durationMs": 1000}));
-        observe(&mut worker, &agent(&path, "done", 2 + 2 * prompts));
-        settle_with_ticks(&mut worker, &woken);
-        assert_eq!(harness.backend.calls(), 2, "{prompts} prompts");
-        let judged = harness.requests().pop().unwrap();
-        assert!(
-            judged.contains("다 옮겼습니다"),
-            "{prompts} prompts: {judged}"
-        );
+        assert_eq!(bench.recorded(), [], "{case}");
+        bench.answers(QUESTION);
+        bench.says(8, QUESTION);
+        bench.end_recorded(9);
+        let rests = bench.seen("done", 2 + 2 * u64::from(prompts));
+        bench.settle();
+        assert_eq!(bench.asks(&rests).as_deref(), Some(QUESTION), "{case}");
+        assert_eq!(bench.recorded(), [(0, vec![QUESTION.to_owned()])], "{case}");
+        assert_eq!(bench.calls(), 3, "{case}");
     }
+}
+
+/// Refusing a permission stops the agent with no work in between: the row at
+/// rest does not go on asking for it.
+#[test]
+fn a_refused_permission_leaves_the_row_with_its_prompt() {
+    let mut bench = Bench::over(LOCAL_TARGET, &[("user", "정리해줘")]);
+    bench.harness.backend.begin("파일 정리 작업");
+    bench.seen("working", 1);
+    bench.settle();
+    bench.calls_a_tool(2, "toolu_0");
+    bench.permission_read();
+    let asks = bench.seen("blocked", 2);
+    bench.settle();
+    assert_eq!(bench.waits_on(&asks).as_deref(), Some(PERMISSION));
+    bench.tool_answered(3, "toolu_0", "The user doesn't want to proceed");
+    append_line(
+        &bench.path,
+        &json!({"type": "user", "sessionId": "native-a", "timestamp": "2099-10-01T00:00:08Z",
+            "message": {"role": "user", "content": [{"type": "text",
+                "text": "[Request interrupted by user for tool use]"}]}}),
+    );
+    let rests = bench.seen("idle", 3);
+    bench.settle();
+    assert_eq!(bench.waits_on(&rests), None);
+    assert_eq!(bench.calls(), 2);
 }
 
 /// The next message comes while Hide AI judges the

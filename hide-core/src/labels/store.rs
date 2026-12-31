@@ -103,6 +103,10 @@ pub(crate) struct PaneRecord {
     pub(crate) analysis_turn_start: Option<u64>,
     #[serde(default)]
     pub(crate) analysis_turn_end: Option<u64>,
+    /// The turn whose permission prompt was read for the row: one reading a
+    /// turn is paid for, however often the agent asks in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) permission_read: Option<u64>,
     /// The end judged last, for a pane's conversation; an older Hide reads
     /// past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -436,6 +440,7 @@ impl PaneRecord {
         self.task_input_cursor = None;
         self.analysis_turn_start = None;
         self.analysis_turn_end = None;
+        self.permission_read = None;
         self.judged = None;
         self.facts.forget_offsets();
         // Offsets of a rewritten conversation name other messages.
@@ -670,6 +675,8 @@ struct DeviceMark {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     analysis_turn_end: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    permission_read: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     judged: Option<JudgedEnd>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     end: Option<LabelEnd>,
@@ -702,6 +709,7 @@ impl DeviceMark {
             proven_reference: record.proven_reference.clone(),
             analysis_turn_start: record.analysis_turn_start,
             analysis_turn_end: record.analysis_turn_end,
+            permission_read: record.permission_read,
             judged: record.judged.clone(),
             end: record.end,
             asks_again: record.asks_again.clone(),
@@ -721,7 +729,7 @@ impl DeviceMark {
             &self.owner,
             &self.proven_reference,
             self.analysis_turn_start,
-            (self.analysis_turn_end, &self.judged),
+            (self.analysis_turn_end, self.permission_read, &self.judged),
             self.end,
             (&self.asks_again, &self.asked),
             &self.goal,
@@ -736,6 +744,7 @@ impl DeviceMark {
             proven_reference: self.proven_reference,
             analysis_turn_start: self.analysis_turn_start,
             analysis_turn_end: self.analysis_turn_end,
+            permission_read: self.permission_read,
             judged: self.judged,
             end: self.end,
             asks_again: self.asks_again,
