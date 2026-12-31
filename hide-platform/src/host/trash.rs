@@ -294,8 +294,7 @@ mod sys {
     }
 
     #[cfg(test)]
-    pub(super) static HOLD_THROUGH: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
+    pub(super) static HOLD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
     #[allow(non_snake_case)]
     impl IFileOperationProgressSink_Impl for Watch_Impl {
@@ -308,7 +307,7 @@ mod sys {
                 return Err(E_ABORT.into());
             }
             #[cfg(test)]
-            if HOLD_THROUGH.load(std::sync::atomic::Ordering::Relaxed) {
+            if HOLD.load(std::sync::atomic::Ordering::Relaxed) == 1 {
                 return Ok(());
             }
             self.hold.take();
@@ -429,6 +428,10 @@ mod sys {
     }
 
     pub(super) fn trash(place: &Path, hold: Hold) -> io::Result<Kept> {
+        #[cfg(test)]
+        let hold = (HOLD.load(std::sync::atomic::Ordering::Relaxed) != 2).then_some(hold);
+        #[cfg(not(test))]
+        let hold = Some(hold);
         // The shell reads no `\\?\` path.
         let name = place
             .to_str()
@@ -443,7 +446,7 @@ mod sys {
             let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
             operation.SetOperationFlags(FOF_NO_UI | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE)?;
             let watch: IFileOperationProgressSink = Watch {
-                hold: RefCell::new(Some(hold)),
+                hold: RefCell::new(hold),
                 kept: kept.clone(),
             }
             .into();
@@ -661,28 +664,52 @@ mod m193 {
                 identity::file_id_of(&held)
             );
         }
-        // The item held without delete sharing while the shell moves it.
-        for name in ["m193held.txt", "m193heldfolder"] {
-            if name.ends_with(".txt") {
-                fs::write(project.join(name), "held").unwrap();
-            } else {
-                fs::create_dir(project.join(name)).unwrap();
+        // Each way of holding the item, with the parent held or not.
+        for parent_held in [false, true] {
+            for (mode, way) in [
+                (2u8, "no hold"),
+                (0, "let go as the shell takes it"),
+                (1, "held through"),
+            ] {
+                for folder in [false, true] {
+                    let name = format!("m193{way}{parent_held}{folder}").replace(' ', "");
+                    let item = project.join("in").join(&name);
+                    fs::create_dir_all(project.join("in")).unwrap();
+                    if folder {
+                        fs::create_dir(&item).unwrap();
+                        fs::write(item.join("x"), "x").unwrap();
+                    } else {
+                        fs::write(&item, "held").unwrap();
+                    }
+                    let held = {
+                        use std::os::windows::fs::OpenOptionsExt;
+                        parent_held.then(|| {
+                            fs::OpenOptions::new()
+                                .read(true)
+                                .share_mode(1 | 2)
+                                .custom_flags(0x0200_0000)
+                                .open(project.join("in"))
+                                .unwrap()
+                        })
+                    };
+                    let parent = crate::fs::open_dir(&project.join("in")).unwrap();
+                    let checked = identity::entry_id(&parent, OsStr::new(&name)).unwrap();
+                    let hold = sys::hold(&item).unwrap();
+                    println!(
+                        "M193 {what} another's rename of a held item: {:?}",
+                        fs::rename(&item, project.join("elsewhere")).map_err(|e| e.to_string())
+                    );
+                    drop(hold);
+                    sys::HOLD.store(mode, std::sync::atomic::Ordering::Relaxed);
+                    println!(
+                        "M193 {what} WAY {way}, parent held {parent_held}, folder {folder}: {:?}, left {}",
+                        trash(&parent, OsStr::new(&name), checked).map_err(|e| e.to_string()),
+                        item.exists()
+                    );
+                    sys::HOLD.store(0, std::sync::atomic::Ordering::Relaxed);
+                    drop(held);
+                }
             }
-            let checked = identity::entry_id(&dir, OsStr::new(name)).unwrap();
-            let held = sys::hold(&project.join(name)).unwrap();
-            println!(
-                "M193 {what} held {name}: another's rename {:?}",
-                fs::rename(project.join(name), project.join("elsewhere"))
-                    .map_err(|e| e.to_string())
-            );
-            drop(held);
-            sys::HOLD_THROUGH.store(true, std::sync::atomic::Ordering::Relaxed);
-            println!(
-                "M193 {what} held through {name}: {:?}, left {}",
-                trash(&dir, OsStr::new(name), checked).map_err(|e| (e.kind(), e.to_string())),
-                project.join(name).exists()
-            );
-            sys::HOLD_THROUGH.store(false, std::sync::atomic::Ordering::Relaxed);
         }
         // A swapped item.
         fs::write(project.join("m193swap.txt"), "swapped in").unwrap();
