@@ -85,7 +85,11 @@ fn letter<'a>(sends: bool, mut args: impl Iterator<Item = &'a String>) -> Result
         match flag.as_str() {
             "--intent" if intent.is_none() && key(&value) => intent = Some(value),
             "--body" if body.is_none() && body_file.is_none() => body = Some(value),
-            "--body-file" if body.is_none() && body_file.is_none() => body_file = Some(value),
+            "--body-file"
+                if body.is_none() && body_file.is_none() && crate::thread_cli::text(&value) =>
+            {
+                body_file = Some(value);
+            }
             "--kind"
                 if kind.is_none()
                     && sends

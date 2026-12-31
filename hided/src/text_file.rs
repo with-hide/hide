@@ -94,7 +94,10 @@ mod tests {
         // "한글" in code page 949, a Korean Windows' own.
         let refused = written(b"\xC7\xD1\xB1\xDB").unwrap_err();
         assert!(refused.contains("is not UTF-8 text"), "{refused}");
-        assert_eq!(written(&vec![b'x'; LIMIT]).map(|text| text.len()), Ok(LIMIT));
+        assert_eq!(
+            written(&vec![b'x'; LIMIT]).map(|text| text.len()),
+            Ok(LIMIT)
+        );
         for long in [vec![b'x'; LIMIT + 1], vec![b'x'; 3 * LIMIT]] {
             let refused = written(&long).unwrap_err();
             assert!(refused.contains("is larger than"), "{refused}");

@@ -171,7 +171,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
 }
 
 /// A text option's value: one line of words that is no option.
-fn text(value: &str) -> bool {
+pub(crate) fn text(value: &str) -> bool {
     !value.is_empty() && !value.starts_with("--") && !value.chars().any(char::is_control)
 }
 
