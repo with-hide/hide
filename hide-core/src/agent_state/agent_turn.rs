@@ -1529,7 +1529,10 @@ impl Pane {
         {
             asked.record = None;
         }
-        let moved = self.known != phase || ran;
+        // The first reading of a pane listed before its screen was read finds
+        // the agent where it stood: at rest, it did nothing since.
+        let first_read = self.known == TurnPhase::Unknown && phase == TurnPhase::Resting;
+        let moved = (self.known != phase && !first_read) || ran;
         if phase == TurnPhase::Asking {
             let now_asked = Asking::of(agent);
             match self.asked {
@@ -2346,6 +2349,28 @@ mod tests {
             };
             let shown = turn(&mut starts, unread(status, seq, 1), 9_500);
             assert_eq!(shown.since_unix_ms, 9_500, "{seen}");
+        }
+    }
+
+    /// A new agent is listed before its screen is read. The first reading that
+    /// finds it at rest is no rest of its own: the end judged meanwhile is this
+    /// one's. An agent first read working or asking came to stand so.
+    #[test]
+    fn the_first_reading_of_an_agent_at_rest_dates_no_new_rest() {
+        for (status, dated) in [
+            ("idle", 1_000),
+            ("done", 1_000),
+            ("working", 1_070),
+            ("blocked", 1_070),
+        ] {
+            let mut starts = Turns::default();
+            let listed = turn(&mut starts, payload("unknown", 0, None), 1_000);
+            assert_eq!(
+                (listed.phase, listed.since_unix_ms),
+                (TurnPhase::Unknown, 1_000)
+            );
+            let read = turn(&mut starts, payload(status, 1, None), 1_070);
+            assert_eq!(read.since_unix_ms, dated, "{status}");
         }
     }
 

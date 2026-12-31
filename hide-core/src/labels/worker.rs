@@ -3558,13 +3558,28 @@ impl LabelWorker {
         // A TurnEnd request was made for a stopped agent. If it has since
         // resumed, its old sentence cannot describe the running turn, even
         // before the new transcript read has completed (or if that read fails).
-        // The same when it rested again since: that rest is another end, which
-        // its own read judges.
-        let stale_display = stale_turn
-            || (outcome.phase == AnalysisPhase::TurnEnd
-                && self
-                    .unit_turns(&unit)
-                    .is_some_and(|unit| unit.working || unit.since != outcome.since));
+        // The same when it rested again since: that rest is another end.
+        let moved_on = outcome.phase == AnalysisPhase::TurnEnd
+            && self
+                .unit_turns(&unit)
+                .is_some_and(|unit| unit.working || unit.since != outcome.since);
+        // Under the same message, that other end is still to be judged: nothing
+        // of this answer is kept, in the record or in the ledger, which takes a
+        // message's first judgment alone, and the turn is not marked judged. The
+        // rest the agent stands in now is asked about here, a later one once it
+        // is read. A thread's answer names the reply it judged, so it stays.
+        if moved_on && !stale_turn && thread.is_none() {
+            crate::diagnostic!(json!({
+                "component": "labels", "kind": "analysis.discarded_left_rest",
+                "target": self.target, "pane_id": pane_id,
+                "turn": format!("{:016x}", outcome.turn),
+            }));
+            if !matches!(result, Err(AnalysisFailure::Stopped)) && !self.waiting.contains(&unit) {
+                self.waiting.push_back(unit);
+            }
+            return false;
+        }
+        let stale_display = stale_turn || moved_on;
         match result {
             Ok((provider, mut analysis)) => {
                 let relayed = take_relayed(analysis.work.as_mut(), &outcome.relay, &outcome.answer);
