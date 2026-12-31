@@ -18,8 +18,7 @@ pub fn hook() -> &'static Path {
 
 /// The helper in `folder`, as the install kit lays it out: with a `hide`
 /// beside it, which a refusal names for the agent to run. The hook asks the
-/// daemon itself and starts no `hide`, so the file is empty: a hook that
-/// started it would fail the test.
+/// daemon itself and starts no `hide`, so the file is empty.
 pub fn kit(folder: &Path) -> PathBuf {
     let helper = folder.join(hide_agent_hooks::HELPER_BINARY_NAME);
     stand_ins::place(hook(), &helper);

@@ -10,7 +10,7 @@ Every test in this crate builds its own `HOME` fixture and asserts against that.
 
 A test that starts the built helper answers its requests from a table in the test's own process (`tests/it/stand_in_daemon.rs`), which keeps each request for the test to read.
 The hook asks the daemon over its socket and starts no `hide` ([hook-report.md](hook-report.md#what-the-hook-returns-and-reports-back)), so no stand-in program is needed, and one table serves macOS, Linux and Windows.
-The `hide` beside the helper, which a refusal names, is an empty file (`programs::kit`), so a hook that started it would fail its test.
+The `hide` beside the helper is an empty file (`programs::kit`): a refusal names it and nothing starts it.
 
 Pi's and omp's extension is tested at three layers, none of which runs the operator's Pi or omp.
 `hide-agent-hooks/src/plugin/tests.rs` writes, judges and removes both files in a fixture `HOME`, does the same for Hermes's and OpenCode's plugins, and takes out the plugin files a build before 1.3.0 wrote for OpenCode, alone and as today's takes their place, while the operator's own stay ([Retired agents](agent-support.md#retired-agents)).
