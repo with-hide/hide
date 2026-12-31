@@ -3734,9 +3734,19 @@ fn stop(home: &Path, state_dir: &Path, bots: bool) -> Result<(), String> {
 /// from an earlier build and is judged by liveness alone. A daemon that has
 /// ended but that its starter has not reaped yet is gone too, although Linux
 /// still lists its start time.
+///
+/// Windows need not say to a process that does not run as administrator when
+/// one that does started. Such a daemon is told by its own answer, which
+/// names its pid, so an ordinary start opens the Hide that still runs rather
+/// than fail beside it on the folder's lock.
 fn still_the_daemon(state: &DaemonState) -> bool {
     match state.pid_started {
-        Some(_) => state.is_proven_running(),
+        Some(_) if state.is_proven_running() => true,
+        Some(_) => {
+            process::start_time(state.pid)
+                .is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
+                && health_of(state, HEALTH_REQUEST).is_ok()
+        }
         None => process::is_alive(state.pid),
     }
 }

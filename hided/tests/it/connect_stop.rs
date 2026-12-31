@@ -457,11 +457,123 @@ fn connect_as_an_ordinary_user(home: &Path, state: &Path, folder: &Path) -> (boo
     )
 }
 
-/// The first Hide of an account runs as administrator, which this test's own
-/// processes do on the Windows runner, and Hide is then opened as usual: while
-/// the first one's daemon still runs, as it does for ten minutes after its
-/// window closed, the start attaches to it, and once it ended the start has a
-/// daemon of its own on the same folder.
+/// Runs `work` with this process making things as one a person ran as
+/// administrator does, and so do the programs it starts: what it makes with
+/// no owner named is the Administrators group's, and what it makes with no
+/// access list named, its processes among them, is open to that group and the
+/// system alone. The Windows runner's own process is elevated and makes
+/// everything its account's.
+#[cfg(windows)]
+fn as_an_elevated_desktop_process<T>(work: impl FnOnce() -> T) -> T {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation,
+        SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL, TOKEN_OWNER, TOKEN_QUERY,
+        TokenDefaultDacl, TokenOwner,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let failed = || std::io::Error::last_os_error();
+    let set = |token: HANDLE, class: i32, value: *const c_void, size: usize| {
+        // SAFETY: `value` points at the structure `class` names, of `size`
+        // bytes, and what it points at outlives the call.
+        let done = unsafe { SetTokenInformation(token, class, value, size as u32) };
+        assert_ne!(done, 0, "{}", failed());
+    };
+    let read = |token: HANDLE, class: i32| {
+        let mut size = 0_u32;
+        // SAFETY: a size query with no buffer.
+        unsafe { GetTokenInformation(token, class, std::ptr::null_mut(), 0, &mut size) };
+        let mut buffer = vec![0_u64; (size as usize).div_ceil(8)];
+        // SAFETY: `buffer` holds at least `size` writable bytes.
+        let done = unsafe {
+            GetTokenInformation(token, class, buffer.as_mut_ptr().cast(), size, &mut size)
+        };
+        assert_ne!(done, 0, "{}", failed());
+        buffer
+    };
+
+    let mut token = std::ptr::null_mut();
+    // SAFETY: the current-process pseudo handle is always valid.
+    let opened = unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_DEFAULT | TOKEN_QUERY,
+            &mut token,
+        )
+    };
+    assert_ne!(opened, 0, "{}", failed());
+    let (owner, dacl) = (read(token, TokenOwner), read(token, TokenDefaultDacl));
+    let text: Vec<u16> = "O:BAD:(A;;GA;;;BA)(A;;GA;;;SY)\0".encode_utf16().collect();
+    let mut descriptor = std::ptr::null_mut();
+    let mut elevated = TOKEN_OWNER {
+        Owner: std::ptr::null_mut(),
+    };
+    let mut open = TOKEN_DEFAULT_DACL {
+        DefaultDacl: std::ptr::null_mut(),
+    };
+    let (mut present, mut defaulted) = (0, 0);
+    // SAFETY: `text` is NUL-terminated, `descriptor` receives a LocalAlloc
+    // buffer freed below, and the owner and the list lie inside it.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            text.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            std::ptr::null_mut(),
+        ) != 0
+            && GetSecurityDescriptorOwner(descriptor, &mut elevated.Owner, &mut defaulted) != 0
+            && GetSecurityDescriptorDacl(
+                descriptor,
+                &mut present,
+                &mut open.DefaultDacl,
+                &mut defaulted,
+            ) != 0
+    };
+    assert!(made, "{}", failed());
+    set(
+        token,
+        TokenOwner,
+        (&raw const elevated).cast(),
+        size_of_val(&elevated),
+    );
+    set(
+        token,
+        TokenDefaultDacl,
+        (&raw const open).cast(),
+        size_of_val(&open),
+    );
+    let done = work();
+    set(
+        token,
+        TokenOwner,
+        owner.as_ptr().cast(),
+        size_of::<TOKEN_OWNER>(),
+    );
+    set(
+        token,
+        TokenDefaultDacl,
+        dacl.as_ptr().cast(),
+        size_of::<TOKEN_DEFAULT_DACL>(),
+    );
+    // SAFETY: the buffer came from the conversion above, the handle is open
+    // and owned here, and neither is used after this.
+    unsafe {
+        LocalFree(descriptor);
+        CloseHandle(token);
+    }
+    done
+}
+
+/// An account's first Hide is run as administrator, and Hide is then opened
+/// as usual: while the first one's daemon still runs, as it does for ten
+/// minutes after its window closed, the start opens that one, which Windows
+/// will not describe to it, and once it ended the start has a daemon of its
+/// own on the folder the first one made.
 #[cfg(windows)]
 #[test]
 fn an_ordinary_start_opens_beside_an_administrators_daemon_and_after_it() {
@@ -473,7 +585,8 @@ fn an_ordinary_start_opens_beside_an_administrators_daemon_and_after_it() {
         home: &home,
         state: &state,
     };
-    let (ok, first) = json(isolated(&home, &state).arg("connect"));
+    let (ok, first) =
+        as_an_elevated_desktop_process(|| json(isolated(&home, &state).arg("connect")));
     assert!(ok, "hide connect failed as administrator: {first}");
 
     let (ok, beside) = connect_as_an_ordinary_user(&home, &state, dir.path());
