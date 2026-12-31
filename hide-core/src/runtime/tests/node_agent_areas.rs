@@ -164,7 +164,7 @@ fn authoritative_final_node_tab_close_keeps_its_page_and_drops_its_bookmark() {
         device_catalog::DeviceFacts {
             facts: std::collections::BTreeMap::from([(
                 t.main.clone(),
-                device_catalog::Fact::Known(hide_project::facts(Path::new(&t.main)).unwrap()),
+                super::device_catalog::helper_fact(&t.main),
             )]),
             ..Default::default()
         },

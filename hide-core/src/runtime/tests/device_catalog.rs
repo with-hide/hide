@@ -112,16 +112,18 @@ pub(super) fn session(workspaces: Vec<WorkspaceSnapshot>) -> RemoteSessionSnapsh
     }
 }
 
+/// What the device's helper answers for the folder `path`, its roots
+/// spelled as it sends them.
+pub(super) fn helper_fact(path: &str) -> Fact {
+    let facts = hide_project::facts(Path::new(path)).unwrap();
+    Fact::Known(hide_host::catalog::wire_facts(facts))
+}
+
 fn answered(paths: &[&str]) -> DeviceFacts {
     DeviceFacts {
         facts: paths
             .iter()
-            .map(|path| {
-                (
-                    (*path).to_owned(),
-                    Fact::Known(hide_project::facts(Path::new(path)).unwrap()),
-                )
-            })
+            .map(|path| ((*path).to_owned(), helper_fact(path)))
             .collect(),
         ..DeviceFacts::default()
     }
@@ -1723,10 +1725,7 @@ fn a_registration_terminal_waits_for_the_helper_to_confirm_the_folder() {
             "nothing is sent for an unconfirmed folder"
         );
         let answers = match failure {
-            None => vec![(
-                path.clone(),
-                Fact::Known(hide_project::facts(Path::new(path)).unwrap()),
-            )],
+            None => vec![(path.clone(), helper_fact(path))],
             Some(_) => Vec::new(),
         };
         runtime.ingest_device_facts(TARGET, generation, answers, failure.map(str::to_owned));
@@ -1764,10 +1763,7 @@ fn a_project_registered_before_the_devices_first_session_opens_its_terminal_once
                 .entry(TARGET.to_owned())
                 .or_default()
                 .facts
-                .insert(
-                    t.other.clone(),
-                    Fact::Known(hide_project::facts(Path::new(&t.other)).unwrap()),
-                );
+                .insert(t.other.clone(), helper_fact(&t.other));
         }
 
         assert!(register_on_device(&mut runtime, &t.other));
