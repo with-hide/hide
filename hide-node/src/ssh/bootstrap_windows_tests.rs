@@ -421,6 +421,27 @@ fn every_login_shell_of_a_windows_sshd_reaches_the_powershell_script() {
     }
 }
 
+/// Who owns each of `paths`: the account this test runs as, or the SID of
+/// whom Windows names instead.
+fn owners(paths: &[&Path]) -> Vec<String> {
+    let listed: Vec<_> = paths
+        .iter()
+        .map(|path| format!("'{}'", path.display()))
+        .collect();
+    let script = format!(
+        "$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; foreach ($path in {}) {{ $owner = (Get-Item -LiteralPath $path).GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value; if ($owner -eq $me) {{ 'the account' }} else {{ $owner }} }}",
+        listed.join(", ")
+    );
+    let output = std::process::Command::new(system32(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
 /// B23: the install sends each file once into a folder only the account can
 /// use, reuses what the device holds whole, and sends again only what is
 /// missing or damaged.
@@ -458,6 +479,10 @@ fn an_install_sends_only_what_the_device_does_not_hold_whole() {
         "the install folder is the account's alone"
     );
     assert!(hide_platform::fs::private::is_private(&helper).unwrap());
+    // The test runs elevated, as an administrator's SSH session does, and
+    // Windows gives what that makes to the administrators unless the script
+    // names an owner; a Hide opened there as usual would refuse the folder.
+    assert_eq!(owners(&[&root, &helper]), ["the account"; 2]);
 
     let again = install_once();
     assert!(!again.fresh);
