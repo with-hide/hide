@@ -152,14 +152,15 @@ test("a terminal on Windows is drawn in Consolas and Malgun Gothic with the shel
     await expect.poll(() => page.evaluate((id) => window.__hideProbe!.paneText(id), paneId)).toContain("|HANGUL");
     await painted(page);
     await screenshot(page, "terminal-fonts-windows-ko");
+    // The browser names the fonts of a node's own text, which the terminal's rows hold in spans.
+    await view.locator(".xterm-rows > div", { hasText: "|HANGUL" }).last().evaluate((row) => row.setAttribute("data-fonts-of", ""));
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("DOM.enable");
     await cdp.send("CSS.enable");
     const { root } = await cdp.send("DOM.getDocument");
-    const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: `[data-pane-view="${paneId}"] .xterm-rows` });
-    expect(nodeId, await view.innerText()).toBeGreaterThan(0);
-    const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
-    const names = fonts.map((font) => font.familyName);
+    const { nodeIds } = await cdp.send("DOM.querySelectorAll", { nodeId: root.nodeId, selector: "[data-fonts-of] span" });
+    const drawn = await Promise.all(nodeIds.map((nodeId) => cdp.send("CSS.getPlatformFontsForNode", { nodeId })));
+    const names = drawn.flatMap(({ fonts }) => fonts.map((font) => font.familyName));
     expect(names).toEqual(expect.arrayContaining(["Consolas", "Malgun Gothic"]));
     expect(names).not.toContain("GulimChe");
   } finally {
