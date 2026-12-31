@@ -38,6 +38,6 @@
   },
   "dependencies": {
     "electron-updater": "6.8.10",
-    "ws": "^8.23.3"
+    "ws": "^8.23.4"
   }
 }
