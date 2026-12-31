@@ -331,6 +331,32 @@ mod tests {
         );
     }
 
+    /// The child asks again before any pass read it at work: its turn stands
+    /// in another ask, so it is another block, which its parent hears of too.
+    #[test]
+    fn a_second_ask_no_pass_saw_begin_is_another_block() {
+        let asking = |since: u64| {
+            let mut row = child("w1:p2", "blocked", 1, Some("s"));
+            row.turn.since_unix_ms = since;
+            row
+        };
+        let mut blocks = BlockedChildren::default();
+        assert_eq!(
+            pass(&mut blocks, asking(100), 110),
+            (Some(100), Some("w1:p2:100".into()))
+        );
+        blocks.told.insert("w1:p2".into(), "w1:p2:100".into());
+        assert_eq!(
+            pass(&mut blocks, asking(100), 200),
+            (Some(100), None),
+            "the ask its parent was told of"
+        );
+        assert_eq!(
+            pass(&mut blocks, asking(300), 310),
+            (Some(300), Some("w1:p2:300".into()))
+        );
+    }
+
     /// A pane still being restored (sequence 0, an unknown state, no session
     /// named yet, its lineage not given back yet) keeps its block, on this
     /// machine and on a device alike; only another known session in the pane

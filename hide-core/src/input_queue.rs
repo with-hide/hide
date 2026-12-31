@@ -1072,6 +1072,23 @@ mod tests {
             .collect()
     }
 
+    /// A line an older Hide saved is dated by its engine's count of states and
+    /// not by when the turn came to stand: the interruption the agent rested in
+    /// already does not pause it, and one after it does.
+    #[test]
+    fn a_line_an_older_hide_saved_is_not_paused_by_what_came_before_it() {
+        const RESTED: u64 = 1_798_700_000_000;
+        let mut queues = Queues::default();
+        push(&mut queues, "이어서 해줘").unwrap();
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&encode(&queues).unwrap()).unwrap();
+        file["queues"]["panes"][PANE]["baseline_seq"] = 41.into();
+        let mut queues = decode(file.to_string().as_bytes()).unwrap();
+        assert!(!queues.follow(PANE, Some("claude"), Some(RESTED)));
+        assert!(!queues.follow(PANE, Some("claude"), Some(RESTED)));
+        assert!(queues.follow(PANE, Some("claude"), Some(RESTED + 60_000)));
+    }
+
     /// B1, B2, B19, D-09, D-23: words wait behind a working agent and behind
     /// a line still waiting; an agent at rest or asking takes them now; a
     /// paused line holds nothing back from an agent at rest.

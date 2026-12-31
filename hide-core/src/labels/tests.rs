@@ -8355,3 +8355,92 @@ fn what_is_typed_into_a_running_turn_takes_no_answer_from_the_request() {
         assert_eq!(head, Some("다 만들었습니다"), "{words}");
     }
 }
+
+/// A turn that ends while Hide AI cannot be asked is judged once it can, and
+/// the question it ended on is in the session's record as any other is.
+#[test]
+fn an_end_judged_once_hide_ai_is_back_is_in_the_sessions_record() {
+    use crate::links::ledger::{LedgerAnswer, LedgerCall};
+    let question = "A와 B 중 어느 쪽으로 할까요?";
+    for outage in [false, true] {
+        let limits = Arc::new(hide_ai::UsageLimits::new());
+        let used = |percent| {
+            let reading = hide_ai::UsageReading {
+                used_percent: percent,
+                resets_at_unix_ms: None,
+            };
+            let item = hide_ai::Item::agent(ProviderId::CLAUDE);
+            limits.set(
+                hide_ai::UsageLimit::Percent(90),
+                &std::collections::BTreeMap::from([(item, reading)]),
+            );
+        };
+        used(if outage { 95.0 } else { 0.0 });
+        let harness = Harness::with_usage_gate(Some(Arc::clone(&limits)));
+        harness.respond(json!({
+            "goal": "배포 방법 결정 작업", "goal_update": "replace", "line": question,
+            "end": "question",
+            "work": {"missed": [{"kind": "ask", "text": question, "same_as": null,
+                "quote": question, "ask_type": "decision", "addressed_to": "operator"}],
+                "resolved": []},
+        }));
+        let (client, _links) = harness.links();
+        let (mut worker, woken) = harness.spawn_with_ledger(
+            harness.store(),
+            LOCAL_TARGET,
+            "local.sock",
+            harness.counting_source(),
+            Arc::new(Mutex::new(Some(client.clone()))),
+        );
+        let path = later_session(
+            &harness,
+            &[("user", "배포 방법을 정해줘"), ("assistant", question)],
+        );
+        let rests = agent(&path, "idle", 3);
+        observe(&mut worker, &rests);
+        let mut now = Instant::now();
+        if outage {
+            let deadline = now + Duration::from_secs(20);
+            loop {
+                let (_, logged) = crate::diagnostics::capture(|| {
+                    let _ = woken.recv_timeout(Duration::from_millis(50));
+                    now += Duration::from_millis(500);
+                    worker.drain(now, unix_now_ms());
+                    worker.tick(now);
+                });
+                let refused = "analysis.provider_unavailable";
+                if logged.iter().any(|entry| entry["kind"] == refused) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "the call was not refused");
+            }
+            used(0.0);
+            now += Duration::from_secs(600);
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while shown(&worker, &rests).is_none_or(|label| !label.question) {
+            assert!(
+                Instant::now() < deadline,
+                "the end was not judged: {outage}"
+            );
+            let _ = woken.recv_timeout(Duration::from_millis(50));
+            now += Duration::from_millis(500);
+            worker.drain(now, unix_now_ms());
+            worker.tick(now);
+        }
+        // The links worker writes on its own thread.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let asks = loop {
+            let read = client.call(LedgerCall::Record(claude_session("native-a")));
+            let Ok(LedgerAnswer::Record(record)) = read else {
+                panic!("{read:?}");
+            };
+            let asks: Vec<_> = record.asks.into_iter().map(|ask| ask.text).collect();
+            if !asks.is_empty() || Instant::now() >= deadline {
+                break asks;
+            }
+            let _ = woken.recv_timeout(Duration::from_millis(50));
+        };
+        assert_eq!(asks, [question], "Hide AI was away: {outage}");
+    }
+}
