@@ -109,6 +109,45 @@ fn another_stopped_observation_keeps_the_same_turns_question() {
     assert_eq!(sent[0].state, push::NoticeState::NeedsYou);
 }
 
+/// A new agent's session is read, and its end asked about, before its screen
+/// is: the first reading, under the date it was listed with (`Turns::lay`),
+/// keeps that judgment and asks for no second.
+#[test]
+fn an_end_judged_before_a_new_agents_screen_is_read_is_judged_once() {
+    let harness = Harness::new();
+    let (mut worker, woken, _) = harness.worker(harness.store());
+    let path = harness.session(
+        "new",
+        "native-new",
+        &[
+            ("user", "검증해줘"),
+            ("assistant", "어떤 방법으로 진행할까요?"),
+        ],
+    );
+    harness.backend.hold();
+    harness
+        .backend
+        .answer("알림 검증 작업", "question", "진행 방법을 골라주세요");
+    let read = agent(&path, "idle", 1);
+    let listed = ObservedAgent {
+        status: crate::agent_state::agent_turn::Screen::reported(None),
+        state_change_seq: 0,
+        turn: TurnStands {
+            phase: TurnPhase::Unknown,
+            ..read.turn
+        },
+        ..read.clone()
+    };
+    observe(&mut worker, &listed);
+    drain_until(&mut worker, &woken, |_| harness.backend.calls() == 1);
+    observe(&mut worker, &read);
+    harness.backend.release();
+    settle_with_ticks(&mut worker, &woken);
+    let shown = projection(&worker, &read);
+    assert_eq!(shown.agents().next().unwrap().group, "needs_you");
+    assert_eq!(harness.backend.calls(), 1);
+}
+
 /// The agent comes to rest again while Hide AI still judges its end, having
 /// worked in between or not, and wrote nothing more: what was judged under the
 /// rest before is not laid on this one, which is judged in its turn and rings
