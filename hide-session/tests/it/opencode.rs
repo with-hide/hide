@@ -214,7 +214,7 @@ fn said(answer: &LabelTranscript, kind: LabelEventKind) -> Vec<&str> {
     answer
         .events
         .iter()
-        .filter(|event| event.kind == kind)
+        .filter(|event| event.kind == kind && !event.begins_own_turn())
         .map(|event| event.text.as_str())
         .collect()
 }
@@ -309,6 +309,8 @@ fn a_session_reads_as_what_the_operator_and_the_agent_said_under_its_title() {
         ],
         "the notice of the subagent's end is OpenCode's, not the operator's"
     );
+    let own = read.events.iter().filter(|event| event.begins_own_turn());
+    assert_eq!(own.count(), 1, "that notice woke the agent for one turn");
     assert_eq!(
         said(&read, LabelEventKind::Assistant),
         [
