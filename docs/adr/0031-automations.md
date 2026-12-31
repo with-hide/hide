@@ -24,6 +24,8 @@ The clock is the local coordinator's tick (about 250 ms, wall-clock milliseconds
 The machine's zone is read again on a worker every minute, and a changed zone moves every next time.
 Times that passed while the core was off (the first tick) or the machine slept (a gap over 60 s), or one noticed more than two minutes late, become one missed line and one run (D-15).
 Runs are followed at most once a second.
+The clock stands still, no time taken and no attempt started, while the machine is up for a moment of its own in the middle of a sleep (`hide_platform::power::awake_for_user`, asked on each tick): macOS wakes a sleeping Mac for seconds at a time, and an agent started then was cut by the next sleep, stood at work for hours and failed.
+The times that came are then the ones missed asleep, and run once when the machine wakes for its user; a machine that cannot say which it is runs them, with one diagnostic (`automation.awake_unread`).
 
 One run goes at a time: a time that comes while the automation's run is starting or running is a skipped line (D-14), and a finished run whose terminal is still open does not hold the next time, whatever its agent left running there.
 Times skipped in a row for the same reason (the run still going, or the same agent at its limit) are one line with their count and first and last time (`Automation::skip`; the record's `count` and `last_unix_ms`), as the missed times are, so a five-minute schedule's skips do not push the runs and their answers out of the 50 records; a run or a missed line between starts a new line.

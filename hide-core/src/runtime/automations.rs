@@ -163,6 +163,18 @@ impl Default for StartWork {
     }
 }
 
+/// Whether this machine is awake for its user
+/// (`hide_platform::power::awake_for_user`); a test hands in its own.
+pub(crate) type Awake = Box<dyn Fn() -> std::io::Result<bool> + Send + Sync>;
+
+struct AwakeRead(Awake);
+
+impl Default for AwakeRead {
+    fn default() -> Self {
+        Self(Box::new(hide_platform::power::awake_for_user))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct AutomationsRuntime {
     book: Stored,
@@ -193,6 +205,9 @@ pub(crate) struct AutomationsRuntime {
     /// The paths of this machine's automation folders, which no list shows.
     unlisted: HashSet<String>,
     last_tick_unix_ms: Option<u64>,
+    awake: AwakeRead,
+    /// Whether the last read of `awake` failed, so a failure is logged once.
+    awake_unread: bool,
     next_drive_unix_ms: u64,
     start: StartWork,
     /// Starts on a worker now, by run or opening.
@@ -455,6 +470,12 @@ impl Runtime {
         self.automations.start = StartWork(start);
     }
 
+    /// What a test says of the machine being awake, which no test can move.
+    #[cfg(test)]
+    pub(super) fn set_automation_awake(&mut self, awake: Awake) {
+        self.automations.awake = AwakeRead(awake);
+    }
+
     /// The closes the book holds, as a test reads them.
     #[cfg(test)]
     pub(super) fn automation_cleanups(&self) -> Vec<crate::automations::Cleanup> {
@@ -597,7 +618,10 @@ impl Runtime {
 
     /// The clock (D-15, B12): run on the local coordinator's tick. A time
     /// that came is taken once; the runs and the closes they left are
-    /// followed at most once a second.
+    /// followed at most once a second. It stands still while the machine is
+    /// up for a moment of its own in the middle of a sleep, as it does in the
+    /// sleep: an agent started then is cut by the next one before it can
+    /// answer. The times that came are the ones missed asleep.
     pub(crate) fn tick_automations(&mut self, now: u64) -> bool {
         if self.automations.store.is_none()
             || self.live.is_none()
@@ -605,6 +629,9 @@ impl Runtime {
                 && self.automations.book.cleanups.is_empty())
         {
             self.automations.last_tick_unix_ms = Some(now);
+            return false;
+        }
+        if !self.awake_for_automations() {
             return false;
         }
         let notice = match self.automations.last_tick_unix_ms {
@@ -643,6 +670,23 @@ impl Runtime {
             changed |= self.sync_viewed_panes();
         }
         changed
+    }
+
+    /// Whether the machine is awake for its user. One that cannot say runs
+    /// its automations, and the log says so once.
+    fn awake_for_automations(&mut self) -> bool {
+        let read = (self.automations.awake.0)();
+        let unread = read.is_err();
+        if let Err(error) = &read
+            && !self.automations.awake_unread
+        {
+            crate::diagnostic!(json!({
+                "component": "automations", "kind": "automation.awake_unread",
+                "message": error.to_string(),
+            }));
+        }
+        self.automations.awake_unread = unread;
+        read.unwrap_or(true)
     }
 
     /// The panes of the runs a window shows in the automation screen: on

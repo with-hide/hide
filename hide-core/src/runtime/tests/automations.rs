@@ -1377,6 +1377,63 @@ fn a_question_the_agent_put_up_holds_the_run_until_it_is_answered() {
     assert_eq!(harness.records(&id)[1]["state"], "succeeded");
 }
 
+/// A Mac asleep is up for seconds at a time on its own: a time that comes
+/// due then starts nothing, however often it looks, and runs once as a
+/// missed time when the machine wakes for its user.
+#[test]
+fn a_time_due_in_a_moment_awake_mid_sleep_waits_for_the_users_wake() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let awake = Arc::new(AtomicBool::new(true));
+    let read = Arc::clone(&awake);
+    harness
+        .runtime
+        .lock()
+        .unwrap()
+        .set_automation_awake(Box::new(move || Ok(read.load(Ordering::SeqCst))));
+    let id = harness
+        .call(json!({
+            "call": "add", "name": "Issues", "task": "Sort the new issues",
+            "schedule": {"kind": "daily", "time": later()}, "agent": {"kind": "claude"},
+            "folder": REPO,
+        }))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    harness.tick(1);
+
+    harness.next_time_in_a_moment(&id);
+    awake.store(false, Ordering::SeqCst);
+    harness.tick(3600);
+    harness.tick(1);
+    harness.tick(1200);
+    assert!(harness.asked().is_empty());
+    assert!(harness.records(&id).is_empty());
+
+    awake.store(true, Ordering::SeqCst);
+    harness.tick(2);
+    assert_eq!(harness.asked(), [intent(&id, 1, 1)]);
+    let records = harness.records(&id);
+    assert_eq!(records.len(), 2);
+    assert_eq!(
+        (&records[0]["trigger"], &records[1]["reason"]),
+        (&json!("missed"), &json!("asleep"))
+    );
+}
+
+/// A machine that cannot say whether it is awake for its user runs its
+/// automations.
+#[test]
+fn a_machine_that_cannot_say_it_is_awake_runs_its_automations() {
+    let state = tempfile::tempdir().unwrap();
+    let mut runtime = automations_runtime(&state);
+    runtime.set_automation_awake(Box::new(|| Err(std::io::ErrorKind::NotFound.into())));
+    let (id, due) = add(&mut runtime, "Issues");
+    runtime.tick_automations(due + 1_000);
+    assert_eq!(records(&mut runtime, &id)[0]["trigger"], "scheduled");
+}
+
 /// with-hide/hide#3854: what a finished turn left running, a command, a
 /// subagent or a letter's reply, never holds the run. Its terminal waits for
 /// it, and what the agent says once it is done is the run's answer.
