@@ -209,6 +209,7 @@ mod remote_spawn;
 mod remote_views;
 #[path = "tests/repository_clone.rs"]
 mod repository_clone;
+mod saved_line;
 #[path = "tests/session_archive.rs"]
 mod session_archive;
 #[path = "tests/session_names.rs"]
