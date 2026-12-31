@@ -72,7 +72,7 @@ use std::path::Path;
 
 use cap_std::fs::{Dir, OpenOptions};
 use hide_platform::fs::lock::{self, Mode, Waited};
-use hide_platform::fs::permissions::{Permissions, account_can_replace};
+use hide_platform::fs::permissions::{Permissions, WHY_NOT_REPLACED, account_can_replace};
 use hide_platform::fs::{atomic, identity};
 
 use crate::document::{MAX_EDITABLE_BYTES, read_bounded, revision_of};
@@ -447,7 +447,7 @@ fn inspect_target(parent: &Dir, name: &OsStr) -> HostResult<Target> {
     if !account_can_replace(&file).map_err(inspect)? {
         return Err(HostError::new(
             ErrorCode::PermissionDenied,
-            "The file belongs to another user, and this account may not save over it; the draft was preserved",
+            format!("The file {WHY_NOT_REPLACED}; the draft was preserved"),
         ));
     }
     Ok(Target { permissions })

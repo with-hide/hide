@@ -23,8 +23,16 @@ fn powershell(script: &str) -> String {
     said
 }
 
+/// Sets `$key` to where the shell keeps a drive's Recycle Bin settings.
+fn bin_key(letter: char) -> String {
+    format!(
+        "$key = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\' + [regex]::Match((Get-Volume -DriveLetter {letter}).UniqueId, '\\{{.*\\}}').Value"
+    )
+}
+
 /// A new drive `letter` in the file system `system`.
 struct Drive {
+    letter: char,
     image: PathBuf,
     root: PathBuf,
     _folder: tempfile::TempDir,
@@ -44,6 +52,7 @@ impl Drive {
         )
         .unwrap();
         let drive = Self {
+            letter,
             image,
             root: PathBuf::from(format!("{letter}:\\")),
             _folder: folder,
@@ -59,9 +68,10 @@ impl Drive {
 impl Drop for Drive {
     fn drop(&mut self) {
         let _ = Command::new("powershell.exe")
-            .args(["-NoProfile", "-Command"])
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
             .arg(format!(
-                "Dismount-DiskImage -ImagePath '{}'",
+                "{}; Remove-Item -Path $key -ErrorAction SilentlyContinue; Dismount-DiskImage -ImagePath '{}'",
+                bin_key(self.letter),
                 self.image.display()
             ))
             .output();
@@ -151,4 +161,49 @@ fn a_project_on_a_dev_drive_opens_saves_moves_and_comes_back_from_the_recycle_bi
 #[test]
 fn a_project_on_a_second_drive_opens_saves_moves_and_comes_back_from_the_recycle_bin() {
     a_project_works_on("NTFS", 'S');
+}
+
+/// The shell deletes a file its Recycle Bin is too small for and reports
+/// success, so nothing but the file itself can say what became of it.
+#[test]
+fn an_item_larger_than_the_recycle_bin_holds_stays() {
+    let drive = Drive::new("NTFS", 'N');
+    // One megabyte, as the Recycle Bin's own properties set it for a drive.
+    powershell(&format!(
+        "{}; New-Item -Path $key -Force | Out-Null; New-ItemProperty -Path $key -Name MaxCapacity -Value 1 -PropertyType DWord | Out-Null; New-ItemProperty -Path $key -Name NukeOnDelete -Value 0 -PropertyType DWord | Out-Null",
+        bin_key('N')
+    ));
+    let checkout = drive.root.join("project");
+    fs::create_dir_all(checkout.join("folder")).unwrap();
+    let large = vec![7_u8; 3 << 20];
+    fs::write(checkout.join("large.bin"), &large).unwrap();
+    fs::write(checkout.join("folder").join("large.bin"), &large).unwrap();
+    fs::write(checkout.join("small.txt"), "small").unwrap();
+    let mut read_only = fs::metadata(checkout.join("small.txt"))
+        .unwrap()
+        .permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(checkout.join("small.txt"), read_only).unwrap();
+    let root = Root::open(&checkout).unwrap();
+
+    for name in ["large.bin", "folder"] {
+        let confirmed = inode_of(&root, "", name);
+        let refused = trash(&root, Path::new(name), Some(confirmed)).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Unsupported, "{refused:?}");
+        assert_eq!(inode_of(&root, "", name), confirmed);
+    }
+    assert_eq!(fs::read(checkout.join("large.bin")).unwrap(), large);
+    assert_eq!(
+        fs::read(checkout.join("folder").join("large.bin")).unwrap(),
+        large
+    );
+
+    // One it does hold goes, and no second name stays beside it.
+    trash(&root, Path::new("small.txt"), None).unwrap();
+    let mut left: Vec<_> = fs::read_dir(&checkout)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["folder", "large.bin"]);
 }

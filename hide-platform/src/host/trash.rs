@@ -8,7 +8,7 @@
 //! no such hold, and the Windows shell refuses an item anyone holds. So what
 //! the Trash holds afterwards is looked at again, and an item other than the
 //! one the caller checked goes back to its place. Nothing is ever deleted: a
-//! volume with no Trash refuses, and the item stays.
+//! volume whose Trash cannot keep an item refuses, and the item stays.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -28,17 +28,21 @@ pub enum Trashed {
     /// Another item had taken its name. That one is at its place again, and
     /// nothing is in the Trash.
     Replaced,
-    /// The Trash holds an item that could not be told to be the checked one,
-    /// or put back at its place: where it is, and why.
+    /// The system took an item that could not be found again, told to be the
+    /// checked one or put back at its place: what is known of it.
     Unsettled(String),
 }
 
-/// An item as the Trash keeps it.
-struct Kept {
-    item: PathBuf,
-    /// The file beside it that says where Restore puts it, where the system
-    /// keeps one.
-    note: Option<PathBuf>,
+/// What the system did with an item it did not refuse.
+enum Taken {
+    Kept {
+        item: PathBuf,
+        /// The file beside it that says where Restore puts it, where the
+        /// system keeps one.
+        note: Option<PathBuf>,
+    },
+    /// It is not where the Trash keeps things: what is known of it.
+    Unsettled(String),
 }
 
 /// Moves the entry `name` of the open folder `parent` to the system's Trash
@@ -55,7 +59,9 @@ pub fn trash(parent: &impl Handle, name: &OsStr, checked: FileId) -> io::Result<
 /// One item, wherever it is moved to. Its number names it on macOS and Linux;
 /// on Windows it is kept open, for exFAT numbers a file by the place of its
 /// entry, which a move changes. The handle asks no access, so it refuses
-/// nobody the item.
+/// nobody the item. macOS has no such handle: an open there needs the right
+/// to read. So an empty file on a FAT32 volume, the one item macOS numbers
+/// again as it moves, is taken for another one, and goes back to its place.
 struct Item {
     #[cfg(unix)]
     id: FileId,
@@ -82,33 +88,44 @@ impl Item {
 }
 
 fn hand_over(place: &Path, checked: &Item) -> io::Result<Trashed> {
-    let kept = sys::trash(place)?;
-    let settled = identity::file_id_nofollow(&kept.item)
+    let (item, note) = match sys::trash(place)? {
+        Taken::Kept { item, note } => (item, note),
+        Taken::Unsettled(why) => return Ok(Trashed::Unsettled(why)),
+    };
+    let settled = identity::file_id_nofollow(&item)
         .and_then(|held| Ok(held == checked.id()?))
         .and_then(|same| {
             if !same {
-                atomic::rename_no_replace_path(&kept.item, place)?;
+                atomic::rename_no_replace_path(&item, place)?;
             }
             Ok(same)
         });
     Ok(match settled {
         Ok(true) => Trashed::Moved,
         Ok(false) => {
-            if let Some(Err(error)) = kept.note.map(fs::remove_file) {
-                // The item is back; the Trash shows a name that holds nothing.
-                crate::diagnostic!(serde_json::json!({
-                    "component": "platform",
-                    "kind": "platform.trash_note_left",
-                    "message": error.to_string(),
-                }));
+            // The item is back; the Trash shows a name that holds nothing.
+            if let Some(note) = note {
+                remove(&note);
             }
             Trashed::Replaced
         }
         Err(error) => Trashed::Unsettled(format!(
             "the Trash holds an item as {}, which could not be checked or put back: {error}",
-            kept.item.display()
+            item.display()
         )),
     })
+}
+
+/// Removes a file of this module's own that nothing needs any more. One that
+/// stays harms nothing and changes no answer, so the log alone says it.
+fn remove(path: &Path) {
+    if let Err(error) = fs::remove_file(path) {
+        crate::diagnostic!(serde_json::json!({
+            "component": "platform",
+            "kind": "platform.trash_file_left",
+            "message": error.to_string(),
+        }));
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -118,12 +135,12 @@ mod sys {
 
     use objc2_foundation::{NSFileManager, NSString, NSURL};
 
-    use super::Kept;
+    use super::Taken;
 
     /// `NSFileManager`, not Finder: Finder's route runs `osascript` and asks
     /// for Automation permission on first use, which an SSH session cannot
     /// answer. It records the item's place for Finder's Put Back all the same.
-    pub(super) fn trash(place: &Path) -> io::Result<Kept> {
+    pub(super) fn trash(place: &Path) -> io::Result<Taken> {
         let path = place
             .to_str()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "its name is not text"))?;
@@ -132,12 +149,12 @@ mod sys {
         NSFileManager::defaultManager()
             .trashItemAtURL_resultingItemURL_error(&url, Some(&mut kept))
             .map_err(|error| io::Error::other(error.localizedDescription().to_string()))?;
-        let item = kept
-            .and_then(|url| url.path())
-            .ok_or_else(|| io::Error::other("the Trash did not say where it is"))?;
-        Ok(Kept {
-            item: PathBuf::from(item.to_string()),
-            note: None,
+        Ok(match kept.and_then(|url| url.path()) {
+            Some(item) => Taken::Kept {
+                item: PathBuf::from(item.to_string()),
+                note: None,
+            },
+            None => Taken::Unsettled("the Trash took it and did not say where it is".to_owned()),
         })
     }
 }
@@ -151,7 +168,7 @@ mod sys {
 
     use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
 
-    use super::Kept;
+    use super::Taken;
     use crate::fs::{atomic, identity, private};
 
     /// What a path keeps as it is written in a note.
@@ -164,7 +181,7 @@ mod sys {
 
     /// The freedesktop trash (its specification 1.0): the item goes into
     /// `files` by a rename, under a free name its note in `info` reserves.
-    pub(super) fn trash(place: &Path) -> io::Result<Kept> {
+    pub(super) fn trash(place: &Path) -> io::Result<Taken> {
         let name = place
             .file_name()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "it has no name"))?;
@@ -195,7 +212,7 @@ mod sys {
                 .write_all(text.as_bytes())
                 .and_then(|()| atomic::rename_no_replace_path(place, &item));
             let Err(error) = moved else {
-                return Ok(Kept {
+                return Ok(Taken::Kept {
                     item,
                     note: Some(note),
                 });
@@ -258,6 +275,7 @@ mod sys {
 #[cfg(windows)]
 mod sys {
     use std::cell::RefCell;
+    use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
@@ -274,8 +292,9 @@ mod sys {
     };
     use windows_core::{HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
 
-    use super::Kept;
-    use crate::fs::identity::short_verbatim;
+    use super::Taken;
+    use crate::fs::atomic;
+    use crate::fs::identity::{self, short_verbatim};
 
     /// COM on this thread for as long as it lives.
     struct Com;
@@ -302,9 +321,9 @@ mod sys {
 
     #[allow(non_snake_case)]
     impl IFileOperationProgressSink_Impl for Watch_Impl {
-        /// The shell deletes for good what it cannot recycle, and says so only
-        /// here: a network share, a drive or an account with no Recycle Bin,
-        /// an item larger than it holds.
+        /// The shell deletes for good what it cannot recycle, and says so
+        /// here for a network share, a drive whose Recycle Bin is turned off,
+        /// and a folder larger than the Recycle Bin holds.
         fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> Result<()> {
             if flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
                 return Err(E_ABORT.into());
@@ -434,32 +453,81 @@ mod sys {
         }
     }
 
-    pub(super) fn trash(place: &Path) -> io::Result<Kept> {
+    pub(super) fn trash(place: &Path) -> io::Result<Taken> {
         // The shell reads no `\\?\` path.
         let name = place
             .to_str()
             .and_then(short_verbatim)
             .map_or_else(|| HSTRING::from(place), HSTRING::from);
-        let kept = Rc::new(RefCell::new(None));
         let _com = Com::new()?;
+        // A folder the Recycle Bin is too small for comes back to
+        // `PreDeleteItem` as one to delete, which refuses it. A file does
+        // not: the shell deletes it and says it succeeded. So a file has a
+        // second name while the shell has it, to come back by.
+        let second = if fs::symlink_metadata(place)?.is_file() {
+            Some(second_name(place)?)
+        } else {
+            None
+        };
+        let kept = Rc::new(RefCell::new(None));
         // SAFETY: calls on interfaces this thread made in its own apartment,
         // with arguments that outlive them.
-        unsafe { recycle(&name, Watch(kept.clone()).into()) }.map_err(|error| {
-            io::Error::other(if error.code() == E_ABORT {
-                "no Recycle Bin of its drive can keep it".to_owned()
-            } else {
+        let answer = unsafe { recycle(&name, Watch(kept.clone()).into()) };
+        if let Some(item) = kept.take() {
+            if let Some(second) = &second {
+                super::remove(second);
+            }
+            // `$RNAME` is the item and `$INAME` its note.
+            let note = item
+                .file_name()
+                .and_then(|name| name.to_str()?.strip_prefix("$R"))
+                .map(|name| item.with_file_name(format!("$I{name}")));
+            return Ok(Taken::Kept { item, note });
+        }
+        if let Some(second) = &second {
+            // Only while its place names the same file is the second name
+            // one too many: another program may have taken an empty place.
+            let still = identity::file_id_nofollow(place)
+                .is_ok_and(|id| identity::file_id_nofollow(second).is_ok_and(|kept| kept == id));
+            if !still {
+                return match atomic::rename_no_replace_path(second, place) {
+                    Ok(()) => Err(io::Error::other(
+                        "the Recycle Bin of its drive is too small to keep it",
+                    )),
+                    Err(error) => Ok(Taken::Unsettled(format!(
+                        "the Recycle Bin did not keep it; it is beside its place as {} ({error})",
+                        second.display()
+                    ))),
+                };
+            }
+            super::remove(second);
+        } else if fs::symlink_metadata(place)
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            return Ok(Taken::Unsettled(
+                "the shell took it and did not say where it is".to_owned(),
+            ));
+        }
+        Err(io::Error::other(match answer {
+            Err(error) if error.code() != E_ABORT => {
                 format!("the shell answered {:#010x}", error.code().0)
-            })
+            }
+            _ => "no Recycle Bin of its drive can keep it".to_owned(),
+        }))
+    }
+
+    /// Another name for the file `place`, beside it. A file system without
+    /// hard links (exFAT, FAT32) refuses, and the file stays.
+    fn second_name(place: &Path) -> io::Result<PathBuf> {
+        let name = place.file_name().unwrap_or(place.as_os_str());
+        let second = place.with_file_name(crate::fs::temporary_name(name, "hide-trash"));
+        fs::hard_link(place, &second).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("it could not be kept safe from a Recycle Bin that deletes: {error}"),
+            )
         })?;
-        let item: PathBuf = kept
-            .take()
-            .ok_or_else(|| io::Error::other("the shell did not say where it is kept"))?;
-        // `$RNAME` is the item and `$INAME` its note.
-        let note = item
-            .file_name()
-            .and_then(|name| name.to_str()?.strip_prefix("$R"))
-            .map(|name| item.with_file_name(format!("$I{name}")));
-        Ok(Kept { item, note })
+        Ok(second)
     }
 }
 

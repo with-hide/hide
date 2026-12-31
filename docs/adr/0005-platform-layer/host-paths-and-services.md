@@ -56,8 +56,14 @@ The item goes from its own place and through no staging folder, because the path
 A system takes a path, so another item could come to stand there between the check and the move (PRD S5.5 B17, B18), and nothing can keep it out: macOS and Linux hold no item for one program, and the Windows shell refuses an item held without delete sharing, whether the hold lasts through its move or is let go as it takes the item (`COPYENGINE_E_SHARING_VIOLATION_SRC` and `_DEST`, measured on NTFS, ReFS and exFAT on the Windows runner, 2026-12-31).
 So on every system what the Trash then holds is compared with the checked item, and another item goes back to its place with the change refused: an item the operator did not confirm can be in the Trash for a moment and never stays there.
 On Windows the checked item is known by a handle that refuses nobody anything, and not by a number noted before, because exFAT numbers a file by the place of its entry, which a move changes.
-Nothing is deleted for good: a volume with no Trash refuses and the item stays, which on Windows is asked of the shell as it takes the item (`TSF_DELETE_RECYCLE_IF_POSSIBLE`), since it would otherwise delete what it cannot recycle, such as an item on a network share.
-`hide-platform/tests/it/host.rs` restores an item on Windows and Linux through a reader of its own, and `hide-host/tests/it/volumes.rs` runs a project's file work on a second NTFS drive and on ReFS, the file system of a Dev Drive, with the Recycle Bin's own Restore.
+Nothing is deleted for good: a volume whose Trash cannot keep an item refuses, and the item stays.
+The Windows shell deletes what it cannot recycle, so that rests on two things measured on the Windows runner (2026-12-31).
+As the shell takes an item it says whether it means to recycle it (`TSF_DELETE_RECYCLE_IF_POSSIBLE`), and a no is refused: on a network share, on a drive whose Recycle Bin is turned off, and for a folder larger than the Recycle Bin holds.
+For a file larger than that it says yes, deletes the file and reports success, so a file has a second name beside it (a hard link, `.<name>.hide-trash-<pid>-<n>`) while the shell has it, by which it comes back to its place.
+A file system with no hard links (exFAT, FAT32) therefore refuses a file, and takes a folder; a process that dies in between leaves the second name beside the item.
+A folder with a file in use, or with a program standing or running in it, is refused whole (`a_folder_in_use_stays_whole`).
+macOS numbers an empty file on a FAT32 volume again as it moves, so such a file is taken for another one and put back.
+`hide-platform/tests/it/host.rs` restores an item on Windows and Linux through a reader of its own, and `hide-host/tests/it/volumes.rs` runs a project's file work on a second NTFS drive and on ReFS, the file system of a Dev Drive, with the Recycle Bin's own Restore, and an item larger than the Recycle Bin holds.
 
 ## Paths between machines (path)
 

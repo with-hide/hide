@@ -478,6 +478,52 @@ fn an_item_other_than_the_checked_one_is_not_trashed() {
     );
 }
 
+/// A terminal stands in the folder, or a program holds a file of it: the
+/// Recycle Bin takes all of a folder or none of it.
+#[cfg(windows)]
+#[test]
+fn a_folder_in_use_stays_whole() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let outer = tempfile::tempdir().unwrap();
+    let folder = outer.path().join("work");
+    let files = ["a.txt", "b.txt", r"sub\c.txt"].map(|name| folder.join(name));
+    fs::create_dir_all(folder.join("sub")).unwrap();
+    for file in &files {
+        fs::write(file, "kept").unwrap();
+    }
+    let parent = hide_platform::fs::open_dir(outer.path()).unwrap();
+    let checked = hide_platform::fs::identity::file_id(&folder).unwrap();
+    let refused = |by: &str| {
+        let answer = host::trash(&parent, "work".as_ref(), checked);
+        assert!(answer.is_err(), "{by}: {answer:?}");
+        for file in &files {
+            assert_eq!(fs::read_to_string(file).unwrap(), "kept", "{by}");
+        }
+    };
+
+    // FILE_SHARE_READ alone.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&files[1])
+        .unwrap();
+    refused("a file of it is held");
+    drop(held);
+
+    let mut stands = std::process::Command::new("ping.exe")
+        .args(["-n", "60", "127.0.0.1"])
+        .current_dir(folder.join("sub"))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        refused("a program stands in it");
+    }));
+    stands.kill().unwrap();
+    stands.wait().unwrap();
+    answer.unwrap();
+}
+
 /// A share keeps no Recycle Bin, and the shell deletes there for good.
 #[cfg(windows)]
 #[test]

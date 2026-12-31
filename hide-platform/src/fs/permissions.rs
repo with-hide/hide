@@ -50,6 +50,10 @@ pub fn account_can_replace(handle: &impl Handle) -> io::Result<bool> {
     sys::account_can_replace(handle)
 }
 
+/// Why [`account_can_replace`] says no here, as the end of a sentence about
+/// the file.
+pub const WHY_NOT_REPLACED: &str = sys::WHY_NOT_REPLACED;
+
 /// Whether this account may add or replace an entry in the folder `dir`,
 /// which decides whether a command that puts a file there needs `sudo`.
 /// Unix asks the kernel (`access` for write and search); Windows has no such
@@ -101,6 +105,9 @@ mod sys {
     pub(super) fn unix_mode(inner: &Inner) -> Option<u32> {
         Some(inner.0)
     }
+
+    pub(super) const WHY_NOT_REPLACED: &str =
+        "belongs to another user, and saving would change its owner";
 
     pub(super) fn account_can_replace(handle: &impl Handle) -> io::Result<bool> {
         crate::fs::private::handle_owned_by_current_user(handle)
@@ -186,6 +193,8 @@ mod sys {
     pub(super) fn unix_mode(_: &Inner) -> Option<u32> {
         None
     }
+
+    pub(super) const WHY_NOT_REPLACED: &str = "does not let this account write to it";
 
     /// The system is asked for a second handle that may write.
     pub(super) fn account_can_replace(handle: &impl Handle) -> io::Result<bool> {
