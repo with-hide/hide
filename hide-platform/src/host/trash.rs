@@ -293,14 +293,23 @@ mod sys {
         kept: Rc<RefCell<Option<PathBuf>>>,
     }
 
+    #[cfg(test)]
+    pub(super) static HOLD_THROUGH: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+
     #[allow(non_snake_case)]
     impl IFileOperationProgressSink_Impl for Watch_Impl {
         /// The shell deletes for good what it cannot recycle, and says so only
         /// here: a network share, a drive or an account with no Recycle Bin,
         /// an item larger than it holds.
         fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> Result<()> {
+            eprintln!("M193 pre flags {flags:#x}");
             if flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
                 return Err(E_ABORT.into());
+            }
+            #[cfg(test)]
+            if HOLD_THROUGH.load(std::sync::atomic::Ordering::Relaxed) {
+                return Ok(());
             }
             self.hold.take();
             Ok(())
@@ -313,6 +322,10 @@ mod sys {
             result: HRESULT,
             kept: Ref<IShellItem>,
         ) -> Result<()> {
+            eprintln!(
+                "M193 post flags {flags:#x} {result:?} kept {}",
+                kept.is_some()
+            );
             if let Some(kept) = kept.as_ref() {
                 // SAFETY: the shell allocates the text and it is freed once,
                 // after it is read.
@@ -438,6 +451,7 @@ mod sys {
             operation.PerformOperations()?;
             operation.GetAnyOperationsAborted()?.as_bool()
         };
+        eprintln!("M193 aborted {aborted} kept {kept:?}");
         let item: PathBuf = kept
             .take()
             .ok_or_else(|| io::Error::other("the Recycle Bin did not take it"))?;
@@ -478,5 +492,275 @@ mod tests {
             Trashed::Replaced
         );
         assert_eq!(fs::read_to_string(&place).unwrap(), "swapped in");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod m193 {
+    use std::path::Path;
+    use std::process::Command;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::fs::lock::{self, Mode};
+
+    fn powershell(script: &str) -> String {
+        let output = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .output()
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "{said}");
+        said
+    }
+
+    struct Volume {
+        image: PathBuf,
+        root: PathBuf,
+        _folder: tempfile::TempDir,
+    }
+
+    impl Volume {
+        fn new(system: &str, letter: char) -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let image = folder.path().join("volume.vhdx");
+            let script = folder.path().join("make.txt");
+            fs::write(
+                &script,
+                format!(
+                    "create vdisk file=\"{0}\" maximum=20000 type=expandable\r\nselect vdisk file=\"{0}\"\r\nattach vdisk\r\nconvert gpt\r\ncreate partition primary\r\nassign letter={letter}\r\n",
+                    image.display()
+                ),
+            )
+            .unwrap();
+            powershell(&format!("diskpart /s '{}'", script.display()));
+            powershell(&format!(
+                "Format-Volume -DriveLetter {letter} -FileSystem {system} -Confirm:$false -Force | Out-String"
+            ));
+            Self {
+                image,
+                root: PathBuf::from(format!("{letter}:\\")),
+                _folder: folder,
+            }
+        }
+    }
+
+    impl Drop for Volume {
+        fn drop(&mut self) {
+            let _ = Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    &format!("Dismount-DiskImage -ImagePath '{}'", self.image.display()),
+                ])
+                .output();
+        }
+    }
+
+    fn look(what: &str, root: &Path) {
+        let project = root.join("dev").join("project");
+        fs::create_dir_all(project.join("sub").join("deep")).unwrap();
+        fs::write(project.join("sub").join("deep").join("in.txt"), "in").unwrap();
+        fs::write(project.join("m193file.txt"), "a").unwrap();
+        fs::write(project.join("m193other.txt"), "other").unwrap();
+        let mut read_only = fs::metadata(project.join("m193other.txt"))
+            .unwrap()
+            .permissions();
+        read_only.set_readonly(true);
+        let id = |path: &Path| identity::file_id_nofollow(path);
+        println!(
+            "M193 {what} root {:?} project {:?} file {:?} other {:?}",
+            id(root),
+            id(&project),
+            id(&project.join("m193file.txt")),
+            id(&project.join("m193other.txt"))
+        );
+        // The same file under another name and in another folder.
+        fs::rename(project.join("m193file.txt"), project.join("renamed.txt")).unwrap();
+        println!("M193 {what} renamed {:?}", id(&project.join("renamed.txt")));
+        fs::rename(
+            project.join("renamed.txt"),
+            project.join("sub").join("m193file.txt"),
+        )
+        .unwrap();
+        println!(
+            "M193 {what} moved {:?}",
+            id(&project.join("sub").join("m193file.txt"))
+        );
+        fs::rename(
+            project.join("sub").join("m193file.txt"),
+            project.join("m193file.txt"),
+        )
+        .unwrap();
+        println!("M193 {what} back {:?}", id(&project.join("m193file.txt")));
+        let before = id(&project.join("sub"));
+        fs::rename(project.join("sub"), project.join("sub2")).unwrap();
+        fs::create_dir(project.join("into")).unwrap();
+        fs::rename(project.join("sub2"), project.join("into").join("sub")).unwrap();
+        println!(
+            "M193 {what} folder {before:?} moved {:?}",
+            id(&project.join("into").join("sub"))
+        );
+        fs::rename(project.join("into").join("sub"), project.join("sub")).unwrap();
+
+        let dir = crate::fs::open_dir(&project).unwrap();
+        println!(
+            "M193 {what} exchange {:?}",
+            atomic::exchange(
+                &dir,
+                OsStr::new("m193file.txt"),
+                OsStr::new("m193other.txt")
+            )
+        );
+        println!(
+            "M193 {what} contents {:?} {:?}",
+            fs::read_to_string(project.join("m193file.txt")),
+            fs::read_to_string(project.join("m193other.txt"))
+        );
+        println!(
+            "M193 {what} no-replace {:?}",
+            atomic::rename_no_replace(
+                &dir,
+                OsStr::new("m193file.txt"),
+                &dir,
+                OsStr::new("m193other.txt")
+            )
+            .map_err(|e| (e.kind(), e.to_string()))
+        );
+        println!(
+            "M193 {what} link {:?}",
+            fs::hard_link(project.join("m193other.txt"), project.join("linked.txt"))
+                .map_err(|e| (e.kind(), e.to_string()))
+        );
+        println!(
+            "M193 {what} lock {:?}",
+            lock::lock_dir(&dir, Mode::Exclusive, Duration::from_secs(1), &|| false).is_ok()
+        );
+        println!("M193 {what} sync {:?}", atomic::sync_dir(&dir));
+
+        let linked =
+            std::os::windows::fs::symlink_dir(project.join("sub"), project.join("m193link"));
+        println!("M193 {what} symlink {linked:?}");
+        for name in ["m193file.txt", "sub", "m193link", "m193other.txt"] {
+            let Ok(checked) = identity::entry_id(&dir, OsStr::new(name)) else {
+                continue;
+            };
+            let held = crate::fs::open_for_query(&project.join(name), false).unwrap();
+            println!(
+                "M193 {what} trash {name}: {:?}",
+                trash(&dir, OsStr::new(name), checked).map_err(|e| (e.kind(), e.to_string()))
+            );
+            println!(
+                "M193 {what} trash {name}: left {:?}, held is at {:?} as {:?}",
+                fs::symlink_metadata(project.join(name)).is_ok(),
+                identity::path_of(&held),
+                identity::file_id_of(&held)
+            );
+        }
+        // The item held without delete sharing while the shell moves it.
+        for name in ["m193held.txt", "m193heldfolder"] {
+            if name.ends_with(".txt") {
+                fs::write(project.join(name), "held").unwrap();
+            } else {
+                fs::create_dir(project.join(name)).unwrap();
+            }
+            let checked = identity::entry_id(&dir, OsStr::new(name)).unwrap();
+            let held = sys::hold(&project.join(name)).unwrap();
+            println!(
+                "M193 {what} held {name}: another's rename {:?}",
+                fs::rename(project.join(name), project.join("elsewhere"))
+                    .map_err(|e| e.to_string())
+            );
+            drop(held);
+            sys::HOLD_THROUGH.store(true, std::sync::atomic::Ordering::Relaxed);
+            println!(
+                "M193 {what} held through {name}: {:?}, left {}",
+                trash(&dir, OsStr::new(name), checked).map_err(|e| (e.kind(), e.to_string())),
+                project.join(name).exists()
+            );
+            sys::HOLD_THROUGH.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+        // A swapped item.
+        fs::write(project.join("m193swap.txt"), "swapped in").unwrap();
+        fs::write(project.join("m193was.txt"), "checked").unwrap();
+        let checked = identity::entry_id(&dir, OsStr::new("m193was.txt")).unwrap();
+        let swap = project.join("m193swap.txt");
+        println!(
+            "M193 {what} swapped {:?}, there again {:?}",
+            hand_over(&swap, sys::hold(&swap).unwrap(), checked)
+                .map_err(|e| (e.kind(), e.to_string())),
+            fs::read_to_string(project.join("m193swap.txt"))
+        );
+        // A long path.
+        let mut long = project.clone();
+        for _ in 0..5 {
+            long.push("p".repeat(60));
+        }
+        let long = PathBuf::from(format!(r"\\?\{}", long.display()));
+        if !what.starts_with("share") {
+            fs::create_dir_all(&long).unwrap();
+            fs::write(long.join("m193long.txt"), "long").unwrap();
+            let folder = crate::fs::open_dir(&long).unwrap();
+            let checked = identity::entry_id(&folder, OsStr::new("m193long.txt")).unwrap();
+            println!(
+                "M193 {what} long {:?}, left {}",
+                trash(&folder, OsStr::new("m193long.txt"), checked)
+                    .map_err(|e| (e.kind(), e.to_string())),
+                long.join("m193long.txt").exists()
+            );
+        }
+        for item in ::trash::os_limited::list().unwrap() {
+            if item
+                .original_parent
+                .display()
+                .to_string()
+                .contains("project")
+            {
+                println!(
+                    "M193 {what} bin holds {:?} from {:?} id {:?}",
+                    item.name, item.original_parent, item.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_first_drive() {
+        let folder = tempfile::tempdir().unwrap();
+        look("C", folder.path());
+    }
+
+    #[test]
+    fn a_share() {
+        let folder = tempfile::tempdir().unwrap();
+        let real = identity::canonical(folder.path()).unwrap();
+        let share = real
+            .display()
+            .to_string()
+            .replacen("C:", r"\\localhost\C$", 1);
+        println!("M193 share {share}");
+        look("share", Path::new(&share));
+    }
+
+    #[test]
+    fn b_ntfs() {
+        let volume = Volume::new("NTFS", 'S');
+        look("ntfs", &volume.root);
+    }
+
+    #[test]
+    fn b_refs() {
+        let volume = Volume::new("ReFS", 'R');
+        look("refs", &volume.root);
+    }
+
+    #[test]
+    fn b_exfat() {
+        let volume = Volume::new("exFAT", 'E');
+        look("exfat", &volume.root);
     }
 }
