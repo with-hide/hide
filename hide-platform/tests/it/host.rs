@@ -425,30 +425,39 @@ fn a_trashed_file_leaves_its_folder_for_the_trash() {
     assert!(found, "{name} is not in the system's Trash");
 }
 
-/// Restore puts an item back where the Trash says it was.
+/// Restore puts an item back where the Trash says it was, in the temporary
+/// folder and, on Linux, on a volume that keeps a trash of its own.
+/// `hide-host/tests/it/volumes.rs` does it on other Windows drives.
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_trashed_folder_is_restored_to_its_own_place() {
-    let folder = tempfile::Builder::new()
-        .prefix("hide-platform-restore-")
-        .tempdir()
-        .unwrap();
-    let name = folder.path().file_name().unwrap();
-    let item = folder.path().join(name);
-    fs::create_dir(&item).unwrap();
-    fs::write(item.join("a.txt"), "inside").unwrap();
-    let parent = hide_platform::fs::open_dir(folder.path()).unwrap();
-    let checked = hide_platform::fs::identity::file_id(&item).unwrap();
-    host::trash(&parent, name, checked).unwrap();
-    assert!(!item.exists());
-    let kept: Vec<_> = trash::os_limited::list()
-        .unwrap()
-        .into_iter()
-        .filter(|kept| kept.name == name)
-        .collect();
-    assert_eq!(kept.len(), 1, "{kept:?}");
-    trash::os_limited::restore_all(kept).unwrap();
-    assert_eq!(fs::read_to_string(item.join("a.txt")).unwrap(), "inside");
+    let volumes = [
+        std::env::temp_dir(),
+        #[cfg(target_os = "linux")]
+        PathBuf::from("/dev/shm"),
+    ];
+    for volume in volumes {
+        let folder = tempfile::Builder::new()
+            .prefix("hide-platform-restore-")
+            .tempdir_in(&volume)
+            .unwrap();
+        let name = folder.path().file_name().unwrap();
+        let item = folder.path().join(name);
+        fs::create_dir(&item).unwrap();
+        fs::write(item.join("a.txt"), "inside").unwrap();
+        let parent = hide_platform::fs::open_dir(folder.path()).unwrap();
+        let checked = hide_platform::fs::identity::file_id(&item).unwrap();
+        host::trash(&parent, name, checked).unwrap();
+        assert!(!item.exists());
+        let kept: Vec<_> = trash::os_limited::list()
+            .unwrap()
+            .into_iter()
+            .filter(|kept| kept.name == name)
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        trash::os_limited::restore_all(kept).unwrap();
+        assert_eq!(fs::read_to_string(item.join("a.txt")).unwrap(), "inside");
+    }
 }
 
 /// An item that took the checked one's name before the ask is not taken.
