@@ -656,6 +656,8 @@ struct Turns<'a> {
     since: u64,
     /// The turn rests by its hook's word, ahead of its screen.
     told_first: bool,
+    /// It stands asking the operator.
+    asking: bool,
     /// When the state it stands in has lasted [`LEFT_END_STANDS`]; none for a
     /// thread, whose turns are all the operator's.
     left_end_due: Option<Instant>,
@@ -676,6 +678,7 @@ impl PaneState {
             working: self.turn.working(),
             since: self.turn.since,
             told_first: self.turn.rests() && self.status != ScreenRead::AtRest,
+            asking: self.turn.phase == TurnPhase::Asking,
             left_end_due: Some(self.left_end_due),
             generation: self.generation,
             reference: self.reference_token.clone(),
@@ -3154,6 +3157,12 @@ impl LabelWorker {
             pane.schedule.end_left = left_until;
             return record.notice_owed.take().is_some();
         };
+        // A permission asked on the way ends no turn: the agent goes on with it
+        // once it has its answer, and a long turn asks many. A question or a
+        // plan its records hold is the agent's own word, read for the row.
+        if phase == AnalysisPhase::TurnEnd && pane.asking && record.user_turn().is_none() {
+            return false;
+        }
         // The turn ended while its start was held: the end is due now.
         if phase == AnalysisPhase::TurnEnd
             && let Some((_, due)) = pane.schedule.start_held.take()

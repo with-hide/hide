@@ -511,57 +511,62 @@ fn a_rest_that_begins_after_the_one_before_was_judged_keeps_its_question() {
     }
 }
 
-/// How many paid calls one unchanged answer costs while the agent's screen
-/// alone comes and goes under each of them.
+/// Permission asked on the way ends no turn: however often the agent asks, a
+/// word before each, one message costs its start and its end, and the end is
+/// of the agent's last words.
 #[test]
-fn an_answer_nothing_was_added_to_is_paid_for_once_more_at_most() {
-    let harness = Harness::new();
-    let (mut worker, woken, working) = working(&harness);
-    for _ in 0..8 {
-        harness
-            .backend
-            .answer("알림 검증 작업", "question", "진행 방법을 골라주세요");
-    }
-    let first = stop(&harness, &working);
-    harness.backend.hold();
-    observe(&mut worker, &first);
-    for flap in 0..5 {
-        let calls = harness.backend.calls();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline
-            && (worker.analyzer_idle() || !worker.reader_idle() || harness.backend.calls() < 2)
-        {
-            let _ = woken.recv_timeout(Duration::from_millis(50));
-            worker.drain(Instant::now(), unix_now_ms());
+fn a_permission_asked_on_the_way_is_no_end_to_judge() {
+    for prompts in [1_u64, 4] {
+        let harness = Harness::new();
+        let (mut worker, woken, _) = harness.worker(harness.store());
+        let path = later_session(&harness, &[("user", "정리해줘")]);
+        harness.backend.begin("파일 정리 작업");
+        for _ in 0..12 {
+            harness.backend.answer("파일 정리 작업", "done", "");
         }
-        if worker.analyzer_idle() {
-            break;
-        }
-        let rests = ObservedAgent {
-            state_change_seq: 10 + flap,
-            turn: stands("done", 10 + flap),
-            ..first.clone()
+        observe(&mut worker, &agent(&path, "working", 1));
+        settle_with_ticks(&mut worker, &woken);
+        let mut second = 1;
+        let mut write = |mut record: serde_json::Value| {
+            second += 1;
+            record["sessionId"] = json!("native-a");
+            record["isSidechain"] = json!(false);
+            record["timestamp"] = json!(format!("2099-10-01T00:00:{second:02}Z"));
+            append_line(&path, &record);
         };
-        observe(&mut worker, &rests);
-        // The answer is given while the worker does not look, and the next
-        // call is held.
-        let left = harness.backend.answers.lock().unwrap().len();
-        harness.backend.release();
-        while harness.backend.answers.lock().unwrap().len() == left {
-            std::thread::yield_now();
+        for prompt in 0..prompts {
+            let call = format!("toolu_{prompt}");
+            write(
+                json!({"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "text", "text": format!("{prompt}번째 파일을 옮길게요")}]}}),
+            );
+            write(
+                json!({"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": call, "name": "Bash", "input": {"command": "mv a b"}}]}}),
+            );
+            observe(&mut worker, &agent(&path, "blocked", 2 + 2 * prompt));
+            settle_with_ticks(&mut worker, &woken);
+            write(
+                json!({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": call, "content": "ok"}]}}),
+            );
+            observe(&mut worker, &agent(&path, "working", 3 + 2 * prompt));
+            settle_with_ticks(&mut worker, &woken);
         }
-        harness.backend.hold();
-        drain_until(&mut worker, &woken, |worker| {
-            worker.analyzer_idle() || harness.backend.calls() > calls
-        });
+        write(
+            json!({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": "다 옮겼습니다"}]}}),
+        );
+        write(json!({"type": "system", "subtype": "turn_duration", "durationMs": 1000}));
+        observe(&mut worker, &agent(&path, "done", 2 + 2 * prompts));
+        settle_with_ticks(&mut worker, &woken);
+        assert_eq!(harness.backend.calls(), 2, "{prompts} prompts");
+        let judged = harness.requests().pop().unwrap();
+        assert!(
+            judged.contains("다 옮겼습니다"),
+            "{prompts} prompts: {judged}"
+        );
     }
-    harness.backend.release();
-    settle_with_ticks(&mut worker, &woken);
-    assert!(
-        harness.backend.calls() <= 3,
-        "one start, and {} calls about one unchanged answer",
-        harness.backend.calls() - 1
-    );
 }
 
 /// The next message comes while Hide AI judges the
