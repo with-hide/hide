@@ -85,11 +85,10 @@ pub(crate) struct ThreadFacts {
     pub(crate) places: Vec<(String, String)>,
 }
 
-/// What stands before a reply nothing in the thread asked for: its agent
-/// woke by itself, or on an event of its mission the thread keeps no item of.
-const OWN_TURN: &str = "Work left running, or an event of the mission, woke the agent.";
-
-/// The events of `items` after the item `after`, and the last item read.
+/// The events of `items` after the item `after`, and the last item read. A
+/// reply nothing in the thread asked for (its agent woke by itself, or on an
+/// event of its mission the thread keeps no item of) comes after the line of
+/// a turn of its own ([`LabelEvent::own_turn`]).
 pub(crate) fn events_after(
     items: &[DeskItem],
     after: Option<u64>,
@@ -161,8 +160,7 @@ pub(crate) fn events_after(
                 unanswered = *state == DeskReplyState::Stopped || text.trim().is_empty();
                 if !text.trim().is_empty() {
                     if own_turn {
-                        let woke = Some("Hide");
-                        events.push(event(LabelEventKind::Human, OWN_TURN, *at_ms, woke, 0));
+                        events.push(LabelEvent::own_turn(item.id(), *at_ms));
                     }
                     events.push(event(LabelEventKind::Assistant, text, *at_ms, None, 0));
                 }

@@ -1034,6 +1034,7 @@ fn desk_thread_row() -> DeskThreadRow {
         mark_read: true,
         blocked: Some(DeskThreadBlocked::AgentOff),
         limit: Some(desk_limit()),
+        stop_settled: true,
         made: desk_thread_made(),
         asking_missions: vec![text("asking_missions")],
         missions: vec![text("missions")],

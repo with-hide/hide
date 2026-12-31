@@ -61,6 +61,21 @@ pub(crate) struct ThreadLabel {
     pub(crate) line: Option<String>,
     /// The questions of the thread's sessions that reply relayed.
     pub(crate) relayed: Vec<(String, u64)>,
+    /// The questions that reply asks anew, by the record's ids, each in its
+    /// one sentence, and the ones the judgment read as settled.
+    pub(crate) asked: Vec<(String, String)>,
+    pub(crate) settled: Vec<String>,
+    /// That reply did nothing but ask open questions again, which is no new
+    /// one.
+    pub(crate) again: bool,
+}
+
+/// What a judgment says of a thread's questions ([`ThreadLabel`]).
+pub(super) struct ThreadAsks {
+    pub(super) relayed: Vec<(String, u64)>,
+    pub(super) asked: Vec<(String, String)>,
+    pub(super) settled: Vec<String>,
+    pub(super) again: bool,
 }
 
 /// What a judgment of thread `number`'s turn says of it, read from its
@@ -73,7 +88,7 @@ pub(super) fn thread_label(
     record: &PaneRecord,
     phase: super::super::analysis::AnalysisPhase,
     (reply, end): (Option<u64>, LabelEnd),
-    relayed: Vec<(String, u64)>,
+    asks: ThreadAsks,
     current: bool,
 ) -> ThreadLabel {
     use super::super::analysis::AnalysisPhase;
@@ -86,7 +101,10 @@ pub(super) fn thread_label(
             .filter(|_| phase == AnalysisPhase::TurnEnd)
             .map(|reply| (reply, end)),
         line: line.filter(|_| phase == AnalysisPhase::TurnEnd && reply.is_some()),
-        relayed,
+        relayed: asks.relayed,
+        asked: asks.asked,
+        settled: asks.settled,
+        again: asks.again,
     }
 }
 
@@ -95,6 +113,8 @@ impl ThreadState {
         super::Turns {
             schedule: &mut self.schedule,
             working: self.turn.working,
+            since: 0,
+            told_first: false,
             generation: self.generation,
             reference: Some(unit_name(&Unit::Thread(number)).into_owned()),
             tools: None,
@@ -227,14 +247,29 @@ impl LabelWorker {
             relayed.extend(label.relayed.iter().cloned());
             relayed.sort_unstable();
             relayed.dedup();
-            let (reply, line) = match label.reply {
-                Some(_) => (label.reply, label.line.clone()),
-                None => (held.reply, held.line.take()),
+            let mut settled = std::mem::take(&mut held.settled);
+            settled.extend(label.settled.iter().cloned());
+            let (reply, line, asked, again) = match label.reply {
+                Some(_) => (
+                    label.reply,
+                    label.line.clone(),
+                    label.asked.clone(),
+                    label.again,
+                ),
+                None => (
+                    held.reply,
+                    held.line.take(),
+                    std::mem::take(&mut held.asked),
+                    held.again,
+                ),
             };
             *held = ThreadLabel {
                 relayed,
+                settled,
                 reply,
                 line,
+                asked,
+                again,
                 ..label
             };
             return;

@@ -27,7 +27,7 @@ export class ComputerUse {
     resume: () => { this.suspended = false; this.read(); },
   };
 
-  constructor(private readonly power: Power, private readonly changed: (inUse: boolean) => void) {}
+  constructor(private readonly power: Power, private readonly changed: (inUse: boolean, idleSeconds: number) => void) {}
 
   start(): void {
     if (this.timer) return;
@@ -36,7 +36,7 @@ export class ComputerUse {
     this.timer = setInterval(() => this.read(), COMPUTER_USE_POLL_MS);
   }
 
-  current(): boolean { return this.value ?? true; }
+  current(): [inUse: boolean, idleSeconds: number] { return [this.value ?? true, this.idle ?? 0]; }
 
   private read(): void {
     const state = this.power.getSystemIdleState(COMPUTER_AWAY_SECONDS);
@@ -49,7 +49,7 @@ export class ComputerUse {
       && (state === "unknown" || idle < COMPUTER_AWAY_SECONDS);
     if (inUse === this.value && !(inUse && resumed)) return;
     this.value = inUse;
-    this.changed(inUse);
+    this.changed(inUse, idle);
   }
 
   stop(): void {

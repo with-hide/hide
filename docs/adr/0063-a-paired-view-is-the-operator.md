@@ -16,6 +16,8 @@ About twenty fixes since 2026-11-07 each wired one way of looking into one featu
 
 A paired machine that shows this machine's screen is the operator, for every feature that asks whether the operator looks (operator decision 2026-11-29, mission-116): a row's read, a View to look at, the tab in front of Desk's desk, the desktop notice that follows them, and agent sleep's "on screen".
 For the look only, this replaces 0042's "says nothing of its focus" and PRD device-connect-iroh D-60 and D-67's "no one in front of this machine": whether someone sits at this machine (`desktop_activity`) and the phone's rest that follows it stay this machine's windows' alone, and a view never says which screen this machine's windows show (`window_screen`).
+Since 2026-12-31 that seat also ends the look of this machine's own windows: with nobody there they look at nothing, while a view that shows goes on looking ([read-axis.md](../status-model/read-axis.md)).
+A machine whose hosts say nothing, or that has none, keeps counting its own screen as looked at.
 
 **One model.**
 Every input of the operator's look lives in `hide-core/src/runtime/look.rs`, on screens: this machine's own windows, taken together (`LookScreen::Own`), and each paired machine's view of this one, by that machine's key (`LookScreen::View`).

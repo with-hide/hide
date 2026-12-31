@@ -851,7 +851,9 @@ fn input_resuming_during_transport_discards_the_remaining_phone_attempt() {
         fixture.pass(&roots(1, &[0], &[]), t).await;
         fixture.pass(&roots(1, &[], &[]), t).await;
         let desktop = Arc::clone(&fixture.mobile.config.desktop);
-        *fixture.on_send.lock().unwrap() = Some(Box::new(move || desktop.activity(1, true)));
+        *fixture.on_send.lock().unwrap() = Some(Box::new(move || {
+            desktop.activity(1, true);
+        }));
         fixture
             .pass(&roots(1, &[], &[]), t + crate::notifier::SETTLE)
             .await;

@@ -74,6 +74,18 @@ struct SessionFact {
     subagents: Vec<HookSubagent>,
     #[serde(skip)]
     turn: Option<HookTurn>,
+    /// How often the session said it set to work, and how many waits on the
+    /// operator it opened (`Hook::counted`): what tells one turn's work, or
+    /// one ask, from the next, whatever the screen shows meanwhile.
+    #[serde(skip)]
+    began: u64,
+    #[serde(skip)]
+    asks: u64,
+    /// `counts` was reported before the engine that reads the pane now: a
+    /// subagent that ended while no report could reach the core is still in
+    /// it, and the session's read says which run.
+    #[serde(skip)]
+    counts_before: bool,
     /// How many tasks other than subagents the hook's own list said ran when
     /// it reported the turn's end (`HookStatusReport::background`), which the
     /// turn waits on from that instant; memory only, like `turn`, and 0 once
@@ -498,6 +510,9 @@ impl HookFacts {
                 counts: None,
                 subagents: Vec::new(),
                 turn: None,
+                began: 0,
+                asks: 0,
+                counts_before: false,
                 background: 0,
                 busy: false,
                 turn_seq: None,
@@ -524,6 +539,7 @@ impl HookFacts {
         }
         if report.counts.is_some() {
             fact.counts = report.counts;
+            fact.counts_before = false;
             // A helper before the list sends counts alone, naming none.
             fact.subagents = report.subagents.clone().unwrap_or_default();
         }
@@ -532,7 +548,8 @@ impl HookFacts {
             fact.account_start = start;
         }
         if report.session_start {
-            // A resumed or compacted session has no turn running yet.
+            // A session a new process took up has no turn running yet; one
+            // that compacted goes on (`Change::Compacted`).
             fact.turn = None;
             fact.waiting.clear();
             fact.asked = None;
@@ -542,6 +559,7 @@ impl HookFacts {
         // end sends none that is certain (a patch allowed or a command refused
         // in the dialog), so the next event of any kind ends the command.
         fact.asked.clone_from(&report.asked);
+        let mut asks = false;
         if let Some(waiting) = &report.waiting
             && *waiting != fact.waiting
         {
@@ -549,6 +567,7 @@ impl HookFacts {
             // shown yet; a call that ended leaves the others' dialog as it was.
             if waiting.iter().any(|call| !fact.waiting.contains(call)) {
                 fact.dialog = Dialog::Unseen;
+                asks = true;
             }
             fact.waiting.clone_from(waiting);
             fact.waiting_seq = None;
@@ -578,8 +597,13 @@ impl HookFacts {
             if fact.turn == Some(HookTurn::Waiting) {
                 fact.dialog = Dialog::Unseen;
                 fact.under_wait = turn_before;
+                asks = true;
+            }
+            if fact.turn == Some(HookTurn::Working) && turn_before != Some(HookTurn::Waiting) {
+                fact.began += 1;
             }
         }
+        fact.asks += u64::from(asks);
         // A refusal is the ended turn's: a turn that ends again without one
         // (a `Stop`), or any other turn, has none, while the prompt that
         // rests after it (`idle_prompt`) leaves it.
@@ -737,6 +761,14 @@ impl HookFacts {
             let turn = match fact.turn {
                 _ if asks && !fact.waiting.is_empty() => Some(HookTurn::Waiting),
                 Some(HookTurn::Waiting) if !asks => Some(HookTurn::Working),
+                // The turn it ended is not the one the pane runs now: one
+                // began while no report could reach the core.
+                Some(HookTurn::Done | HookTurn::Idle)
+                    if fact.turn_seq == Some(Laid::BeforeThisEngine)
+                        && agent_turn::read_running(agent) =>
+                {
+                    None
+                }
                 turn => turn,
             };
             // The dialog still holds the pane, but it asks a question: the
@@ -768,6 +800,7 @@ impl HookFacts {
                 .over_rest(own_end && fact.under_wait != Some(HookTurn::Working))
                 .background(left)
                 .tells_cover(fact.tells_cover)
+                .counted(fact.began, fact.asks)
                 .question_settled(fact.question == Dialog::Answered);
             agent.hook_refused = fact
                 .refused
@@ -783,11 +816,18 @@ impl HookFacts {
                 agent.hook_refused = None;
                 agent.hook_asked = None;
             }
+            // Of the subagents counted before this engine, only the ones the
+            // session's read on it still proves run.
+            let proven = fact
+                .counts_before
+                .then(|| agent_turn::proven_subagents(agent))
+                .flatten()
+                .unwrap_or(u32::MAX);
             tokens.insert(
                 pane,
                 PaneHookTokens {
                     version: Some(fact.version),
-                    working: fact.counts.map(|counts| counts.working),
+                    working: fact.counts.map(|counts| counts.working.min(proven)),
                     done: fact.counts.map(|counts| counts.done),
                     blocked: None,
                     subagents: fact
@@ -837,6 +877,10 @@ impl HookFacts {
             }
             for fact in &mut facts.sessions {
                 fact.tells_cover = false;
+                // What the turn's end left running may have ended unheard:
+                // the next engine's read of the session says what runs.
+                fact.background = 0;
+                fact.counts_before = true;
                 if fact.turn.is_some() {
                     fact.turn_seq = Some(Laid::BeforeThisEngine);
                 }
@@ -1044,6 +1088,9 @@ fn seeded_facts(records: Vec<hide_agent_hooks::counters::SessionRecord>) -> Pane
             version: record.version,
             session: record.session,
             turn: None,
+            began: 0,
+            asks: 0,
+            counts_before: false,
             background: 0,
             busy: matches!(record.turn, Some(HookTurn::Working | HookTurn::Waiting)),
             turn_seq: None,

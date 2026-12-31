@@ -41,6 +41,7 @@ mod made;
 mod named;
 mod opens;
 mod overview;
+mod own_end;
 mod parent;
 mod preload;
 mod profiles;
@@ -72,7 +73,7 @@ use super::Runtime;
 use super::agent_catalog::default_efforts;
 use crate::desk::bots::DEFAULT_BOT;
 use crate::desk::thread_store::turn::{ThreadTurn, TurnCard, TurnItem, TurnKept};
-use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
+use crate::desk::thread_store::{ReadState, ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
 use crate::desk::{
     AdapterId, Conversation, DeskPlatform, DeskStore, KnownChoices, MAX_MENTIONS,
     MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, Stored,
@@ -1531,11 +1532,13 @@ impl Runtime {
             let Some(line) = self.desk.threads.line_mut(thread) else {
                 continue;
             };
+            let before = line.read_state();
             // A mission's end card shows with the thread, so it is read too.
             let ends = line.read_mission_ends();
             let newest = line.newest_read();
             if newest.is_some_and(|newest| line.read_through(newest)) || ends {
                 read.push(thread);
+                self.keep_unseen_thread_read(thread, before);
             }
         }
         if read.is_empty() {
@@ -1552,6 +1555,28 @@ impl Runtime {
     pub(super) fn desk_read_shown_threads(&mut self) -> bool {
         let looked = self.reading_threads();
         !looked.is_empty() && self.desk_read_through_newest(looked)
+    }
+
+    /// Takes back what was read of each of `threads` since the first of the
+    /// two states beside it, the second being where its last read began
+    /// (`look/away.rs`); the threads that left unread.
+    pub(super) fn desk_threads_unread(
+        &mut self,
+        threads: Vec<(u64, (ReadState, ReadState))>,
+    ) -> Vec<u64> {
+        let mut unread = Vec::new();
+        for (thread, (before, last)) in threads {
+            if let Some(line) = self.desk.threads.line_mut(thread)
+                && line.unread_to(before, &last)
+            {
+                unread.push(thread);
+            }
+        }
+        if !unread.is_empty() {
+            self.desk.threads.lines_changed(unread.clone());
+            self.compose_desk_threads();
+        }
+        unread
     }
 
     /// The look moved: the threads it reached are read and projected again;
@@ -1658,7 +1683,15 @@ impl Runtime {
             .line_mut(thread)
             .ok_or("thread_not_found")?;
         line.fold(item, open, |folded| standing.contains(&folded));
+        let ids = line
+            .prose_questions()
+            .find(|question| question.reply == item)
+            .map(|question| question.ids)
+            .unwrap_or_default();
         self.desk.threads.line_changed(thread);
+        // The record keeps the same questions, which its lists and Hide AI's
+        // next reading of the thread go by.
+        self.desk_record_put_away(thread, ids, open);
         Ok(())
     }
 
@@ -2696,6 +2729,7 @@ impl Runtime {
                     .map(|turn| turn.thread);
                 self.finish_turn(seat, DeskReplyState::Done, None);
                 if let Some(thread) = thread {
+                    self.desk_failure_over(thread);
                     // A new topic asked for in this turn stands first: the
                     // summary never covers the topic it closed.
                     self.desk_place_due_topic(thread);
@@ -2720,6 +2754,18 @@ impl Runtime {
         // it and before the messages that wait (mission-163).
         if let Some(thread) = ended {
             self.desk_place_due_topic(thread);
+        }
+    }
+
+    /// Thread `thread`'s agent ended a turn done, one it started on its own
+    /// after a failed one included: it answers again, and has read whatever
+    /// the failed turn was given.
+    fn desk_failure_over(&mut self, thread: u64) {
+        if let Some(line) = self.desk.threads.line_mut(thread)
+            && line.stopped == Some(ThreadStopped::Failed)
+        {
+            line.stopped = None;
+            self.desk.threads.line_changed(thread);
         }
     }
 
@@ -2765,13 +2811,18 @@ impl Runtime {
         });
         self.finish_turn(seat, DeskReplyState::Stopped, None);
         self.desk_asked_failed(thread, reason.as_deref());
-        self.push_notice(thread, DeskNotice::TurnFailed, Some(agent), reason);
-        if let Some((line, body)) = self.desk.threads.parts_mut(thread) {
+        // A guest's seat is on no list: its stop stands in the thread it takes
+        // part in, as its card does.
+        let shown = self.desk_card_thread(thread);
+        self.push_notice(shown, DeskNotice::TurnFailed, Some(agent), reason);
+        if let Some(line) = self.desk.threads.line_mut(thread) {
             line.stopped = Some(ThreadStopped::Failed);
             line.limit.clone_from(&limit);
-            if let Some(DeskItem::Notice { limit: said, .. }) = body.conversation.items.last_mut() {
-                *said = limit;
-            }
+        }
+        if let Some(body) = self.desk.threads.body_mut(shown)
+            && let Some(DeskItem::Notice { limit: said, .. }) = body.conversation.items.last_mut()
+        {
+            *said = limit;
         }
         self.desk.threads.changed(thread);
     }
@@ -3234,6 +3285,10 @@ impl Runtime {
             .as_ref()
             .map_or(now, |message| message.at_ms.min(now));
         let mut talking = None;
+        let operator_said = message
+            .as_ref()
+            .filter(|message| message.author.is_operator())
+            .map(|message| message.text.clone());
         let message = message.map(|message| {
             // A message keeps the number it was taken with, which its
             // sender was answered and reads on from (PRD
@@ -3273,11 +3328,9 @@ impl Runtime {
             ..TurnKept::default()
         };
         body.turn = Some(Box::new(kept.clone()));
-        // The reply's summary stays on the row while the new turn runs; only
-        // its question ends (D-11, D-30).
-        if let Some(verdict) = &mut line.verdict {
-            verdict.question = false;
-        }
+        // The reply's summary stays on the row while the new turn runs; its
+        // question ends with the operator's own words alone (D-11, D-30).
+        line.turn_begins(operator_said.as_deref());
         line.line_since_ms = None;
         if line.stopped == Some(ThreadStopped::Failed) {
             line.stopped = None;
@@ -3401,15 +3454,11 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return false;
         };
-        // As a message's turn: the reply's summary stays while it runs and
-        // only its question ends (D-11, D-30).
-        if let Some(verdict) = &mut line.verdict {
-            verdict.question = false;
-        }
+        // As a turn no words of the operator's began: the reply's summary
+        // stays while it runs, and so does its question. A message that failed
+        // stays failed until a turn of its agent ends done.
+        line.turn_begins(None);
         line.line_since_ms = None;
-        if line.stopped == Some(ThreadStopped::Failed) {
-            line.stopped = None;
-        }
         let now = crate::links::now_ms();
         body.conversation.spend_no_result();
         line.turn = Some(ThreadTurn {
@@ -6643,6 +6692,7 @@ impl Runtime {
                 line: "Which build?".into(),
                 question: true,
                 end: None,
+                ids: Vec::new(),
             });
         }
         self.compose_desk_threads();
@@ -8357,6 +8407,39 @@ mod tests {
         shows_threads(&mut runtime, &[]);
         turn(&mut runtime, "third");
         assert!(runtime.test_thread_unread(thread), "closed: news again");
+    }
+
+    /// The same page with nobody at the computer: the reply that came after
+    /// the last input is unread again as the computer is left, one that comes
+    /// meanwhile is news, and coming back reads what the page shows.
+    #[test]
+    fn an_open_thread_nobody_sits_at_is_not_read() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, tag) = talking(root.path());
+        let computer = |runtime: &mut Runtime, in_use: bool| {
+            runtime.dispatch_json(
+                &serde_json::to_vec(&json!({
+                    "schema_version": crate::model::SCHEMA_VERSION,
+                    "kind": "computer_use",
+                    "payload": {"in_use": in_use, "last_input_unix_ms": 0},
+                }))
+                .unwrap(),
+            )
+        };
+        let thread = runtime.desk.threads.newest().unwrap();
+        shows_threads(&mut runtime, &[thread]);
+        answered(&mut runtime, tag, "first");
+        assert!(!runtime.test_thread_unread(thread), "read as it arrived");
+        assert!(computer(&mut runtime, false));
+        assert!(runtime.test_thread_unread(thread), "nobody saw it");
+
+        assert!(computer(&mut runtime, true));
+        assert!(!runtime.test_thread_unread(thread), "back at the seat");
+        computer(&mut runtime, false);
+        say(&mut runtime, json!({"text": "more"}));
+        let tag = sent(&received).tag;
+        answered(&mut runtime, tag, "second");
+        assert!(runtime.test_thread_unread(thread), "news");
     }
 
     /// D-11, D-29, D-30, B53: a reply Hide AI reads as a question puts its

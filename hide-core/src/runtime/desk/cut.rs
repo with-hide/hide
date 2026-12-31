@@ -282,18 +282,14 @@ impl Runtime {
         turn: ThreadTurn,
     ) -> Option<DeskQueuedMessage> {
         let message = turn.message?;
-        let find = |of: u64, is: &dyn Fn(&DeskItem) -> bool| {
-            let items = &self.desk.threads.body(of)?.conversation.items;
-            items.iter().rev().find(|one| is(one)).cloned()
-        };
-        let own = find(guest.unwrap_or(thread), &|one| one.id() == message)?;
-        let DeskItem::User {
-            text: said,
-            call: called,
-            author: by,
-            ..
-        } = &own
-        else {
+        let items = &self
+            .desk
+            .threads
+            .body(guest.unwrap_or(thread))?
+            .conversation
+            .items;
+        let own = items.iter().find(|one| one.id() == message)?.clone();
+        let DeskItem::User { call: called, .. } = &own else {
             return None;
         };
         if called.is_none() && turn.prompted {
@@ -301,11 +297,7 @@ impl Runtime {
         }
         let there = match guest {
             None => message,
-            Some(_) => find(thread, &|one| {
-                matches!(one, DeskItem::User { text, call, author, .. }
-                    if (text, call, author) == (said, called, by))
-            })?
-            .id(),
+            Some(_) => self.desk_handed_item(thread, &own)?,
         };
         // What reached the agent in place of its words, the window it was
         // asked over among it, is kept with the turn: the item does not say.

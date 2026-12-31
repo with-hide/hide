@@ -35,6 +35,8 @@ pub(crate) struct LabelOverlay {
 #[derive(Clone, Debug, PartialEq)]
 struct OverlayPane {
     changed_unix_ms: u64,
+    /// Where the agent stood then, before this engine saw it.
+    stood: Option<crate::model::TurnPhase>,
     notice_owed: Option<u64>,
     notice_finalized: Option<u64>,
     /// `None` while this daemon does not generate labels (another daemon on
@@ -83,6 +85,8 @@ struct Summary {
     end: Option<LabelEnd>,
     /// The open questions the turn only asked again (`PaneRecord::asks_again`).
     asks_again: Vec<String>,
+    /// The questions it asked anew (`PaneRecord::asked`).
+    asked: Vec<String>,
     recent_turns: Vec<store::RecentTurn>,
 }
 
@@ -105,6 +109,7 @@ impl LabelOverlay {
                         line: record.line.clone(),
                         end: record.end,
                         asks_again: record.asks_again.clone(),
+                        asked: record.asked.clone(),
                         recent_turns: record.recent_turns.clone(),
                     }),
                     facts: row_facts(&record.facts),
@@ -122,6 +127,7 @@ impl LabelOverlay {
                     pane_id.clone(),
                     OverlayPane {
                         changed_unix_ms: record.changed_unix_ms,
+                        stood: record.stood(),
                         notice_owed: record.notice_owed.filter(|_| labels_shown && summaries),
                         notice_finalized: record.notice_finalized,
                         label,
@@ -275,10 +281,9 @@ impl LabelOverlay {
                 continue;
             };
             agent.changed_at_unix_ms = Some(pane.changed_unix_ms);
-            agent.notification_pending =
-                agent.state_change_seq.is_some() && pane.notice_owed == agent.state_change_seq;
-            agent.notification_finalized =
-                agent.state_change_seq.is_some() && pane.notice_finalized == agent.state_change_seq;
+            agent.stood = pane.stood;
+            agent.notification_pending = pane.notice_owed == Some(pane.changed_unix_ms);
+            agent.notification_finalized = pane.notice_finalized == Some(pane.changed_unix_ms);
             let Some(label) = pane.label.as_ref() else {
                 continue;
             };
@@ -365,7 +370,6 @@ impl LabelOverlay {
                 facts.record = Record::continued_elsewhere(seq);
             }
             if let Some(summary) = &label.summary {
-                let working = crate::agent_state::agent_turn::label_end_past(agent);
                 let asking = summary.end == Some(LabelEnd::Question);
                 // A pane draws a provider's refusal as the block it is for
                 // the operator now; only the session record tells the two
@@ -383,13 +387,14 @@ impl LabelOverlay {
                     task: summary.goal.clone(),
                     progress: line.clone().filter(|_| !asking),
                     expected_reply: line.clone().filter(|_| asking),
-                    question: asking && !working,
-                    blocked: blocked && !working,
+                    question: asking,
+                    blocked,
                 });
                 facts.end = summary.end.map(as_pane);
                 facts.line = line;
                 // Said of the question the turn ended on, so only while it does.
-                if asking && !working {
+                if asking {
+                    facts.asked.clone_from(&summary.asked);
                     facts.asks_again.clone_from(&summary.asks_again);
                 }
                 facts.recent_turns.clone_from(&summary.recent_turns);
@@ -440,6 +445,7 @@ fn row_facts(facts: &SessionFacts) -> RowFacts {
         user_turn: None,
         record: Record::default(),
         asks_again: Vec::new(),
+        asked: Vec::new(),
     }
 }
 

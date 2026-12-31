@@ -246,17 +246,23 @@ fn raised_key(lead: &super::escalation::RaisedAsk) -> String {
 
 /// The key of the row's own ask: a question the core laid on it by the id
 /// it laid it under (a mission's decision, a plan to review, a question
-/// still waiting), which the agent's turns in between do not move;
-/// otherwise the agent's own demand by the moment the agent last changed
-/// state, the turn the phone's reply is checked against (`with_ask` in
-/// hided).
+/// still waiting), which the agent's turns in between do not move; the
+/// question the turn ended on by the same id its record line is laid under,
+/// so it is one ask before and after a turn goes by over it;
+/// otherwise the agent's own demand by the state its turn stands in, which
+/// the phone's reply is checked against (`with_ask` in hided).
 fn own_key(agent: &SidebarAgentSnapshot, what: &str) -> String {
-    if let Some(lead) = &agent.laid_lead {
+    if let Some(lead) = agent
+        .laid_lead
+        .as_ref()
+        .or_else(|| agent.own_asks.first().filter(|_| what == "question"))
+    {
         return format!("laid:{lead}");
     }
-    // The engine's sequence starts again with the daemon, so a row without
-    // the time it changed is known by its demand alone.
-    match agent.changed_at_unix_ms {
+    // Each ask of a turn stands in a state of its own, whatever the screen
+    // does under it, and the label record keeps that through a restart. A row
+    // no core laid a turn on is known by its demand alone.
+    match super::agent_turn::stands_since(agent).or(agent.changed_at_unix_ms) {
         Some(at) => format!("own:{what}@{at}"),
         None => format!("own:{what}"),
     }
@@ -272,7 +278,13 @@ fn ask_keys(agent: &SidebarAgentSnapshot, ask: Option<&Ask>) -> Vec<String> {
         |ask| ask.key.clone(),
     );
     let mut keys = std::collections::BTreeSet::from([lead]);
-    keys.extend(agent.laid_asks.iter().map(|id| format!("laid:{id}")));
+    keys.extend(
+        agent
+            .laid_asks
+            .iter()
+            .chain(&agent.own_asks)
+            .map(|id| format!("laid:{id}")),
+    );
     keys.extend(agent.raised.iter().map(raised_key));
     keys.extend(
         agent

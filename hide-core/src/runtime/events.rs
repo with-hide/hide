@@ -156,6 +156,18 @@ pub(super) struct WindowScreenPayload {
     pub(super) shown_there: Vec<String>,
 }
 
+/// Whether someone sits at this machine, as the daemon sums its desktop
+/// hosts' reports (`desktop_activity`), sent when that changes, with the
+/// last input they saw as it ends; none from a host that does not say
+/// (`look/away.rs`).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ComputerUsePayload {
+    pub(super) in_use: bool,
+    #[serde(default)]
+    pub(super) last_input_unix_ms: Option<u64>,
+}
+
 /// Every Hide Bot thread whose replies a window or a view shows now, as the
 /// daemon sums their reports; sent whole only when that changes, so a repeat
 /// converges (`look.rs`).
@@ -2189,6 +2201,7 @@ pub(super) enum Event {
     RequestView(RequestViewPayload),
     WindowFocus(WindowFocusPayload),
     WindowScreen(WindowScreenPayload),
+    ComputerUse(ComputerUsePayload),
     WindowThread(WindowThreadPayload),
     /// The card's refresh button, opening the delete confirmation, and a
     /// completed worktree removal. All three say "read again now" about a
@@ -2643,6 +2656,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "request_view" => decode!(RequestViewPayload, RequestView),
         "window_focus" => decode!(WindowFocusPayload, WindowFocus),
         "window_screen" => decode!(WindowScreenPayload, WindowScreen),
+        "computer_use" => decode!(ComputerUsePayload, ComputerUse),
         "window_thread" => decode!(WindowThreadPayload, WindowThread),
         "cleanup_review" => decode!(CleanupReviewPayload, CleanupReview),
         "cleanup_confirm" => decode!(CleanupConfirmPayload, CleanupConfirm),
@@ -4769,6 +4783,9 @@ impl Runtime {
                 self.set_window_focus(payload.focused.then_some(payload.screen))
             }
             Event::WindowThread(payload) => self.set_shown_threads(payload.threads),
+            Event::ComputerUse(payload) => {
+                self.set_computer_use(payload.in_use, payload.last_input_unix_ms)
+            }
             Event::WindowScreen(payload) => {
                 self.set_window_screen(payload.screen, payload.shown_there)
             }

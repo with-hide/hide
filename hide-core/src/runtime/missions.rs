@@ -1866,10 +1866,16 @@ pub(super) fn wake_words(mission: &Mission, wake: &PendingWake, units: &UnitFor<
                         None => "with no report and no error".to_owned(),
                     };
                     (
-                        format!(
-                            "has a worker that has stood stopped {} minutes {why}, and it waits on nothing",
-                            minutes(warning)
-                        ),
+                        // Raised as its hold ended (`stall_missions`).
+                        if warning.since_unix_ms == warning.from_unix_ms {
+                            "has a worker Hide put to sleep, and the hold it waited on has ended"
+                                .to_owned()
+                        } else {
+                            format!(
+                                "has a worker that has stood stopped {} minutes {why}, and it waits on nothing",
+                                minutes(warning)
+                            )
+                        },
                         match warning.cause {
                             Some(StopCause::Limit { .. }) => {
                                 "send it on with a letter once the limit resets (`hide mission delay` until then), `hide agent switch` it to an account the operator agreed to, or give the node a fresh worker on another agent or model"

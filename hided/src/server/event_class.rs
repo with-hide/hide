@@ -231,6 +231,8 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("close_workspace", Screen),
     ("codex_daemon_disable", Screen),
     ("color_theme_set", Screen),
+    // Whether someone sits here, summed over the desktop hosts' reports.
+    ("computer_use", Daemon),
     ("conductor_settings_set", Screen),
     ("create_pane", Screen),
     ("create_tab", Screen),
@@ -803,6 +805,9 @@ mod tests {
                 // A view never says which machines show this one: a page
                 // that did could keep its own look counting after it closed.
                 "remote_views",
+                // Whether someone sits here is the desktop host's report,
+                // summed by the daemon.
+                "computer_use",
             ] {
                 assert_eq!(admit(kind, client), Err(Refused::NotHere), "{kind}");
             }

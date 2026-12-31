@@ -81,6 +81,39 @@ impl Runtime {
         tokens
     }
 
+    /// Where the turn of each of `payload`'s agents stands now
+    /// (`AgentTurnSnapshot::phase`, `since_unix_ms`), by `payload`'s own pane
+    /// id: this machine's agents, or those of `device`. The pass that
+    /// publishes them lays the same turns again.
+    pub(crate) fn turns_stand(
+        &mut self,
+        device: Option<&str>,
+        mut payload: crate::sidebar::SessionSnapshotPayload,
+    ) -> std::collections::HashMap<String, crate::labels::worker::TurnStands> {
+        let key = |pane: &str| {
+            device.map_or_else(
+                || pane.to_owned(),
+                |device| crate::address::scoped_pane_id(device, pane),
+            )
+        };
+        // The payload speaks for no pane it does not list.
+        self.lay_hook_facts(&mut payload, key, |_| false);
+        payload
+            .agents
+            .into_iter()
+            .filter_map(|agent| {
+                let turn = agent.turn?.shown;
+                Some((
+                    agent.pane_id.or(agent.id)?,
+                    crate::labels::worker::TurnStands {
+                        phase: turn.phase,
+                        since: turn.since_unix_ms,
+                    },
+                ))
+            })
+            .collect()
+    }
+
     pub(in crate::runtime) fn lay_turns(
         &mut self,
         payload: &mut crate::sidebar::SessionSnapshotPayload,

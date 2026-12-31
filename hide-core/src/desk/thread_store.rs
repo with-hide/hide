@@ -197,10 +197,12 @@ impl Recorded {
 
 /// Hide AI's read of the thread's last reply (D-11, D-29, D-30): the reply
 /// it is about, its one line, which the row shows as the reply's summary,
-/// how it ended, and whether it still asks the operator its question. A question
-/// lasts until the thread's next turn starts; the line stays the reply's
-/// summary until a newer reply. A file written before the line was kept for
-/// every reply held only questions, so a verdict without `question` is one.
+/// how it ended, and whether it still asks the operator its question. Once
+/// another turn starts the question stands among the thread's
+/// ([`ThreadLine::standing`]), unless the operator's own words began that turn;
+/// the line stays the reply's summary until a newer reply. A file written
+/// before the line was kept for every reply held only questions, so a verdict
+/// without `question` is one.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ThreadVerdict {
     pub reply: u64,
@@ -211,7 +213,38 @@ pub(crate) struct ThreadVerdict {
     /// (`RowFacts::end`); none in a file written before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<LabelEnd>,
+    /// The questions it asks as the session record keeps them, by its ids
+    /// (`links::ledger::missed_id`); none where the record keeps none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
 }
+
+/// What a thread's line holds read, taken before a read moves it
+/// ([`ThreadLine::unread_to`]).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ReadState {
+    /// The last item there was to read.
+    newest: Option<u64>,
+    seen: u64,
+    bot_told: u64,
+    ended_missions: Vec<String>,
+}
+
+/// A question Hide AI read in a reply of the thread that a turn went by over:
+/// it waits as a session's does (`docs/status-model/questions.md`, A question
+/// still waiting), until the operator answers it or puts it away, or its bot
+/// or Hide AI settles it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct StandingQuestion {
+    pub reply: u64,
+    pub line: String,
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ids: Vec<String>,
+}
+
+/// The most of them one thread keeps; past it the oldest goes.
+const STANDING_QUESTIONS: usize = 16;
 
 fn asked() -> bool {
     true
@@ -517,6 +550,10 @@ pub(crate) struct ThreadLine {
     pub unheard: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ThreadVerdict>,
+    /// The questions of earlier replies that still wait, oldest first
+    /// ([`Self::prose_questions`]). An older Hide reads past them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub standing: Vec<StandingQuestion>,
     /// The reply its bot told in the main conversation, and the card there
     /// that asks what it asks: Hide AI's read of that reply is no question
     /// of the thread's, before the card is answered and after. A later reply
@@ -945,6 +982,7 @@ impl ThreadLine {
             turn: None,
             unheard: None,
             verdict: None,
+            standing: Vec::new(),
             relayed: None,
             ai_title: None,
             line_since_ms: None,
@@ -1157,13 +1195,102 @@ impl ThreadLine {
             .or(first)
     }
 
-    /// A reply Hide AI read as a question still open the operator did not
-    /// fold, while no question of its agent's own stands over it (B18).
-    pub(crate) fn open_verdict(&self) -> Option<&ThreadVerdict> {
-        self.verdict
+    /// Every question Hide AI read in the thread's replies that still waits,
+    /// folded or not, oldest first: the ones a turn went by over, then the
+    /// last reply's. A reply its bot told in the main conversation with a card
+    /// of its own asks there and not here.
+    pub(crate) fn prose_questions(&self) -> impl Iterator<Item = StandingQuestion> + '_ {
+        let newest = self
+            .verdict
             .as_ref()
-            .filter(|_| self.open_ask().is_none() && self.asks())
-            .filter(|verdict| !self.folds(verdict.reply))
+            .filter(|verdict| verdict.question)
+            .map(|verdict| StandingQuestion {
+                reply: verdict.reply,
+                line: verdict.line.clone(),
+                at_ms: self.last_at_ms,
+                ids: verdict.ids.clone(),
+            });
+        let relayed = self.relayed.map(|relayed| relayed.reply);
+        self.standing
+            .iter()
+            .cloned()
+            .chain(newest)
+            .filter(move |question| relayed != Some(question.reply))
+            .filter(|_| !self.is_conversation())
+    }
+
+    /// The questions of its replies the operator did not fold, while no
+    /// question of its agent's own stands over them (B18).
+    pub(crate) fn open_questions(&self) -> impl Iterator<Item = StandingQuestion> + '_ {
+        self.prose_questions()
+            .filter(|question| !self.folds(question.reply) && self.open_ask().is_none())
+    }
+
+    /// The one of them that leads: the first the operator has not read, else
+    /// the first.
+    pub(crate) fn open_question(&self) -> Option<StandingQuestion> {
+        let mut questions = self.open_questions().peekable();
+        let first = questions.peek().cloned();
+        questions
+            .find(|question| !self.operator_read(question.reply))
+            .or(first)
+    }
+
+    /// A turn of the thread starts: the last reply's question goes on waiting
+    /// among the ones before it, and `said`, the operator's own words that
+    /// begin the turn, answer every question, or the ones they name.
+    pub(crate) fn turn_begins(&mut self, said: Option<&str>) {
+        let newest = self.prose_questions().last();
+        if let Some(verdict) = &mut self.verdict
+            && std::mem::take(&mut verdict.question)
+            && let Some(question) = newest.filter(|one| one.reply == verdict.reply)
+        {
+            self.stands(question);
+        }
+        if let Some(said) = said {
+            self.operator_said(said);
+        }
+    }
+
+    /// The operator's own words answer every question of the thread's replies,
+    /// or the ones they name (`session_answer`).
+    pub(crate) fn operator_said(&mut self, said: &str) {
+        let named = crate::session_answer::named_questions(said);
+        self.standing
+            .retain(|question| !crate::session_answer::settles(&named, &question.line));
+    }
+
+    /// `question` waits among the ones of earlier replies, one a reply.
+    pub(crate) fn stands(&mut self, question: StandingQuestion) {
+        self.standing.retain(|held| held.reply != question.reply);
+        if self.standing.len() >= STANDING_QUESTIONS {
+            let dropped = self.standing.remove(0);
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk", "kind": "desk.questions_capped",
+                "thread": self.number, "reply": dropped.reply, "limit": STANDING_QUESTIONS,
+            }));
+        }
+        self.standing.push(question);
+    }
+
+    /// The record's questions `ids` are settled: a reply's question goes once
+    /// each it asked is. Whether one went.
+    pub(crate) fn settle_questions(&mut self, ids: &[String]) -> bool {
+        let settle = |held: &mut Vec<String>| {
+            let asked = !held.is_empty();
+            held.retain(|id| !ids.contains(id));
+            asked && held.is_empty()
+        };
+        let before = self.standing.len();
+        self.standing
+            .retain_mut(|question| !settle(&mut question.ids));
+        let mut went = self.standing.len() != before;
+        if let Some(verdict) = &mut self.verdict
+            && settle(&mut verdict.ids)
+        {
+            went |= std::mem::take(&mut verdict.question);
+        }
+        went
     }
 
     /// The item a read of the thread goes through: its last reply, or its
@@ -1351,7 +1478,13 @@ impl ThreadLine {
     /// it holds up, and the main conversation's own stop stands in it with
     /// the same press.
     pub(crate) fn stop_since(&self) -> Option<u64> {
-        let stands = match self.stopped {
+        (!self.is_conversation() && self.stop_holds()).then_some(self.last_at_ms)
+    }
+
+    /// Whether its stop holds something up that `다시 시도` takes on
+    /// ([`Self::stop_since`]).
+    fn stop_holds(&self) -> bool {
+        match self.stopped {
             Some(ThreadStopped::Failed) => true,
             Some(ThreadStopped::Process) => {
                 self.queued > 0
@@ -1359,8 +1492,18 @@ impl ThreadLine {
                     || self.last_reply_at_ms.is_none_or(|at| at < self.last_at_ms)
             }
             Some(ThreadStopped::SignIn) | None => false,
-        };
-        (!self.is_conversation() && stands).then_some(self.last_at_ms)
+        }
+    }
+
+    /// Whether it stands stopped with an answer unfinished or a message held:
+    /// a stop that holds something up, a sign-in, ■, a turn an end of Hide
+    /// cut. Its process ending with everything answered leaves none, and
+    /// neither does the operator's stop of the mission it conducts.
+    pub(crate) fn unfinished(&self) -> bool {
+        self.stop_holds()
+            || self.stopped == Some(ThreadStopped::SignIn)
+            || self.paused
+            || self.cut_turn().is_some()
     }
 
     /// Whether its waiting messages are held until the operator acts: its
@@ -1658,6 +1801,32 @@ impl ThreadLine {
         }
     }
 
+    /// What it holds read now ([`Self::unread_to`]).
+    pub(crate) fn read_state(&self) -> ReadState {
+        ReadState {
+            newest: self.newest_read(),
+            seen: self.seen,
+            bot_told: self.bot_told,
+            ended_missions: self.ended_missions.clone(),
+        }
+    }
+
+    /// Takes back every read since `before`, while nothing came after what the
+    /// last of them, which began at `last`, read; whether that left anything
+    /// unread.
+    pub(crate) fn unread_to(&mut self, before: ReadState, last: &ReadState) -> bool {
+        if last.newest != self.newest_read() {
+            return false;
+        }
+        if self.seen == before.seen && self.ended_missions == before.ended_missions {
+            return false;
+        }
+        self.seen = before.seen;
+        self.bot_told = before.bot_told;
+        self.ended_missions = before.ended_missions;
+        true
+    }
+
     /// The operator reads the thread through item `through`; whether that
     /// read anything they had not.
     pub(crate) fn read_through(&mut self, through: u64) -> bool {
@@ -1670,14 +1839,10 @@ impl ThreadLine {
         newer || told
     }
 
-    /// Whether Hide AI read the last reply as a question still open: the
-    /// thread asks until its next turn starts (D-11).
+    /// Whether a question Hide AI read in a reply of the thread still waits
+    /// ([`Self::prose_questions`]).
     pub(crate) fn asks(&self) -> bool {
-        !self.is_conversation()
-            && self.verdict.as_ref().is_some_and(|verdict| {
-                let relayed = self.relayed.map(|relayed| relayed.reply);
-                verdict.question && relayed != Some(verdict.reply)
-            })
+        self.prose_questions().next().is_some()
     }
 
     /// The usage limit it is stopped at, until its next turn starts or

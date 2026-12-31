@@ -945,7 +945,8 @@ fn node_works(mission: &Mission, node: Node<'_>) -> bool {
 /// (PRD letters-missions-simplify B22, B23): it is at work in a running
 /// mission (`node_works`), it does not wait on purpose (`Mission::work_waits`),
 /// and its worker is not asleep, a sleeping worker's card saying asleep
-/// rather than warning. `fact` is none where no worker facts were read.
+/// rather than warning; one that stood before the worker slept stands on.
+/// `fact` is none where no worker facts were read.
 fn warns(mission: &Mission, node: Node<'_>, fact: Option<&NodeFacts>) -> bool {
     node_works(mission, node)
         && !mission.work_waits(node)
@@ -979,8 +980,10 @@ pub(crate) enum WarnAct {
 /// or ends, or the node waits on someone. A node that waits on purpose
 /// (`Mission::work_waits`) carries no warning of any kind: one standing goes
 /// and none rises until the wait ends, and a stop is timed from then (PRD
-/// letters-missions-simplify B22), and neither does one whose worker sleeps
-/// (B23; `warns`). There is no warning about pushes (D-32):
+/// letters-missions-simplify B22). None rises for a worker that sleeps
+/// (B23; `warns`), but at the end of its node's hold (`Runtime::stall_missions`),
+/// and the one standing as it fell asleep stands until the worker works, ends
+/// or its node is done. There is no warning about pushes (D-32):
 /// a stopped worker is told by its stop, and one that goes round in circles
 /// by its review's round limit. `facts` and `operator_waits` hold one entry
 /// per node, in the record's order.
@@ -996,11 +999,16 @@ pub(crate) fn warn_acts<'a>(
         let fact = facts.get(at);
         let works = warns(mission, node, fact);
         let standing = |kind| node.warnings.iter().find(|warning| warning.kind == kind);
+        // Its stop is still someone's move while Hide holds the worker
+        // asleep, which nothing but that move ends.
+        let sleeps_on_it = node_works(mission, node)
+            && !mission.work_waits(node)
+            && fact.is_some_and(|fact| fact.worker == Some(WorkerLife::Asleep));
         let stopped = fact
             .filter(|_| works)
             .and_then(|fact| stopped_worker(mission, node, fact, pulls.of(node), operator_waits));
         match standing(WarningKind::Stopped) {
-            Some(_) if stopped.is_none() => acts.push(WarnAct::Clear {
+            Some(_) if stopped.is_none() && !sleeps_on_it => acts.push(WarnAct::Clear {
                 node: at,
                 kind: WarningKind::Stopped,
             }),
@@ -2417,6 +2425,27 @@ mod tests {
             .len(),
             1
         );
+    }
+
+    /// A stopped worker's warning and the raise it became are its
+    /// Conductor's move still: they outlive the worker's sleep, and go once
+    /// it works, ends or its node is done.
+    #[test]
+    fn a_stopped_workers_warning_and_raise_outlive_its_sleep() {
+        let mut m = running(&["a"]);
+        m.nodes[0].warnings.push(warn(WarningKind::Stopped, 1));
+        m.nodes[0].attention = Some(attention(AttentionReason::WarningStood, None));
+        let pulls = listed(Vec::new());
+        let of = |life| vec![worker(life)];
+        let acts = |m: &Mission, life| {
+            let warned = warn_acts(m, Some(&pulls), &of(life), &[false], 100 * MINUTE);
+            (warned.len(), evaluate(m, &facts(Some(&pulls), of(life))))
+        };
+        assert_eq!(acts(&m, WorkerLife::Asleep), (0, Vec::new()));
+        assert_eq!(held_nodes(&m, &[false]), [0], "the operator's net holds it");
+        assert_eq!(acts(&m, WorkerLife::Running).0, 1, "at work again");
+        m.nodes[0].status = NodeStatus::Done;
+        assert_eq!(acts(&m, WorkerLife::Asleep).0, 1, "the node is done");
     }
 
     /// B23: a sleeping worker is no wait and gets no stopped warning; a

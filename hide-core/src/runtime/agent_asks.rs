@@ -89,11 +89,19 @@ impl Runtime {
     /// session and the link worker, for a caller still in the checkout it
     /// was admitted to.
     pub(crate) fn fold_ask_scope(
-        &self,
+        &mut self,
         device: &str,
         caller: &str,
         expected: &Context,
+        id: &str,
     ) -> Result<FoldScope, String> {
+        // A Hide Bot seat folds a question of its thread's, whose line holds
+        // it beside the record.
+        if let Caller::Desk { grant } = Caller::parse(caller) {
+            let client = self.links_work.client.clone().ok_or("ask_unavailable")?;
+            let session = self.desk_question_settled(grant, id)?;
+            return Ok(FoldScope { client, session });
+        }
         let context = self
             .workspace_control_query(device, caller, Query::Info)
             .map_err(|refusal| refusal.reason.to_owned())?

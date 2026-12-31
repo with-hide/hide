@@ -1231,6 +1231,9 @@ pub(super) struct Facts {
     /// Its guest's seat has work, which keeps the thread's words and its
     /// row as its own work would.
     pub(super) guest_work: bool,
+    /// Its guest's seat stopped with an answer unfinished
+    /// (`ThreadLine::unfinished`).
+    pub(super) guest_unfinished: bool,
     /// Work a bot of another device left running after its turn goes on
     /// there (PRD bot-other-device): the thread reads at work, while its
     /// result returns once the turn ended, as any thread's does.
@@ -1475,6 +1478,7 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
         DeskThreadState::Working
     } else if facts.mission_halted
         || line.stopped.is_some()
+        || facts.guest_unfinished
         || line.paused
         || line.cut_turn().is_some()
     {
@@ -1623,7 +1627,7 @@ impl Runtime {
             };
             let entry = facts.entry(number).or_default();
             entry.sessions_owed = true;
-            entry.owes = self.desk_owes(line) && self.desk_thread_can_move(line);
+            entry.owes = self.desk_owes(line) && self.desk_goes(line);
         }
         // A mission it conducts that still plans or runs keeps it at work,
         // whatever its Conductor's own turn does (mission-147).
@@ -1644,6 +1648,7 @@ impl Runtime {
             if known.is_none()
                 && line.waiting_asks().next().is_none()
                 && line.verdict.is_none()
+                && line.standing.is_empty()
                 && line.queued == 0
                 && self.desk_pending_result(line).is_none()
                 && line.missions.is_empty()
@@ -1945,13 +1950,21 @@ impl Runtime {
                 // and subagents it still runs), or its start is not done
                 // yet; a session merely open, at rest or asking, works
                 // nothing, so its thread rests too (final.html 9, row 7).
-                // Its place keeps the thread (`open`).
-                let working = matches!(
-                    found.card.state,
-                    DeskJobState::Queued | DeskJobState::Starting
-                ) || found
-                    .row
-                    .is_some_and(|row| DeskJobActivity::of(row) == DeskJobActivity::Working);
+                // Its place keeps the thread (`open`). While a result waits on
+                // it, one whose device is not back since a start of Hide may
+                // work: nobody can say that it rests.
+                let unseen = line.reporting
+                    && found.card.state == DeskJobState::Open
+                    && found.card.disconnected
+                    && found.row.is_none();
+                let working = unseen
+                    || matches!(
+                        found.card.state,
+                        DeskJobState::Queued | DeskJobState::Starting
+                    )
+                    || found
+                        .row
+                        .is_some_and(|row| DeskJobActivity::of(row) == DeskJobActivity::Working);
                 let open = found.card.has_work();
                 let cancelled = found.card.state == DeskJobState::Cancelled;
                 if open || working || cancelled {
@@ -2356,6 +2369,9 @@ impl Runtime {
             mark_read: mark == RowMark::Turn && (read || !calls),
             blocked: self.desk_thread_blocked(line),
             limit: self.desk_line_limit(line),
+            stop_settled: state == DeskThreadState::Stopped
+                && !line.unfinished()
+                && !facts.guest_unfinished,
             made: self
                 .desk
                 .threads
@@ -3193,16 +3209,9 @@ impl Runtime {
                     self.desk_thread_ask_line(line, facts, call.since_ms, call.since_ms, kind);
                 (ask, reply.filter(|_| line.question_read(reply)))
             });
-        let verdict = line.open_verdict().map(|verdict| {
-            let kind = DeskThreadAskKind::Question {
-                line: verdict.line.clone(),
-            };
-            let ask = self.desk_thread_ask_line(line, facts, verdict.reply, line.last_at_ms, kind);
-            (
-                ask,
-                Some(verdict.reply).filter(|reply| line.question_read(Some(*reply))),
-            )
-        });
+        let verdict = line
+            .open_question()
+            .map(|question| self.desk_prose_ask(line, facts, question));
         match (session, verdict) {
             (Some(session), Some(verdict)) if session.1.is_some() && verdict.1.is_none() => {
                 Some(verdict)
@@ -3210,6 +3219,25 @@ impl Runtime {
             (Some(session), _) => Some(session),
             (None, verdict) => verdict,
         }
+    }
+
+    /// A question Hide AI read in a reply of thread `line` as it stands, and
+    /// the reply once the operator read it in the thread itself: one its bot
+    /// told in the main conversation was told there before Hide AI read it as
+    /// a question, so it still calls.
+    pub(super) fn desk_prose_ask(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+        question: crate::desk::thread_store::StandingQuestion,
+    ) -> (DeskThreadAsk, Option<u64>) {
+        let kind = DeskThreadAskKind::Question {
+            line: question.line,
+        };
+        (
+            self.desk_thread_ask_line(line, facts, question.reply, question.at_ms, kind),
+            Some(question.reply).filter(|reply| line.operator_read(*reply)),
+        )
     }
 
     /// The line of thread `line` an ask named after `item` stands as.
@@ -3305,9 +3333,8 @@ impl Runtime {
             || line.stop_since() == Some(item)
             || self.automation_stopped_at(line.number) == Some(item)
             || line
-                .verdict
-                .as_ref()
-                .is_some_and(|verdict| verdict.question && verdict.reply == item)
+                .prose_questions()
+                .any(|question| question.reply == item)
             || self.desk_session_ask_stands(line.number, item)
     }
 
@@ -4153,6 +4180,7 @@ mod tests {
             turn: None,
             unheard: None,
             verdict: None,
+            standing: Vec::new(),
             relayed: None,
             ai_title: None,
             line_since_ms: None,
@@ -4363,6 +4391,7 @@ mod tests {
                     line: "Which build?".into(),
                     question: true,
                     end: None,
+                    ids: Vec::new(),
                 });
             }
             runtime.desk.threads.lines.insert(number, thread);
@@ -4403,6 +4432,7 @@ mod tests {
             line: "Which build?".into(),
             question: true,
             end: None,
+            ids: Vec::new(),
         });
         runtime.desk.threads.lines.insert(1, thread);
         runtime.compose_desk_threads();
@@ -4429,6 +4459,7 @@ mod tests {
                 line: "Which build?".into(),
                 question: true,
                 end: None,
+                ids: Vec::new(),
             });
             runtime.desk.threads.lines.insert(number, thread);
         }
@@ -4461,6 +4492,7 @@ mod tests {
             line: "물음".into(),
             question: true,
             end: None,
+            ids: Vec::new(),
         });
         assert!(!has_work(&thread, &quiet), "a question alone keeps no body");
         for facts in [

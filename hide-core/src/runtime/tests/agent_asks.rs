@@ -140,7 +140,7 @@ fn an_agent_folds_only_its_own_sessions_question_and_its_prompt_reads_only_its_o
         let scope = runtime
             .lock()
             .unwrap()
-            .fold_ask_scope(node, &pane, &context)
+            .fold_ask_scope(node, &pane, &context, id)
             .unwrap();
         assert_eq!(scope.session, codex("sender-session"));
         scope.run(id, reason)

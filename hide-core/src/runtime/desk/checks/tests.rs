@@ -188,6 +188,7 @@ impl Desk {
                 reply: reply.map(|reply| (reply, crate::labels::analysis::LabelEnd::Question)),
                 line: Some(line.into()),
                 relayed: Vec::new(),
+                ..Default::default()
             }]);
         format!("desk:{thread}:{}", reply.unwrap())
     }
@@ -760,6 +761,7 @@ fn a_card_put_away_does_not_come_back_as_its_reply_read_as_a_question() {
             reply: reply.map(|reply| (reply, crate::labels::analysis::LabelEnd::Question)),
             line: Some("Which day suits you?".into()),
             relayed: Vec::new(),
+            ..Default::default()
         }]);
     assert!(desk.checks().is_empty(), "{:?}", desk.checks());
 }
@@ -2116,4 +2118,84 @@ fn a_thread_stands_by_what_its_bot_said_and_asks() {
     );
     desk.end(&job, TurnOutcome::Done);
     assert_ne!(stand(&desk), asked, "the reply done");
+}
+
+/// Hide AI's reading of a reply lands after its result went back to the
+/// conversation: what the bot was told, the operator has not read.
+#[test]
+fn a_question_read_after_its_result_went_back_calls_the_operator() {
+    let mut desk = Desk::new();
+    let thread = desk.worked("draw the list");
+    let (told, _) = desk.told();
+    desk.end(&told, TurnOutcome::Done);
+    let id = desk.read_as_question(thread, "Merge it?");
+    let section = desk.runtime.snapshot.desk_threads.as_deref().unwrap();
+    let calls: Vec<&str> = section.asks.iter().map(|ask| ask.id.as_str()).collect();
+    let rests: Vec<&str> = section.resting.iter().map(|ask| ask.id.as_str()).collect();
+    assert_eq!((calls, rests), (vec![id.as_str()], vec![]));
+}
+
+/// Only the operator's words, or the bot or Hide AI settling it, end a
+/// question in prose: a turn the agent began itself answers nothing.
+#[test]
+fn a_question_outlives_a_turn_the_agent_started_on_its_own() {
+    let mut desk = Desk::new();
+    let (job, grant) = desk.thread("draw the list");
+    let thread = job.thread;
+    desk.end(&job, TurnOutcome::Done);
+    let id = desk.read_as_question(thread, "Merge it?");
+    let asks = |desk: &Desk| -> Vec<String> {
+        let section = desk.runtime.snapshot.desk_threads.as_deref().unwrap();
+        section.asks.iter().map(|ask| ask.id.clone()).collect()
+    };
+    assert_eq!(asks(&desk), [id.clone()]);
+    let loaded = desk.runtime.load_for_call(Some(thread));
+    let tag = desk.runtime.desk_next_tag();
+    desk.report(
+        &job,
+        SeatReport::OwnTurn {
+            grant,
+            tag,
+            adapter: job.adapter,
+            line: 1,
+        },
+    );
+    let seat = desk.runtime.desk.seats.of(thread).expect("its seat");
+    for report in [
+        SeatReport::Text {
+            tag,
+            text: "The background check passed.".into(),
+        },
+        SeatReport::TurnEnded {
+            tag,
+            outcome: TurnOutcome::Done,
+        },
+    ] {
+        desk.runtime.desk_report(Report::Seat(seat, report));
+    }
+    desk.runtime.desk_thread_end_call(loaded);
+    let reply = desk.runtime.desk.threads.line(thread).unwrap().last_reply;
+    desk.runtime
+        .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+            number: thread,
+            reply: reply.map(|reply| (reply, crate::labels::analysis::LabelEnd::Done)),
+            line: Some("The check passed.".into()),
+            ..Default::default()
+        }]);
+    assert_eq!(asks(&desk), [id], "nobody answered it");
+}
+
+/// `다시 시도` where nothing stopped sends no answered message again.
+#[test]
+fn a_retry_on_a_thread_that_answered_sends_nothing_again() {
+    let mut desk = Desk::new();
+    let thread = desk.worked("draw the list");
+    while desk.received.try_iter().next().is_some() {}
+    let retry = json!({"retry": {"thread": thread}});
+    call(&mut desk.runtime, retry).unwrap();
+    let sent = desk
+        .received
+        .try_iter()
+        .any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_))));
+    assert!(!sent, "its last message was answered");
 }

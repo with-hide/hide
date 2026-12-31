@@ -959,6 +959,9 @@ pub enum Need {
     /// conducts none, a Conductor it starts does (PRD hide-external-control
     /// D-12).
     Conduct,
+    /// Folds a question the caller's own conversation put to the operator: a
+    /// pane agent's session, or a Hide Bot seat's thread.
+    OwnAsk,
     /// Reads Memory in the caller's checkout or the seat's default project.
     Project,
     /// Changes Memory in a checkout. The core applies the checkout's own
@@ -1010,7 +1013,7 @@ pub fn admit_local(need: Need) -> Result<(), &'static str> {
         | Need::Operator
         | Need::Project
         | Need::ProjectWrite => Ok(()),
-        Need::Agent | Need::Conduct => Err(NEEDS_AGENT),
+        Need::Agent | Need::Conduct | Need::OwnAsk => Err(NEEDS_AGENT),
         Need::Parent => Err(SPAWN_PARENT),
     }
 }
@@ -1025,7 +1028,7 @@ pub fn admit_local(need: Need) -> Result<(), &'static str> {
 /// one only the operator answers, the core judges where the command runs.
 pub fn admit_seat(need: Need) -> Result<(), &'static str> {
     match need {
-        Need::Parent | Need::Project | Need::Conduct => Ok(()),
+        Need::Parent | Need::Project | Need::Conduct | Need::OwnAsk => Ok(()),
         Need::ProjectWrite => Err(NEEDS_AGENT),
         Need::Handoff => Err("mission_spawn_parent_required"),
         Need::Operator => Err(OPERATOR_ONLY),
@@ -1574,6 +1577,9 @@ mod tests {
         }
         assert_eq!(admit_seat(Need::Project), Ok(()));
         assert_eq!(admit_seat(Need::Agent), Err(NEEDS_AGENT));
+        // It folds the questions of its own thread, as an agent its session's.
+        assert_eq!(admit_seat(Need::OwnAsk), Ok(()));
+        assert_eq!(admit_local(Need::OwnAsk), Err(NEEDS_AGENT));
     }
 
     /// PRD bot-thread-conductor D-20, B23: a Hide Bot seat makes and conducts

@@ -4,7 +4,7 @@
 //! [`publish_session`].
 
 use super::*;
-use crate::labels::worker::{LabelWorker, ObservedAgent};
+use crate::labels::worker::{LabelWorker, ObservedAgent, TurnStands};
 
 pub(crate) fn spawn(
     context: SessionSyncContext,
@@ -696,13 +696,19 @@ fn publish_session(
 ) -> bool {
     let mut payload = session.project();
     let healing = &session.published_state().healing;
-    let overlay = labels.as_mut().map(|worker| {
-        exchange_pull_requests(context, worker);
-        hand_memory_receipts(context, worker);
-        take_label_switch(context, worker);
-        observe_labels(worker, session.published_state());
-        worker.overlay()
-    });
+    let overlay = match labels.as_mut() {
+        Some(worker) => {
+            exchange_pull_requests(context, worker);
+            hand_memory_receipts(context, worker);
+            take_label_switch(context, worker);
+            let Some(turns) = turns_for_labels(context, worker, &payload) else {
+                return false;
+            };
+            observe_labels(worker, session.published_state(), &turns);
+            Some(worker.overlay())
+        }
+        None => None,
+    };
     // A pass observes its panes for delivery in the same step under the lock
     // that lays their turns (`observe_device_session` here, the ingest for
     // this machine), so a tool or turn-end ask never meets an observation
@@ -1148,9 +1154,39 @@ fn take_session_rereads(context: &SessionSyncContext, worker: &mut LabelWorker) 
     !panes.is_empty() && worker.read_again(&panes)
 }
 
+/// Where each agent's turn stands in the session about to be published, under
+/// the labels held so far: the worker judges by the turn, which the core
+/// makes, and the core lays what the worker then says on the same publish.
+/// One brief lock over the agents alone. `None` once the core or this
+/// coordinator is gone.
+fn turns_for_labels(
+    context: &SessionSyncContext,
+    worker: &LabelWorker,
+    payload: &crate::sidebar::SessionSnapshotPayload,
+) -> Option<HashMap<String, TurnStands>> {
+    let mut read = payload.with_agents_alone();
+    worker.overlay().apply(&mut read);
+    let runtime = context.runtime.upgrade()?;
+    let mut guard = lock(&runtime);
+    let device = match &context.target {
+        SessionSyncTarget::Local { .. } => None,
+        SessionSyncTarget::Remote { target_id, .. } => {
+            if !guard.remote_coordinator_is_current(target_id, &context.engine) {
+                return None;
+            }
+            Some(target_id.as_str())
+        }
+    };
+    Some(guard.turns_stand(device, read))
+}
+
 /// Hands the worker the agents and the complete pane topology the session
 /// publishes. Per publish this is one pass over the agents and the panes.
-fn observe_labels(worker: &mut LabelWorker, state: &ProjectionState) {
+fn observe_labels(
+    worker: &mut LabelWorker,
+    state: &ProjectionState,
+    turns: &HashMap<String, TurnStands>,
+) {
     let agents: Vec<ObservedAgent> = state
         .agents
         .iter()
@@ -1158,6 +1194,10 @@ fn observe_labels(worker: &mut LabelWorker, state: &ProjectionState) {
             pane_id: agent.pane_id.clone(),
             agent: agent.agent.clone(),
             status: agent.agent_status.clone(),
+            turn: turns
+                .get(&agent.pane_id)
+                .copied()
+                .unwrap_or(TurnStands::UNLAID),
             reference: agent
                 .agent_session
                 .as_ref()

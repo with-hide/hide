@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { DeskThreadAsk, DeskThreadChildSession, Mission, MissionNode } from "./snapshot";
-import { rowWords } from "./talkLines";
+import { lineRetries, rowWords } from "./talkLines";
 import type { DeskThreadRow } from "./snapshot";
 import { childHold, childMissionLine, childProgress, childSessionsLine } from "./threadChildWork";
 import { blankMission, blankMissionNode } from "./blankRows";
@@ -105,5 +105,13 @@ describe("a thread's one line while its missions or sessions work", () => {
     expect(say(row({ state: "asking", child_work }), null, read({ kind: "question", line: "Which one?" })).text).toBe("Which one?");
     // A session's own question too, once read: the one line may be its mission's, which says nothing of the session.
     expect(say(row({ state: "asking", child_work: { sessions: [session("a", { ask: "question" })] } }), null, read({ kind: "session", pane_id: "w1:a", name: "a", asks: "question", line: "Which one?" })).text).toContain("Which one?");
+  });
+
+  it("says no failure and offers no retry on a thread whose mission the operator stopped", () => {
+    const rest = (one: MissionNode) => (one.status === "working" ? { ...one, work: { state: "stopped" as const, cause: null, since_unix_ms: 1 } } : one);
+    const stopped = mission({ nodes: NODES.map(rest), halt: { key: 9, since_unix_ms: 1, stage: { at: "stopped" }, moving: [] } });
+    const held = row({ state: "stopped", stop_settled: true, mark: "quiet", child_work: { missions: ["mission-1"] } });
+    expect(say(held, stopped).text).not.toBe(t("desk.notice.turn_failed"));
+    expect(lineRetries(held, 2)).toBe(false);
   });
 });

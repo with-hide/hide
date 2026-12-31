@@ -194,7 +194,8 @@ No adapter can observe a blocked subagent from the events it has, so the blocked
 
 A record belongs to one session.
 A new session in a reused pane starts a record of its own, so it never inherits the last one's numbers.
-A `SessionStart` of the same session (a resume or a compaction) keeps them, since its background subagents still run, and forgets the session's turn; a runtime whose input names no session resets at `SessionStart`, and Codex's resume, a new process that runs none of the old one's subagents, keeps the done count and no running subagent ([Which subagents run](turn-and-subagents.md#which-subagents-run)).
+A `SessionStart` that says a compaction is no start: the turn, its waits and its subagents go on, and the core is told of no session start, so a compaction in the middle of a turn, or one Claude Code makes by itself at rest, ends and begins nothing.
+One that takes the same session up again (a start or a resume) is a new process that runs none of the old one's subagents, so it keeps the done count and no running subagent, and forgets the session's turn; a runtime whose input names no session resets at `SessionStart` ([Which subagents run](turn-and-subagents.md#which-subagents-run)).
 
 #### Which session is the pane's
 

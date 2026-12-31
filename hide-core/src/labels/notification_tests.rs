@@ -31,6 +31,7 @@ fn stop(harness: &Harness, working: &ObservedAgent) -> ObservedAgent {
     ObservedAgent {
         status: "done".into(),
         state_change_seq: 2,
+        turn: stands("done", 2),
         ..working.clone()
     }
 }
@@ -93,6 +94,7 @@ fn another_stopped_observation_keeps_the_same_turns_question() {
     let done = stop(&harness, &working);
     observe(&mut worker, &done);
     drain_until(&mut worker, &woken, |_| harness.backend.calls() == 2);
+    // The screen's count moves; the turn stands where it stood.
     let confirmed = ObservedAgent {
         state_change_seq: 3,
         ..done
@@ -233,6 +235,7 @@ fn provider_recovery_finishes_the_notice_but_keeps_updating_the_row() {
     );
     let resumed = ObservedAgent {
         state_change_seq: 3,
+        turn: stands("working", 3),
         ..working
     };
     harness.session(
@@ -260,6 +263,7 @@ fn provider_recovery_finishes_the_notice_but_keeps_updating_the_row() {
     );
     let next = ObservedAgent {
         state_change_seq: 4,
+        turn: stands("done", 4),
         ..done
     };
     harness
@@ -285,6 +289,7 @@ fn a_late_analysis_cannot_release_the_next_turns_notice() {
     drain_until(&mut worker, &woken, |_| harness.backend.calls() == 2);
     let resumed = ObservedAgent {
         state_change_seq: 3,
+        turn: stands("working", 3),
         ..working.clone()
     };
     harness.session(
@@ -301,6 +306,7 @@ fn a_late_analysis_cannot_release_the_next_turns_notice() {
     notices.observe(&projection(&worker, &resumed));
     let next = ObservedAgent {
         state_change_seq: 4,
+        turn: stands("done", 4),
         ..done
     };
     observe(&mut worker, &next);
@@ -417,6 +423,7 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
     let stopped = ObservedAgent {
         status: "done".into(),
         state_change_seq: 5,
+        turn: stands("done", 5),
         ..working.clone()
     };
     observe(&mut worker, &stopped);
@@ -425,6 +432,7 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
     append_claude(&path, &[claude_system("turn_duration")]);
     let done = ObservedAgent {
         state_change_seq: 6,
+        turn: stands("done", 6),
         ..stopped
     };
     observe(&mut worker, &done);

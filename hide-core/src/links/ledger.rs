@@ -681,6 +681,24 @@ pub struct NewMissedWork {
     pub quote: Option<String>,
 }
 
+impl NewMissedWork {
+    /// Whether the record keeps it as an open question of the operator's: a
+    /// new one, not one the parent answers, which is kept folded.
+    pub(crate) fn asks_operator(&self) -> bool {
+        self.kind == MissedKind::Ask && self.same_as.is_none() && !self.is_the_parents()
+    }
+
+    /// Whether the parent answers it and not the operator.
+    pub(crate) fn is_the_parents(&self) -> bool {
+        self.kind == MissedKind::Ask && self.to_parent && self.operator_only != Some(true)
+    }
+}
+
+/// The record's id of the `index`th line the turn at `offset` left.
+pub(crate) fn missed_id(offset: u64, index: usize) -> String {
+    format!("missed-{offset}-{index}")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolvedMissedWork {

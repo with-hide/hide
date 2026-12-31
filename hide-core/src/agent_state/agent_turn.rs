@@ -368,6 +368,12 @@ pub struct Hook {
     /// The hook tells when something covers the agent's prompt
     /// (`HookStatusReport::tells_cover`).
     tells_cover: bool,
+    /// How many times the hook said the agent set to work, so one that worked
+    /// and rested between two passes is seen to have.
+    began: u64,
+    /// How many waits on the operator the hook opened: the wait it reports is
+    /// this one, however often its dialog leaves the screen and comes back.
+    asks: u64,
 }
 
 impl Hook {
@@ -381,6 +387,18 @@ impl Hook {
             question_settled: false,
             over_rest: false,
             tells_cover: false,
+            began: 0,
+            asks: 0,
+        }
+    }
+
+    /// The same report, with how often the hook said the agent set to work
+    /// and how many waits it opened.
+    pub(crate) fn counted(self, began: u64, asks: u64) -> Self {
+        Self {
+            began,
+            asks,
+            ..self
         }
     }
 
@@ -574,6 +592,27 @@ pub(crate) fn continued_elsewhere(agent: &SessionAgentPayload) -> bool {
     record(agent).is_some_and(|record| record.continued_elsewhere)
 }
 
+/// Whether the session's last read on this engine found a turn running that
+/// the screen shows at work: a finished turn a hook reported to an engine
+/// before it is not the pane's any more (`agent_hooks::facts`).
+pub(crate) fn read_running(agent: &SessionAgentPayload) -> bool {
+    screen(agent).working()
+        && record(agent).is_some_and(|record| record.seq.is_some() && record.ended.is_none())
+}
+
+/// How many subagents the session's last read on this engine proves run, for
+/// an agent whose records say so.
+pub(crate) fn proven_subagents(agent: &SessionAgentPayload) -> Option<u32> {
+    let reports = agent
+        .agent
+        .as_deref()
+        .and_then(hide_session::Agent::from_kind)
+        .is_some_and(hide_session::Agent::reports_wake_devices);
+    record(agent)
+        .filter(|record| reports && record.seq.is_some())
+        .map(|record| record.wake_subagents)
+}
+
 /// The engine state the session's last read was made under.
 pub(crate) fn read_seq(agent: &SessionAgentPayload) -> Option<u64> {
     record(agent).and_then(|record| record.seq)
@@ -678,9 +717,13 @@ fn hook_turn(agent: &SessionAgentPayload) -> Option<HookTurn> {
 /// because the engine keeps that kind `working` while it waits.
 ///
 /// An agent its account's usage limit stopped asks for no approval: it is the
-/// block [`agent_demand`] names, whichever way its agent shows it.
+/// block [`agent_demand`] names, whichever way its agent shows it. A question
+/// of the agent's own holds it until it is answered, whether or not a hook or
+/// the screen shows the wait (omp's, Codex's beside its work).
 pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
-    (approval_prompt(agent) && !limit_reached(agent)) || session_wait(agent)
+    (approval_prompt(agent) && !limit_reached(agent))
+        || session_wait(agent)
+        || native_question(agent)
 }
 
 /// Whether the agent stopped because its account used up its usage limit: its
@@ -817,20 +860,25 @@ pub(super) fn native_question(agent: &SessionAgentPayload) -> bool {
 pub(crate) fn native_user_turn(
     agent: &SessionAgentPayload,
 ) -> Option<hide_session::turns::UserTurnFact> {
+    recorded_ask(agent).cloned().or_else(|| {
+        agent
+            .hook
+            .question
+            .then_some(hide_session::turns::UserTurnFact {
+                kind: hide_session::turns::UserTurnKind::Question,
+                content: None,
+            })
+    })
+}
+
+/// The question or plan the session read holds open for the operator, unless
+/// the agent's screen settled it.
+fn recorded_ask(agent: &SessionAgentPayload) -> Option<&hide_session::turns::UserTurnFact> {
     agent
         .facts
         .as_ref()
-        .and_then(|facts| facts.user_turn.clone())
+        .and_then(|facts| facts.user_turn.as_ref())
         .filter(|_| !question_settled(agent))
-        .or_else(|| {
-            agent
-                .hook
-                .question
-                .then_some(hide_session::turns::UserTurnFact {
-                    kind: hide_session::turns::UserTurnKind::Question,
-                    content: None,
-                })
-        })
 }
 
 /// The demand axis. A block outranks a question and a question an approval,
@@ -839,24 +887,21 @@ pub(crate) fn native_user_turn(
 /// used-up usage limit is a block no label has to read: a reset or another
 /// account ends it.
 pub(crate) fn agent_demand(agent: &SessionAgentPayload) -> AgentDemand {
+    let label = agent
+        .label
+        .as_ref()
+        .filter(|_| agent_activity(agent) != AgentActivity::Working);
     if reports_nothing(agent) {
         AgentDemand::None
-    } else if limit_reached(agent) || agent.label.as_ref().is_some_and(|label| label.blocked) {
+    } else if limit_reached(agent) || label.is_some_and(|label| label.blocked) {
         AgentDemand::Error
-    } else if native_question(agent) || agent.label.as_ref().is_some_and(|label| label.question) {
+    } else if native_question(agent) || label.is_some_and(|label| label.question) {
         AgentDemand::Question
     } else if agent_blocked(agent) {
         AgentDemand::Approval
     } else {
         AgentDemand::None
     }
-}
-
-/// Whether the engine reads the agent at work past the end a session read
-/// judged: the read's question, block and the questions it asked again are
-/// that turn's, not this one's, so the label worker lays none of them.
-pub(crate) fn label_end_past(agent: &SessionAgentPayload) -> bool {
-    screen(agent).working()
 }
 
 /// Whether the materials show a finished turn the core may not have seen
@@ -1080,6 +1125,7 @@ fn make(agent: &SessionAgentPayload, kept: Kept) -> AgentTurn {
             ended,
             left: WorkLeft::default(),
             number: 0,
+            since_unix_ms: 0,
         },
         projection,
         rested_at_unix_ms: None,
@@ -1183,6 +1229,13 @@ fn session_request(agent: &SessionAgentPayload) -> Option<NativeRequest> {
 pub(crate) fn unfinished(row: &SidebarAgentSnapshot) -> bool {
     matches!(row.turn.phase, TurnPhase::Working | TurnPhase::Waiting)
         || row.wait == Some(AgentWait::Checks)
+}
+
+/// The state the row's turn stands in (`AgentTurnSnapshot::since_unix_ms`):
+/// what a reader that keeps something of a state names it by. None on a row
+/// no core laid a turn on, such as one a test makes by hand.
+pub(crate) fn stands_since(row: &SidebarAgentSnapshot) -> Option<u64> {
+    Some(row.turn.since_unix_ms).filter(|since| *since != 0)
 }
 
 /// The time a row counts from: the running turn's start, else, at rest,
@@ -1295,6 +1348,121 @@ pub(crate) enum ScreenSaw {
     Asking,
 }
 
+/// What an agent asks the operator, by every name its materials give it: the
+/// wait its hook opened, the question or plan its session record holds, and
+/// the engine state its screen showed it in. The hook's is the surest and the
+/// screen's the least, since a dialog still open can leave the screen and
+/// come back.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Asking {
+    hook: Option<u64>,
+    record: Option<u64>,
+    screen: Option<u64>,
+}
+
+impl Asking {
+    fn of(agent: &SessionAgentPayload) -> Self {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        Self {
+            hook: (hook_turn(agent) == Some(HookTurn::Waiting)).then_some(agent.hook.asks),
+            record: recorded_ask(agent).map(|turn| {
+                let mut hasher = DefaultHasher::new();
+                (turn.kind == hide_session::turns::UserTurnKind::Question).hash(&mut hasher);
+                turn.content
+                    .as_ref()
+                    .map(|asked| asked.text())
+                    .hash(&mut hasher);
+                hasher.finish()
+            }),
+            screen: screen(agent)
+                .blocked()
+                .then_some(agent.state_change_seq)
+                .flatten(),
+        }
+    }
+
+    /// Whether `now` is this ask still: by the surest name both have, and with
+    /// none in common only while the agent has asked without a break
+    /// (`unbroken`), which the screen's own name needs too.
+    fn is(self, now: Self, unbroken: bool) -> bool {
+        let same = |before: Option<u64>, now: Option<u64>| Some(before? == now?);
+        same(self.hook, now.hook)
+            .or(same(self.record, now.record))
+            .or(same(self.screen, now.screen).map(|same| same && unbroken))
+            .unwrap_or(unbroken)
+    }
+
+    /// The same ask, with the names `now` gives it.
+    fn also(self, now: Self) -> Self {
+        Self {
+            hook: now.hook.or(self.hook),
+            record: now.record.or(self.record),
+            screen: now.screen.or(self.screen),
+        }
+    }
+}
+
+/// Whether the engine reads an agent at rest again after it left the rest
+/// `before`, each by the engine's count of the screen's states. A finished
+/// turn marked seen (`done` to `idle`) is the same rest.
+fn rested_anew(before: &(Screen, Option<u64>), now: &(Screen, Option<u64>)) -> bool {
+    let seen = before.0.named() == Some("done") && now.0.named() == Some("idle");
+    before.0.resting() && now.0.resting() && before.1 != now.1 && !seen
+}
+
+/// The turn's phase as its state is told apart: a rest that waits on work the
+/// turn started is a rest (`settle`).
+fn standing(phase: TurnPhase) -> TurnPhase {
+    if phase == TurnPhase::Waiting {
+        TurnPhase::Resting
+    } else {
+        phase
+    }
+}
+
+impl Pane {
+    /// Moves the state the agent stands in (`AgentTurnSnapshot::since_unix_ms`)
+    /// after a pass that read `phase`; `ran` says a turn ran wholly between
+    /// this pass and the one before.
+    fn stand(&mut self, agent: &SessionAgentPayload, phase: TurnPhase, ran: bool, now: u64) {
+        let phase = standing(phase);
+        if phase == TurnPhase::Unknown {
+            return;
+        }
+        // A question the record no longer holds was answered: the same words
+        // asked again are another.
+        if phase != TurnPhase::Asking
+            && recorded_ask(agent).is_none()
+            && let Some((asked, _)) = self.asked.as_mut()
+        {
+            asked.record = None;
+        }
+        let moved = self.known != phase || ran;
+        if phase == TurnPhase::Asking {
+            let now_asked = Asking::of(agent);
+            match self.asked {
+                Some((asked, since)) if asked.is(now_asked, !moved) => {
+                    self.since = since;
+                    self.asked = Some((asked.also(now_asked), since));
+                }
+                None if !moved => self.asked = Some((now_asked, self.since)),
+                _ => {
+                    self.newer(now);
+                    self.asked = Some((now_asked, self.since));
+                }
+            }
+        } else if moved {
+            self.newer(now);
+        }
+        self.known = phase;
+    }
+
+    fn newer(&mut self, now: u64) {
+        self.newest = next_number(self.newest, now);
+        self.since = self.newest;
+    }
+}
+
 /// Each pane's turn, kept only for the panes the last pass listed.
 #[derive(Debug, Default)]
 pub(crate) struct Turns {
@@ -1353,6 +1521,18 @@ struct Pane {
     /// The last phase a pass read other than unknown: a turn that goes from
     /// working to unknown and back took no input in between.
     known: TurnPhase,
+    /// The state the agent stands in (`AgentTurnSnapshot::since_unix_ms`) and
+    /// the newest one the pane had, which an ask that comes back is older than.
+    since: u64,
+    newest: u64,
+    /// The last ask, and the state it stood in.
+    asked: Option<(Asking, u64)>,
+    /// How often the hook had said the agent set to work
+    /// (`Hook::began`) as of the last pass.
+    hook_began: u64,
+    /// What the engine read of the screen as of the last pass, and its count
+    /// of the screen's states then.
+    last_screen: (Screen, Option<u64>),
 }
 
 /// A turn number after `last` for a turn that began at `now_unix_ms`: the
@@ -1575,13 +1755,16 @@ impl Turns {
             let pane = key(pane);
             let who = Who::of(agent);
             // Another agent or session in the pane is a pane seen anew.
+            // where the one before it stood is not where it stands.
+            let mut before = None;
             if self
                 .panes
                 .get(&pane)
                 .is_some_and(|kept| !kept.who.goes_on_as(&who))
             {
-                self.panes.remove(&pane);
+                before = self.panes.remove(&pane);
             }
+            let replaced = before.is_some();
             // Some engines name the session after the first pane pass.
             // Pick up its saved turn when that identity first becomes known.
             let saved = if self
@@ -1594,7 +1777,7 @@ impl Turns {
                 None
             };
             if saved.is_some() {
-                self.panes.remove(&pane);
+                before = self.panes.remove(&pane).or(before);
             }
             if let Some(kept) = self.panes.get_mut(&pane) {
                 forget_end_read_before(agent, kept.began);
@@ -1638,12 +1821,46 @@ impl Turns {
                     restoring: saved.is_some(),
                     restored_wait: saved.is_some_and(|saved| saved.waiting),
                     took_input_at: None,
-                    known: turn.shown.phase,
+                    // The label record keeps where the pane stood and since
+                    // when across a start of the core and a device's link.
+                    known: before
+                        .as_ref()
+                        .map(|before| before.known)
+                        .or(agent.stood)
+                        .unwrap_or(standing(turn.shown.phase)),
+                    since: before
+                        .as_ref()
+                        .map(|before| before.since)
+                        .or(agent.changed_at_unix_ms)
+                        .unwrap_or(now_unix_ms),
+                    newest: before
+                        .as_ref()
+                        .map(|before| before.newest)
+                        .or(agent.changed_at_unix_ms)
+                        .unwrap_or(now_unix_ms),
+                    asked: None,
+                    hook_began: agent.hook.began,
+                    last_screen: (screen(agent).clone(), agent.state_change_seq),
                 }
             });
             if !first {
                 take_screen(kept, agent, &mut turn);
             }
+            // The hook says the agent worked and rested again since the last
+            // pass, which no pass saw; of an agent with no word of a hook the
+            // screen says so, by a rest that is not the one before it.
+            let shows = (screen(agent).clone(), agent.state_change_seq);
+            let worked = match hook_turn(agent) {
+                Some(_) => agent.hook.began != kept.hook_began,
+                // The rests a restored pane reports are the saved turn's.
+                None => !kept.restoring && rested_anew(&kept.last_screen, &shows),
+            };
+            let ran_between = worked
+                && turn.shown.phase == TurnPhase::Resting
+                && matches!(kept.kept, Kept::Resting { .. });
+            kept.hook_began = agent.hook.began;
+            kept.last_screen = shows;
+            let mut ran = ran_between || replaced;
             let read = read_seq(agent);
             let fresh = turn.shown.phase != TurnPhase::Unknown && read == agent.state_change_seq;
             let native = session_request(agent);
@@ -1666,17 +1883,22 @@ impl Turns {
                 let (next, began) = if turn.shown.phase == TurnPhase::Unknown {
                     (kept.kept, false)
                 } else {
-                    kept.kept.step(
-                        moment,
-                        now_unix_ms,
-                        kept.restored_wait || waited(&pane),
-                        asked,
-                    )
+                    let waited = kept.restored_wait || waited(&pane);
+                    if ran_between {
+                        let (worked, began) =
+                            kept.kept.step(Moment::Working, now_unix_ms, waited, asked);
+                        let (rests, _) = worked.step(moment, now_unix_ms, false, asked);
+                        (rests, began)
+                    } else {
+                        kept.kept.step(moment, now_unix_ms, waited, asked)
+                    }
                 };
                 kept.kept = next;
                 if turn.shown.phase != TurnPhase::Unknown {
                     kept.restored_wait = false;
                 }
+                // A new turn found at rest again ran between two passes.
+                ran |= began && matches!(next, Kept::Resting { .. });
                 if began {
                     kept.began = agent.state_change_seq;
                     kept.number = next_number(kept.number, now_unix_ms);
@@ -1703,9 +1925,7 @@ impl Turns {
                     kept.took_input_at = Some(now_unix_ms);
                 }
             }
-            if turn.shown.phase != TurnPhase::Unknown {
-                kept.known = turn.shown.phase;
-            }
+            kept.stand(agent, turn.shown.phase, ran, now_unix_ms);
             turn.shown.ended = (turn.shown.phase == TurnPhase::Resting)
                 .then(|| ended(agent, &turn.projection))
                 .flatten();
@@ -1741,6 +1961,7 @@ impl Turns {
                     .or_else(|| (turn.shown.phase == TurnPhase::Working).then_some(now_unix_ms));
             }
             turn.shown.number = kept.number;
+            turn.shown.since_unix_ms = kept.since;
             turn.took_input_at_unix_ms = kept.took_input_at;
             turn.rested_at_unix_ms = match kept.kept {
                 Kept::Resting { since, .. } => Some(since),
@@ -1750,6 +1971,10 @@ impl Turns {
             // typing is the turn the words began.
             if matches!(turn.shown.phase, TurnPhase::Working | TurnPhase::Asking) {
                 kept.typed = false;
+            }
+            // The row says since when it stands so by the turn's own word.
+            if agent.changed_at_unix_ms.is_some() {
+                agent.changed_at_unix_ms = Some(kept.since);
             }
             agent.turn = Some(turn);
             listed.insert(pane);
@@ -1926,6 +2151,41 @@ mod tests {
             now,
         );
         payload.agents[0].turn.take().expect("a laid turn")
+    }
+
+    /// A pane whose turn is made anew stands where its label record left it,
+    /// since when it did, until it stands elsewhere.
+    #[test]
+    fn a_turn_made_anew_goes_on_from_where_the_agent_stood() {
+        for (status, since) in [("idle", 1_000), ("working", 9_000)] {
+            let mut restored = payload(status, 3, None);
+            restored.agents[0].stood = Some(TurnPhase::Resting);
+            restored.agents[0].changed_at_unix_ms = Some(1_000);
+            let shown = turn(&mut Turns::default(), restored, 9_000);
+            assert_eq!(shown.since_unix_ms, since, "{status}");
+        }
+    }
+
+    /// An agent with no hook has its screen alone: a rest the engine counts
+    /// anew came after work no pass saw, and a finished turn marked seen did
+    /// not.
+    #[test]
+    fn a_rest_the_screen_counts_anew_is_another_turn_for_an_agent_with_no_hook() {
+        for (hook, before, now, another) in [
+            (None, "done", "done", true),
+            (None, "idle", "done", true),
+            (None, "done", "idle", false),
+            (Some(HookTurn::Done), "done", "done", false),
+        ] {
+            let mut starts = Turns::default();
+            let first = turn(&mut starts, payload(before, 3, hook), 1_000);
+            let second = turn(&mut starts, payload(now, 5, hook), 2_000);
+            let moved = (
+                second.number != first.number,
+                second.since_unix_ms != first.since_unix_ms,
+            );
+            assert_eq!(moved, (another, another), "{hook:?}: {before} to {now}");
+        }
     }
 
     /// Review of #3298, S2a: a resting row counts from the session's request

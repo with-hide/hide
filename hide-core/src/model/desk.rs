@@ -3020,6 +3020,12 @@ pub struct DeskThreadRow {
     /// otherwise and from a core before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<DeskLimit>,
+    /// It stands stopped and left no answer unfinished: the operator stopped
+    /// the mission it conducts, or its process ended with everything
+    /// answered. A screen then says no failure and offers no `다시 시도`;
+    /// absent otherwise and from a core before it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop_settled: bool,
     /// What the sessions it started made, which its head draws as
     /// `뷰 N · 미션 · PR` on every screen (`DeskThreadMade`); absent while
     /// they made nothing and from a core before it.

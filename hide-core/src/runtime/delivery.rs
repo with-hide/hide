@@ -149,6 +149,8 @@ pub(crate) struct ProjectedTurn {
     /// The engine's `state_change_seq` of the agent the turn was decided from.
     pub seq: Option<u64>,
     pub turn: crate::agent_state::TurnProjection,
+    /// The state the turn stands in (`AgentTurnSnapshot::since_unix_ms`).
+    pub since: Option<u64>,
     /// Where the turn stands (`agent_state::agent_turn`), the answer ■ and
     /// the screens read: a turn the screen refused, or one whose engine turn
     /// ended unread, is not working here even while `turn.activity` is.
@@ -274,6 +276,13 @@ impl Observation {
                 && projected.generation == self.observed_generation
                 && projected.seq == self.state_change_seq
         })
+    }
+
+    /// The state the pane's turn stood in as it was last laid
+    /// (`AgentTurnSnapshot::since_unix_ms`): what the operator's waiting line
+    /// follows, so a turn the screen does not show is one all the same.
+    pub(crate) fn turn_since(&self) -> Option<u64> {
+        self.projected.and_then(|projected| projected.since)
     }
 
     /// The name the agent answers to, apart from where it sits: an agent
@@ -835,6 +844,7 @@ impl Runtime {
             observation.lay_turn(ProjectedTurn {
                 seq,
                 turn: turn.projection,
+                since: Some(turn.shown.since_unix_ms).filter(|since| *since != 0),
                 phase: turn.shown.phase,
                 generation: pass.0,
                 started_at_unix_ms: crate::agent_state::agent_turn::row_time(&turn.shown),
@@ -4902,6 +4912,9 @@ pub(crate) mod tests {
                 seq: self.state_change_seq,
                 turn: turn.projection,
                 phase: turn.shown.phase,
+                // A state of the screen is one of the turn's here: no core's
+                // pass laid it.
+                since: self.state_change_seq,
                 generation: self.observed_generation,
                 started_at_unix_ms: kept.and_then(|kept| kept.started_at_unix_ms),
                 took_input_at_unix_ms: kept.and_then(|kept| kept.took_input_at_unix_ms),

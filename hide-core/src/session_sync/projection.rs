@@ -254,6 +254,7 @@ impl ProjectionState {
                     .map(str::to_owned);
                 SessionAgentPayload {
                     record: None,
+                    stood: None,
                     hide_name: None,
                     hook: Default::default(),
                     hook_refused: None,

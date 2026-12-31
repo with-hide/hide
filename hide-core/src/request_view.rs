@@ -88,6 +88,9 @@ pub struct RowFacts {
     /// one of them covers the turn (docs/status-model.md, A question still
     /// waiting).
     pub(crate) asks_again: Vec<String>,
+    /// The record ids of the questions the turn's end asked anew
+    /// (`PaneRecord::asked`).
+    pub(crate) asked: Vec<String>,
 }
 
 /// Who sent the request a row shows.

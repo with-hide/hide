@@ -267,7 +267,7 @@ impl Runtime {
     }
 
     /// What the agent in `pane` does now, as far as where new words go, with
-    /// the engine's state sequence: at work by the core's turn, asking by a
+    /// the state its turn stands in: at work by the core's turn, asking by a
     /// question or permission of its own or the engine's blocked prompt.
     pub(super) fn queue_agent(&self, pane: &str) -> (Agent, Option<u64>) {
         let Some(observation) = self.delivery_observations.get(pane) else {
@@ -289,7 +289,7 @@ impl Runtime {
             crate::model::TurnPhase::Working => Agent::Working,
             _ => Agent::AtRest,
         };
-        (agent, observation.state_change_seq)
+        (agent, observation.turn_since())
     }
 
     /// Where the operator's words to `pane` go now (D-01, D-09, D-23).
@@ -319,7 +319,7 @@ impl Runtime {
     pub(super) fn queue_go_on(&mut self, pane: &str, text: String) -> Result<u64, &'static str> {
         let observation = self.delivery_observations.get(pane).ok_or("pane_gone")?;
         let kind = observation.actor.kind.clone();
-        let seq = observation.state_change_seq;
+        let seq = observation.turn_since();
         let id = self
             .input_queue
             .queues
@@ -346,7 +346,7 @@ impl Runtime {
         let seq = self
             .delivery_observations
             .get(pane)
-            .and_then(|observation| observation.state_change_seq);
+            .and_then(|observation| observation.turn_since());
         let id =
             self.input_queue
                 .queues
@@ -394,7 +394,7 @@ impl Runtime {
             return Err("pane_gone");
         };
         let kind = observation.actor.kind.clone();
-        let seq = observation.state_change_seq;
+        let seq = observation.turn_since();
         let files = paths.len();
         let queued = self.input_queue.queues.push(
             pane,
@@ -462,9 +462,7 @@ impl Runtime {
                 let (kind, seq) = self
                     .delivery_observations
                     .get(&pane.pane_id)
-                    .map(|observation| {
-                        (observation.actor.kind.clone(), observation.state_change_seq)
-                    })
+                    .map(|observation| (observation.actor.kind.clone(), observation.turn_since()))
                     .unzip();
                 let changed = match kind {
                     Some(kind) => {
@@ -811,7 +809,7 @@ impl Runtime {
                 let interrupted = observation
                     .and_then(|observation| observation.projected_turn())
                     .filter(|projected| projected.turn.interrupted)
-                    .and_then(|projected| projected.seq);
+                    .and_then(|projected| projected.since);
                 let kind = observation.map(|observation| observation.actor.kind.as_str());
                 if self.input_queue.queues.follow(&pane, kind, interrupted) {
                     crate::diagnostic!(serde_json::json!({
@@ -826,7 +824,7 @@ impl Runtime {
                 continue;
             };
             let hold = self.line_verdict(&pane, None, observation);
-            let seq = observation.state_change_seq;
+            let seq = observation.turn_since();
             // The agent's state moved: the tries count again.
             if self
                 .input_queue
@@ -898,7 +896,7 @@ impl Runtime {
         let Some(observation) = self.delivery_observations.get(pane).cloned() else {
             return false;
         };
-        let seq = observation.state_change_seq;
+        let seq = observation.turn_since();
         // Not known yet, just after a restart: the line waits for the record.
         let Some(stands) = self.queued_answers_stand(pane, id) else {
             return false;
