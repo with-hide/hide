@@ -808,14 +808,18 @@ impl Runtime {
             if observation.is_some() || self.input_queue.seen.contains(&pane) {
                 let interrupted = observation
                     .and_then(|observation| observation.projected_turn())
-                    .filter(|projected| projected.turn.interrupted)
-                    .and_then(|projected| projected.since);
+                    .is_some_and(|projected| projected.turn.interrupted);
+                let stands = observation.and_then(|observation| observation.turn_since());
                 let kind = observation.map(|observation| observation.actor.kind.as_str());
-                if self.input_queue.queues.follow(&pane, kind, interrupted) {
+                if self
+                    .input_queue
+                    .queues
+                    .follow(&pane, kind, stands, interrupted)
+                {
                     crate::diagnostic!(serde_json::json!({
                         "component": "input_queue", "kind": "input_queue.paused",
                         "pane_id": pane,
-                        "reason": if kind.is_none() { "agent_gone" } else if interrupted.is_some() { "interrupted" } else { "agent_changed" },
+                        "reason": if kind.is_none() { "agent_gone" } else if interrupted { "interrupted" } else { "agent_changed" },
                     }));
                     changed = true;
                 }

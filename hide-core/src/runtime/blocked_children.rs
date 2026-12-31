@@ -7,8 +7,8 @@
 //! The block's start is the core's own reading: the session projection pass
 //! that first reads the row blocked, whatever made it blocked (the hook's
 //! wait, the session's question, the engine's prompt). The block ends when the
-//! core reads the row settled and not blocked, another known session in its
-//! pane, or the pane gone. A row still being restored (sequence 0, an unknown
+//! core reads the row settled and not blocked, blocked on another ask, another
+//! known session in its pane, or the pane gone. A row still being restored (sequence 0, an unknown
 //! activity, no session named yet) and a disconnected device's last row keep
 //! it, so a device that reconnects keeps the same block, deadline and note.
 //! It is memory only: a restart of the core starts the grace again and may
@@ -50,6 +50,9 @@ pub(in crate::runtime) struct BlockedChildren {
 struct Start {
     /// The session the block was read in; `None` until the row names one.
     session: Option<String>,
+    /// The ask the child's turn stands in (`agent_turn::stands_since`), which
+    /// another ask differs in; `None` on a row no core laid a turn on.
+    ask: Option<u64>,
     since: u64,
 }
 
@@ -83,9 +86,14 @@ impl BlockedChildren {
             row.blocked_since_unix_ms = None;
             // Another session the pane names is another agent; its block, if
             // any, starts now. A session not named yet is no other session.
+            // Nor is a block the same whose turn stands in another ask: the
+            // first was answered and no pass read the child at work between.
+            let ask = crate::agent_state::agent_turn::stands_since(row).filter(|_| row.blocked);
+            let moved = |was: Option<u64>| was.is_some() && ask.is_some() && was != ask;
             if let Some(start) = self.starts.get(&row.pane_id)
-                && let (Some(was), Some(now)) = (&start.session, &row.lineage_session)
-                && was != now
+                && (moved(start.ask)
+                    || matches!((&start.session, &row.lineage_session),
+                        (Some(was), Some(now)) if was != now))
             {
                 self.starts.remove(&row.pane_id);
                 self.ended.push(row.pane_id.clone());
@@ -99,11 +107,13 @@ impl BlockedChildren {
                     // core too, so a raise goes on under the key it had.
                     let start = self.starts.entry(row.pane_id.clone()).or_insert(Start {
                         session: row.lineage_session.clone(),
+                        ask,
                         since: crate::agent_state::agent_turn::stands_since(row).unwrap_or(at),
                     });
                     if start.session.is_none() {
                         start.session = row.lineage_session.clone();
                     }
+                    start.ask = start.ask.or(ask);
                     row.blocked_since_unix_ms = Some(start.since);
                 }
             } else if crate::agent_state::settled(row) && self.starts.remove(&row.pane_id).is_some()
@@ -328,6 +338,32 @@ mod tests {
         assert_eq!(
             pass(&mut blocks, child("w1:p2", "blocked", 1, Some("s")), 400),
             (Some(400), Some("w1:p2:400".into()))
+        );
+    }
+
+    /// The child asks again before any pass read it at work: its turn stands
+    /// in another ask, so it is another block, which its parent hears of too.
+    #[test]
+    fn a_second_ask_no_pass_saw_begin_is_another_block() {
+        let asking = |since: u64| {
+            let mut row = child("w1:p2", "blocked", 1, Some("s"));
+            row.turn.since_unix_ms = since;
+            row
+        };
+        let mut blocks = BlockedChildren::default();
+        assert_eq!(
+            pass(&mut blocks, asking(100), 110),
+            (Some(100), Some("w1:p2:100".into()))
+        );
+        blocks.told.insert("w1:p2".into(), "w1:p2:100".into());
+        assert_eq!(
+            pass(&mut blocks, asking(100), 200),
+            (Some(100), None),
+            "the ask its parent was told of"
+        );
+        assert_eq!(
+            pass(&mut blocks, asking(300), 310),
+            (Some(300), Some("w1:p2:300".into()))
         );
     }
 

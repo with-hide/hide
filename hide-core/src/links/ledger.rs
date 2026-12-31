@@ -788,8 +788,9 @@ pub enum LedgerUpdate {
         analysed_start: Option<u64>,
         analysed_end: Option<u64>,
     },
-    /// A turn observed with summaries off, or whose END judgment failed.
-    /// It remains a raw request even if the label itself is retried later.
+    /// A turn observed with summaries off, or whose END judgment failed for
+    /// good. It remains a raw request whatever is judged of it later; an end
+    /// still to be asked about again is not one.
     Unjudged {
         session: SessionIdentity,
         offsets: Vec<u64>,

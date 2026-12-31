@@ -763,7 +763,9 @@ pub(crate) struct LabelWorker {
     /// but no label already made is taken off a row (docs/AI_PROVIDERS.md,
     /// The usage limit).
     paused: bool,
-    /// Since when analyses are asked ([`Self::asks`]).
+    /// Since when the operator's switch is on: the session's record keeps a
+    /// request made before that as unjudged. A pause does not move it, since
+    /// what a turn ends on meanwhile is judged once the pause ends.
     summaries_on_since: u64,
     /// The core's output language, which every new request is asked in
     /// (PRD ai-output-language B1, B2, B10): a device's labels too, whatever
@@ -1582,6 +1584,9 @@ impl LabelWorker {
     fn follow_switches(&mut self, summaries: bool, paused: bool, now: Instant) -> bool {
         let asked = self.asks();
         let shown = self.summaries != summaries;
+        if shown && summaries {
+            self.summaries_on_since = crate::links::now_ms();
+        }
         self.summaries = summaries;
         self.paused = paused;
         self.follow_asks(asked, now) | shown
@@ -1604,7 +1609,6 @@ impl LabelWorker {
         }
         self.restart_context_waits();
         if on {
-            self.summaries_on_since = crate::links::now_ms();
             let loaded = self
                 .panes
                 .iter()
@@ -2175,7 +2179,6 @@ impl LabelWorker {
         {
             self.read_in_flight = None;
         }
-        let asks = self.asks();
         let Some(pane) = self.panes.get(pane_id) else {
             return false;
         };
@@ -2540,7 +2543,7 @@ impl LabelWorker {
                     .iter()
                     .filter(|request| {
                         request.letter_from.is_none()
-                            && (!asks || request.at_unix_ms < self.summaries_on_since)
+                            && (!self.summaries || request.at_unix_ms < self.summaries_on_since)
                     })
                     .map(|request| request.offset)
                     .collect();
@@ -4271,23 +4274,6 @@ impl LabelWorker {
                     self.log_failure(&unit, "analysis.retried", &failure.detail());
                     return cleared;
                 }
-                // Only a turn the session's own work began is recorded as
-                // unjudged when its judgment fails: a watch alert or a reply
-                // leaves no mark (B4, D-09).
-                if outcome.ends_turn()
-                    && outcome.work_author
-                    && let Some(session) = outcome.ledger_session.clone()
-                    && let Some(offset) = outcome.offset
-                    && let Some(client) = client_in(&self.ledger)
-                    && let Err(code) = client.ledger(LedgerUpdate::Unjudged {
-                        session,
-                        offsets: vec![offset],
-                    })
-                {
-                    crate::diagnostic!(
-                        json!({"component":"labels","kind":"ledger.enqueue_failed","pane_id":pane_id,"code":code})
-                    );
-                }
                 match failure.retry_after() {
                     Some(wait) => {
                         let record = record_of(&mut self.records, &mut self.thread_records, &unit)
@@ -4307,6 +4293,25 @@ impl LabelWorker {
                         outcome.settle(record);
                         cleared |= record.finalize_notice().is_some();
                         self.dirty = true;
+                        // Only a turn the session's own work began is recorded
+                        // as unjudged when its judgment fails: a watch alert or
+                        // a reply leaves no mark (B4, D-09). An end asked about
+                        // again later is not unjudged yet: the record takes no
+                        // judgment after that mark.
+                        if outcome.ends_turn()
+                            && outcome.work_author
+                            && let Some(session) = outcome.ledger_session.clone()
+                            && let Some(offset) = outcome.offset
+                            && let Some(client) = client_in(&self.ledger)
+                            && let Err(code) = client.ledger(LedgerUpdate::Unjudged {
+                                session,
+                                offsets: vec![offset],
+                            })
+                        {
+                            crate::diagnostic!(
+                                json!({"component":"labels","kind":"ledger.enqueue_failed","pane_id":pane_id,"code":code})
+                            );
+                        }
                         self.log_failure(&unit, "analysis.abandoned", &failure.detail());
                     }
                 }
