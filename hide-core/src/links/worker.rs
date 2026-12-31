@@ -1894,9 +1894,10 @@ mod tests {
 
     const CREATED: u64 = 1_790_000_000_000;
 
-    /// A Claude Code session file that printed pull request 7.
+    /// A Claude Code session file that printed pull request 7, by the path a
+    /// listing names it by: this system's own spelling (`links::Candidate`).
     fn printed_a_pull_request(home: &Path, id: &str, at: &str) -> String {
-        let folder = home.join(".claude/projects/-work-app");
+        let folder = home.join(".claude").join("projects").join("-work-app");
         std::fs::create_dir_all(&folder).unwrap();
         let lines = [
             serde_json::json!({"type": "user", "uuid": format!("{id}-u"), "parentUuid": null,
@@ -1909,7 +1910,7 @@ mod tests {
         ];
         let path = folder.join(format!("{id}.jsonl"));
         std::fs::write(&path, lines.map(|line| format!("{line}\n")).concat()).unwrap();
-        crate::fixture::wire_path(&path)
+        path.to_string_lossy().into_owned()
     }
 
     fn read_to_the_end(store: &mut LinkStore, home: &Path, path: &str) -> links::ReadAnswer {
