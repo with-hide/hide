@@ -2822,7 +2822,11 @@ impl Runtime {
                 }
                 RowLook::Shown(row) => {
                     self.automations.absent_since.remove(key);
-                    let answered = (row.completed || row.menu_after_turn)
+                    // A turn the provider refused ended with its words, which
+                    // are no answer.
+                    let refused = row.at_limit || row.refused.is_some();
+                    let answered = !refused
+                        && (row.completed || row.menu_after_turn)
                         && self.run_of(key).map(|run| run.state) == Some(RunState::Succeeded)
                         && self.keep_run_answer(key, &row);
                     let hold = self.close_hold(key, &row);
