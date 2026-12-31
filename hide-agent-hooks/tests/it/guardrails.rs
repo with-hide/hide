@@ -5,8 +5,6 @@
 //! call is refused in the runtime's own shape with the protection's reason, or
 //! nothing is printed and the call runs.
 
-#![cfg(unix)]
-
 use serde_json::{Value, json};
 
 use crate::pre_tool::{Machine, PANE, Run};
@@ -225,7 +223,11 @@ fn a_write_to_the_file_the_global_instruction_links_to_is_refused() {
     let target = machine.home.join("dotfiles/agents.md");
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     std::fs::write(&target, "x\n").unwrap();
-    std::os::unix::fs::symlink(&target, state.join("global-instruction.md")).unwrap();
+    let link = state.join("global-instruction.md");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&target, link).unwrap();
     let write = claude(
         &machine,
         "Write",

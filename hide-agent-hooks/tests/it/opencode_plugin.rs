@@ -72,7 +72,6 @@ impl Installed {
 }
 
 /// Runs a test file against the plugin and the stand-in helper.
-#[cfg(unix)]
 fn run_in_node(file: &str) {
     let installed = Installed::new("hide-agent-hooks", Path::new(crate::HOOK_STATE));
     crate::stand_ins::program(
@@ -91,14 +90,20 @@ fn run_in_node(file: &str) {
     );
 }
 
-#[cfg(unix)]
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in helper is started by its `#!` line; both_halves_run_the_real_helper_on_every_system runs there"
+)]
 fn the_plugin_gives_each_panes_conversation_its_own() {
     run_in_node("plugin.test.mjs");
 }
 
-#[cfg(unix)]
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the stand-in helper is started by its `#!` line; both_halves_run_the_real_helper_on_every_system runs there"
+)]
 fn no_failure_of_hides_and_no_end_of_its_server_reaches_opencode() {
     run_in_node("failures.test.mjs");
 }
@@ -137,10 +142,7 @@ fn both_halves_run_the_real_helper_on_every_system() {
         Some(json!({"ok": true, "result": result}))
     });
     let installed = Installed::new(hide_agent_hooks::HELPER_BINARY_NAME, daemon.state());
-    #[cfg(unix)]
     crate::stand_ins::place(crate::programs::hook(), &installed.helper);
-    #[cfg(windows)]
-    std::fs::copy(crate::programs::hook(), &installed.helper).unwrap();
     let project = installed.root.join("project");
     std::fs::create_dir_all(project.join(".git")).unwrap();
     std::fs::write(project.join(".git/HEAD"), "ref: refs/heads/topic\n").unwrap();

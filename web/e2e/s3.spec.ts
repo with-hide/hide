@@ -709,14 +709,19 @@ test("leaving a dirty tab saves it and never writes it into the next file", asyn
 });
 
 test("an undone edit is what the next save writes", async ({ page }) => {
-  const fixture = await openCheckout(page);
-  const { file, sent } = fixture;
+  // Lines as Git for Windows checks them out, and one another tool wrote: each save leaves them as they end.
+  const lines = "one\r\ntwo\nthree\r\n";
+  const fixture = await openCheckout(page, undefined, { "lines.txt": lines });
+  const { repo, sent } = fixture;
+  const file = path.join(repo, "lines.txt");
   try {
+    await page.locator(`[data-explorer-row="${repo}/lines.txt"]`).click();
     const content = page.locator('[data-editor-body] .cm-content');
+    await expect(content).toContainText("three");
     await content.click();
     await page.keyboard.press("ControlOrMeta+End");
     await page.keyboard.type("X");
-    await expect.poll(() => onDisk(file), { timeout: 10_000 }).toBe(`${SOURCE}X`);
+    await expect.poll(() => onDisk(file), { timeout: 10_000 }).toBe(`${lines}X`);
 
     // Undo that keystroke: the core hears it, so the save that follows writes
     // the text the editor shows rather than the text that was undone (B4).
@@ -725,7 +730,7 @@ test("an undone edit is what the next save writes", async ({ page }) => {
     const savesBefore = sent.get("file_save") ?? 0;
     await page.keyboard.press(chord("save_file"));
     await expect.poll(() => sent.get("file_save")).toBeGreaterThan(savesBefore);
-    await expect.poll(() => onDisk(file)).toBe(SOURCE);
+    await expect.poll(() => onDisk(file)).toBe(lines);
     await expect(page.locator('[data-editor-dirty="true"]')).toHaveCount(0);
   } finally {
     close(fixture);

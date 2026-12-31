@@ -13,7 +13,6 @@
 /// The stand-in's text. `$1`, `$2` and the route are the helper's arguments;
 /// the files are the ones the environment variables `log` and `answers`
 /// name, which the host hands on.
-#[cfg(unix)]
 pub(crate) fn body(log: &str, answers: &str) -> String {
     const BODY: &str = r#"#!/bin/sh
 if [ "$3 $4" != "--state-dir-b64 L2NhcHR1cmVkLXN0YXRl" ]; then

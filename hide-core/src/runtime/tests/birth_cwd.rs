@@ -126,30 +126,19 @@ fn a_created_worktrees_first_tab_joins_its_row_while_its_pane_reports_the_birth_
     ));
     git(
         &directory,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "topic",
-            &linked.to_string_lossy(),
-        ],
+        &["worktree", "add", "-q", "-b", "topic", &wire_path(&linked)],
     );
     let linked =
         hide_platform::fs::identity::canonical(&linked).expect("the linked worktree exists");
-    let linked_path = linked.to_string_lossy().into_owned();
-    let birth_cwd = directory
-        .parent()
-        .expect("a parent folder")
-        .to_string_lossy()
-        .into_owned();
-    let payload = payload_with_created_workspace(&directory.to_string_lossy(), &birth_cwd);
+    let linked_path = wire_path(&linked);
+    let birth_cwd = wire_path(directory.parent().expect("a parent folder"));
+    let payload = payload_with_created_workspace(&wire_path(&directory), &birth_cwd);
 
     // The engine answered the creation, and the session carries the first tab with the cwd its pane was born with.
     let id = runtime
         .begin_task_operation(
             "worktree_create",
-            Some(directory.to_string_lossy().into_owned()),
+            Some(wire_path(&directory)),
             Some("topic".to_owned()),
             Some("main".to_owned()),
             None,
@@ -213,8 +202,8 @@ fn two_tab_payload(checkout_path: &str, cwd: &str) -> SessionSnapshotPayload {
 #[test]
 fn a_created_tabs_birth_cwd_makes_no_row_for_the_parent_folder() {
     let (mut runtime, _checkout_id, directory) = strip_checkout("birth-rows");
-    let checkout_path = directory.to_string_lossy().into_owned();
-    let birth_cwd = directory.parent().unwrap().to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
+    let birth_cwd = wire_path(directory.parent().unwrap());
     acknowledge_created_tab(&mut runtime, &checkout_path, "w-order:t2");
 
     runtime.ingest_session(Ok(two_tab_payload(&checkout_path, &birth_cwd)));
@@ -250,8 +239,8 @@ fn a_created_tabs_birth_cwd_makes_no_row_for_the_parent_folder() {
 #[test]
 fn a_created_tab_with_a_birth_cwd_claims_no_listener_of_a_sibling_folder() {
     let (mut runtime, _checkout_id, directory) = strip_checkout("birth-ports");
-    let checkout_path = directory.to_string_lossy().into_owned();
-    let parent = directory.parent().unwrap().to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
+    let parent = wire_path(directory.parent().unwrap());
     runtime.ingest_listening_ports(crate::model::ListeningPortsSnapshot {
         entries: vec![crate::model::ListeningPortSnapshot {
             host: "127.0.0.1".to_owned(),
@@ -285,8 +274,8 @@ fn a_created_tab_with_a_birth_cwd_claims_no_listener_of_a_sibling_folder() {
 #[test]
 fn a_settled_created_tab_reads_its_cwd_as_reported() {
     let (mut runtime, _checkout_id, directory) = strip_checkout("birth-settled");
-    let checkout_path = directory.to_string_lossy().into_owned();
-    let parent = directory.parent().unwrap().to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
+    let parent = wire_path(directory.parent().unwrap());
     acknowledge_created_tab(&mut runtime, &checkout_path, "w-order:t2");
 
     runtime.ingest_session(Ok(two_tab_payload(&checkout_path, &parent)));
@@ -313,8 +302,8 @@ fn a_settled_created_tab_reads_its_cwd_as_reported() {
 fn a_created_tab_whose_pane_never_reports_its_checkout_is_believed_after_the_window() {
     let (mut runtime, _checkout_id, directory) = strip_checkout("birth-window");
     let clock = SteeredClock::install(&mut runtime);
-    let checkout_path = directory.to_string_lossy().into_owned();
-    let parent = directory.parent().unwrap().to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
+    let parent = wire_path(directory.parent().unwrap());
     acknowledge_created_tab(&mut runtime, &checkout_path, "w-order:t2");
     let cwd_of_t2 = |runtime: &Runtime| {
         runtime
@@ -394,7 +383,7 @@ fn list_nested_worktree(runtime: &mut Runtime, checkout_path: &str) -> String {
 #[test]
 fn a_birth_cwd_inside_a_nested_linked_worktree_is_not_inside_the_outer_checkout() {
     let (mut runtime, _checkout_id, directory) = strip_checkout("birth-nested");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     let nested = list_nested_worktree(&mut runtime, &checkout_path);
     assert!(
         runtime
@@ -435,13 +424,10 @@ fn a_nested_worktree_under_a_linked_checkout_is_not_inside_the_outer_checkout() 
     let (_seed, _checkout_id, directory) = strip_checkout("birth-nested-link");
     let alias = directory.with_file_name("birth-nested-alias");
     std::os::unix::fs::symlink(&directory, &alias).expect("a link to the checkout");
-    let checkout_path = alias.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&alias);
     let (mut runtime, _checkout_id) = tab_order_runtime(&checkout_path);
     list_nested_worktree(&mut runtime, &checkout_path);
-    let nested = directory
-        .join(".worktrees/topic")
-        .to_string_lossy()
-        .into_owned();
+    let nested = wire_path(&directory.join(".worktrees/topic"));
     acknowledge_created_tab(&mut runtime, &checkout_path, "w-order:t2");
 
     runtime.ingest_session(Ok(two_tab_payload(&checkout_path, &nested)));
@@ -461,14 +447,14 @@ fn a_nested_worktree_under_a_linked_checkout_is_not_inside_the_outer_checkout() 
 #[test]
 fn a_created_tab_settles_whichever_way_the_reported_cwd_is_spelled() {
     let (mut runtime, _checkout_id, directory) = strip_checkout("birth-spelling");
-    let checkout_path = directory.to_string_lossy().into_owned();
-    let parent = directory.parent().unwrap().to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
+    let parent = wire_path(directory.parent().unwrap());
     let alias = directory.parent().unwrap().join(format!(
         "{}-alias",
         directory.file_name().unwrap().to_string_lossy()
     ));
     std::os::unix::fs::symlink(&directory, &alias).expect("a link to the checkout");
-    let alias = alias.to_string_lossy().into_owned();
+    let alias = wire_path(&alias);
 
     for reported in [
         format!("{checkout_path}/"),
@@ -505,20 +491,20 @@ fn two_tab_payload_without_second_tab(checkout_path: &str) -> SessionSnapshotPay
 #[test]
 fn a_checkout_recorded_through_a_link_is_compared_as_the_folder_it_names() {
     let (mut runtime, _checkout_id, directory) = strip_checkout("birth-recorded-link");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     let nested = list_nested_worktree(&mut runtime, &checkout_path);
     let alias = directory.parent().unwrap().join(format!(
         "{}-alias",
         directory.file_name().unwrap().to_string_lossy()
     ));
     std::os::unix::fs::symlink(&directory, &alias).expect("a link to the checkout");
-    let alias = format!("{}/", alias.to_string_lossy());
+    let alias = format!("{}/", wire_path(&alias));
 
     acknowledge_created_tab(&mut runtime, &alias, "w-order:t2");
 
     let clamps = runtime.created_tab_clamps();
     let clamp = clamps.first().expect("the tab is recorded");
-    let parent = directory.parent().unwrap().to_string_lossy().into_owned();
+    let parent = wire_path(directory.parent().unwrap());
     let paths = workspace::paths_here([
         checkout_path.clone(),
         alias.clone(),
@@ -542,7 +528,7 @@ fn a_repository_below_the_checkout_is_not_one_of_its_nested_worktrees() {
     use crate::model::{ProjectWorktreesSnapshot, WorktreeCatalogSnapshot, WorktreeSnapshot};
 
     let (mut runtime, _checkout_id, directory) = strip_checkout("birth-container");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     let other = format!("{checkout_path}/other-repo");
     std::fs::create_dir_all(&other).expect("another repository's folder");
     let project = |root: &str| ProjectWorktreesSnapshot {
@@ -577,8 +563,8 @@ fn a_repository_below_the_checkout_is_not_one_of_its_nested_worktrees() {
 #[test]
 fn a_repeated_acknowledgment_keeps_the_settled_record() {
     let (mut runtime, _checkout_id, directory) = strip_checkout("birth-repeated");
-    let checkout_path = directory.to_string_lossy().into_owned();
-    let parent = directory.parent().unwrap().to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
+    let parent = wire_path(directory.parent().unwrap());
     acknowledge_created_tab(&mut runtime, &checkout_path, "w-order:t2");
     runtime.ingest_session(Ok(two_tab_payload(&checkout_path, &checkout_path)));
 

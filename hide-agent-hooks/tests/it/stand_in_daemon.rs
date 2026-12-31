@@ -1,24 +1,21 @@
 //! A stand-in for hided's bootstrap service, which a hook's requests reach
-//! (`hide_agent_hooks::hook_request`). Each request is answered by the test's
-//! stand-in `hide` program ([`serve`](StandInDaemon::serve)), or by a table the
-//! test keeps in code ([`serve_table`](StandInDaemon::serve_table)), the one
-//! form a Windows test can use. A program is run with words that name the
-//! request (`hook <kind>` and its fields, [`as_hide_command`]) and with the
-//! request's input on its stdin, so a test keeps one table of answers, keyed
-//! by those words, for everything the hook asks the daemon.
+//! (`hide_agent_hooks::hook_request`). Each request is answered by a table the
+//! test keeps in code ([`serve`](StandInDaemon::serve)), in the test's own
+//! process: the hook asks over a socket and starts no `hide`
+//! (hide-private#663), so neither does its stand-in, and one table answers on
+//! every system (with-hide/hide#4400). The service keeps every request it was
+//! asked, in order, and a test reads them as words ([`Request::words`]).
 //!
 //! The service lives in a state folder of its own, which [`route`] hands the
 //! hook through `HIDE_STATE_DIR`, so no test's hook can reach the account's
 //! own daemon; a test of how the hook finds its state folder names the
 //! folder ([`serve_at`](StandInDaemon::serve_at)).
 //!
-//!
 //! [`route`]: StandInDaemon::route
 
-use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -26,52 +23,122 @@ use hide_platform::fs::private;
 use hide_platform::ipc::{ListenerCloser, LocalListener, LocalStream};
 use serde_json::Value;
 
+/// One request as the daemon reads it: who asks, and what
+/// (`hide_agent_hooks::hook_request::HookCommand`, as JSON).
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub command: Value,
+    /// The pane the caller says it runs in; empty outside every pane.
+    pub pane: String,
+    pub install: Option<String>,
+    /// The conversation a caller outside every pane speaks for.
+    pub session: Option<String>,
+}
+
+impl Request {
+    pub fn kind(&self) -> &str {
+        self.command["kind"].as_str().unwrap_or_default()
+    }
+
+    fn text(&self, key: &str) -> Option<&str> {
+        self.command[key].as_str()
+    }
+
+    /// The request in one line, `hook <kind>` and what it names, as the tests
+    /// compare it; `workspace bootstrap` for a registration, the `hide`
+    /// command that asks the same.
+    pub fn words(&self) -> String {
+        let mut words = match self.kind() {
+            "registration" => vec!["workspace", "bootstrap"],
+            kind => vec!["hook", kind],
+        };
+        match self.kind() {
+            "memory" => {
+                for (name, key) in [
+                    ("--event", "event"),
+                    ("--runtime", "runtime"),
+                    ("--session", "session"),
+                ] {
+                    words.extend([name, self.text(key).unwrap_or_default()]);
+                }
+            }
+            "letter_pull" => {
+                for (name, key) in [
+                    ("--prompt-digest", "prompt_digest"),
+                    ("--session", "session"),
+                ] {
+                    words.extend(self.text(key).into_iter().flat_map(|said| [name, said]));
+                }
+                match self.text("point") {
+                    Some("tool") => words.push("--tool"),
+                    Some("turn_end") => words.push("--turn-end"),
+                    _ => {}
+                }
+            }
+            "letter_confirm" => words.extend(
+                self.command["ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str),
+            ),
+            _ => {}
+        }
+        words.join(" ")
+    }
+}
+
+/// What a table does with one request.
+pub enum Answer {
+    Json(Value),
+    /// The connection ends with no answer on it.
+    Nothing,
+    /// No answer comes while the caller waits: a daemon that is stuck.
+    Never,
+}
+
+impl From<Value> for Answer {
+    fn from(answer: Value) -> Self {
+        Self::Json(answer)
+    }
+}
+
+impl From<Option<Value>> for Answer {
+    fn from(answer: Option<Value>) -> Self {
+        answer.map_or(Self::Nothing, Self::Json)
+    }
+}
+
+type Table = Arc<dyn Fn(&Request) -> Answer + Send + Sync>;
+
 pub struct StandInDaemon {
     /// The folder the socket sits in, and the state folder when the test
     /// named none.
     _sockets: tempfile::TempDir,
     state: PathBuf,
     closer: ListenerCloser,
-    running: Arc<Mutex<Running>>,
+    asked: Arc<Mutex<Vec<Request>>>,
     accepting: Option<JoinHandle<()>>,
     answering: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
 impl StandInDaemon {
-    /// Serves every request with `program`, run with `envs` besides the test's
-    /// own environment, the request's pane, installation and session under
-    /// their variables' names and this service's state folder as
-    /// `HIDE_STATE_DIR`.
-    #[cfg_attr(windows, allow(dead_code))]
-    pub fn serve(program: &Path, envs: &[(&'static str, OsString)]) -> Self {
-        Self::serve_at(None, program, envs)
+    /// Serves every request with `table`'s answer to it.
+    pub fn serve<A: Into<Answer>>(table: impl Fn(&Request) -> A + Send + Sync + 'static) -> Self {
+        Self::serve_at(None, table)
+    }
+
+    /// [`serve`](Self::serve) with a table that reads the command alone;
+    /// `None` ends the stream without an answer.
+    pub fn serve_table(table: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Self {
+        Self::serve(move |request| table(&request.command))
     }
 
     /// [`serve`](Self::serve) for the daemon of the state folder `state`.
-    #[cfg_attr(windows, allow(dead_code))]
-    pub fn serve_at(
+    pub fn serve_at<A: Into<Answer>>(
         state: Option<&Path>,
-        program: &Path,
-        envs: &[(&'static str, OsString)],
+        table: impl Fn(&Request) -> A + Send + Sync + 'static,
     ) -> Self {
-        Self::serve_with(
-            state,
-            Answerer::Program {
-                program: program.to_path_buf(),
-                envs: envs.to_vec(),
-            },
-        )
-    }
-
-    /// Serves every request with `table`'s answer to the request's command
-    /// (`hide_agent_hooks::hook_request::HookCommand`, as JSON); `None` ends
-    /// the stream without an answer.
-    #[cfg_attr(unix, allow(dead_code))]
-    pub fn serve_table(table: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Self {
-        Self::serve_with(None, Answerer::Table(Arc::new(table)))
-    }
-
-    fn serve_with(state: Option<&Path>, answerer: Answerer) -> Self {
         let sockets = short_dir();
         let state = state.map_or_else(|| sockets.path().join("state"), Path::to_path_buf);
         let socket = sockets.path().join("s").join("b.sock");
@@ -85,17 +152,14 @@ impl StandInDaemon {
             .unwrap();
         let closer = listener.closer();
         let answering = Arc::new(Mutex::new(Vec::new()));
-        let running = Arc::new(Mutex::new(Running::default()));
-        let served = Served {
-            answerer,
-            state: state.clone(),
-            running: Arc::clone(&running),
-        };
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let table: Table = Arc::new(move |request: &Request| table(request).into());
+        let kept = Arc::clone(&asked);
         let threads = Arc::clone(&answering);
         let accepting = std::thread::spawn(move || {
             while let Ok(stream) = listener.accept() {
-                let served = served.clone();
-                let thread = std::thread::spawn(move || served.answer(stream));
+                let (table, kept) = (Arc::clone(&table), Arc::clone(&kept));
+                let thread = std::thread::spawn(move || answer(stream, &table, &kept));
                 threads.lock().unwrap().push(thread);
             }
         });
@@ -103,7 +167,7 @@ impl StandInDaemon {
             _sockets: sockets,
             state,
             closer,
-            running,
+            asked,
             accepting: Some(accepting),
             answering,
         }
@@ -111,7 +175,6 @@ impl StandInDaemon {
 
     /// Withdraws the socket's record, as a daemon that is not running has
     /// published none: no request reaches this service from here on.
-    #[cfg_attr(windows, allow(dead_code))]
     pub fn withdraw(&self) {
         std::fs::remove_file(hide_agent_hooks::hook_request::bootstrap_socket_record(
             &self.state,
@@ -120,9 +183,27 @@ impl StandInDaemon {
     }
 
     /// The state folder this service answers for.
-    #[cfg_attr(windows, allow(dead_code))]
     pub fn state(&self) -> &Path {
         &self.state
+    }
+
+    /// Every request so far, in the order they came.
+    pub fn asked(&self) -> Vec<Request> {
+        self.asked.lock().unwrap().clone()
+    }
+
+    /// [`asked`](Self::asked) as words, the status reports among them.
+    pub fn words(&self) -> Vec<String> {
+        self.asked().iter().map(Request::words).collect()
+    }
+
+    /// The reports the hooks sent of their pane, in order.
+    pub fn reports(&self) -> Vec<Value> {
+        self.asked()
+            .into_iter()
+            .filter(|request| request.kind() == "status")
+            .map(|mut request| request.command["report"].take())
+            .collect()
     }
 
     /// Points `command`'s hook at this service.
@@ -145,203 +226,48 @@ impl Drop for StandInDaemon {
         if let Some(accepting) = self.accepting.take() {
             let _ = accepting.join();
         }
-        // A stand-in still answering (one that never does, as a stuck
-        // daemon) is ended with the service, and one started from here on
-        // is ended as it registers; every one is reaped.
-        let children = {
-            let mut running = self.running.lock().unwrap();
-            running.closed = true;
-            std::mem::take(&mut running.children)
-        };
-        for child in children {
-            end(child);
-        }
+        // An answer that never comes ends with the hook that waits for it,
+        // which the test ended before its daemon.
         for thread in self.answering.lock().unwrap().drain(..) {
             let _ = thread.join();
         }
     }
 }
 
-/// A table's answer to a request's command; `None` sends none.
-type Table = Arc<dyn Fn(&Value) -> Option<Value> + Send + Sync>;
-
-/// What answers a request.
-#[derive(Clone)]
-enum Answerer {
-    /// The stand-in `hide`, run with the request's command line.
-    Program {
-        program: PathBuf,
-        envs: Vec<(&'static str, OsString)>,
-    },
-    /// A table the test keeps in code, by the request's command.
-    Table(Table),
-}
-
-#[derive(Clone)]
-struct Served {
-    answerer: Answerer,
-    state: PathBuf,
-    running: Arc<Mutex<Running>>,
-}
-
-/// The stand-ins answering now, and whether the service has ended, under one
-/// lock, so none registers after the service ended them.
-#[derive(Default)]
-struct Running {
-    closed: bool,
-    children: Vec<Child>,
-}
-
-fn end(mut child: Child) {
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-impl Served {
-    fn answer(&self, mut stream: LocalStream) {
-        let mut line = String::new();
-        if BufReader::new(&mut stream).read_line(&mut line).is_err() {
+fn answer(mut stream: LocalStream, table: &Table, asked: &Mutex<Vec<Request>>) {
+    let mut line = String::new();
+    if BufReader::new(&mut stream).read_line(&mut line).is_err() {
+        return;
+    }
+    let Ok(mut said) = serde_json::from_str::<Value>(&line) else {
+        return;
+    };
+    let named = |key: &str| said[key].as_str().map(str::to_owned);
+    let (install, session) = (named("install"), named("session"));
+    let request = Request {
+        pane: named("pane_id").unwrap_or_default(),
+        install: install.clone(),
+        session,
+        command: said["hook"]["command"].take(),
+    };
+    asked.lock().unwrap().push(request.clone());
+    let mut answer = match table(&request) {
+        Answer::Json(answer) => answer,
+        Answer::Nothing => return,
+        Answer::Never => {
+            let _ = stream.read_to_end(&mut Vec::new());
             return;
         }
-        let Ok(request) = serde_json::from_str::<Value>(&line) else {
-            return;
-        };
-        let hook = &request["hook"];
-        let answer = match &self.answerer {
-            Answerer::Program { program, envs } => self.run(program, envs, &request),
-            Answerer::Table(table) => table(&hook["command"]),
-        };
-        let Some(mut answer) = answer else {
-            return;
-        };
-        if answer["ok"] == true && answer.get("request_id").is_none() {
-            answer["request_id"] = hook["request_id"].clone();
-        }
-        // It stands in for the daemon of the installation the pane names, if
-        // any, which its answer names back (`hook_request::install`).
-        if answer["ok"] == true && answer.get("install").is_none() {
-            answer["install"] = request["install"].clone();
-        }
-        let _ = writeln!(stream, "{answer}");
+    };
+    if answer["ok"] == true && answer.get("request_id").is_none() {
+        answer["request_id"] = said["hook"]["request_id"].take();
     }
-
-    /// What the stand-in `program` printed for `request`: its first line, the
-    /// daemon's answer, or `None` when it printed no JSON line.
-    fn run(
-        &self,
-        program: &Path,
-        envs: &[(&'static str, OsString)],
-        request: &Value,
-    ) -> Option<Value> {
-        let (arguments, input) = as_hide_command(&request["hook"]["command"]);
-        let mut command = Command::new(program);
-        command
-            .args(&arguments)
-            .envs(envs.iter().map(|(key, value)| (key, value)))
-            .env("HIDE_STATE_DIR", &self.state)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        match request["pane_id"].as_str() {
-            Some(pane) if !pane.is_empty() => command.env("HIDE_PANE_ID", pane),
-            _ => command.env_remove("HIDE_PANE_ID"),
-        };
-        for (name, asked) in [("HIDE_INSTALL", "install"), ("HIDE_SESSION", "session")] {
-            match request[asked].as_str() {
-                Some(said) => command.env(name, said),
-                None => command.env_remove(name),
-            };
-        }
-        let Ok(mut child) = command.spawn() else {
-            return None;
-        };
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(input.as_bytes());
-        }
-        let stdout = child.stdout.take();
-        {
-            let mut running = self.running.lock().unwrap();
-            if running.closed {
-                drop(running);
-                end(child);
-                return None;
-            }
-            running.children.push(child);
-        }
-        // Its output ends when it does, or when the service ends it.
-        let mut output = Vec::new();
-        if let Some(mut stdout) = stdout {
-            let _ = stdout.read_to_end(&mut output);
-        }
-        String::from_utf8_lossy(&output)
-            .lines()
-            .next()
-            .and_then(|line| serde_json::from_str(line).ok())
+    // It stands in for the daemon of the installation the pane names, if
+    // any, which its answer names back (`hook_request::install`).
+    if answer["ok"] == true && answer.get("install").is_none() {
+        answer["install"] = install.into();
     }
-}
-
-/// The words the stand-in program is run with for `command`, and its stdin:
-/// `hook <kind>` and the request's fields as options, since a hook asks the
-/// daemon over its socket and no `hide` command sends these requests;
-/// `workspace bootstrap` for a registration, the command that asks the same.
-fn as_hide_command(command: &Value) -> (Vec<String>, String) {
-    let text = |key: &str| command[key].as_str().unwrap_or_default().to_owned();
-    match command["kind"].as_str() {
-        Some("memory") => (
-            [
-                "hook",
-                "memory",
-                "--event",
-                &text("event"),
-                "--runtime",
-                &text("runtime"),
-                "--session",
-                &text("session"),
-            ]
-            .map(str::to_owned)
-            .to_vec(),
-            text("prompt"),
-        ),
-        Some("workspace_info") => (
-            ["hook", "workspace_info"].map(str::to_owned).to_vec(),
-            String::new(),
-        ),
-        Some("status") => (
-            ["hook", "status"].map(str::to_owned).to_vec(),
-            command["report"].to_string(),
-        ),
-        Some("letter_pull") => {
-            let mut arguments = vec!["hook".to_owned(), "letter_pull".to_owned()];
-            if let Some(digest) = command["prompt_digest"].as_str() {
-                arguments.extend(["--prompt-digest".to_owned(), digest.to_owned()]);
-            }
-            if let Some(session) = command["session"].as_str() {
-                arguments.extend(["--session".to_owned(), session.to_owned()]);
-            }
-            match command["point"].as_str() {
-                Some("tool") => arguments.push("--tool".to_owned()),
-                Some("turn_end") => arguments.push("--turn-end".to_owned()),
-                _ => {}
-            }
-            (arguments, String::new())
-        }
-        Some("letter_confirm") => {
-            let mut arguments = vec!["hook".to_owned(), "letter_confirm".to_owned()];
-            arguments.extend(
-                command["ids"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| id.as_str().map(str::to_owned)),
-            );
-            (arguments, String::new())
-        }
-        Some("registration") => (
-            ["workspace", "bootstrap"].map(str::to_owned).to_vec(),
-            String::new(),
-        ),
-        _ => (Vec::new(), String::new()),
-    }
+    let _ = writeln!(stream, "{answer}");
 }
 
 /// A folder short enough for a socket path on every system.

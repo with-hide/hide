@@ -910,8 +910,8 @@ fn a_reopen_through_the_worker_waits_for_the_engine_to_release_the_name() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     const SESSION_ID: &str = "11111111-1111-4111-8111-111111111111";
-    let mut child = process::OwnedChild::spawn(std::process::Command::new("/bin/sleep").arg("60"))
-        .expect("sleep starts");
+    let mut child = process::OwnedChild::spawn(&mut crate::fixture::waiting_program())
+        .expect("the program starts");
     let pid = child.id();
     let exited = Arc::new(AtomicBool::new(false));
     let gone_flag = Arc::clone(&exited);
@@ -1203,8 +1203,8 @@ fn a_reopen_in_its_pane_resumes_with_the_choice_the_agent_was_started_with() {
     use serde_json::json;
 
     const SESSION_ID: &str = "11111111-1111-4111-8111-111111111111";
-    let mut child = process::OwnedChild::spawn(std::process::Command::new("/bin/sleep").arg("60"))
-        .expect("sleep starts");
+    let mut child = process::OwnedChild::spawn(&mut crate::fixture::waiting_program())
+        .expect("the program starts");
     let pid = child.id();
     let (sent, starts) = std::sync::mpsc::channel();
     let engine_session = FakeEngine::start(move |method, params| match method {

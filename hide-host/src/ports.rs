@@ -57,7 +57,9 @@ pub fn read() -> ListeningPorts {
             ListeningPort {
                 host,
                 port: socket.address.port(),
-                cwd: socket.cwd.as_str().to_owned(),
+                // As every answer spells a folder, or a core on macOS or
+                // Linux finds no pane of this machine's in it.
+                cwd: crate::root::wire(socket.cwd.as_path()),
             }
         })
         .collect();
