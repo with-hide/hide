@@ -3,10 +3,12 @@
 // (PRD S3 D-11); source mode and every other document kind keep one buffer.
 
 export type Frontmatter = {
-  /** The block, delimiters included, ending in a newline. */
+  /** The block, delimiters included, with the end of its last line when the file goes on after it. */
   front: string;
   /** Everything after it; the body keeps the document's remaining lines. */
   body: string;
+  /** How many lines the block takes, so the body starts on the next one. */
+  lines: number;
 };
 
 /**
@@ -21,8 +23,8 @@ export function splitFrontmatter(contents: string): Frontmatter | null {
   if ((lines[0] ?? "").trimEnd() !== "---") return null;
   for (let index = 1; index < lines.length; index += 1) {
     if ((lines[index] ?? "").trimEnd() !== "---") continue;
-    const front = `${lines.slice(0, index + 1).join("\n")}\n`;
-    return { front, body: contents.slice(front.length) };
+    const length = lines.slice(0, index + 1).join("\n").length + 1;
+    return { front: contents.slice(0, length), body: contents.slice(length), lines: index + 1 };
   }
   return null;
 }
