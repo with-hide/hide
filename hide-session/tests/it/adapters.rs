@@ -2709,7 +2709,7 @@ pub(crate) mod grok {
             replaced
                 .events
                 .iter()
-                .filter(|event| event.kind == LabelEventKind::Human)
+                .filter(|event| event.is_message())
                 .count(),
             3
         );
