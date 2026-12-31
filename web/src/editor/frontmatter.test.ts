@@ -6,6 +6,7 @@ describe("splitFrontmatter", () => {
     expect(splitFrontmatter("---\ntitle: one\n---\n# Body\n")).toEqual({
       front: "---\ntitle: one\n---\n",
       body: "# Body\n",
+      lines: 3,
     });
   });
 
@@ -16,7 +17,8 @@ describe("splitFrontmatter", () => {
   });
 
   it("keeps an empty block and a bodyless document", () => {
-    expect(splitFrontmatter("---\n---\n")).toEqual({ front: "---\n---\n", body: "" });
+    expect(splitFrontmatter("---\n---\n")).toEqual({ front: "---\n---\n", body: "", lines: 2 });
+    expect(splitFrontmatter("---\r\na: 1\r\n---")).toEqual({ front: "---\r\na: 1\r\n---", body: "", lines: 3 });
   });
 
   it("does not mistake a longer rule for a delimiter", () => {
@@ -27,6 +29,7 @@ describe("splitFrontmatter", () => {
     expect(splitFrontmatter("---\na: 1\n---\nb: 2\n---\n")).toEqual({
       front: "---\na: 1\n---\n",
       body: "b: 2\n---\n",
+      lines: 3,
     });
   });
 });
