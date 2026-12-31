@@ -1436,14 +1436,19 @@ fn a_machine_that_cannot_say_it_is_awake_runs_its_automations() {
 
 /// with-hide/hide#3854: what a finished turn left running, a command, a
 /// subagent or a letter's reply, never holds the run. Its terminal waits for
-/// it, and what the agent says once it is done is the run's answer.
+/// it, and what the agent says once it is done is the run's answer; a letter
+/// is a request of its own, so what the agent says to it is not.
 #[test]
 fn work_a_finished_turn_left_holds_the_terminal_and_not_the_run() {
     let background = |agent: &mut SessionAgentPayload| {
         agent.hook = crate::agent_state::agent_turn::Hook::reported(Some(HookTurn::Done), false)
             .background(1);
     };
-    for left in ["a command", "a subagent", "a reply"] {
+    for (left, last) in [
+        ("a command", "All tests passed."),
+        ("a subagent", "All tests passed."),
+        ("a reply", "Tests started."),
+    ] {
         let state = tempfile::tempdir().unwrap();
         let mut harness = Harness::new(&state);
         let id = harness.run_now();
@@ -1488,13 +1493,9 @@ fn work_a_finished_turn_left_holds_the_terminal_and_not_the_run() {
         harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
         harness.tick(1);
         assert!(harness.open().contains(&pane), "{left}: at work again");
-        harness.report(&pane, HookTurn::Done, |_| {}, says(7, "All tests passed."));
+        harness.report(&pane, HookTurn::Done, |_| {}, says(7, last));
         harness.tick(1);
-        assert_eq!(
-            harness.kept_answer(&id, 1).as_deref(),
-            Some("All tests passed."),
-            "{left}"
-        );
+        assert_eq!(harness.kept_answer(&id, 1).as_deref(), Some(last), "{left}");
         harness.tick(1);
         assert_eq!(harness.closed(), [pane], "{left}");
     }

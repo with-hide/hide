@@ -206,8 +206,8 @@ pub(crate) struct AutomationsRuntime {
     unlisted: HashSet<String>,
     last_tick_unix_ms: Option<u64>,
     awake: AwakeRead,
-    /// Whether the last read of `awake` failed, so a failure is logged once.
-    awake_unread: bool,
+    /// What the last read of `awake` said, so the log names each change.
+    clock: &'static str,
     next_drive_unix_ms: u64,
     start: StartWork,
     /// Starts on a worker now, by run or opening.
@@ -672,20 +672,21 @@ impl Runtime {
         changed
     }
 
-    /// Whether the machine is awake for its user. One that cannot say runs
-    /// its automations, and the log says so once.
+    /// Whether the machine is awake for its user; one that cannot say runs
+    /// its automations. The log says each time the clock stops or goes on.
     fn awake_for_automations(&mut self) -> bool {
         let read = (self.automations.awake.0)();
-        let unread = read.is_err();
-        if let Err(error) = &read
-            && !self.automations.awake_unread
-        {
+        let clock = match &read {
+            Ok(true) => "awake",
+            Ok(false) => "asleep",
+            Err(_) => "unread",
+        };
+        if std::mem::replace(&mut self.automations.clock, clock) != clock {
             crate::diagnostic!(json!({
-                "component": "automations", "kind": "automation.awake_unread",
-                "message": error.to_string(),
+                "component": "automations", "kind": "automation.clock", "machine": clock,
+                "message": read.as_ref().err().map(ToString::to_string),
             }));
         }
-        self.automations.awake_unread = unread;
         read.unwrap_or(true)
     }
 
