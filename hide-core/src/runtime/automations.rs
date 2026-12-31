@@ -2684,7 +2684,7 @@ impl Runtime {
             "component": "automations", "kind": "automation.run_succeeded",
             "automation": key.0, "run": key.1, "attempt": run.attempt,
         }));
-        self.record_answer(key, row);
+        self.keep_run_answer(key, row);
         true
     }
 
@@ -2694,7 +2694,7 @@ impl Runtime {
     /// what the turn left running may have the agent say more; both are the
     /// run's while its terminal is open (`drive_close`). An answer to other
     /// words, the operator's in that terminal, never is (D-10).
-    fn record_answer(&mut self, key: &RunKey, row: &SidebarAgentSnapshot) -> bool {
+    fn keep_run_answer(&mut self, key: &RunKey, row: &SidebarAgentSnapshot) -> bool {
         let Some((answer, head)) = row
             .request
             .as_ref()
@@ -2796,7 +2796,7 @@ impl Runtime {
                     self.automations.absent_since.remove(key);
                     let answered = row.completed
                         && self.run_of(key).map(|run| run.state) == Some(RunState::Succeeded)
-                        && self.record_answer(key, &row);
+                        && self.keep_run_answer(key, &row);
                     let hold = self.close_hold(key, &row);
                     if self.automations.close_held.get(key).copied() != hold {
                         crate::diagnostic!(json!({
