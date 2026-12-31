@@ -2888,30 +2888,32 @@ fn find_or_start(env: &Env) -> Result<Healthy, ConnectError> {
     started
 }
 
-/// Why the connect lock was refused. For a state folder a Hide running as
-/// administrator made, what gives this account its folders back: `~/.hide`
-/// with all in it, else the state folder alone, and the folder beside the
-/// system's own state that keeps the folder locks
+/// Why the connect lock was refused. For a state folder, or a lock in it,
+/// that a Hide running as administrator made, what gives this account its
+/// folders back: `~/.hide` with all in it, else the state folder alone, and
+/// the folder beside the system's own state that keeps the folder locks
 /// (`hide_platform::fs::lock`), which a save made that Hide make too.
 fn lock_refused(env: &Env, error: &io::Error) -> ConnectError {
     use hide_platform::fs::private;
     let detail = format!("the connect lock: {error}");
-    let given_back = |folder: std::path::PathBuf| {
-        private::made_as_administrator(&folder)
-            .unwrap_or(false)
-            .then(|| private::give_back_command(&folder))
-    };
-    let Some(own) = given_back(hide_kit::layout::hide_home(&env.home))
-        .or_else(|| given_back(env.state_dir.clone()))
-    else {
+    let made = |path: &Path| private::made_as_administrator(path).unwrap_or(false);
+    let hide_home = hide_kit::layout::hide_home(&env.home);
+    let own = if made(&hide_home) {
+        hide_home
+    } else if made(&env.state_dir) || made(&state_file::connect_lock(&env.state_dir)) {
+        env.state_dir.clone()
+    } else {
         return ConnectError::StartFailed(detail);
     };
     let locks = hide_platform::host::state_dir()
+        .map(|state| state.join("hide"))
         .ok()
-        .and_then(|state| given_back(state.join("hide")));
+        .filter(|locks| made(locks));
     ConnectError::MadeAsAdministrator {
-        commands: std::iter::once(own)
-            .chain(locks)
+        commands: [Some(own), locks]
+            .iter()
+            .flatten()
+            .map(|folder| private::give_back_command(folder))
             .collect::<Vec<_>>()
             .join("\n"),
         detail,

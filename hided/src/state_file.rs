@@ -130,12 +130,16 @@ pub fn forget_daemon(dir: &Path, pid: u32) {
     }
 }
 
+pub fn connect_lock(dir: &Path) -> PathBuf {
+    dir.join("connect.lock")
+}
+
 /// Serializes `hide connect`s on one state folder: held from looking at the
 /// running daemon until the one to attach to answers. The file persists;
 /// the lock is released with the returned handle.
 pub fn lock_connect(dir: &Path) -> io::Result<Lock> {
     create_private_dir(dir)?;
-    let file = private::open_own_file(&dir.join("connect.lock"), true)?;
+    let file = private::open_own_file(&connect_lock(dir), true)?;
     lock_file_blocking(file, Mode::Exclusive)
 }
 

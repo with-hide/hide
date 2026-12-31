@@ -488,7 +488,8 @@ fn an_ordinary_start_opens_beside_an_administrators_daemon_and_after_it() {
 }
 
 /// An account whose first Hide, of 1.5.6 or earlier, ran as administrator:
-/// `~/.hide` belongs to the administrators, and an ordinary start is refused.
+/// `~/.hide` belongs to the administrators, or the connect lock alone does in
+/// a folder a device's helper had made, and an ordinary start is refused.
 /// `hide connect` says why, with the command that gives the folder back, and
 /// once a person ran it in a terminal opened as administrator the next start
 /// opens. A folder a link in it leads to keeps its owner.
@@ -505,23 +506,38 @@ fn connect_names_the_command_that_gives_back_a_folder_an_elevated_hide_made() {
     std::fs::create_dir(&linked).unwrap();
     hide_platform::fs::private::restrict_to_owner(&made).unwrap();
     hide_platform::fs::link::create_link(&linked, &made.join("link")).unwrap();
-    let administrators = |path: &Path| {
+    let give = |path: &Path, owner: &str| {
         let set = Command::new("icacls")
             .arg(path)
-            .args(["/setowner", "*S-1-5-32-544"])
+            .args(["/setowner", owner])
             .stdout(Stdio::null())
             .status()
             .unwrap();
         assert!(set.success(), "{}: {set}", path.display());
     };
-    for path in [&made, &state, &linked] {
-        administrators(path);
+    let account = std::env::var("USERNAME").unwrap();
+    const ADMINISTRATORS: &str = "*S-1-5-32-544";
+    for path in [&made, &state] {
+        give(path, &account);
     }
     let _stop = StopOnDrop {
         home: &home,
         state: &state,
     };
+    let lock = state.join("connect.lock");
+    std::fs::write(&lock, "").unwrap();
+    give(&lock, ADMINISTRATORS);
+    let (ok, refused) = connect_as_an_ordinary_user(&home, &state, dir.path());
+    assert!(!ok, "an ordinary start took the lock: {refused}");
+    assert_eq!(
+        refused["command"],
+        hide_platform::fs::private::give_back_command(&state),
+        "{refused}"
+    );
 
+    for path in [&made, &state, &linked] {
+        give(path, ADMINISTRATORS);
+    }
     let (ok, refused) = connect_as_an_ordinary_user(&home, &state, dir.path());
     assert!(!ok, "an ordinary start took the folder: {refused}");
     assert_eq!(refused["reason"], "made_as_administrator", "{refused}");
