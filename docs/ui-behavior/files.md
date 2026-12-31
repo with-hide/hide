@@ -1,6 +1,6 @@
 # Explorer, editor preview and file documents
 
-- Code: `web/src/explorer.ts`, `web/src/ExplorerTree.tsx`, `web/src/explorerOpened.ts`, `hide-core/src/changes.rs`, `hide-core/src/runtime/editor.rs`, `hide-core/src/runtime/html_views.rs`, `web/src/Editor.tsx`, `web/src/components/DocumentFormSwitch.tsx`, `web/src/viewers/FileViewer.tsx`, `web/src/editor/markdownLive.ts`
+- Code: `web/src/explorer.ts`, `web/src/ExplorerTree.tsx`, `web/src/explorerOpened.ts`, `hide-core/src/changes.rs`, `hide-core/src/runtime/editor.rs`, `hide-core/src/runtime/html_views.rs`, `web/src/Editor.tsx`, `web/src/components/DocumentFormSwitch.tsx`, `web/src/viewers/FileViewer.tsx`, `web/src/editor/markdownLive.ts`, `web/src/editor/lineEnds.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Explorer file management
@@ -186,6 +186,10 @@ List items stand 5 px apart behind a mark in the words' colour (a disc, a circle
 A leading YAML frontmatter block shows in its own pane above the body, up to eight lines tall before it scrolls inside itself, as a list of properties lined up with the body's text: the `---` lines, the colon after each key and the quotes around a value are hidden, keys sit in a muted column, a one-word value (`draft`, `high-risk`) is a chip and a path is monospaced.
 While the pane holds the keyboard, the line the caret is on shows its source, so editing a property edits the text the file holds.
 The core owns mode and wrapping per open file tab, and wrapping per open diff tab; another tab has independent choices, returning to a tab restores them, and a new tab, close/reopen, or app restart starts Live with wrapping on.
+A save changes only what was edited: every line nobody touched keeps the end the file gave it (`\r\n`, `\n` or a lone `\r`; `web/src/editor/lineEnds.ts`), on every system, in Live, in Source, in the frontmatter pane and in each View of the document, and an undo gives a removed line its own end back.
+A new or pasted line ends as the line it was made at does, else as the one above it, else as the file's first line did, and in an empty file with `\n`; a file with mixed ends stays mixed, and a last line without an end gets none.
+Only when another View edited the document in between does a line an undo brings back take its neighbour's end instead of its own.
+A file whose line ends another tool rewrote is followed as any change on disk, and a stored draft that differs from the saved file in its line ends alone holds no edit and is dropped.
 Autosave captures its file identity when scheduled so a subsequent tab selection cannot redirect the write.
 Closing a file tab carries that tab's matching pending save in the same close intent, and the tab remains open with a visible error if the exact path and contents cannot be saved.
 The editor retains only its latest unacknowledged draft while older core snapshots arrive, preventing a snapshot echo from moving the caret or replacing newer input.

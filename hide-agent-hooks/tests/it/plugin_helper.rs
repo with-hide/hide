@@ -1,8 +1,6 @@
 //! `hide-agent-hooks <pi|omp> <operation>`, what Hide's Pi and omp extension
 //! asks (PRD pi-omp-extension B3, B10): the compiled helper beside a stand-in
-//! `hide` that records every call, run with the JSON the script sends.
-
-#![cfg(unix)]
+//! daemon that keeps every request, run with the JSON the script sends.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,8 +8,8 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
-use crate::stand_in_daemon::StandInDaemon;
-use crate::{programs, stand_ins};
+use crate::programs;
+use crate::stand_in_daemon::{Request, StandInDaemon};
 
 pub(super) const PANE: &str = "w1:p1";
 
@@ -36,41 +34,50 @@ impl From<bool> for Who {
     }
 }
 
-/// The `hide` the helper runs (a letter's confirmation) and the stand-in
-/// daemon's answers to the helper's own requests: records each call beside
-/// the test's HOME and answers as Hide does for this pane.
-const FAKE_HIDE: &str = r#"#!/bin/sh
-echo "$@" >> "${HOME%/*}/hide-calls"
-echo "${HIDE_SESSION-} ${HIDE_PANE_ID-}" >> "${HOME%/*}/hide-callers"
-case "$1 $2" in
-  "hook letter_pull")
-    plan=$(cat "${HOME%/*}/plan" 2>/dev/null)
-    letter=$(cat "${HOME%/*}/letter" 2>/dev/null)
-    printf '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["%s"],"remaining":0%s}}\n' "${letter:-letter-1}" "${plan:+,\"plan_context\":$plan}" ;;
-  "hook letter_confirm") printf '{"ok":true,"result":{"confirmed":["%s"]}}\n' "$3" ;;
-  "workspace bootstrap")
-    case "${HIDE_SESSION-none}" in
-      none) printf '{"ok":true,"result":{"pane_id":"%s"}}\n' "${HIDE_PANE_ID-}" ;;
-      shown*) echo '{"ok":true,"result":{"pane_id":"w1:p7"}}' ;;
-      opening*) echo '{"ok":false,"reason":"pane_opening"}'; exit 2 ;;
-      *) echo '{"ok":true,"result":{"pane_id":null}}' ;;
-    esac ;;
-  "hook status")
-    { cat; echo; } >> "${HOME%/*}/status"
-    if [ -f "${HOME%/*}/status-down" ]; then echo '{"ok":false,"reason":"hide_unavailable"}'; exit 2; fi
-    echo '{"ok":true,"result":{"recorded":true}}' ;;
-  "hook memory")
-    cat > "${HOME%/*}/memory-prompt-$4"
-    global=''
-    if [ -f "${HOME%/*}/global" ] && [ "$4" = SessionStart ]; then global=',"global":"GLOBAL\n"'; fi
-    if [ -f "${HOME%/*}/memory-off" ]; then
-      printf '%s\n' "{\"type\":\"workspace_result\",\"ok\":true,\"result\":{\"context\":null,\"outcome\":\"disabled\"$global}}"
-    else
-      printf '%s\n' "{\"type\":\"workspace_result\",\"ok\":true,\"result\":{\"context\":\"MEMORY-$4\\n\",\"outcome\":\"provided\",\"count\":1$global}}"
-    fi ;;
-  *) exit 1 ;;
-esac
-"#;
+/// The stand-in daemon's answer to `request`, as Hide does for this pane. What
+/// a test changes is a file in `folder`: the `letter` due and the pane's
+/// `plan`, that there is a `global` instruction, that Memory is off
+/// (`memory-off`) or that no status report is taken (`status-down`).
+fn answer(folder: &Path, request: &Request) -> Option<Value> {
+    let said = |name: &str| std::fs::read_to_string(folder.join(name)).ok();
+    let named = |key: &str| request.command[key].as_str().unwrap_or_default();
+    let result = match request.kind() {
+        "letter_pull" => {
+            let mut result = json!({"context": "LETTER-FOR-THIS-PANE", "remaining": 0,
+                "ids": [said("letter").unwrap_or_else(|| "letter-1".to_owned())]});
+            if let Some(plan) = said("plan") {
+                result["plan_context"] = serde_json::from_str(&plan).unwrap();
+            }
+            result
+        }
+        "letter_confirm" => json!({"confirmed": [request.command["ids"][0]]}),
+        "registration" => match request.session.as_deref() {
+            None => json!({"pane_id": request.pane}),
+            Some(session) if session.starts_with("shown") => json!({"pane_id": "w1:p7"}),
+            Some(session) if session.starts_with("opening") => {
+                return Some(json!({"ok": false, "reason": "pane_opening"}));
+            }
+            Some(_) => json!({"pane_id": null}),
+        },
+        "status" if said("status-down").is_some() => {
+            return Some(json!({"ok": false, "reason": "hide_unavailable"}));
+        }
+        "status" => json!({"recorded": true}),
+        "memory" => {
+            let mut result = match said("memory-off") {
+                Some(_) => json!({"context": null, "outcome": "disabled"}),
+                None => json!({"context": format!("MEMORY-{}\n", named("event")),
+                    "outcome": "provided", "count": 1}),
+            };
+            if named("event") == "SessionStart" && said("global").is_some() {
+                result["global"] = json!("GLOBAL\n");
+            }
+            result
+        }
+        _ => return None,
+    };
+    Some(json!({"ok": true, "result": result}))
+}
 
 pub(super) struct Machine {
     daemon: StandInDaemon,
@@ -87,15 +94,12 @@ impl Machine {
         let bin = root.join("bin");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
-        let helper = bin.join("hide-agent-hooks");
-        stand_ins::place(programs::hook(), &helper);
-        // The stand-in finds its record from HOME, which the helper hands on.
-        stand_ins::program(&bin.join("hide"), FAKE_HIDE);
+        let helper = programs::kit(&bin);
         // The guardrails policy the core writes at its start: no protection on.
         let policy = home.join(".hide/agent-hooks/guardrails.json");
         std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
         std::fs::write(policy, r#"{"version":1,"projects":[]}"#).unwrap();
-        let daemon = StandInDaemon::serve(&bin.join("hide"), &[("HOME", home.clone().into())]);
+        let daemon = StandInDaemon::serve(move |request| answer(&root, request));
         Self {
             daemon,
             _dir: dir,
@@ -197,7 +201,7 @@ impl Machine {
             // The reference itself is the daemon's to read: a missing one
             // sends the request to the daemon of the route, as a pane's does.
             Who::Seat => {
-                command.env("HIDE_CAP_REF", "/state/pane-capabilities/seat.json");
+                command.env("HIDE_CAP_REF", crate::SEAT_REFERENCE);
             }
             Who::Conversation(conversation) => {
                 command.env("HIDE_SESSION", conversation);
@@ -225,20 +229,30 @@ impl Machine {
     }
 
     pub(super) fn calls(&self) -> Vec<String> {
-        self.lines("hide-calls")
+        self.daemon.words()
     }
 
     /// Who asked each time: the conversation it named and the pane.
     pub(super) fn callers(&self) -> Vec<String> {
-        self.lines("hide-callers")
+        self.daemon
+            .asked()
+            .into_iter()
+            .map(|request| format!("{} {}", request.session.unwrap_or_default(), request.pane))
+            .collect()
     }
 
-    fn lines(&self, name: &str) -> Vec<String> {
-        std::fs::read_to_string(self.home.parent().unwrap().join(name))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect()
+    /// The reports the helper sent of the pane, in order.
+    pub(super) fn reports(&self) -> Vec<Value> {
+        self.daemon.reports()
+    }
+
+    /// The prompt Memory was last asked with for `event`.
+    fn memory_prompt(&self, event: &str) -> Value {
+        let asked = self.daemon.asked();
+        let last = asked
+            .iter()
+            .rfind(|request| request.kind() == "memory" && request.command["event"] == event);
+        last.expect("Memory was asked").command["prompt"].clone()
     }
 }
 
@@ -429,9 +443,16 @@ fn a_result_handed_to_the_system_opener_is_refused_for_pi_and_omp() {
         let reason = answer["deny"]
             .as_str()
             .unwrap_or_else(|| panic!("{agent} {shell}: {answer}"));
-        let hide = machine.helper.with_file_name("hide");
+        // Both run `bash`, Git Bash on Windows, which reads a path with `\` in
+        // quotes alone.
+        let hide = programs::hide_beside(&machine.helper).display().to_string();
+        let hide = if cfg!(windows) {
+            format!("'{hide}'")
+        } else {
+            hide
+        };
         assert!(
-            reason.contains(&format!("{} file open out/shot.png", hide.display())),
+            reason.contains(&format!("{hide} file open out/shot.png")),
             "{reason}"
         );
         assert_eq!(machine.calls(), ["workspace bootstrap"]);
@@ -564,14 +585,6 @@ fn outside_a_pane_or_with_unreadable_input_the_helper_answers_nothing_and_asks_n
 fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
     let machine = Machine::new();
     let root = machine.home.parent().unwrap().to_path_buf();
-    let reports = || -> Vec<Value> {
-        std::fs::read_to_string(root.join("status"))
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
-    };
     let explore = json!({"id": "ses_child", "kind": "explore", "task": "Explore the parser",
         "started_unix_ms": 1_791_374_410_000_u64});
     let answer = machine.run(
@@ -632,7 +645,7 @@ fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
             "subagents": [explore.clone()], "session_start": false, "tells_cover": true}),
     ];
     expected.extend(std::iter::repeat_n(untold, unanswered.len()));
-    assert_eq!(reports(), expected);
+    assert_eq!(machine.reports(), expected);
 
     std::fs::write(root.join("status-down"), "").unwrap();
     let answer = machine.run(
@@ -722,19 +735,9 @@ fn pi_and_omp_prompts_ask_the_core_for_memory_and_still_carry_letters() {
                 "hook memory --event UserPromptSubmit --runtime {agent} --session {id}"
             )]
         );
-        let prompt = |event: &str| {
-            std::fs::read_to_string(
-                machine
-                    .home
-                    .parent()
-                    .unwrap()
-                    .join(format!("memory-prompt-{event}")),
-            )
-            .unwrap()
-        };
         // The index is asked with no prompt; the prompt's cards with it.
-        assert_eq!(prompt("SessionStart"), "");
-        assert_eq!(prompt("UserPromptSubmit"), "Fix it");
+        assert_eq!(machine.memory_prompt("SessionStart"), "");
+        assert_eq!(machine.memory_prompt("UserPromptSubmit"), "Fix it");
 
         // An id that would read as an option is no session: no Memory, the
         // letters still ride.

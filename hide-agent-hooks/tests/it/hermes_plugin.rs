@@ -17,7 +17,7 @@ fn crate_dir() -> PathBuf {
 
 /// The Python this machine runs, by its own path. Windows answers `python3`
 /// with a stub that opens its store when none is installed.
-fn python() -> String {
+pub(super) fn python() -> String {
     ["python3", "python"]
         .into_iter()
         .find_map(|name| {
@@ -201,7 +201,6 @@ fn calls_told_by_several_helpers_at_once_are_all_kept_and_known_as_one_each() {
 
 /// What the real helper answers the plugin: it asks the daemon which pane
 /// shows the conversation, and speaks for that one alone.
-#[cfg(unix)]
 mod answers {
     use hide_agent_hooks::hermes_plugin::VERSION;
     use serde_json::{Value, json};

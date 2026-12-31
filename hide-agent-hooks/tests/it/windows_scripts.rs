@@ -10,10 +10,9 @@
 //! helper it started asked the daemon of the home's state folder itself
 //! (`hide_agent_hooks::hook_request`), found none published there, and
 //! recorded that in the home's delivery diagnostics, while the result went
-//! on unchanged. No daemon runs on the runner, so a
-//! letter reaching the result is proved by the Unix script tests
-//! (`pi_extension.rs`), which `docs/INSTALL.md`
-//! records.
+//! on unchanged. No daemon runs behind these scripts; a letter reaching the
+//! result is `kept_open`'s to prove, whose daemon hands one to this build's
+//! script too.
 //!
 //! Node is required, not optional: a run without it proves nothing about the
 //! scripts, so a missing `node` fails here.

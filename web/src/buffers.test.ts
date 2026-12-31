@@ -73,6 +73,12 @@ describe("draft reconciliation", () => {
     expect(bufferDecision(buffer(KEY, ""), { contents_utf8: null, dirty: false })).toBe("drop");
   });
 
+  it("does not take a file whose line ends another tool rewrote for one the draft changes", () => {
+    expect(bufferDecision(buffer(KEY, "one\ntwo\n"), { contents_utf8: "one\r\ntwo\r\n", dirty: false })).toBe("drop");
+    expect(bufferDecision(buffer(KEY, "one\ntwo!\n"), { contents_utf8: "one\r\ntwo\r\n", dirty: false })).toBe("restore");
+    expect(bufferDecision(buffer(KEY, "one\n\ntwo\n"), { contents_utf8: "one\r\ntwo\r\n", dirty: false })).toBe("restore");
+  });
+
   it("keeps the draft the core holds only in memory, as after a refused save", () => {
     expect(bufferDecision(buffer(KEY, "same"), { contents_utf8: "same", dirty: true })).toBe("keep");
   });
@@ -154,10 +160,11 @@ describe("draft recovery (B10-B12)", () => {
 });
 
 describe("a stored draft when its tab closes (S5.5 B10-B12, B44)", () => {
-  it("goes only when it is exactly the clean text the core holds", () => {
+  it("goes only when the clean text the core holds has the same lines", () => {
     const stored = buffer(KEY, "draft");
     expect(storedDraftOnClose(null, null)).toBe("none");
     expect(storedDraftOnClose(stored, { contents_utf8: "draft", dirty: false })).toBe("delete");
+    expect(storedDraftOnClose(buffer(KEY, "a\nb"), { contents_utf8: "a\r\nb", dirty: false })).toBe("delete");
     // A background tab this page never showed, a changed file, a read-only document.
     expect(storedDraftOnClose(stored, null)).toBe("keep");
     expect(storedDraftOnClose(stored, { contents_utf8: "disk", dirty: false })).toBe("keep");

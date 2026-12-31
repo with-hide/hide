@@ -210,7 +210,7 @@ Grok's session start is passive, so the guidance Claude Code's hook printed ther
 OpenCode can run the hooks in `~/.claude/settings.json` too, through an operator's bridge plugin; its session is never a Claude Code one, so Claude Code's hook ends silently as a whole there, as it does in Cursor, and never counts it or delivers to it as Claude Code's (PRD opencode-plugin D-10).
 What Claude Code's hook never does inside another agent's session is take or confirm letters: a letter is addressed to the pane's own session and is confirmed once that session has seen it, so a hook that runs inside another agent's session would take the letter and confirm it to nobody who reads it (PRD settings-cleanup D-25).
 `hide_agent_hooks::runtime::ForeignOrigin` finds such a session by what its agent sets for the processes it starts: `CURSOR_VERSION` for Cursor, `OPENCODE` or `OPENCODE_PID` for OpenCode, and `GROK_HOOK_EVENT` or `GROK_SESSION_ID` for Grok (for letters; only `GROK_HOOK_EVENT` silences the hook).
-`hide-agent-hooks/tests/it/letter_origin.rs` runs the built helper beside a stand-in `hide` that answers `inbox` with one letter and records its calls, once outside and once inside each of them.
+`hide-agent-hooks/tests/it/letter_origin.rs` runs the built helper beside a stand-in daemon that hands over one letter and keeps its requests, once outside and once inside each of them.
 On Windows active command hooks run through PowerShell, so Hide writes that form for Grok ([Installing](installing.md#installing)); retired Cursor layouts are read only for cleanup.
 
 ### The operator's skills from the store

@@ -1,10 +1,8 @@
 //! The pane's plan record as the agent meets it (PRD hide-plan D-15, D-30):
-//! the compiled helper beside a stand-in `hide` that records every call. The
+//! the compiled helper and a stand-in daemon that keeps every request. The
 //! prompt hook keeps the plan summary the core answers its letter pull
 //! with; the pre-tool hook then refuses a write while the plan waits for
-//! the operator's review, and lets reading run, without ever calling `hide`.
-
-#![cfg(unix)]
+//! the operator's review, and lets reading run, without ever asking the daemon.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -15,35 +13,30 @@ use hide_platform::process::OwnedChild;
 use serde_json::{Value, json};
 
 use crate::programs;
-use crate::stand_in_daemon::StandInDaemon;
-use crate::stand_ins;
+use crate::stand_in_daemon::{Request, StandInDaemon};
 
 const PANE: &str = "w1:p2";
 const SESSION: &str = "fixture-session";
 
-/// A stand-in `hide` whose letter pull carries a plan put up for review.
-fn fake_hide() -> String {
+/// The stand-in daemon's answer: a prompt's letter pull carries a plan put up
+/// for review.
+fn answer(request: &Request) -> Value {
+    if request.kind() != "letter_pull" || request.command["prompt_digest"].is_null() {
+        return json!({"ok": false, "reason": "unexpected"});
+    }
     let context = json!({"plan": {"review": "proposed",
         "current": {"key": "core", "title": "Core events"},
         "next": {"key": "web", "title": "Web map"},
         "done": 1, "total": 4, "finished": false, "updated_at_unix_ms": 0},
         "mission": null, "conductor": null});
-    let answer = json!({"ok": true, "result": {"context": "", "ids": [], "remaining": 0,
-        "plan_context": context}});
-    format!(
-        r#"#!/bin/sh
-echo "$@" >> "$FAKE_HIDE_LOG"
-case "$*" in
-  "hook letter_pull --prompt-digest "*) echo '{answer}' ;;
-  *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
-esac
-"#
-    )
+    json!({"ok": true, "result": {"context": "", "ids": [], "remaining": 0,
+        "plan_context": context}})
 }
 
 struct Kit {
     daemon: StandInDaemon,
     root: tempfile::TempDir,
+    hook: PathBuf,
 }
 
 impl Kit {
@@ -51,33 +44,27 @@ impl Kit {
         let root = tempfile::tempdir().unwrap();
         let bin = root.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
-        stand_ins::place(programs::hook(), &bin.join("hide-agent-hooks"));
-        stand_ins::program(&bin.join("hide"), &fake_hide());
-        let daemon = StandInDaemon::serve(
-            &bin.join("hide"),
-            &[("FAKE_HIDE_LOG", root.path().join("asked.log").into())],
-        );
-        Self { daemon, root }
+        Self {
+            daemon: StandInDaemon::serve(answer),
+            hook: programs::kit(&bin),
+            root,
+        }
     }
 
-    fn log(&self) -> PathBuf {
-        self.root.path().join("asked.log")
-    }
-
-    /// What the hook asked of `hide`, without its status reports.
+    /// What the hook asked of the daemon, without its status reports.
     fn asked(&self) -> Vec<String> {
-        std::fs::read_to_string(self.log())
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| *line != "hook status")
-            .map(str::to_owned)
+        self.daemon
+            .asked()
+            .iter()
+            .filter(|request| request.kind() != "status")
+            .map(Request::words)
             .collect()
     }
 
     /// Runs the Claude Code hook for `event` in the pane with `payload` and
     /// returns its stdout.
     fn run(&self, event: &str, payload: Value) -> String {
-        let mut command = Command::new(self.root.path().join("bin/hide-agent-hooks"));
+        let mut command = Command::new(&self.hook);
         command
             .args(["hook", "--runtime", "claude-code", "--event", event])
             .stdin(Stdio::piped())
@@ -94,7 +81,6 @@ impl Kit {
         }
         command
             .env(hide_platform::host::HOME_VARIABLE, self.root.path())
-            .env("FAKE_HIDE_LOG", self.log())
             .env("HIDE_PANE_ID", PANE);
         self.daemon.route(&mut command);
         let mut child = OwnedChild::spawn(&mut command).unwrap();
