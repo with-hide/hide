@@ -314,10 +314,11 @@ fn a_quoted_trust_question_or_refused_send_is_none() {
     assert_eq!(read("grok", &quoted), State::Idle);
 
     let refused = shown("claude-code/blocked-refused-send-model-2.1.358.txt");
-    let words = "❯ Once fixed, send a message";
-    let box_free = refused.replace(words, "❯ ");
+    let words = "Once fixed, send a message";
+    assert!(refused.contains(words));
+    let box_free = refused.replace(words, "");
     assert_eq!(
-        read("claude-code", &format!("{words}\n{box_free}")),
+        read("claude-code", &format!("❯ {words}\n{box_free}")),
         State::Idle
     );
 }
