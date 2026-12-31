@@ -22,6 +22,13 @@ pub(super) fn with_new_views(runtime: Runtime, name: &str) -> Runtime {
     runtime
 }
 
+/// A checkout folder and its open handle, as the daemon hands the core each
+/// one (`Boundary::opened_roots`). Windows opens a folder only this way.
+pub(super) fn opened_root(path: PathBuf) -> (PathBuf, std::fs::File) {
+    let folder = hide_platform::fs::open_dir(&path).expect("open root");
+    (path, folder)
+}
+
 /// A daemon runtime whose local checkout roots are open.
 pub(super) fn with_views(mut runtime: Runtime, path: &Path) -> Runtime {
     let roots = runtime
@@ -30,7 +37,7 @@ pub(super) fn with_views(mut runtime: Runtime, path: &Path) -> Runtime {
         .flat_map(|workspace| workspace.checkouts.iter())
         .filter_map(|checkout| {
             let path = PathBuf::from(&checkout.path);
-            std::fs::File::open(&path).ok().map(|file| (path, file))
+            path.is_dir().then(|| opened_root(path))
         })
         .collect();
     runtime.set_file_roots(crate::files::FileRoots::from_identities(
@@ -55,7 +62,7 @@ fn open(runtime: &mut Runtime, checkout_id: &str, path: &Path) {
     assert!(runtime.dispatch_json(&explorer_event(
         "file_open",
         serde_json::json!({
-            "path": path.to_string_lossy(),
+            "path": wire_path(path),
             "workspace_id": "workspace:order",
             "checkout_id": checkout_id,
             "preview": false
@@ -137,7 +144,7 @@ pub(super) fn active_label(runtime: &Runtime) -> Option<String> {
 #[test]
 fn browser_inventory_revokes_removed_and_disconnected_catalog_checkouts() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().to_string_lossy().into_owned();
+    let path = wire_path(directory.path());
     let mut runtime = runtime();
     runtime.snapshot.status.engine.state = "connected".into();
     let project = workspace(
@@ -283,7 +290,7 @@ fn browser_inventory_revokes_removed_and_disconnected_catalog_checkouts() {
 #[test]
 fn browser_authority_regrant_survives_coalesced_session_updates() {
     let (runtime, _, directory) = strip_checkout("browser-authority-regrant");
-    let path = directory.to_string_lossy().into_owned();
+    let path = wire_path(&directory);
     let mut runtime = with_views(runtime, &directory.join("views.json"));
     with_tabs(&mut runtime, &directory);
     let store = runtime.workspace_views.as_mut().unwrap();
@@ -315,7 +322,7 @@ fn browser_authority_regrant_survives_coalesced_session_updates() {
     let tabs = ["w-order:t1", "w-order:t2"];
     assert!(
         !runtime.ingest_session(Ok(tab_order_payload(
-            &directory.to_string_lossy(),
+            &wire_path(&directory),
             &tabs,
             &tabs,
             "w-order:t1"
@@ -477,7 +484,7 @@ fn a_device_that_stops_answering_carries_since_when() {
 fn with_tabs(runtime: &mut Runtime, directory: &Path) {
     let tabs = ["w-order:t1", "w-order:t2"];
     assert!(runtime.ingest_session(Ok(tab_order_payload(
-        &directory.to_string_lossy(),
+        &wire_path(directory),
         &tabs,
         &tabs,
         "w-order:t1"
@@ -552,7 +559,7 @@ fn a_file_open_shows_the_documents_and_an_agent_choice_moves_no_lane_state() {
 
     let tabs = ["w-order:t1", "w-order:t2"];
     runtime.ingest_session(Ok(tab_order_payload(
-        &directory.to_string_lossy(),
+        &wire_path(&directory),
         &tabs,
         &tabs,
         "w-order:t2",
@@ -917,7 +924,7 @@ fn an_open_leaves_the_tool_column_as_it_is() {
             "browser_open",
             serde_json::json!({
                 "url": url,
-                "workspace": {"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()},
+                "workspace": {"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)},
             }),
         )
     };
@@ -952,7 +959,7 @@ fn a_reveal_or_a_linked_folder_shows_the_explorer_and_a_linked_file_the_document
     let before = called(&runtime);
     layout(
         &mut runtime,
-        serde_json::json!({"reveal": directory.join("notes.md").to_string_lossy()}),
+        serde_json::json!({"reveal": wire_path(&directory.join("notes.md"))}),
     );
     assert_eq!(
         lane(&runtime),
@@ -986,7 +993,7 @@ fn a_reveal_or_a_linked_folder_shows_the_explorer_and_a_linked_file_the_document
     runtime.dispatch_json(&explorer_event(
         "reveal_path",
         serde_json::json!({
-            "path": directory.join("notes.md"), "workspace_id": runtime.snapshot.navigator.focused_workspace_id,
+            "path": wire_path(&directory.join("notes.md")), "workspace_id": runtime.snapshot.navigator.focused_workspace_id,
             "checkout_id": checkout_id, "is_directory": false,
         }),
     ));
@@ -1102,7 +1109,7 @@ fn a_restore_waits_for_the_daemon_to_open_the_checkout_root() {
     open(&mut runtime, &checkout_id, &directory.join("notes.md"));
     drop(runtime);
 
-    let (restarted, checkout_id) = tab_order_runtime(&directory.to_string_lossy());
+    let (restarted, checkout_id) = tab_order_runtime(&wire_path(&directory));
     let mut restarted = with_views_only(restarted, &state);
     let restored = |runtime: &Runtime| {
         runtime
@@ -1143,10 +1150,9 @@ fn a_restore_waits_for_the_daemon_to_open_the_checkout_root() {
         "a root set that does not hold the checkout still waits"
     );
 
-    let root = std::fs::File::open(&directory).expect("open root");
     assert!(
         restarted.set_file_roots(crate::files::FileRoots::from_identities(
-            hide_node::hold_roots(vec![(directory.clone(), root)]).1
+            hide_node::hold_roots(vec![opened_root(directory.clone())]).1
         ))
     );
     assert_eq!(restored(&restarted), vec![("notes.md".to_owned(), false)]);
@@ -1212,7 +1218,7 @@ fn returning_to_a_workspace_without_agent_tabs_keeps_its_active_view_tab() {
             primary_checkout_id: None,
             id: "workspace:other".to_owned(),
             label: "other".to_owned(),
-            path: other.to_string_lossy().into_owned(),
+            path: wire_path(&other),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
             temporary: None,
@@ -1257,7 +1263,7 @@ fn returning_to_a_workspace_without_agent_tabs_keeps_its_active_view_tab() {
 fn a_reveal_shows_the_explorer_and_unfolds_the_folders_in_one_event() {
     let (runtime, _checkout_id, directory) = strip_checkout("reveal");
     let mut runtime = with_new_views(runtime, "reveal");
-    let root = directory.to_string_lossy().into_owned();
+    let root = wire_path(&directory);
 
     runtime.dispatch_json(&explorer_event(
         "workspace_view",
@@ -1308,7 +1314,7 @@ pub(super) fn second_checkout(runtime: &mut Runtime, directory: &Path) -> (PathB
             primary_checkout_id: None,
             id: "workspace:other".to_owned(),
             label: "other".to_owned(),
-            path: other.to_string_lossy().into_owned(),
+            path: wire_path(&other),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
             temporary: None,
@@ -1322,11 +1328,7 @@ fn saved_displays(runtime: &Runtime, path: &Path) -> Vec<String> {
     runtime
         .workspace_views
         .as_ref()
-        .and_then(|store| {
-            store
-                .views
-                .get(crate::node::TEST_NODE, &path.to_string_lossy())
-        })
+        .and_then(|store| store.views.get(crate::node::TEST_NODE, &wire_path(path)))
         .map(|entry| entry.views().map(|display| display.path.clone()).collect())
         .unwrap_or_default()
 }
@@ -1345,7 +1347,7 @@ fn a_restore_waits_while_the_front_moved_since_the_last_sync() {
     open(&mut runtime, &checkout_id, &directory.join("notes.md"));
     drop(runtime);
 
-    let (restarted, _) = tab_order_runtime(&directory.to_string_lossy());
+    let (restarted, _) = tab_order_runtime(&wire_path(&directory));
     let mut restarted = with_views_only(restarted, &state);
     let (other, other_checkout) = second_checkout(&mut restarted, &directory);
     restarted.snapshot.navigator.focused_workspace_id = Some("workspace:other".to_owned());
@@ -1353,10 +1355,7 @@ fn a_restore_waits_while_the_front_moved_since_the_last_sync() {
 
     let roots = [directory.clone(), other.clone()]
         .into_iter()
-        .map(|path| {
-            let file = std::fs::File::open(&path).expect("open root");
-            (path, file)
-        })
+        .map(opened_root)
         .collect();
     assert!(
         !restarted.set_file_roots(crate::files::FileRoots::from_identities(
@@ -1376,7 +1375,7 @@ fn a_restore_waits_while_the_front_moved_since_the_last_sync() {
     restarted.sync_workspace_view();
     assert_eq!(
         saved_displays(&restarted, &directory),
-        vec![directory.join("notes.md").to_string_lossy().into_owned()],
+        vec![wire_path(&directory.join("notes.md"))],
         "the Workspace that did not come back keeps its saved displays"
     );
 }
@@ -1395,7 +1394,7 @@ fn opening_a_file_that_came_back_clears_its_unavailable_tab() {
     open(&mut runtime, &checkout_id, &directory.join("gone.md"));
     drop(runtime);
     std::fs::remove_file(directory.join("gone.md")).expect("remove fixture");
-    let (restarted, checkout_id) = tab_order_runtime(&directory.to_string_lossy());
+    let (restarted, checkout_id) = tab_order_runtime(&wire_path(&directory));
     let mut restarted = with_views(restarted, &state);
     let gone = |runtime: &Runtime| {
         runtime
@@ -1440,7 +1439,7 @@ fn only_the_workspace_the_operator_chose_is_resumed() {
     assert_eq!(resumed(&runtime), Some(false), "a first run starts on Main");
     drop(runtime);
 
-    let (restarted, _) = tab_order_runtime(&directory.to_string_lossy());
+    let (restarted, _) = tab_order_runtime(&wire_path(&directory));
     runtime = with_views(restarted, &state);
     assert_eq!(
         resumed(&runtime),
@@ -1454,7 +1453,7 @@ fn only_the_workspace_the_operator_chose_is_resumed() {
     assert_eq!(resumed(&runtime), Some(true), "a reload opens it");
     drop(runtime);
 
-    let (restarted, _) = tab_order_runtime(&directory.to_string_lossy());
+    let (restarted, _) = tab_order_runtime(&wire_path(&directory));
     let restarted = with_views(restarted, &state);
     assert_eq!(resumed(&restarted), Some(true), "so does a restart");
 }
@@ -1504,7 +1503,7 @@ fn removing_a_device_forgets_its_workspace_views() {
     store.views.entry("studio", "/srv/app").explorer = true;
     store
         .views
-        .entry(crate::node::TEST_NODE, &directory.to_string_lossy());
+        .entry(crate::node::TEST_NODE, &wire_path(&directory));
     runtime.apply_area_intent_to(
         &("studio".to_owned(), "/srv/app".to_owned()),
         AreaIntent::Documents,
@@ -1519,7 +1518,7 @@ fn removing_a_device_forgets_its_workspace_views() {
     assert!(views.get("studio", "/srv/app").is_none());
     assert!(
         views
-            .get(crate::node::TEST_NODE, &directory.to_string_lossy())
+            .get(crate::node::TEST_NODE, &wire_path(&directory))
             .is_some()
     );
     assert!(
@@ -1752,10 +1751,7 @@ fn an_explicit_file_visit_supersedes_a_delayed_memory_visit() {
     let mut runtime = with_new_views(runtime, "file-supersedes-memory");
     open(&mut runtime, &checkout_id, &directory.join("notes.md"));
     let tab = runtime.snapshot.editor.tabs[0].id.clone();
-    let key = (
-        crate::node::TEST_NODE.to_owned(),
-        directory.to_string_lossy().into_owned(),
-    );
+    let key = (crate::node::TEST_NODE.to_owned(), wire_path(&directory));
     runtime.choose_when_in_front(crate::node::TEST_NODE, "old-memory", key);
     runtime.attach_memory_navigation(
         crate::node::TEST_NODE,

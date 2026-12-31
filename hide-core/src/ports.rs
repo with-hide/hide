@@ -184,9 +184,12 @@ mod tests {
             .iter()
             .find(|entry| entry.port == port)
             .expect("the listener this test just opened should be reported");
-        assert_eq!(Path::new(found.cwd.as_str()), cwd.as_path());
+        // Spelled as a pane's folder is, `C:/work` on Windows: a core on
+        // another system compares the two by their names alone.
+        let folder = hide_platform::path::to_wire(&cwd).unwrap();
+        assert_eq!(found.cwd, folder);
         assert!(
-            attributed_ports(&cwd.to_string_lossy(), &read.entries).contains(&port),
+            attributed_ports(&folder, &read.entries).contains(&port),
             "a listener in the pane's own directory is attributed to it"
         );
 

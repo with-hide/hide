@@ -572,6 +572,8 @@ pub(super) fn scratch_dir(prefix: &str) -> tempfile::TempDir {
         .expect("a new scratch folder")
 }
 
+pub(super) use crate::fixture::wire_path;
+
 /// Hands the runtime's folders to the test, which keeps them past the
 /// runtime: a restart test drops the runtime and starts another on its files.
 pub(super) fn hold_dirs(runtime: &mut Runtime) -> Vec<tempfile::TempDir> {
@@ -1321,7 +1323,7 @@ fn strip_checkout(name: &str) -> (Runtime, String, PathBuf) {
             .success()
     );
     std::fs::write(directory.join("notes.md"), "notes\n").expect("fixture file");
-    let (mut runtime, checkout_id) = tab_order_runtime(&directory.to_string_lossy());
+    let (mut runtime, checkout_id) = tab_order_runtime(&wire_path(&directory));
     runtime.test_dirs.push(folder);
     (runtime, checkout_id, directory)
 }
@@ -1333,13 +1335,13 @@ fn strip_checkout(name: &str) -> (Runtime, String, PathBuf) {
 #[test]
 fn a_created_tab_joins_its_requested_checkout_while_an_external_tab_follows_its_pane_cwd() {
     let (mut runtime, checkout_id, directory) = strip_checkout("created-membership");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     // A folder of the test's own beside the checkout, not one holding it: a
     // pane in the checkout lies inside every row of a folder that holds it,
     // and which of those rows it joins is not what this test is about.
     let birth = directory.with_file_name("birth");
     std::fs::create_dir(&birth).expect("the birth folder");
-    let birth_cwd = birth.to_string_lossy().into_owned();
+    let birth_cwd = wire_path(&birth);
     // Every tab but the first reports the birth cwd, outside the checkout.
     let payload = |tabs: &[&str]| {
         let mut payload = tab_order_payload(&checkout_path, tabs, tabs, "w-order:t1");
@@ -1453,7 +1455,7 @@ fn open_file(runtime: &mut Runtime, checkout_id: &str, path: &Path) {
         "schema_version": SCHEMA_VERSION,
         "kind": "file_open",
         "payload": {
-            "path": path.to_string_lossy(),
+            "path": wire_path(path),
             "workspace_id": "workspace:order",
             "checkout_id": checkout_id
         }
@@ -1507,11 +1509,11 @@ fn split_workspace_checkouts(name: &str) -> (Runtime, String, PathBuf, PathBuf) 
             "-q",
             "-b",
             "feature",
-            &worktree.to_string_lossy(),
+            &wire_path(&worktree),
         ],
         &repository,
     );
-    let (mut runtime, checkout_id) = tab_order_runtime(&repository.to_string_lossy());
+    let (mut runtime, checkout_id) = tab_order_runtime(&wire_path(&repository));
     runtime.test_dirs.push(folder);
     (runtime, checkout_id, repository, worktree)
 }
@@ -1597,7 +1599,7 @@ fn reveal_runtime() -> (Runtime, PathBuf, String, PathBuf, String) {
             primary_checkout_id: None,
             id: format!("workspace:{index}"),
             label: format!("workspace {index}"),
-            path: path.to_string_lossy().into_owned(),
+            path: wire_path(path),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
             temporary: None,
@@ -1612,7 +1614,7 @@ fn reveal_runtime() -> (Runtime, PathBuf, String, PathBuf, String) {
     runtime.snapshot.navigator.focused_workspace_id = Some("workspace:0".to_owned());
     runtime.snapshot.navigator.focused_checkout_id = Some(ids[0].clone());
     runtime.snapshot.ui_state.focused_checkout_id = Some(ids[0].clone());
-    runtime.snapshot.navigator.root_path = Some(roots[0].to_string_lossy().into_owned());
+    runtime.snapshot.navigator.root_path = Some(wire_path(&roots[0]));
     // The panel starts hidden on a section that is not the tree, which is
     // the state SC1 names: the reveal has to open it and switch it.
     runtime.snapshot.ui_state.right_panel_visible = false;
@@ -1626,7 +1628,7 @@ fn reveal_event(workspace_id: &str, checkout_id: &str, path: &Path, is_directory
         "schema_version": SCHEMA_VERSION,
         "kind": "reveal_path",
         "payload": {
-            "path": path.to_string_lossy(),
+            "path": wire_path(path),
             "workspace_id": workspace_id,
             "checkout_id": checkout_id,
             "is_directory": is_directory
@@ -1653,7 +1655,7 @@ fn focus_local_checkout(runtime: &mut Runtime, root: &Path) {
         primary_checkout_id: None,
         id: "workspace:0".to_owned(),
         label: "workspace 0".to_owned(),
-        path: root.to_string_lossy().into_owned(),
+        path: wire_path(root),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
         temporary: None,
@@ -1663,7 +1665,7 @@ fn focus_local_checkout(runtime: &mut Runtime, root: &Path) {
     runtime.snapshot.navigator.focused_workspace_id = Some("workspace:0".to_owned());
     runtime.snapshot.navigator.focused_checkout_id = Some(checkout_id.clone());
     runtime.snapshot.ui_state.focused_checkout_id = Some(checkout_id);
-    runtime.snapshot.navigator.root_path = Some(root.to_string_lossy().into_owned());
+    runtime.snapshot.navigator.root_path = Some(wire_path(root));
 }
 
 fn explorer_event(kind: &str, payload: serde_json::Value) -> Vec<u8> {

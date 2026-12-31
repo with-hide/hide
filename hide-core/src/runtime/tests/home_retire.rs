@@ -91,7 +91,7 @@ fn machine() -> Machine {
         .map(|relative| {
             let path = base.join(relative);
             std::fs::create_dir_all(&path).unwrap();
-            path.to_string_lossy().into_owned()
+            wire_path(&path)
         })
         .collect();
     Machine {
@@ -398,7 +398,7 @@ fn old_home(machine: &Machine) -> String {
     }
     guide.push_str("\nWork inside a project follows that project's own AGENTS.md or CLAUDE.md.\nWork that belongs to no project can live here.\nHide rewrites this file when projects change, so edits here are not kept.\n");
     std::fs::write(home.join("AGENTS.md"), guide).unwrap();
-    home.to_string_lossy().into_owned()
+    wire_path(&home)
 }
 
 /// A local runtime whose store (as an older release wrote it) names

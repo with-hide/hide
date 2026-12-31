@@ -959,13 +959,13 @@ pub(crate) mod tests {
     pub(crate) fn open_local(path: &Path) -> (EditorDocumentSnapshot, DocumentPlace) {
         let root = DocumentRoot {
             device_id: crate::node::TEST_NODE.to_owned(),
-            path: path.parent().unwrap().to_string_lossy().into_owned(),
+            path: path::to_wire(path.parent().unwrap()).unwrap(),
             identity: None,
         };
         open_document(
             &hide_node::Local::of_process(),
             &root,
-            &path.to_string_lossy(),
+            &path::to_wire(path).unwrap(),
         )
         .expect("fixture document")
     }

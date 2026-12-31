@@ -873,6 +873,13 @@ pub(super) fn local_spawner() -> Spawner {
                 ..Default::default()
             },
         );
+        // No kit worker runs here: the read each start asks of it is answered
+        // already, so none waits out its bound.
+        guard
+            .start_passes
+            .entry(crate::node::TEST_NODE.to_owned())
+            .or_default()
+            .answered = u64::MAX;
         guard.live = Some(live::LiveContext {
             socket_path: fake.scope(),
             runtime: std::sync::Weak::new(),
