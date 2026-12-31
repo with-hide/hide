@@ -18,6 +18,7 @@
 use super::*;
 use crate::recover::lock;
 use hide_node_link::clone::{CloneAnswer, CloneFailure, CloneProgress, CloneReport, CloneSource};
+use hide_platform::path::{RelPath, wire_join};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -58,15 +59,18 @@ impl Runtime {
                 return true;
             }
         };
-        if source.name() != name {
+        let folder = RelPath::parse(name).ok().filter(|_| source.name() == name);
+        let Some(folder) = folder else {
             self.set_error(
                 "repository.clone_invalid",
                 format!("{name} is not the folder this URL clones into"),
                 false,
             );
             return true;
-        }
-        let path = Path::new(parent).join(name).display().to_string();
+        };
+        // Joined as every folder is spelled, whichever system this core runs
+        // on: the screen names the folder by what follows the last `/`.
+        let path = wire_join(parent, &folder);
         let running = self
             .snapshot
             .repository_clone
