@@ -457,6 +457,36 @@ fn connect_as_an_ordinary_user(home: &Path, state: &Path, folder: &Path) -> (boo
     )
 }
 
+/// The first Hide of an account runs as administrator, which this test's own
+/// processes do on the Windows runner, and Hide is then opened as usual: while
+/// the first one's daemon still runs, as it does for ten minutes after its
+/// window closed, the start attaches to it, and once it ended the start has a
+/// daemon of its own on the same folder.
+#[cfg(windows)]
+#[test]
+fn an_ordinary_start_opens_beside_an_administrators_daemon_and_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let state = home.join(".hide").join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    let _stop = StopOnDrop {
+        home: &home,
+        state: &state,
+    };
+    let (ok, first) = json(isolated(&home, &state).arg("connect"));
+    assert!(ok, "hide connect failed as administrator: {first}");
+
+    let (ok, beside) = connect_as_an_ordinary_user(&home, &state, dir.path());
+    assert!(ok, "beside the administrator's daemon: {beside}");
+    assert_eq!(beside["pid"], first["pid"], "a second daemon: {beside}");
+
+    let (stopped, _) = run(isolated(&home, &state).arg("stop"));
+    assert!(stopped, "hide stop failed");
+    let (ok, after) = connect_as_an_ordinary_user(&home, &state, dir.path());
+    assert!(ok, "after the administrator's daemon: {after}");
+    assert_ne!(after["pid"], first["pid"], "{after}");
+}
+
 /// An account whose first Hide, of 1.5.6 or earlier, ran as administrator:
 /// `~/.hide` belongs to the administrators, and an ordinary start is refused.
 /// `hide connect` says why, with the command that gives the folder back, and
