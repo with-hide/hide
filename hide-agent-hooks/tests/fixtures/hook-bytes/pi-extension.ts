@@ -1,4 +1,4 @@
-// hide-extension@22 sha256=45b0a47bb6d0a189e115f925226b909c106a7bb6af8e966b28cb13c0008ee584
+// hide-extension@23 sha256=1c2262c6163885c2b80147884272045e3fea8022d94ffcdeaf5429b0f7913167
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -14,7 +14,7 @@ import path from "node:path";
 const HELPER = "/kit path/it's/hide-agent-hooks";
 const ROUTE = [];
 const AGENT = "pi";
-const VERSION = 22;
+const VERSION = 23;
 // A Hide Bot seat's agent, read once: the process keeps the environment the core started it with.
 const SEAT = seat(process.env);
 
@@ -376,7 +376,7 @@ function publishCounts(state, force) {
  */
 function tellTurn(state, ctx) {
   const session = sessionFile(ctx);
-  const turn = state.dialog && !state.beside ? "waiting" : (state.turn ?? "idle");
+  const turn = state.waits.size > 0 && !state.beside ? "waiting" : (state.turn ?? "idle");
   if (!session || (turn === state.told?.turn && session === state.told.session)) return;
   const failed = turn === "done" && state.failed ? { ...state.failed } : undefined;
   if (failed) state.failed.again = true;
@@ -421,17 +421,19 @@ function tellsCover(pi) {
 /** The pane's own turn moved. A run that starts under an open dialog works beside it, and rests under it again. */
 function setTurn(state, ctx, turn) {
   state.turn = turn;
-  state.beside = state.dialog && turn === "working";
+  state.beside = state.waits.size > 0 && turn === "working";
   tellTurn(state, ctx);
 }
 
 /**
- * An extension's dialog or panel waits for the person (`ui_prompt_start`, `ui_prompt_end`, which Pi has and omp does
- * not). It takes the keys, and one drawn over the screen leaves the empty composer on show under it, so only this
- * event tells a letter's bell that the line would go into it. Its close brings back the turn as it is by then.
+ * Something over the prompt waits for the person, `id` until it closes: an extension's dialog or panel in Pi
+ * (`ui_prompt_start`, `ui_prompt_end`), the host's own question whether a call may run and its review of a plan in omp.
+ * It takes the keys, and one drawn over the screen leaves the empty composer on show under it, so only this event tells
+ * a letter's bell that the line would go into it. The last one's close brings back the turn as it is by then.
  */
-function onDialog(state, ctx, open) {
-  state.dialog = open;
+function onDialog(state, ctx, id, open) {
+  if (open) state.waits.add(id);
+  else state.waits.delete(id);
   state.beside = false;
   tellTurn(state, ctx);
 }
@@ -725,7 +727,7 @@ function onSessionStart(state, ctx) {
     state.starting = helper(state, "session", { session_id: shared.rootSession, tells_cover: state.tellsCover }, BUDGETS.report);
     // A start clears the turn Hide keeps, so a dialog another extension opened as the session started is told after it.
     state.told = null;
-    if (state.dialog) tellTurn(state, ctx);
+    if (state.waits.size > 0) tellTurn(state, ctx);
   }
   if (AGENT === "omp") {
     // A new session in the pane starts its counts at zero, as Claude Code's SessionStart does.
@@ -772,9 +774,10 @@ export default function hide(pi) {
     published: null,
     counting: null,
     nextCount: null,
-    // The session's own turn, whether a dialog stands over it or it runs beside one, and what Hide was last told.
+    // The session's own turn, what stands over it and waits for the person, whether it runs beside that, and what Hide
+    // was last told.
     turn: null,
-    dialog: false,
+    waits: new Set(),
     beside: false,
     told: null,
     starting: null,
@@ -820,6 +823,8 @@ export default function hide(pi) {
     // A turn whose reply never came leaves its letters pending in Hide for the next prompt.
     state.written = [];
     state.failed = failure(event);
+    // No call of a run that is over still asks, whatever word of its answer was lost.
+    for (const id of state.waits) if (id.startsWith("call ")) state.waits.delete(id);
     // An aborted run rests without being announced as finished. Pi may still retry, compact or take a queued
     // message after `agent_end`, so its turn ends at `agent_settled`; omp has no such event and ends it here.
     if (aborted(event)) setTurn(state, ctx, "idle");
@@ -835,10 +840,25 @@ export default function hide(pi) {
     if (state.turn === "working") setTurn(state, ctx, event?.aborted === true ? "idle" : "done");
   });
   on("ui_prompt_start", (_event, ctx) => {
-    if (root(ctx)) onDialog(state, ctx, true);
+    if (root(ctx)) onDialog(state, ctx, "ui_prompt", true);
   });
   on("ui_prompt_end", (_event, ctx) => {
-    if (root(ctx)) onDialog(state, ctx, false);
+    if (root(ctx)) onDialog(state, ctx, "ui_prompt", false);
+  });
+  // omp asks the person itself before a call its approval mode does not let run (18.7.0 and 19.4.11), and to review a
+  // plan (19.4.11), each with its answer told whichever it was. A review that takes another's place is told before the
+  // other's end, so each goes by its own id.
+  on("tool_approval_requested", (event, ctx) => {
+    if (root(ctx)) onDialog(state, ctx, `call ${event?.toolCallId}`, true);
+  });
+  on("tool_approval_resolved", (event, ctx) => {
+    if (root(ctx)) onDialog(state, ctx, `call ${event?.toolCallId}`, false);
+  });
+  on("plan_review_requested", (event, ctx) => {
+    if (root(ctx)) onDialog(state, ctx, `plan ${event?.reviewId}`, true);
+  });
+  on("plan_review_resolved", (event, ctx) => {
+    if (root(ctx)) onDialog(state, ctx, `plan ${event?.reviewId}`, false);
   });
   on("before_subagent_spawn", (event, ctx) => {
     if (!root(ctx)) return undefined;

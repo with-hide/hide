@@ -1,0 +1,36 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /tmp/example/work
+
+
+❯ CMD:404
+
+∷ Switched to Opus 5.5 because Opus 5.6 is not available
+
+∷ Switched to Opus 5 because Opus 5.5 is not available
+
+∷ There's an issue with the selected model (claude-opus-5). It may not exist or you may not have
+  access to it. Run /model to pick a different model.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                          ◐ medium · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Once fixed, send a message
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents

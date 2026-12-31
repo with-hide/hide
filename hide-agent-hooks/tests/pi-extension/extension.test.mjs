@@ -239,7 +239,7 @@ test("in a managed pane it registers the handlers it works through, and starts n
   const host = await extension();
   assert.deepEqual(
     [...host.names].sort(),
-    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result", "ui_prompt_end", "ui_prompt_start"].sort(),
+    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result", "ui_prompt_end", "ui_prompt_start", "tool_approval_requested", "tool_approval_resolved", "plan_review_requested", "plan_review_resolved"].sort(),
   );
   // No session has started, so the barrier is the only call.
   await settled(host);
@@ -345,7 +345,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 22 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 23 });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -674,6 +674,36 @@ test("an open dialog is reported as waiting for the person, and its close brings
   }
 });
 
+// omp asks the person in dialogs of its own whether a call may run (18.7.0 and 19.4.11) and what to do with a plan
+// (19.4.11), while its run is still working or its last one was aborted.
+test("a call the host asks about and a plan it has reviewed are reported as waiting until the last is answered", async () => {
+  const emit = (name, event) => (host) => host.emit(name, { type: name, ...event }, context("agent_end"));
+  const [ask, answered] = ["tool_approval_requested", "tool_approval_resolved"].map((name) => (call) => emit(name, { toolCallId: call, toolName: "bash" }));
+  const [review, reviewed] = ["plan_review_requested", "plan_review_resolved"].map((name) => (reviewId) => emit(name, { reviewId }));
+  const start = (host) => host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+  const ends = (stopReason) => async (host) => {
+    await emit("agent_end", { messages: [{ role: "assistant", stopReason, content: [] }] })(host);
+    await emit("agent_settled", { aborted: stopReason === "aborted" })(host);
+  };
+  for (const [what, steps] of [
+    ["allowed or refused", [[start, "working"], [ask("a"), "waiting"], [answered("a"), "working"]]],
+    ["two calls at once", [[start, "working"], [ask("a"), "waiting"], [ask("b")], [answered("a")], [answered("b"), "working"]]],
+    ["an answer that was lost", [[start, "working"], [ask("a"), "waiting"], [ends("stop"), "done"]]],
+    ["a plan", [[start, "working"], [ends("aborted"), "idle"], [review("a"), "waiting"], [reviewed("a"), "idle"]]],
+    ["a plan in place of another", [[start, "working"], [ends("aborted"), "idle"], [review("a"), "waiting"], [review("b")], [reviewed("a")], [reviewed("b"), "idle"]]],
+  ]) {
+    const host = await extension();
+    answer({ turn: { reported: true } });
+    const turns = [];
+    for (const [step, turn] of steps) {
+      await step(host);
+      if (turn) await until("turn", turns.push(turn));
+    }
+    await settled(host);
+    assert.deepEqual(made("turn").map((call) => call.input.turn), turns, what);
+  }
+});
+
 // Hide types a letter's line only where it hears of what can cover the prompt. Pi says when a panel opens and closes;
 // omp says nothing, and its extensions can leave the prompt on show under one before 19.2.0.
 test("the session and each turn say whether Hide would hear of something over the prompt", async () => {
@@ -864,7 +894,7 @@ test("a shell call that hands a result to the system opener is refused with the 
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
   const native_session = sample("session_start").ctx.sessionId;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: 22 });
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: 23 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -891,7 +921,7 @@ test("while a project has a protection on, file and shell calls ask the helper w
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
     const native_session = sample("session_start").ctx.sessionId;
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: 22 });
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: 23 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).

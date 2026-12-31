@@ -17,6 +17,7 @@ use super::build::{
     AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
     Origin, Outcome, Part, Step, Thread, TurnCut,
 };
+use crate::turns::refusal::Refusal;
 
 pub(super) const LINES: Lines = Lines {
     header: None,
@@ -34,9 +35,10 @@ pub(super) const LINES: Lines = Lines {
 fn turn_completed(update: &Value, meta: &Value, thread: &mut Thread) {
     let cut = match update["stop_reason"].as_str() {
         Some("cancelled") => TurnCut::Interrupted,
-        Some("rate_limit") => TurnCut::Limit,
-        _ if update["error"].is_object() => TurnCut::Error,
-        _ => return,
+        _ => match Refusal::of_grok_end(update) {
+            Some(refusal) => TurnCut::from(&refusal),
+            None => return,
+        },
     };
     let record = update["prompt_id"].as_str().map_or_else(
         || thread.at_ms().unwrap_or_default().to_string(),
