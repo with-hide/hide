@@ -99,6 +99,7 @@ bitflags = { version = "2", default-features = false, features = ["std"] }
 errno = { version = "0.3" }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "ring", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
+objc2 = { version = "0.6" }
 rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
 tokio = { version = "1", default-features = false, features = ["io-std"] }
@@ -115,6 +116,7 @@ linux-raw-sys = { version = "0.12", default-features = false, features = ["auxve
 log = { version = "0.4", default-features = false, features = ["std"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
+scopeguard = { version = "1" }
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
 tokio = { version = "1", default-features = false, features = ["io-std"] }
 tower = { version = "0.5", default-features = false, features = ["log", "make", "retry", "timeout"] }
@@ -132,6 +134,7 @@ linux-raw-sys = { version = "0.12", default-features = false, features = ["auxve
 log = { version = "0.4", default-features = false, features = ["std"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
+scopeguard = { version = "1" }
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
 tokio = { version = "1", default-features = false, features = ["io-std"] }
 tower = { version = "0.5", default-features = false, features = ["log", "make", "retry", "timeout"] }
@@ -147,6 +150,7 @@ futures-io = { version = "0.3" }
 futures-util = { version = "0.3", features = ["channel", "io", "sink"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "ring", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
+scopeguard = { version = "1" }
 sync_wrapper = { version = "1", default-features = false, features = ["futures"] }
 tokio = { version = "1", default-features = false, features = ["io-std"] }
 tower = { version = "0.5", default-features = false, features = ["log", "make", "retry", "timeout"] }
