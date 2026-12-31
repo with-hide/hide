@@ -853,6 +853,32 @@ fn approval_prompt(agent: &SessionAgentPayload) -> bool {
     }
 }
 
+/// Whether what holds the pane is a menu or a panel that opened after the
+/// agent's turn finished, such as Codex's offer of another model near its
+/// usage limit or agy's survey: it asks the operator as any prompt does
+/// ([`approval_prompt`]) and is no part of that turn, whose answer is
+/// already given. The hook says the turn finished; where it reported none, as
+/// after a restart, the session read made under the screen's own state does.
+/// The agent's own question or plan approval is its turn's, whatever reported
+/// the end.
+pub(crate) fn menu_after_turn(agent: &SessionAgentPayload) -> bool {
+    let finished = match hook_turn(agent) {
+        Some(HookTurn::Done) => true,
+        Some(HookTurn::Waiting) => agent.hook.over_rest && agent.hook.under == Some(HookTurn::Done),
+        Some(HookTurn::Working | HookTurn::Idle) => false,
+        None => record(agent).is_some_and(|record| {
+            record.seq.is_some()
+                && record.seq == agent.state_change_seq
+                && record.ended == Some(hide_session::turns::TurnEnded::Completed)
+        }),
+    };
+    finished
+        && approval_prompt(agent)
+        && !limit_reached(agent)
+        && !native_question(agent)
+        && !session_wait(agent)
+}
+
 /// Whether the agent's hook reports a turn that waits on the operator, as
 /// its built-in definition's hook dialect says.
 fn hook_reports_waits(agent: &SessionAgentPayload) -> bool {

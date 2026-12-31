@@ -12,6 +12,7 @@ mod launchers;
 mod listeners;
 mod memory;
 mod path;
+mod power;
 mod privacy;
 mod process;
 mod programs;

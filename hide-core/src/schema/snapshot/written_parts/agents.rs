@@ -541,6 +541,7 @@ pub(super) fn sidebar_agent_snapshot() -> SidebarAgentSnapshot {
         spawn_origin_pane_id: Some(text("spawn_origin_pane_id")),
         lineage_collapsed: true,
         at_limit: Default::default(),
+        menu_after_turn: Default::default(),
         before_move: Default::default(),
         limit_stop: Some(crate::model::LimitStopSnapshot {
             current: Some(text("current")),

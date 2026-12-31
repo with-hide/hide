@@ -3270,6 +3270,11 @@ pub struct SidebarAgentSnapshot {
     #[serde(skip_serializing)]
     #[cfg_attr(test, schemars(skip))]
     pub(crate) at_limit: bool,
+    /// The approval the row asks is a menu that opened after the agent's turn
+    /// finished (`agent_turn::menu_after_turn`).
+    #[serde(skip_serializing)]
+    #[cfg_attr(test, schemars(skip))]
+    pub(crate) menu_after_turn: bool,
     /// What the row said before it was drawn as moving to another account
     /// (`auto_switch::read_as_moving`).
     #[serde(skip_serializing)]
