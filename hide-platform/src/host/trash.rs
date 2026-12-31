@@ -332,7 +332,7 @@ mod sys {
                 let path = unsafe {
                     let text = kept.GetDisplayName(SIGDN_FILESYSPATH)?;
                     let path = text.to_hstring();
-                    CoTaskMemFree(Some(text.as_ptr().cast()));
+                    CoTaskMemFree(Some(text.as_ptr().cast_const().cast()));
                     path
                 };
                 *self.kept.borrow_mut() = Some(PathBuf::from(path.to_os_string()));
