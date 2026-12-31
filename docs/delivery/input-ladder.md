@@ -222,7 +222,7 @@ An inferred screen block yields when the stopped turn has a proven [background w
    The child's lineage root enters Needs You with the child's ask (`child_blocked`) once the same block has lasted `CHILD_BLOCKED_GRACE_MS`, 60 seconds from its start (`agent_state/escalation.rs`); the session projection's one deadline, checked on the existing coordinator tick, wakes at that moment, and the ask's time is the block's start.
    A minute leaves the parent time to act and the operator time to answer before a runtime that times its prompt out at two minutes does; a two-minute grace would lose that prompt.
    During the grace the child draws `waiting` and its root only turns unread through the descendant signal ([status-model.md](../status-model.md#the-mark)), and every other escalation cause keeps its own clock.
-3. A block ends when the core reads the child settled and not blocked (a numbered state it knows, `agent_state::settled`), when another known session runs in its pane, or when the pane goes; the next block is a new start, a new cell and a new grace.
+3. A block ends when the core reads the child settled and not blocked (a numbered state it knows, `agent_state::settled`), when its turn stands in another ask (the first was answered and no pass read the child at work between), when another known session runs in its pane, or when the pane goes; the next block is a new start, a new cell and a new grace.
    A pane still being restored (sequence 0, `unknown`, no session named yet, its lineage not given back yet) and a disconnected device's last row keep the block, so a device whose link comes back keeps the same start, deadline and note.
    A block that ends and returns between two reads of the agent list, about a second apart, reads as one block.
 

@@ -118,8 +118,14 @@ pub struct Queue {
     /// The state the agent's turn stood in
     /// (`AgentTurnSnapshot::since_unix_ms`) when the line last started waiting: a
     /// turn interrupted at or before it was seen already and pauses nothing.
+    /// Hide 1.5.6 and earlier kept its engine's count here, as `baseline_seq`,
+    /// which no time compares with and which is read past.
     #[serde(default)]
-    pub baseline_seq: Option<u64>,
+    pub waits_from: Option<u64>,
+    /// The file did not say since when the line waits, so the first look at the
+    /// agent does: an interruption it rests in by then came before.
+    #[serde(skip)]
+    pub undated: bool,
     /// The line on its way to the pane, kept in the file before it is
     /// typed: a restart that finds it there does not know whether it landed,
     /// so the line comes back paused as uncertain and is not typed again
@@ -315,7 +321,7 @@ impl Queues {
         let queue = self.queue_of(pane, kind, seq);
         if queue.lines.is_empty() && !queue.paused {
             queue.kind = kind.to_owned();
-            queue.baseline_seq = seq;
+            queue.wait_from(seq);
         }
         queue.lines.push(line);
         Ok(id)
@@ -328,7 +334,8 @@ impl Queues {
             kind: kind.to_owned(),
             paused: false,
             lines: Vec::new(),
-            baseline_seq: seq,
+            waits_from: seq,
+            undated: false,
             typing: None,
             typed: None,
             stalled: false,
@@ -382,7 +389,7 @@ impl Queues {
         if queue.lines.is_empty() {
             queue.kind = kind.to_owned();
         }
-        queue.baseline_seq = seq;
+        queue.wait_from(seq);
         queue.lines.insert(0, line);
         Ok(id)
     }
@@ -456,7 +463,7 @@ impl Queues {
         }
         queue.paused = false;
         queue.kind = kind.to_owned();
-        queue.baseline_seq = seq;
+        queue.wait_from(seq);
         for line in &mut queue.lines {
             line.failure = None;
         }
@@ -759,8 +766,11 @@ impl Queues {
             hide_agent_adapter::canonical_kind(kind)
                 != hide_agent_adapter::canonical_kind(&queue.kind)
         });
-        let interrupted = interrupted_at
-            .is_some_and(|seq| queue.baseline_seq.is_none_or(|baseline| seq > baseline));
+        if !gone && std::mem::take(&mut queue.undated) {
+            queue.waits_from = interrupted_at;
+        }
+        let interrupted =
+            interrupted_at.is_some_and(|at| queue.waits_from.is_none_or(|from| at > from));
         if gone || interrupted {
             queue.pause();
             self.forget_empty();
@@ -884,6 +894,7 @@ impl Queues {
             for line in &mut queue.lines {
                 line.size = line_size(line);
             }
+            queue.undated = queue.waits_from.is_none();
             pane.len() <= 512 && !queue.lines.is_empty()
         });
         self
@@ -891,6 +902,12 @@ impl Queues {
 }
 
 impl Queue {
+    /// The line starts waiting under the turn's state `since`.
+    fn wait_from(&mut self, since: Option<u64>) {
+        self.waits_from = since;
+        self.undated = false;
+    }
+
     /// Hide's line to go on, which stands at the head while it waits.
     fn go_on(&self) -> Option<&Line> {
         self.lines.first().filter(|line| line.go_on)
@@ -1082,7 +1099,9 @@ mod tests {
         push(&mut queues, "이어서 해줘").unwrap();
         let mut file: serde_json::Value =
             serde_json::from_slice(&encode(&queues).unwrap()).unwrap();
-        file["queues"]["panes"][PANE]["baseline_seq"] = 41.into();
+        let saved = file["queues"]["panes"][PANE].as_object_mut().unwrap();
+        saved.remove("waits_from");
+        saved.insert("baseline_seq".to_owned(), 41.into());
         let mut queues = decode(file.to_string().as_bytes()).unwrap();
         assert!(!queues.follow(PANE, Some("claude"), Some(RESTED)));
         assert!(!queues.follow(PANE, Some("claude"), Some(RESTED)));
@@ -1516,7 +1535,7 @@ mod tests {
         for queue in queues.panes.values_mut() {
             queue.typing = queue.lines.first().map(|line| line.id);
             queue.paused = true;
-            queue.baseline_seq = Some(u64::MAX);
+            queue.waits_from = Some(u64::MAX);
             for line in &mut queue.lines {
                 line.failure = Some(Failure::DeviceUnreachable);
             }
