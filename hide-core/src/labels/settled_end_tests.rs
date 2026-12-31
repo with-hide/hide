@@ -623,6 +623,7 @@ fn a_refused_permission_leaves_the_row_with_its_prompt() {
     bench.harness.backend.begin("파일 정리 작업");
     bench.seen("working", 1);
     bench.settle();
+    bench.says(2, "파일을 옮길게요");
     bench.calls_a_tool(2, "toolu_0");
     bench.permission_read();
     let asks = bench.seen("blocked", 2);
