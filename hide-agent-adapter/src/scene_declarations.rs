@@ -304,7 +304,7 @@ pub(super) const OMP: SceneDeclaration = SceneDeclaration {
     ),
     tool_approval: has(
         SHELL,
-        "Held: the hook's turn still works, on a start with `--approval-mode always-ask`. The dialog takes the prompt's place in 18.7.0; in 19.4.11 the prompt stays on show under it and reads empty.",
+        "Held: Hide's extension tells that the person is asked (`tool_approval_requested`), on a start with `--approval-mode always-ask`. The dialog takes the prompt's place in 18.7.0; in 19.4.11 the prompt stays on show under it and reads empty.",
     ),
     question: has(
         ASK,

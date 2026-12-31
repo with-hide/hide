@@ -19,6 +19,7 @@ use agent_client_protocol_schema::v1::{
 use serde_json::{Value, json};
 
 use super::{IMAGE_LIMIT_BYTES, TEXT_LIMIT_CHARS};
+use crate::turns::refusal::{Refusal, RefusalKind};
 
 /// One piece of a message as a record holds it.
 #[derive(Debug)]
@@ -71,6 +72,16 @@ pub(crate) enum TurnCut {
     Interrupted,
     Error,
     Limit,
+}
+
+/// A turn its provider refused.
+impl From<&Refusal> for TurnCut {
+    fn from(refusal: &Refusal) -> Self {
+        match refusal.kind {
+            RefusalKind::Limit => Self::Limit,
+            RefusalKind::Error => Self::Error,
+        }
+    }
 }
 
 impl TurnCut {

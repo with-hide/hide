@@ -21,6 +21,7 @@ use super::build::{
     AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, Call, FileDiff, Origin, Outcome,
     Part, Question, Step, Thread, TurnCut,
 };
+use crate::turns::refusal::Refusal;
 
 pub(super) const LINES: Lines = Lines {
     header: Some(|record| record["type"] == "session_meta"),
@@ -82,13 +83,10 @@ fn record(record: &Value, header: &Value, thread: &mut Thread) {
 fn turn_end(end: &str, payload: &Value, thread: &mut Thread) {
     let cut = match end {
         "turn_aborted" if payload["reason"] == "interrupted" => TurnCut::Interrupted,
-        "task_complete" if payload["error"].is_object() => {
-            if payload["error"]["codex_error_info"] == "usage_limit_exceeded" {
-                TurnCut::Limit
-            } else {
-                TurnCut::Error
-            }
-        }
+        "task_complete" => match Refusal::of_codex_end(payload) {
+            Some(refusal) => TurnCut::from(&refusal),
+            None => return,
+        },
         _ => return,
     };
     let at = thread.at_ms().unwrap_or_default().to_string();

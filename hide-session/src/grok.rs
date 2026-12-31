@@ -22,7 +22,8 @@ use crate::native_file::{Checkouts, inside_root, root_holding};
 use crate::source::SessionFile;
 use crate::source::facts::{CWD_UNCONFIRMED, Header, NOT_ROOT};
 use crate::store::{Records, SessionFiles, Standing, Store};
-use crate::turns::{TurnMark, UserTurnContent};
+use crate::turns::refusal::Refusal;
+use crate::turns::{TurnMark, TurnMode, UserTurnContent};
 use crate::usage::{Counted, CountedFiles};
 use crate::{
     Agent, ConversationEvent, EventKind, LineResult, SkipReason, session_account, session_activity,
@@ -548,7 +549,11 @@ fn user_chunk(item: &Value, update: &Value) -> LineResult {
 }
 
 /// Grok's waits: an unanswered `ask_user_question` holds a question, its
-/// terminal tool update answers it, and `turn_completed` ends the turn.
+/// terminal tool update answers it, and `turn_completed` ends the turn, with
+/// the provider's refusal where one ended it. A prompt starts a turn that is
+/// unanswered until Grok writes a message, a thought or a tool call: one
+/// stopped before its first output leaves the prompt alone (Grok 1.0.116,
+/// which then writes no `turn_completed` and runs no hook).
 /// Plan approval is read from `plan_mode.json` instead ([`plan_hold`]).
 pub(crate) fn turn(item: &Value) -> std::result::Result<Option<TurnMark>, SkipReason> {
     use crate::turns::ToolTurnMark;
@@ -562,22 +567,24 @@ pub(crate) fn turn(item: &Value) -> std::result::Result<Option<TurnMark>, SkipRe
         }
         let turn = crate::turns::native::id(update.get("prompt_id"))?;
         return Ok(Some(match update["stop_reason"].as_str() {
-            Some("cancelled" | "interrupted" | "error" | "rate_limit") => {
-                TurnMark::Aborted { turn }
-            }
-            _ => TurnMark::Completed { turn },
+            Some("cancelled" | "interrupted") => TurnMark::Aborted { turn },
+            _ => match Refusal::of_grok_end(update) {
+                Some(refusal) => TurnMark::Refused { turn, refusal },
+                None => TurnMark::Completed { turn },
+            },
         }));
     }
     match kind {
-        // A turn the operator did not type (a task completion wake) still
-        // starts a turn, as does a typed block too long to keep; any other
-        // typed one starts it through its message event.
-        "user_message_chunk"
-            if flag(update, "hideFromScrollback")
-                || (flag(update, OMITTED_TEXT) && !flag(update, "hostTurn")) =>
-        {
-            Ok(Some(TurnMark::HumanTurn))
+        // Whoever wrote it: a task completion's wake starts a turn as the
+        // operator's prompt does, and so does a block too long to keep. What
+        // the operator types into a running turn joins that one.
+        "user_message_chunk" if flag(update, "hostTurn") || flag(update, "interjection") => {
+            Ok(None)
         }
+        "user_message_chunk" => Ok(Some(TurnMark::Started {
+            turn: None,
+            mode: TurnMode::Other,
+        })),
         "tool_call" | "tool_call_update" if terminal(update) => {
             Ok(call()?.map(|call| TurnMark::Tools(vec![ToolTurnMark::Answered { call }])))
         }
@@ -592,6 +599,11 @@ pub(crate) fn turn(item: &Value) -> std::result::Result<Option<TurnMark>, SkipRe
                 call,
                 content,
             }])))
+        }
+        "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update"
+            if !flag(update, "hostTurn") =>
+        {
+            Ok(Some(TurnMark::Reply))
         }
         _ => Ok(None),
     }
@@ -622,9 +634,6 @@ const KEPT: &[&str] = &[
     "/params/update/_meta/interjection",
     "/params/update/_meta/x.ai~1tool/kind",
 ];
-/// Marks a typed prompt block whose text exceeded the line cap: the turn it
-/// starts is kept, its text is not invented.
-const OMITTED_TEXT: &str = "hide.omittedText";
 const LARGE_KEY_BYTES: usize = 64;
 const LARGE_VALUE_BYTES: usize = 256;
 const LARGE_DEPTH: usize = 64;
@@ -816,16 +825,7 @@ impl LargeLine {
             }
             *at = value;
         }
-        let (kind, update) = update(&record)?;
-        if kind == "user_message_chunk" && update.pointer("/content/type") == Some(&"text".into()) {
-            record
-                .pointer_mut("/params/update")?
-                .as_object_mut()?
-                .entry("_meta")
-                .or_insert_with(|| Value::Object(Default::default()))
-                .as_object_mut()?
-                .insert(OMITTED_TEXT.into(), Value::Bool(true));
-        }
+        update(&record)?;
         serde_json::to_string(&record).ok()
     }
 }
@@ -841,8 +841,7 @@ mod tests {
     }
 
     /// The reduced form of every fixture record starts, asks, answers and
-    /// ends the same turns and keeps its message kinds; it loses bodies,
-    /// so a typed block starts its turn by a mark instead of its message.
+    /// ends the same turns and keeps its message kinds; it loses bodies.
     #[test]
     fn a_reduced_record_has_the_turn_effects_and_kinds_of_the_whole_one() {
         let fixture = include_str!("../tests/fixtures/adapters/grok-1.0.46/updates.jsonl");
@@ -857,12 +856,8 @@ mod tests {
             };
             let mark = format!("{:?}", turn(item));
             match (event.as_str(), mark.as_str()) {
-                // A prompt starts its turn by its typed text or by a mark;
-                // only the mark survives a dropped text.
-                (typed, "Ok(None)") if typed.starts_with("Human") && typed.ends_with("0") => {
-                    "turn".to_owned()
-                }
-                (_, "Ok(Some(HumanTurn))") => "turn".to_owned(),
+                // A prompt starts its turn; its dropped text is no message.
+                (_, mark) if mark.starts_with("Ok(Some(Started") => "turn".to_owned(),
                 // A dropped answer leaves no message.
                 (answer, mark) if answer.is_empty() || answer.starts_with("Assistant") => {
                     mark.to_owned()

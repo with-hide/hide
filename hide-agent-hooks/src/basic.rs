@@ -81,21 +81,25 @@ pub fn session(
 /// `subagentType` (Grok's hook guide: every event that can fire inside a
 /// subagent carries it there and omits it in the main session).
 pub fn main_session(payload: &[u8], truncated: bool) -> Option<String> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Event {
-        subagent_type: Option<Value>,
-    }
-    if truncated {
-        return None;
-    }
-    let event = serde_json::from_slice::<Event>(payload).ok()?;
-    if names_subagent(event.subagent_type.as_ref()) {
+    if truncated || in_subagent(payload, truncated) {
         return None;
     }
     crate::delivery::read_session(payload, truncated)
         .ok()
         .flatten()
+}
+
+/// Whether a Grok event fired inside a subagent. A payload cut short or
+/// unreadable says nothing of it.
+pub fn in_subagent(payload: &[u8], truncated: bool) -> bool {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Event {
+        subagent_type: Option<Value>,
+    }
+    !truncated
+        && serde_json::from_slice::<Event>(payload)
+            .is_ok_and(|event| names_subagent(event.subagent_type.as_ref()))
 }
 
 /// Whether a Grok event's `subagentType` names a subagent; an empty or null
@@ -149,13 +153,18 @@ pub enum GrokStop {
     /// be read: the pane's count is left as it is.
     Ignore,
     /// The main session's turn ended with this many background subagents
-    /// still running.
-    Running { running: u32, hook_active: bool },
+    /// still running, and this many other tasks (a command, a monitor), which
+    /// the turn waits on as Claude Code's does.
+    Running {
+        subagents: u32,
+        others: u32,
+        hook_active: bool,
+    },
 }
 
 /// Reads a Grok `Stop` payload. Every `backgroundTasks` entry is in flight
 /// (the list is empty when nothing is), and only the `subagent` ones are the
-/// pane's subagents; shells and monitors are not.
+/// pane's subagents.
 pub fn grok_stop(payload: &[u8], truncated: bool) -> GrokStop {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -180,13 +189,14 @@ pub fn grok_stop(payload: &[u8], truncated: bool) -> GrokStop {
     if names_subagent(stop.subagent_type.as_ref()) {
         return GrokStop::Ignore;
     }
-    let running = stop
+    let (subagents, others): (Vec<_>, Vec<_>) = stop
         .background_tasks
         .iter()
-        .filter(|task| task.kind.as_deref() == Some("subagent"))
-        .count();
+        .partition(|task| task.kind.as_deref() == Some("subagent"));
+    let count = |tasks: Vec<&Task>| u32::try_from(tasks.len()).unwrap_or(u32::MAX);
     GrokStop::Running {
-        running: u32::try_from(running).unwrap_or(u32::MAX),
+        subagents: count(subagents),
+        others: count(others),
         hook_active: stop.stop_hook_active,
     }
 }
@@ -221,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn a_grok_stop_counts_only_the_background_subagents_of_the_main_session() {
+    fn a_grok_stop_counts_the_background_subagents_of_the_main_session_apart_from_its_tasks() {
         let stop =
             br#"{"hook_event_name":"Stop","sessionId":"s","reason":"end_turn","backgroundTasks":[
             {"id":"a","type":"subagent","status":"running","agentType":"explore"},
@@ -231,21 +241,24 @@ mod tests {
         assert_eq!(
             grok_stop(stop, false),
             GrokStop::Running {
-                running: 2,
+                subagents: 2,
+                others: 2,
                 hook_active: false
             }
         );
         assert_eq!(
             grok_stop(br#"{"sessionId":"s","backgroundTasks":[]}"#, false),
             GrokStop::Running {
-                running: 0,
+                subagents: 0,
+                others: 0,
                 hook_active: false
             }
         );
         assert_eq!(
             grok_stop(br#"{"sessionId":"s"}"#, false),
             GrokStop::Running {
-                running: 0,
+                subagents: 0,
+                others: 0,
                 hook_active: false
             }
         );
@@ -257,7 +270,8 @@ mod tests {
                 false
             ),
             GrokStop::Running {
-                running: 0,
+                subagents: 0,
+                others: 0,
                 hook_active: false
             }
         );

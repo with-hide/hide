@@ -23,8 +23,8 @@ use crate::plugin::{Language, Plugin, PluginFile};
 
 /// The extension's version: the marker's, and the one the extension tells the
 /// helper. Raise both when the text or the helper protocol changes.
-pub const VERSION: u32 = 22;
-const VERSION_TEXT: &str = "22";
+pub const VERSION: u32 = 23;
+const VERSION_TEXT: &str = "23";
 
 /// The oldest extension the helper still answers. An agent runs the one it
 /// loaded until it is started again, so an update of Hide finds older ones at

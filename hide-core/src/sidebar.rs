@@ -889,8 +889,13 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     let task = label.and_then(|label| line_text(label.task.as_deref(), MAX_LABEL_TEXT_CHARS));
     let progress =
         label.and_then(|label| line_text(label.progress.as_deref(), MAX_LABEL_TEXT_CHARS));
-    let expected_reply = label
-        .and_then(|label| line_text(label.expected_reply.as_deref(), MAX_EXPECTED_REPLY_CHARS));
+    // A refused turn is said by what its provider said, never by the label's
+    // sentence about the turn before it.
+    let expected_reply = line_text(
+        crate::agent_state::agent_turn::refused_line(&agent)
+            .or(label.and_then(|label| label.expected_reply.as_deref())),
+        MAX_EXPECTED_REPLY_CHARS,
+    );
     let message = label.and_then(agent_message);
 
     let agent_kind = non_empty(agent.agent.as_deref()).unwrap_or("unknown");

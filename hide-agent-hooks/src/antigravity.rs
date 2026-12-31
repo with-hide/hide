@@ -57,6 +57,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::hook_request::PullPoint;
+use crate::report::HookRefusal;
 
 /// agy's answer that leaves a tool call to agy's own permission rules.
 pub const ASK: &str = r#"{"decision":"ask"}"#;
@@ -122,6 +123,13 @@ pub struct Event {
     /// (`terminationReason` `NO_TOOL_CALL`), rather than one the operator, an
     /// error or a limit cut.
     pub finished: bool,
+    /// Whether a `Stop` says nothing of the conversation runs any more
+    /// (`fullyIdle`): agy 1.6.6 runs no `Stop` hook for a subagent its parent
+    /// ends or that died with an earlier process.
+    pub idle: bool,
+    /// Why the provider refused the turn a `Stop` ends (`terminationReason`
+    /// `ERROR` with its `error`), when that ended it.
+    pub refused: Option<HookRefusal>,
 }
 
 impl Event {
@@ -135,6 +143,9 @@ impl Event {
             last_user_input: Option<String>,
             workspace_paths: Option<Value>,
             termination_reason: Option<String>,
+            #[serde(default)]
+            fully_idle: bool,
+            error: Option<String>,
         }
         let Some(input) = (!truncated)
             .then(|| serde_json::from_slice::<Input>(payload).ok())
@@ -146,6 +157,9 @@ impl Event {
             conversation: input.conversation_id.filter(|id| valid_conversation(id)),
             invocation: input.invocation_num,
             finished: input.termination_reason.as_deref() == Some("NO_TOOL_CALL"),
+            idle: input.fully_idle,
+            refused: (input.termination_reason.as_deref() == Some("ERROR"))
+                .then(|| HookRefusal::told(None, input.error.as_deref().unwrap_or_default())),
             prompted: input
                 .last_user_input
                 .as_ref()

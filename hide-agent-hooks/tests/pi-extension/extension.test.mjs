@@ -239,7 +239,7 @@ test("in a managed pane it registers the handlers it works through, and starts n
   const host = await extension();
   assert.deepEqual(
     [...host.names].sort(),
-    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result", "ui_prompt_end", "ui_prompt_start"].sort(),
+    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result", "ui_prompt_end", "ui_prompt_start", "tool_approval_requested", "tool_approval_resolved", "plan_review_requested", "plan_review_resolved"].sort(),
   );
   // No session has started, so the barrier is the only call.
   await settled(host);
@@ -661,6 +661,34 @@ test("an open dialog is reported as waiting for the person, and its close brings
     ["kept open into a run", [[open, "waiting"], [start, "working"], [close]]],
     // It takes the keys again once the run ends.
     ["kept open past a run", [[open, "waiting"], [start, "working"], [settle, "waiting"], [close, "done"]]],
+  ]) {
+    const host = await extension();
+    answer({ turn: { reported: true } });
+    const turns = [];
+    for (const [step, turn] of steps) {
+      await step(host);
+      if (turn) await until("turn", turns.push(turn));
+    }
+    await settled(host);
+    assert.deepEqual(made("turn").map((call) => call.input.turn), turns, what);
+  }
+});
+
+// omp asks the person in dialogs of its own whether a call may run (18.7.0 and 19.4.11) and what to do with a plan
+// (19.4.11), while its run is still working or its last one was aborted.
+test("a call the host asks about and a plan it has reviewed are reported as waiting until the last is answered", async () => {
+  const emit = (name, event) => (host) => host.emit(name, { type: name, ...event }, context("agent_end"));
+  const [ask, answered] = ["tool_approval_requested", "tool_approval_resolved"].map((name) => (call) => emit(name, { toolCallId: call, toolName: "bash" }));
+  const start = (host) => host.emit("agent_start", sample("agent_start").event, context("agent_start"));
+  const ends = (stopReason) => async (host) => {
+    await emit("agent_end", { messages: [{ role: "assistant", stopReason, content: [] }] })(host);
+    await emit("agent_settled", { aborted: stopReason === "aborted" })(host);
+  };
+  for (const [what, steps] of [
+    ["allowed or refused", [[start, "working"], [ask("a"), "waiting"], [answered("a"), "working"]]],
+    ["two calls at once", [[start, "working"], [ask("a"), "waiting"], [ask("b")], [answered("a")], [answered("b"), "working"]]],
+    ["an answer that was lost", [[start, "working"], [ask("a"), "waiting"], [ends("stop"), "done"]]],
+    ["a plan", [[start, "working"], [ends("aborted"), "idle"], [emit("plan_review_requested"), "waiting"], [emit("plan_review_resolved"), "idle"]]],
   ]) {
     const host = await extension();
     answer({ turn: { reported: true } });
