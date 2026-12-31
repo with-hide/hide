@@ -13,6 +13,7 @@ use super::build::{
     Origin, Outcome, Part, Step, Thread, TurnCut,
 };
 use crate::claude_attachment::Attachment;
+use crate::turns::refusal::Refusal;
 use crate::turns::wake::{
     TaskEnd, TaskStart, TaskStatus, followed, start_unknown, task_ends, task_start, task_stopped,
     usage_number,
@@ -34,9 +35,23 @@ fn record(record: &Value, thread: &mut Thread) {
         // What Claude Code hands the agent between two calls while it works:
         // a background task's end among them. A subagent's records are its
         // own thread's.
+        // It hands over what the operator typed meanwhile the same way.
         Some("attachment") if record["isSidechain"] != true => {
-            if let Some(Attachment::QueuedCommand { prompt: Some(text) }) = Attachment::of(record) {
-                background_ends(text, thread);
+            match Attachment::of(record) {
+                Some(Attachment::QueuedCommand { prompt: Some(text) }) => {
+                    background_ends(text, thread);
+                }
+                Some(Attachment::QueuedWords {
+                    words: Value::String(text),
+                }) => thread.user(
+                    record["uuid"].as_str(),
+                    Origin::Operator,
+                    [Part::Text(text)],
+                ),
+                Some(Attachment::QueuedWords {
+                    words: Value::Array(blocks),
+                }) => user_blocks(record, blocks, thread),
+                _ => {}
             }
             return;
         }
@@ -64,14 +79,10 @@ fn record(record: &Value, thread: &mut Thread) {
         // as a synthetic reply marked `isApiErrorMessage`, with its kind in
         // `error` (`rate_limit` for a usage limit, as `StopFailure` names
         // it); the line is the turn's end, not the agent's words.
-        if record["isApiErrorMessage"] == true {
-            let cut = if record["error"] == "rate_limit" {
-                TurnCut::Limit
-            } else {
-                TurnCut::Error
-            };
+        if let Some(refusal) = Refusal::of_claude_record(record) {
             let at = thread.at_ms().unwrap_or_default().to_string();
-            thread.turn_cut(cut, record["uuid"].as_str().unwrap_or(&at));
+            let record = record["uuid"].as_str().unwrap_or(&at);
+            thread.turn_cut(TurnCut::from(&refusal), record);
             return;
         }
         if message["model"] == "<synthetic>" {

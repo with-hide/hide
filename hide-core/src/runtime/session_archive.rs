@@ -1726,7 +1726,7 @@ impl Runtime {
         if !self.device_answers(&member.machine) {
             return Err(format!("{} is not connected", member.machine));
         }
-        if !std::path::Path::new(&member.checkout_path).is_absolute() && local {
+        if !hide_platform::path::is_wire_absolute(&member.checkout_path) && local {
             return Err("This session's folder is gone".into());
         }
         let reuse = self.archived_resume_pane(member);

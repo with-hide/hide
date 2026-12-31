@@ -152,8 +152,7 @@ pub(crate) fn resolve_refusal(agent: &SidebarAgentSnapshot) -> Option<&'static s
 /// under 대기, rather than resting with a mark that says otherwise.
 pub(crate) fn auto_resolvable(agent: &SidebarAgentSnapshot, input_after: Option<u64>) -> bool {
     if agent.turn.phase != crate::model::TurnPhase::Resting
-        || agent.blocked
-        || agent.demand != "none"
+        || super::is_waiting_for_operator(agent)
         || agent.group != "seen"
     {
         return false;

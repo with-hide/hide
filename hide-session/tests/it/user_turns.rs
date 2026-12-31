@@ -11,8 +11,10 @@ use hide_session::Agent;
 use hide_session::label_transcript::{
     LabelEventKind, LabelTranscript, LabelTranscriptRequest, read,
 };
+use hide_session::turns::refusal::{Refusal, RefusalKind};
 use hide_session::turns::{
-    QUESTION_CALL_LIMIT, TurnTracker, UserTurnContent, UserTurnFact, UserTurnKind, Waiting,
+    QUESTION_CALL_LIMIT, TurnEnded, TurnTracker, UserTurnContent, UserTurnFact, UserTurnKind,
+    Waiting,
 };
 use serde_json::{Value, json};
 
@@ -909,4 +911,290 @@ fn a_claude_session_moved_to_the_background_reads_back_once_it_is_resumed() {
     session.append(&start("SessionStart:resume", "2026-12-16T14:23:43.048Z"));
     let read = session.read();
     assert_eq!(moved(&read), None, "the resume in the pane ends it");
+}
+
+/// Folds what `agent`'s `records` say of its turns, as each read does.
+fn tracked(agent: Agent, records: &[Value]) -> TurnTracker {
+    let contents: String = records.iter().map(|record| format!("{record}\n")).collect();
+    let mut turns = TurnTracker::default();
+    for (offset, mark) in hide_session::parse_events(agent, &contents).turn_marks {
+        turns.fold(offset, &mark);
+    }
+    turns
+}
+
+/// How each prefix of `records` leaves the last turn.
+fn ends(agent: Agent, records: &[Value]) -> Vec<Option<TurnEnded>> {
+    (1..=records.len())
+        .map(|read| tracked(agent, &records[..read]).ended())
+        .collect()
+}
+
+/// agy 1.6.6 runs no hook and writes no end when the operator stops it, so
+/// its own steps say where the turn stands: a prompt with no answer never
+/// ran, whatever a hook hands agy after it, a cut step stopped the turn
+/// whatever a second tool writes after it, and an answer that calls no tool
+/// finished it, until a task it left wakes it again.
+#[test]
+fn an_agy_turn_ends_as_its_own_steps_say() {
+    let step = |source: &str, kind: &str, status: &str, calls: &[&str]| {
+        let calls: Vec<_> = calls
+            .iter()
+            .map(|name| json!({"name": name, "args": {}}))
+            .collect();
+        json!({"step_index": 1, "source": source, "type": kind, "status": status,
+            "created_at": "2026-12-31T00:00:00Z", "content": "words", "tool_calls": calls})
+    };
+    let prompt = |text: &str| {
+        json!({"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+            "created_at": "2026-12-31T00:00:00Z",
+            "content": format!("<USER_REQUEST>\n{text}\n</USER_REQUEST>")})
+    };
+    let given = step("SYSTEM_SDK", "SYSTEM_MESSAGE", "DONE", &[]);
+    let calls = step("MODEL", "PLANNER_RESPONSE", "DONE", &["run_command"]);
+    let result = step("MODEL", "GENERIC", "DONE", &[]);
+    let answer = step("MODEL", "PLANNER_RESPONSE", "DONE", &[]);
+    let woken = step("SYSTEM", "SYSTEM_MESSAGE", "DONE", &[]);
+    let cut = |kind: &str| step("MODEL", kind, "CANCELED", &[]);
+    let (never, stopped, finished) = (
+        Some(TurnEnded::Unanswered),
+        Some(TurnEnded::Interrupted),
+        Some(TurnEnded::Completed),
+    );
+    for (records, expected) in [
+        (vec![prompt("go"), given.clone()], vec![never, never]),
+        (
+            vec![
+                prompt("go"),
+                calls.clone(),
+                cut("GENERIC"),
+                result.clone(),
+                prompt("again"),
+            ],
+            vec![never, None, stopped, stopped, never],
+        ),
+        (
+            vec![prompt("go"), cut("PLANNER_RESPONSE")],
+            vec![never, stopped],
+        ),
+        (
+            vec![
+                prompt("go"),
+                calls.clone(),
+                result.clone(),
+                answer.clone(),
+                woken,
+                calls,
+                result,
+                answer,
+            ],
+            vec![never, None, None, finished, finished, None, None, finished],
+        ),
+        // A letter's bell is a prompt Hide types: it starts a turn as the
+        // operator's words do.
+        (
+            vec![
+                prompt("go"),
+                step("MODEL", "PLANNER_RESPONSE", "DONE", &[]),
+                prompt("<system-reminder>1 letter</system-reminder>"),
+            ],
+            vec![never, finished, never],
+        ),
+    ] {
+        assert_eq!(ends(Agent::Antigravity, &records), expected, "{records:?}");
+    }
+}
+
+/// Grok 1.0.116 records nothing but the prompt of a turn stopped before its
+/// first output, and why the provider refused one it ended itself.
+#[test]
+fn a_grok_turn_ends_as_its_records_say_and_a_prompt_alone_never_ran() {
+    let update = |update: Value| {
+        json!({"timestamp": 1798677000, "method": "session/update",
+            "params": {"sessionId": "s", "update": update}})
+    };
+    let ended = |stop: &str, error: Value| {
+        json!({"timestamp": 1798677009, "method": "_x.ai/session/update", "params": {"sessionId": "s",
+            "update": {"sessionUpdate": "turn_completed", "prompt_id": "p", "stop_reason": stop, "error": error}}})
+    };
+    let words = |kind: &str| {
+        update(json!({"sessionUpdate": kind, "content": {"type": "text", "text": "words"}}))
+    };
+    let prompt = words("user_message_chunk");
+    let mut wake = prompt.clone();
+    wake["params"]["update"]["_meta"] = json!({"hideFromScrollback": true});
+    let thought = words("agent_thought_chunk");
+    let (never, stopped, finished) = (
+        Some(TurnEnded::Unanswered),
+        Some(TurnEnded::Interrupted),
+        Some(TurnEnded::Completed),
+    );
+    for (records, expected) in [
+        (
+            vec![
+                prompt.clone(),
+                thought.clone(),
+                ended("end_turn", Value::Null),
+                wake,
+            ],
+            vec![never, None, finished, never],
+        ),
+        (
+            vec![prompt.clone(), thought, ended("cancelled", Value::Null)],
+            vec![never, None, stopped],
+        ),
+    ] {
+        assert_eq!(ends(Agent::Grok, &records), expected, "{records:?}");
+    }
+    let refused = |stop: &str, data: &str| {
+        let error = json!({"code": -32603, "message": "Internal error", "data": {"message": data}});
+        let turns = tracked(Agent::Grok, &[prompt.clone(), ended(stop, error)]);
+        assert_eq!(turns.ended(), finished, "no one stopped it");
+        turns.refusal().cloned().unwrap()
+    };
+    let (key, minute, plan) = (
+        "Unauthorized (401): Invalid API key",
+        "Rate limit of 3 requests per minute",
+        "You hit your weekly limit",
+    );
+    for (stop, data, kind) in [
+        ("error", key, RefusalKind::Error),
+        ("rate_limit", minute, RefusalKind::Error),
+        ("rate_limit", plan, RefusalKind::Limit),
+    ] {
+        let line = data.to_owned();
+        assert_eq!(refused(stop, data), Refusal { kind, line });
+    }
+}
+
+/// A turn Claude Code's provider refused has ended, with why, though no
+/// `turn_duration` follows: the compaction of 2.1.358 that failed in the
+/// middle of one runs no hook either. A refusal the agent goes on after
+/// ended nothing.
+#[test]
+fn a_claude_refusal_ends_its_turn_unless_the_agent_goes_on() {
+    let record = |kind: &str, more: Value| {
+        let mut record = json!({"type": kind, "sessionId": "failed", "isSidechain": false,
+            "timestamp": "2026-12-31T00:00:09Z"});
+        for (key, value) in more.as_object().unwrap() {
+            record[key] = value.clone();
+        }
+        record
+    };
+    let prompt = record(
+        "user",
+        json!({"origin": {"kind": "human"}, "message": {"role": "user", "content": "go on"}}),
+    );
+    let says =
+        |text: &str| json!({"role": "assistant", "content": [{"type": "text", "text": text}]});
+    let reply = record("assistant", json!({"message": says("working")}));
+    let refused = |error: &str, text: &str| {
+        record(
+            "assistant",
+            json!({"isApiErrorMessage": true, "error": error, "message": says(text)}),
+        )
+    };
+    let end = record("system", json!({"subtype": "turn_duration"}));
+    let too_long = "Prompt is too long \u{b7} automatic compaction failed: 500";
+    let failed = refused("invalid_request", too_long);
+    let started = [prompt, reply.clone()];
+    let after = |more: &[Value]| tracked(Agent::Claude, &[&started[..], more].concat());
+
+    for records in [vec![failed.clone()], vec![failed.clone(), end.clone()]] {
+        let turns = after(&records);
+        assert_eq!(turns.ended(), Some(TurnEnded::Completed));
+        let refusal = turns.refusal().unwrap();
+        assert_eq!(
+            (refusal.kind, refusal.line.as_str()),
+            (RefusalKind::Error, too_long)
+        );
+    }
+    let went_on = after(&[failed.clone(), reply.clone()]);
+    assert_eq!((went_on.ended(), went_on.refusal()), (None, None));
+    let finished = after(&[failed, reply, end]);
+    assert_eq!(finished.ended(), Some(TurnEnded::Completed));
+    assert_eq!(finished.refusal(), None);
+
+    let kind = |text: &str| {
+        after(&[refused("rate_limit", text)])
+            .refusal()
+            .unwrap()
+            .kind
+    };
+    assert_eq!(kind("You've hit your 5-hour limit"), RefusalKind::Limit);
+    let busy = "API Error: Server is temporarily limiting requests (not your usage limit)";
+    assert_eq!(kind(busy), RefusalKind::Error);
+}
+
+/// Codex sends no hook event for a turn its provider refused: its record
+/// says why the turn ended.
+#[test]
+fn a_codex_turn_that_ended_on_an_error_says_why() {
+    let event = |payload: Value| json!({"type": "event_msg", "timestamp": "2026-12-31T00:00:00Z", "payload": payload});
+    let start = event(
+        json!({"type": "task_started", "turn_id": "t", "collaboration_mode_kind": "default"}),
+    );
+    let ended = |error: Value| {
+        let end = event(json!({"type": "task_complete", "turn_id": "t", "error": error}));
+        let turns = tracked(Agent::Codex, &[start.clone(), end]);
+        assert_eq!(turns.ended(), Some(TurnEnded::Completed));
+        turns
+            .refusal()
+            .map(|refusal| (refusal.kind, refusal.line.clone()))
+    };
+    let error = |info: &str, message: &str| json!({"message": message, "codex_error_info": info});
+    assert_eq!(
+        ended(error(
+            "usage_limit_exceeded",
+            "You’ve hit your usage limit."
+        )),
+        Some((
+            RefusalKind::Limit,
+            "You’ve hit your usage limit.".to_owned()
+        ))
+    );
+    assert_eq!(
+        ended(error("model_not_found", "No such model")),
+        Some((RefusalKind::Error, "No such model".to_owned()))
+    );
+    assert_eq!(ended(Value::Null), None);
+}
+
+/// Claude Code 2.1.358 keeps what a person typed while it worked in an
+/// attachment and nowhere else: it is their request and answers what was
+/// asked, in the turn it was typed into. A task's end handed over the same
+/// way is no one's words.
+#[test]
+fn words_typed_into_a_running_claude_turn_are_the_persons_and_start_no_turn() {
+    let mut session = Session::question(Agent::Claude);
+    let asked = session.read();
+    session.resume(&asked);
+    let queued = |origin: &str, prompt: Value| {
+        json!({"type": "attachment", "sessionId": "question-session", "isSidechain": false,
+            "timestamp": "2026-10-07T01:00:05Z", "attachment": {"type": "queued_command",
+            "commandMode": "prompt", "prompt": prompt, "origin": {"kind": origin}}})
+    };
+    session.append(&queued("task-notification", json!("the build ended")));
+    let told = session.read();
+    assert_eq!(told.events, []);
+    assert!(fact(&told).is_some(), "no person answered");
+    // A letter's bell, which Hide types into the running turn.
+    session.append(&queued("human", json!("🦉 리뷰어 보고: 통과했어요")));
+    let rung = session.read();
+    assert_eq!(rung.events, [], "no request of anyone's");
+    assert!(fact(&rung).is_some(), "no person answered");
+    session.append(&queued(
+        "human",
+        json!([{"type": "text", "text": "A로 해줘"}, {"type": "image", "source": {}}]),
+    ));
+    let typed = session.read();
+    let words: Vec<_> = typed
+        .events
+        .iter()
+        .map(|event| (event.kind, event.text.as_str(), event.images))
+        .collect();
+    assert_eq!(words, [(LabelEventKind::Human, "A로 해줘", 1)]);
+    assert_eq!(fact(&typed), None, "the question is answered");
+    let ended = typed.turns.unwrap().ended();
+    assert_eq!(ended, None, "the turn they were typed into still runs");
 }

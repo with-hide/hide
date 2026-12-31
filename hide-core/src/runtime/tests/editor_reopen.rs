@@ -165,7 +165,7 @@ fn diff_tab_opens_wrapped_and_keeps_its_wrap_choice() {
     runtime.show_diff_tab(
         "workspace:order",
         &checkout_id,
-        &file.to_string_lossy(),
+        &wire_path(&file),
         false,
         false,
     );
@@ -199,7 +199,7 @@ fn recent_navigation_restores_file_and_diff_across_projects_atomically() {
             runtime.show_diff_tab(
                 "workspace:order",
                 &checkout_id,
-                &file.to_string_lossy(),
+                &wire_path(&file),
                 false,
                 false,
             );
@@ -231,7 +231,7 @@ fn recent_navigation_restores_file_and_diff_across_projects_atomically() {
         if diff {
             assert_eq!(
                 runtime.snapshot.changes.selected_path.as_deref(),
-                Some(file.to_str().unwrap())
+                Some(wire_path(&file).as_str())
             );
         }
         let previous = runtime.snapshot.editor.active_tab_id.clone();
@@ -276,7 +276,7 @@ fn tab_strip_lists_engine_tabs_and_then_the_file_that_was_opened() {
     );
     let file = directory.join("notes.md");
     std::fs::write(&file, "notes\n").expect("fixture file");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     let (mut runtime, checkout_id) = tab_order_runtime(&checkout_path);
 
     let tabs = ["w-order:t1", "w-order:t2"];
@@ -331,7 +331,7 @@ fn tab_strip_appends_a_reopened_file_nowhere_and_a_new_engine_tab_at_the_end() {
     );
     let file = directory.join("notes.md");
     std::fs::write(&file, "notes\n").expect("fixture file");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     let (mut runtime, checkout_id) = tab_order_runtime(&checkout_path);
 
     let tabs = ["w-order:t1", "w-order:t2"];
@@ -387,7 +387,7 @@ fn tab_strip_keeps_a_file_in_its_slot_while_the_engine_reorders_around_it() {
     );
     let file = directory.join("notes.md");
     std::fs::write(&file, "notes\n").expect("fixture file");
-    let checkout_path = directory.to_string_lossy().into_owned();
+    let checkout_path = wire_path(&directory);
     let (mut runtime, checkout_id) = tab_order_runtime(&checkout_path);
 
     let tabs = ["w-order:t1", "w-order:t2"];
@@ -451,7 +451,7 @@ fn tab_strip_reorder_moves_a_file_tab_without_asking_the_engine() {
     let (mut runtime, checkout_id, directory) = strip_checkout("file-move");
     let tabs = ["w-order:t1", "w-order:t2"];
     assert!(runtime.ingest_session(Ok(tab_order_payload(
-        &directory.to_string_lossy(),
+        &wire_path(&directory),
         &tabs,
         &tabs,
         "w-order:t1"
@@ -476,7 +476,7 @@ fn tab_strip_reorder_moves_a_file_tab_without_asking_the_engine() {
     // The slot survives the next catalog rebuild, which is what makes the
     // move a move rather than a repaint.
     runtime.ingest_session(Ok(tab_order_payload(
-        &directory.to_string_lossy(),
+        &wire_path(&directory),
         &tabs,
         &tabs,
         "w-order:t1",
@@ -726,10 +726,10 @@ fn revealing_a_file_switches_the_checkout_and_settles_the_whole_screen_at_once()
     assert!(snapshot.ui_state.explorer_shown);
     assert_eq!(
         snapshot.ui_state.selected_path.as_deref(),
-        Some(target.to_string_lossy().as_ref())
+        Some(wire_path(&target).as_str())
     );
     for ancestor in ["deep", "deep/nested", "deep/nested/leaf"] {
-        let expected = second.join(ancestor).to_string_lossy().into_owned();
+        let expected = wire_path(&second.join(ancestor));
         assert!(
             snapshot.ui_state.expanded_paths.contains(&expected),
             "the tree does not open {expected}: {:?}",
@@ -740,14 +740,14 @@ fn revealing_a_file_switches_the_checkout_and_settles_the_whole_screen_at_once()
         !snapshot
             .ui_state
             .expanded_paths
-            .contains(&target.to_string_lossy().into_owned()),
+            .contains(&wire_path(&target)),
         "a file is not a folder to expand"
     );
     let tab = snapshot
         .editor
         .tabs
         .iter()
-        .find(|tab| tab.path == target.to_string_lossy())
+        .find(|tab| tab.path == wire_path(&target))
         .expect("the revealed file takes an editor tab");
     assert_eq!(
         snapshot.editor.active_tab_id.as_deref(),
@@ -761,7 +761,7 @@ fn revealing_a_file_switches_the_checkout_and_settles_the_whole_screen_at_once()
     assert_eq!(runtime.snapshot().editor.tabs.len(), 1);
     assert_eq!(
         runtime.snapshot().ui_state.selected_path.as_deref(),
-        Some(target.to_string_lossy().as_ref())
+        Some(wire_path(&target).as_str())
     );
 }
 
@@ -823,7 +823,7 @@ fn revealing_a_folder_expands_it_and_opens_no_editor_tab() {
         snapshot
             .ui_state
             .expanded_paths
-            .contains(&target.to_string_lossy().into_owned()),
+            .contains(&wire_path(&target)),
         "the clicked folder itself stays closed: {:?}",
         snapshot.ui_state.expanded_paths
     );
@@ -831,11 +831,11 @@ fn revealing_a_folder_expands_it_and_opens_no_editor_tab() {
         snapshot
             .ui_state
             .expanded_paths
-            .contains(&second.join("deep").to_string_lossy().into_owned())
+            .contains(&wire_path(&second.join("deep")))
     );
     assert_eq!(
         snapshot.ui_state.selected_path.as_deref(),
-        Some(target.to_string_lossy().as_ref())
+        Some(wire_path(&target).as_str())
     );
     assert!(
         snapshot.editor.tabs.is_empty(),
@@ -888,9 +888,9 @@ fn revealing_into_an_unregistered_checkout_changes_nothing_and_reports_it() {
 fn selecting_a_change_opens_one_diff_tab_and_keeps_its_reader_alive() {
     let (mut runtime, root, checkout_id, _second, _second_id) = reveal_runtime();
     let path = root.join("tracked.json");
-    runtime.snapshot.changes.edit().root_path = Some(root.to_string_lossy().into_owned());
+    runtime.snapshot.changes.edit().root_path = Some(wire_path(&root));
     runtime.snapshot.changes.edit().entries = vec![crate::model::ChangedFileSnapshot {
-        path: path.to_string_lossy().into_owned(),
+        path: wire_path(&path),
         relative_path: "tracked.json".to_owned(),
         previous_relative_path: None,
         status: crate::model::ChangedFileStatus::Modified,
@@ -901,7 +901,7 @@ fn selecting_a_change_opens_one_diff_tab_and_keeps_its_reader_alive() {
         serde_json::to_vec(&serde_json::json!({
             "schema_version": SCHEMA_VERSION,
             "kind": "changes_select",
-            "payload": {"path": path, "committed": false}
+            "payload": {"path": wire_path(&path), "committed": false}
         }))
         .expect("changes event")
     };
@@ -929,14 +929,14 @@ fn selecting_a_change_opens_one_diff_tab_and_keeps_its_reader_alive() {
         .expect("an active diff keeps its Changes reader alive");
     assert_eq!(
         request.selected_path.as_deref(),
-        Some(path.to_string_lossy().as_ref())
+        Some(wire_path(&path).as_str())
     );
 
     std::fs::write(&path, "{}\n").expect("file fixture");
     runtime.open_file_tab(
         "workspace:0",
         &checkout_id,
-        path.to_string_lossy().as_ref(),
+        wire_path(&path).as_str(),
         false,
     );
     assert_eq!(runtime.snapshot().editor.tabs.len(), 2);
@@ -1024,7 +1024,7 @@ fn the_changes_reader_asks_nothing_while_no_renderer_is_attached() {
     attached(&mut runtime, true);
     assert_eq!(
         runtime.changes_request().map(|request| request.root_path),
-        Some(root.to_string_lossy().into_owned()),
+        Some(wire_path(&root)),
         "the panel left open shows the same checkout again"
     );
     assert_eq!(wake(&mut runtime), 2);
@@ -1035,12 +1035,12 @@ fn the_changes_reader_asks_nothing_while_no_renderer_is_attached() {
 #[test]
 fn explorer_create_writes_the_item_and_selects_it() {
     let (mut runtime, root) = explorer_runtime();
-    let src = root.join("src").to_string_lossy().into_owned();
+    let src = wire_path(&root.join("src"));
     runtime.snapshot.ui_state.expanded_paths = vec![src.clone()];
 
     assert!(runtime.dispatch_json(&explorer_event(
         "file_create",
-        serde_json::json!({"root": root.to_string_lossy(), "parent": src, "name": "new.rs"})
+        serde_json::json!({"root": wire_path(&root), "parent": src, "name": "new.rs"})
     )));
 
     let expected = root.join("src/new.rs");
@@ -1052,16 +1052,16 @@ fn explorer_create_writes_the_item_and_selects_it() {
         .expect("a settled slot");
     assert_eq!(operation.phase, "finished");
     assert_eq!(operation.kind, "file_create");
-    assert_eq!(operation.destination, expected.to_string_lossy());
+    assert_eq!(operation.destination, wire_path(&expected));
     assert_eq!(
         snapshot.ui_state.selected_path.as_deref(),
-        Some(expected.to_string_lossy().as_ref())
+        Some(wire_path(&expected).as_str())
     );
     assert_eq!(snapshot.ui_state.expanded_paths, vec![src]);
 
     assert!(runtime.dispatch_json(&explorer_event(
         "dir_create",
-        serde_json::json!({"root": root.to_string_lossy(), "parent": root.to_string_lossy(), "name": "docs"})
+        serde_json::json!({"root": wire_path(&root), "parent": wire_path(&root), "name": "docs"})
     )));
     assert!(root.join("docs").is_dir());
     std::fs::remove_dir_all(&root).ok();
@@ -1074,10 +1074,10 @@ fn explorer_create_writes_the_item_and_selects_it() {
 fn explorer_rename_carries_expansion_and_open_tabs_to_the_new_path() {
     let (mut runtime, root) = explorer_runtime();
     let checkout_id = workspace::checkout_id_for_path("workspace:0", &root);
-    let src = root.join("src").to_string_lossy().into_owned();
-    let nested = root.join("src/nested").to_string_lossy().into_owned();
+    let src = wire_path(&root.join("src"));
+    let nested = wire_path(&root.join("src/nested"));
     runtime.snapshot.ui_state.expanded_paths = vec![src.clone(), nested.clone()];
-    let lib = root.join("src/lib.rs").to_string_lossy().into_owned();
+    let lib = wire_path(&root.join("src/lib.rs"));
     let tab = |id: &str, workspace_id: &str, checkout_id: &str| EditorTabSnapshot {
         id: id.to_owned(),
         device_id: Default::default(),
@@ -1108,7 +1108,7 @@ fn explorer_rename_carries_expansion_and_open_tabs_to_the_new_path() {
         &hide_node::Local::of_process(),
         &files::DocumentRoot {
             device_id: crate::node::TEST_NODE.to_owned(),
-            path: root.to_string_lossy().into_owned(),
+            path: wire_path(&root),
             identity: None,
         },
         &lib,
@@ -1121,7 +1121,7 @@ fn explorer_rename_carries_expansion_and_open_tabs_to_the_new_path() {
 
     assert!(runtime.dispatch_json(&explorer_event(
         "path_rename",
-        serde_json::json!({"root": root.to_string_lossy(), "path": src, "name": "lib"})
+        serde_json::json!({"root": wire_path(&root), "path": src, "name": "lib"})
     )));
 
     let renamed = root.join("lib");
@@ -1137,18 +1137,15 @@ fn explorer_rename_carries_expansion_and_open_tabs_to_the_new_path() {
     );
     assert_eq!(
         snapshot.ui_state.expanded_paths,
-        vec![
-            renamed.to_string_lossy().into_owned(),
-            renamed.join("nested").to_string_lossy().into_owned()
-        ]
+        vec![wire_path(&renamed), wire_path(&renamed.join("nested"))]
     );
     assert_eq!(
         snapshot.ui_state.selected_path.as_deref(),
-        Some(renamed.to_string_lossy().as_ref())
+        Some(wire_path(&renamed).as_str())
     );
     assert_eq!(
         snapshot.editor.tabs[0].path,
-        renamed.join("lib.rs").to_string_lossy()
+        wire_path(&renamed.join("lib.rs"))
     );
     assert_eq!(
         snapshot.editor.tabs[1].path, lib,
@@ -1156,7 +1153,7 @@ fn explorer_rename_carries_expansion_and_open_tabs_to_the_new_path() {
     );
     assert_eq!(
         runtime.editor_documents["file:lib"].path,
-        renamed.join("lib.rs").to_string_lossy()
+        wire_path(&renamed.join("lib.rs"))
     );
     // The tab's saves go to the file it now shows, not to the old path.
     assert_eq!(
@@ -1176,19 +1173,19 @@ fn explorer_move_relocates_the_item_and_refuses_a_name_clash() {
 
     assert!(runtime.dispatch_json(&explorer_event(
         "path_move",
-        serde_json::json!({"root": root.to_string_lossy(), "path": lib.to_string_lossy(), "destination": nested.to_string_lossy()})
+        serde_json::json!({"root": wire_path(&root), "path": wire_path(&lib), "destination": wire_path(&nested)})
     )));
     assert!(nested.join("lib.rs").is_file());
     assert!(!lib.exists());
     assert_eq!(
         runtime.snapshot().ui_state.selected_path.as_deref(),
-        Some(nested.join("lib.rs").to_string_lossy().as_ref())
+        Some(wire_path(&nested.join("lib.rs")).as_str())
     );
 
     std::fs::write(&lib, "again\n").expect("fixture file");
     assert!(runtime.dispatch_json(&explorer_event(
         "path_move",
-        serde_json::json!({"root": root.to_string_lossy(), "path": lib.to_string_lossy(), "destination": nested.to_string_lossy()})
+        serde_json::json!({"root": wire_path(&root), "path": wire_path(&lib), "destination": wire_path(&nested)})
     )));
     let snapshot = runtime.snapshot();
     let operation = snapshot
@@ -1203,7 +1200,7 @@ fn explorer_move_relocates_the_item_and_refuses_a_name_clash() {
             .map(|failure| failure.code.as_str()),
         Some("host.already_exists")
     );
-    assert_eq!(operation.path, lib.to_string_lossy());
+    assert_eq!(operation.path, wire_path(&lib));
     assert_eq!(std::fs::read_to_string(&lib).unwrap(), "again\n");
     assert_eq!(
         std::fs::read_to_string(nested.join("lib.rs")).unwrap(),
@@ -1226,16 +1223,13 @@ fn explorer_trash_removes_the_item_selects_the_named_row_and_keeps_its_tab() {
     let nested = src.join("nested");
     std::fs::create_dir_all(&nested).expect("fixture folder");
     std::fs::write(&lib, "lib\n").expect("fixture file");
-    runtime.snapshot.ui_state.expanded_paths = vec![
-        src.to_string_lossy().into_owned(),
-        nested.to_string_lossy().into_owned(),
-    ];
+    runtime.snapshot.ui_state.expanded_paths = vec![wire_path(&src), wire_path(&nested)];
     runtime.snapshot.editor.tabs.push(EditorTabSnapshot {
         id: "file:lib".to_owned(),
         device_id: Default::default(),
         workspace_id: "workspace:0".to_owned(),
         checkout_id: workspace::checkout_id_for_path("workspace:0", &root),
-        path: lib.to_string_lossy().into_owned(),
+        path: wire_path(&lib),
         label: file_name.clone(),
         kind: EditorTabKind::File,
         diff_committed: None,
@@ -1256,9 +1250,9 @@ fn explorer_trash_removes_the_item_selects_the_named_row_and_keeps_its_tab() {
     assert!(runtime.dispatch_json(&explorer_event(
         "path_trash",
         serde_json::json!({
-            "root": root.to_string_lossy(),
-            "path": lib.to_string_lossy(),
-            "select_after": nested.to_string_lossy(),
+            "root": wire_path(&root),
+            "path": wire_path(&lib),
+            "select_after": wire_path(&nested),
         })
     )));
     assert!(!lib.exists(), "the file left the tree");
@@ -1281,10 +1275,10 @@ fn explorer_trash_removes_the_item_selects_the_named_row_and_keeps_its_tab() {
         .expect("a settled slot");
     assert_eq!(operation.kind, "path_trash");
     assert_eq!(operation.phase, "finished");
-    assert_eq!(operation.path, lib.to_string_lossy());
+    assert_eq!(operation.path, wire_path(&lib));
     assert_eq!(
         snapshot.ui_state.selected_path.as_deref(),
-        Some(nested.to_string_lossy().as_ref()),
+        Some(wire_path(&nested).as_str()),
         "the selection moves to the row the tree named"
     );
     assert_eq!(
@@ -1294,23 +1288,23 @@ fn explorer_trash_removes_the_item_selects_the_named_row_and_keeps_its_tab() {
             .iter()
             .map(|tab| tab.path.as_str())
             .collect::<Vec<_>>(),
-        vec![lib.to_string_lossy().as_ref()],
+        vec![wire_path(&lib).as_str()],
         "the open tab stays (B6)"
     );
 
     assert!(runtime.dispatch_json(&explorer_event(
         "path_trash",
         serde_json::json!({
-            "root": root.to_string_lossy(),
-            "path": src.to_string_lossy(),
-            "select_after": root.to_string_lossy(),
+            "root": wire_path(&root),
+            "path": wire_path(&src),
+            "select_after": wire_path(&root),
         })
     )));
     assert!(!src.exists(), "the folder left the tree");
     let snapshot = runtime.snapshot();
     assert_eq!(
         snapshot.ui_state.selected_path.as_deref(),
-        Some(root.to_string_lossy().as_ref()),
+        Some(wire_path(&root).as_str()),
         "with no sibling the parent is selected"
     );
     assert!(
@@ -1340,9 +1334,9 @@ fn explorer_trash_refuses_an_item_replaced_while_the_prompt_was_open() {
     assert!(runtime.dispatch_json(&explorer_event(
         "path_trash",
         serde_json::json!({
-            "root": root.to_string_lossy(),
-            "path": lib.to_string_lossy(),
-            "select_after": root.join("src").to_string_lossy(),
+            "root": wire_path(&root),
+            "path": wire_path(&lib),
+            "select_after": wire_path(&root.join("src")),
             "inode": shown.to_string(),
         })
     )));
@@ -1376,9 +1370,9 @@ fn explorer_trash_takes_the_item_the_prompt_named_by_its_inode_text() {
     assert!(runtime.dispatch_json(&explorer_event(
         "path_trash",
         serde_json::json!({
-            "root": root.to_string_lossy(),
-            "path": lib.to_string_lossy(),
-            "select_after": root.join("src").to_string_lossy(),
+            "root": wire_path(&root),
+            "path": wire_path(&lib),
+            "select_after": wire_path(&root.join("src")),
             "inode": shown.to_string(),
         })
     )));
@@ -1396,9 +1390,9 @@ fn explorer_trash_refuses_a_selection_inside_the_item_and_a_missing_item() {
     assert!(runtime.dispatch_json(&explorer_event(
         "path_trash",
         serde_json::json!({
-            "root": root.to_string_lossy(),
-            "path": src.to_string_lossy(),
-            "select_after": src.join("lib.rs").to_string_lossy(),
+            "root": wire_path(&root),
+            "path": wire_path(&src),
+            "select_after": wire_path(&src.join("lib.rs")),
         })
     )));
     let snapshot = runtime.snapshot();
@@ -1420,9 +1414,9 @@ fn explorer_trash_refuses_a_selection_inside_the_item_and_a_missing_item() {
     assert!(runtime.dispatch_json(&explorer_event(
         "path_trash",
         serde_json::json!({
-            "root": root.to_string_lossy(),
-            "path": gone.to_string_lossy(),
-            "select_after": src.to_string_lossy(),
+            "root": wire_path(&root),
+            "path": wire_path(&gone),
+            "select_after": wire_path(&src),
         })
     )));
     let snapshot = runtime.snapshot();
@@ -1435,7 +1429,7 @@ fn explorer_trash_refuses_a_selection_inside_the_item_and_a_missing_item() {
             .map(|failure| failure.code.as_str()),
         Some("host.not_found")
     );
-    assert_eq!(operation.path, gone.to_string_lossy());
+    assert_eq!(operation.path, wire_path(&gone));
     assert_eq!(
         snapshot.ui_state.selected_path, None,
         "a failure moves nothing"
@@ -1455,7 +1449,7 @@ fn explorer_refuses_paths_outside_the_focused_checkout_without_touching_disk() {
 
     assert!(runtime.dispatch_json(&explorer_event(
         "file_create",
-        serde_json::json!({"root": root.to_string_lossy(), "parent": outside.to_string_lossy(), "name": "leak"})
+        serde_json::json!({"root": wire_path(&root), "parent": wire_path(&outside), "name": "leak"})
     )));
     let snapshot = runtime.snapshot();
     let operation = snapshot
@@ -1470,13 +1464,13 @@ fn explorer_refuses_paths_outside_the_focused_checkout_without_touching_disk() {
             .map(|failure| failure.code.as_str()),
         Some("explorer.invalid")
     );
-    assert_eq!(operation.path, outside.to_string_lossy());
+    assert_eq!(operation.path, wire_path(&outside));
     assert!(!outside.join("leak").exists());
     assert_eq!(snapshot.ui_state.selected_path, None);
 
     assert!(runtime.dispatch_json(&explorer_event(
         "dir_create",
-        serde_json::json!({"root": outside.to_string_lossy(), "parent": outside.to_string_lossy(), "name": "leak"})
+        serde_json::json!({"root": wire_path(&outside), "parent": wire_path(&outside), "name": "leak"})
     )));
     let snapshot = runtime.snapshot();
     let operation = snapshot
@@ -1518,7 +1512,7 @@ fn explorer_file_create_opens_the_created_file_as_a_tab_and_others_do_not() {
         primary_checkout_id: None,
         id: "workspace:0".to_owned(),
         label: "workspace 0".to_owned(),
-        path: root.to_string_lossy().into_owned(),
+        path: wire_path(&root),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
         temporary: None,
@@ -1528,12 +1522,12 @@ fn explorer_file_create_opens_the_created_file_as_a_tab_and_others_do_not() {
     runtime.snapshot.navigator.focused_workspace_id = Some("workspace:0".to_owned());
     runtime.snapshot.navigator.focused_checkout_id = Some(checkout_id.clone());
     runtime.snapshot.ui_state.focused_checkout_id = Some(checkout_id.clone());
-    runtime.snapshot.navigator.root_path = Some(root.to_string_lossy().into_owned());
+    runtime.snapshot.navigator.root_path = Some(wire_path(&root));
 
-    let src = root.join("src").to_string_lossy().into_owned();
+    let src = wire_path(&root.join("src"));
     assert!(runtime.dispatch_json(&explorer_event(
         "file_create",
-        serde_json::json!({"root": root.to_string_lossy(), "parent": src, "name": "new.rs"})
+        serde_json::json!({"root": wire_path(&root), "parent": src, "name": "new.rs"})
     )));
 
     let created = root.join("src/new.rs");
@@ -1546,7 +1540,7 @@ fn explorer_file_create_opens_the_created_file_as_a_tab_and_others_do_not() {
         .filter(|tab| tab.kind == EditorTabKind::File)
         .collect();
     assert_eq!(file_tabs.len(), 1, "the created file takes exactly one tab");
-    assert_eq!(file_tabs[0].path, created.to_string_lossy());
+    assert_eq!(file_tabs[0].path, wire_path(&created));
     assert_eq!(
         snapshot.editor.active_tab_id.as_deref(),
         Some(file_tabs[0].id.as_str()),
@@ -1564,7 +1558,7 @@ fn explorer_file_create_opens_the_created_file_as_a_tab_and_others_do_not() {
     // A folder created next opens no tab.
     assert!(runtime.dispatch_json(&explorer_event(
         "dir_create",
-        serde_json::json!({"root": root.to_string_lossy(), "parent": src, "name": "docs"})
+        serde_json::json!({"root": wire_path(&root), "parent": src, "name": "docs"})
     )));
     assert_eq!(
         runtime
@@ -1583,8 +1577,8 @@ fn explorer_file_create_opens_the_created_file_as_a_tab_and_others_do_not() {
     assert!(runtime.dispatch_json(&explorer_event(
         "path_rename",
         serde_json::json!({
-            "root": root.to_string_lossy(),
-            "path": created.to_string_lossy(),
+            "root": wire_path(&root),
+            "path": wire_path(&created),
             "name": "renamed.rs"
         })
     )));
@@ -1596,10 +1590,7 @@ fn explorer_file_create_opens_the_created_file_as_a_tab_and_others_do_not() {
         .filter(|tab| tab.kind == EditorTabKind::File)
         .collect();
     assert_eq!(file_tabs.len(), 1, "Rename opens no new tab");
-    assert_eq!(
-        file_tabs[0].path,
-        root.join("src/renamed.rs").to_string_lossy()
-    );
+    assert_eq!(file_tabs[0].path, wire_path(&root.join("src/renamed.rs")));
 
     std::fs::remove_dir_all(&root).ok();
 }
@@ -1952,10 +1943,7 @@ fn every_consuming_reopen_result_removes_only_its_request_key() {
         "/repo/pane-placeholder.rs",
     );
 
-    let folder = tempfile::Builder::new()
-        .prefix("hide-core-reopen-file-result-")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let folder = scratch_dir("hide-core-reopen-file-result-");
     let root = folder.path().to_path_buf();
     let path = root.join("first.rs");
     std::fs::write(&path, "fn main() {}\n").unwrap();
@@ -1964,7 +1952,7 @@ fn every_consuming_reopen_result_removes_only_its_request_key() {
         crate::recent_closed::reopen::FileReopenResultOrEngine::File(
             crate::recent_closed::reopen::FileReopenResult::Opened(Box::new(opened)),
         ),
-        path.to_str().unwrap(),
+        &wire_path(&path),
     );
 }
 

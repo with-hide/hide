@@ -1797,12 +1797,9 @@ fn restored_group_without_saved_focus(draft: bool) {
     let (folder, state) = views_path("group-first-session");
     let path = folder.path().join("checkout");
     fs::create_dir(&path).unwrap();
-    let path = path.to_string_lossy().into_owned();
+    let path = wire_path(&path);
     let mut stored = WorkspaceViewStore::open(state.clone(), (false, RightPanelSection::Changes)).0;
-    let saved_path = hide_platform::fs::identity::canonical(&path)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    let saved_path = wire_path(&hide_platform::fs::identity::canonical(&path).unwrap());
     let view = stored.views.entry(crate::node::TEST_NODE, &saved_path);
     view.last_used_unix_ms = 1;
     view.reconcile_agent_groups(

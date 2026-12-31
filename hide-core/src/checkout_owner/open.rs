@@ -684,10 +684,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-    )]
     fn a_registered_project_gets_its_checkouts_owner_not_a_plain_workspace() {
         let dir = tempfile::tempdir().unwrap();
         let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
@@ -696,8 +692,8 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
-        let folder = folder.to_string_lossy().into_owned();
-        let repo = repo.to_string_lossy().into_owned();
+        let folder = crate::fixture::wire_path(&folder);
+        let repo = crate::fixture::wire_path(&repo);
 
         let paths = workspace::paths_here([folder.clone(), repo.clone()]);
         assert_eq!(

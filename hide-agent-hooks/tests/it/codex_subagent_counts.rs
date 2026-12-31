@@ -1,7 +1,6 @@
 //! Codex's subagent counts and turns as its hook helper reports them, run
 //! the way Codex runs the hook: the compiled helper with Codex's payload on
-//! stdin, beside a stand-in `hide` that keeps every report sent to
-//! the status report request, and the main agent's session file the
+//! stdin, beside a stand-in daemon that keeps every report sent to it, and the main agent's session file the
 //! payloads name. What it asserts is what the core receives.
 //!
 //! The order is what Codex 0.167.2 sent in an interactive session with each
@@ -16,8 +15,6 @@
 //! `UserPromptSubmit` that names it, and a `close_agent` sends no
 //! `SubagentStop`. A quit sends no `SubagentStop` either, and a resume of
 //! the session starts with a `SessionStart` from `resume`.
-
-#![cfg(unix)]
 
 use std::path::PathBuf;
 

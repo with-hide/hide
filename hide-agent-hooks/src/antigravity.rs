@@ -57,6 +57,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::hook_request::PullPoint;
+use crate::report::HookRefusal;
 
 /// agy's answer that leaves a tool call to agy's own permission rules.
 pub const ASK: &str = r#"{"decision":"ask"}"#;
@@ -122,6 +123,13 @@ pub struct Event {
     /// (`terminationReason` `NO_TOOL_CALL`), rather than one the operator, an
     /// error or a limit cut.
     pub finished: bool,
+    /// Whether a `Stop` says nothing of the conversation runs any more
+    /// (`fullyIdle`): agy 1.6.6 runs no `Stop` hook for a subagent its parent
+    /// ends or that died with an earlier process.
+    pub idle: bool,
+    /// Why the provider refused the turn a `Stop` ends (`terminationReason`
+    /// `ERROR` with its `error`), when that ended it.
+    pub refused: Option<HookRefusal>,
 }
 
 impl Event {
@@ -135,6 +143,10 @@ impl Event {
             last_user_input: Option<String>,
             workspace_paths: Option<Value>,
             termination_reason: Option<String>,
+            // Read as they come: another shape of either loses itself and
+            // not the turn's end.
+            fully_idle: Option<Value>,
+            error: Option<Value>,
         }
         let Some(input) = (!truncated)
             .then(|| serde_json::from_slice::<Input>(payload).ok())
@@ -146,6 +158,13 @@ impl Event {
             conversation: input.conversation_id.filter(|id| valid_conversation(id)),
             invocation: input.invocation_num,
             finished: input.termination_reason.as_deref() == Some("NO_TOOL_CALL"),
+            idle: input.fully_idle == Some(Value::Bool(true)),
+            refused: (input.termination_reason.as_deref() == Some("ERROR")).then(|| {
+                let error = input.error.as_ref();
+                let said =
+                    error.and_then(|error| error.as_str().or_else(|| error["message"].as_str()));
+                HookRefusal::told(None, said.unwrap_or_default())
+            }),
             prompted: input
                 .last_user_input
                 .as_ref()
@@ -540,6 +559,23 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
         std::fs::write(path, text).unwrap();
+    }
+
+    /// The turn's end is read whatever shape the words beside it take.
+    #[test]
+    fn a_stop_ends_its_turn_whatever_its_error_and_its_idleness_look_like() {
+        for (idle, error, line) in [
+            (json!(true), json!("Error 500"), "Error 500"),
+            (json!("yes"), json!({"message": "Error 500"}), "Error 500"),
+            (json!(null), json!(["odd"]), "error"),
+        ] {
+            let stop = json!({"conversationId": PARENT, "terminationReason": "ERROR",
+                "fullyIdle": idle, "error": error});
+            let read = Event::read(stop.to_string().as_bytes(), false);
+            assert_eq!(read.conversation.as_deref(), Some(PARENT), "{stop}");
+            assert_eq!(read.idle, idle == json!(true), "{stop}");
+            assert_eq!(read.refused.unwrap().line, line, "{stop}");
+        }
     }
 
     #[test]

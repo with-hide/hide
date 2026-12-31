@@ -1177,13 +1177,21 @@ impl LargeRecord {
     /// the scan does not read, so it is unreadable; any other step comes
     /// after every question agy asked before it, which its question tool
     /// holds it on until answered, so it answers them
-    /// ([`ToolTurnMark::WentOn`], `antigravity::turn`).
+    /// ([`ToolTurnMark::WentOn`], `antigravity::turn`), and a prompt starts
+    /// the turn it is the start of.
     pub(crate) fn antigravity(self) -> Option<(SkipReason, Discard)> {
         if self.root_kind.is_empty() || self.step_index.parse::<u64>().is_err() {
             return Some((SkipReason::MalformedRecord, Ok(None)));
         }
         match self.root_kind.as_str() {
             "PLANNER_RESPONSE" => None,
+            "USER_INPUT" => Some((
+                SkipReason::ConversationCapacity,
+                Ok(Some(TurnMark::Started {
+                    turn: None,
+                    mode: TurnMode::Other,
+                })),
+            )),
             _ => Some((
                 SkipReason::ConversationCapacity,
                 Ok(Some(TurnMark::Tools(vec![ToolTurnMark::WentOn]))),

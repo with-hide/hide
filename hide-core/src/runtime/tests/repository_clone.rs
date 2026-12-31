@@ -64,7 +64,7 @@ fn fixture() -> (tempfile::TempDir, String, PathBuf) {
     );
     let parent = root.join("projects");
     std::fs::create_dir_all(&parent).unwrap();
-    let url = format!("file://{}", bare.display());
+    let url = hide_platform::path::to_file_url(&wire_path(&bare), "");
     (outer, url, parent)
 }
 
@@ -99,7 +99,7 @@ fn clone_event(url: &str, parent: &Path, name: &str) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({
         "schema_version": SCHEMA_VERSION,
         "kind": "clone_repository",
-        "payload": {"url": url, "parent": parent.display().to_string(), "name": name}
+        "payload": {"url": url, "parent": wire_path(parent), "name": name}
     }))
     .unwrap()
 }
@@ -149,7 +149,7 @@ fn a_finished_clone_is_registered_through_create_workspace() {
     let clone = settled(&shared);
     let target = parent.join("origin");
     assert_eq!(clone.phase, "finished", "{clone:?}");
-    assert_eq!(clone.path, target.display().to_string());
+    assert_eq!(clone.path, wire_path(&target));
     assert_eq!(clone.host, "localhost");
     assert_eq!(clone.failure, None);
     assert!(target.join("f0.txt").is_file());
@@ -162,7 +162,7 @@ fn a_finished_clone_is_registered_through_create_workspace() {
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.kind == "workspace.create.requested"
-                && diagnostic.message.ends_with(&target.display().to_string())),
+                && diagnostic.message.ends_with(&wire_path(&target))),
         "the folder was not handed to create_workspace: {:?}",
         guard.snapshot.status.diagnostics
     );
@@ -282,7 +282,7 @@ fn a_clone_answered_as_moved_registers_nothing() {
         id: 7,
         device_id: String::new(),
         host: "localhost".to_owned(),
-        path: target.display().to_string(),
+        path: wire_path(&target),
         phase: "cloning".to_owned(),
         stage: None,
         percent: None,

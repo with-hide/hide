@@ -15,7 +15,7 @@
     "package": "node scripts/build.mjs && node scripts/package.mjs"
   },
   "devDependencies": {
-    "@electron/asar": "4.3.0",
+    "@electron/asar": "4.3.4",
     "@electron/fuses": "1.8.0",
     "@electron/packager": "^20.3.0",
     "@eslint/js": "^9.24.0",
@@ -38,6 +38,6 @@
   },
   "dependencies": {
     "electron-updater": "6.8.10",
-    "ws": "^8.23.3"
+    "ws": "^8.23.4"
   }
 }

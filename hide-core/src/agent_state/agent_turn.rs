@@ -27,7 +27,7 @@ use crate::model::{
 };
 use crate::request_view::RowFacts;
 use crate::sidebar::{SessionAgentPayload, SessionSnapshotPayload};
-use hide_node_link::panes::{HookTurn, RefusalKind};
+use hide_node_link::panes::{HookRefusal, HookTurn, RefusalKind};
 
 // The materials, read in the ranks the row's axes use: the hook first, then
 // the session read, then the engine. Each is a type of this module whose
@@ -365,6 +365,8 @@ pub struct Hook {
     /// The wait stands over an agent at rest: a panel opened after its turn
     /// ended, or before any ran, which begins no turn of its own.
     over_rest: bool,
+    /// The turn the wait stands over, none before any ran.
+    under: Option<HookTurn>,
     /// The hook tells when something covers the agent's prompt
     /// (`HookStatusReport::tells_cover`).
     tells_cover: bool,
@@ -380,6 +382,7 @@ impl Hook {
             background: 0,
             question_settled: false,
             over_rest: false,
+            under: None,
             tells_cover: false,
         }
     }
@@ -393,10 +396,12 @@ impl Hook {
         }
     }
 
-    /// The same report, with whether its wait stands over an agent at rest.
-    pub(crate) fn over_rest(self, over_rest: bool) -> Self {
+    /// The same report, with the turn its wait stands over: one that does
+    /// not run leaves the agent at rest under it.
+    pub(crate) fn over(self, under: Option<HookTurn>) -> Self {
         Self {
-            over_rest: over_rest && self.turn == Some(HookTurn::Waiting),
+            over_rest: under != Some(HookTurn::Working) && self.turn == Some(HookTurn::Waiting),
+            under,
             ..self
         }
     }
@@ -453,6 +458,8 @@ pub struct Record {
     /// How the session's last turn ended; `None` while it runs or the read
     /// does not settle it.
     ended: Option<hide_session::turns::TurnEnded>,
+    /// Why the provider refused that turn, when that ended it.
+    refused: Option<HookRefusal>,
     /// The keys of the session's last tool calls that have a result.
     answered_calls: Vec<String>,
     /// The engine's `state_change_seq` the facts above were read under.
@@ -498,6 +505,12 @@ impl Record {
             continued_elsewhere: true,
             ..Self::default()
         }
+    }
+
+    /// The provider's refusal the last turn ended on.
+    pub(crate) fn refused(mut self, refused: Option<HookRefusal>) -> Self {
+        self.refused = refused;
+        self
     }
 
     /// The plan the session's last turn proposed waits for the operator.
@@ -581,10 +594,11 @@ pub(crate) fn read_seq(agent: &SessionAgentPayload) -> Option<u64> {
 
 /// How a session read ended a hook's turn that the hook itself has not
 /// ended: how the turn ended is [`ended`]'s to say, from the same read.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ReadEnd {
-    /// The record says the turn finished.
-    Finished,
+    /// The record says the turn ended with no one stopping it, and why when
+    /// the provider refused it.
+    Finished(Option<HookRefusal>),
     /// The record says the turn stopped before it finished: interrupted, or
     /// given and never run.
     Stopped,
@@ -609,7 +623,9 @@ pub(crate) fn read_ends_hook_turn(
         return None;
     }
     match record.ended? {
-        hide_session::turns::TurnEnded::Completed => Some(ReadEnd::Finished),
+        hide_session::turns::TurnEnded::Completed => {
+            Some(ReadEnd::Finished(record.refused.clone()))
+        }
         hide_session::turns::TurnEnded::Interrupted
         | hide_session::turns::TurnEnded::Unanswered => Some(ReadEnd::Stopped),
     }
@@ -667,7 +683,21 @@ pub(super) fn reports_nothing(agent: &SessionAgentPayload) -> bool {
 /// next hook event; the engine's state decides only an agent whose session has
 /// reported no turn (`agent_hooks::facts`).
 fn hook_turn(agent: &SessionAgentPayload) -> Option<HookTurn> {
-    agent.hook.turn
+    if operators_window(agent) {
+        agent.hook.under
+    } else {
+        agent.hook.turn
+    }
+}
+
+/// A window the operator opened with their own keys over the agent at rest
+/// (OpenCode's list of models, a panel a command of Pi's extension opens),
+/// which its hook tells as a wait so that no letter is typed into it: it asks
+/// nothing, as `/model` in Claude Code does (operator decision 2026-12-02),
+/// and the row stays what it was under it. One the engine reads blocked is a
+/// dialog of the agent's, a subagent's permission among them.
+fn operators_window(agent: &SessionAgentPayload) -> bool {
+    agent.hook.over_rest && agent.keyed_at_rest && !screen(agent).blocked()
 }
 
 /// Whether the agent waits for the operator's approval: its hook saying it
@@ -703,6 +733,26 @@ pub(crate) fn limit_reached(agent: &SessionAgentPayload) -> bool {
         Some(HookTurn::Working) | None => noticed,
         Some(HookTurn::Done | HookTurn::Idle) => refused || noticed,
     }
+}
+
+/// What the agent said of the provider's refusal its turn ended on, for one
+/// that is not its account's limit: a server that failed past the retries, a
+/// login that is gone. The turn did nothing it was asked for past that point,
+/// so the row is blocked and says this line, and once that was read it waits
+/// on whatever still runs under it (`axes::settle_wait`).
+/// None while the screen names the stop itself (a send it refused), which
+/// says better what the operator has to do, and once the turn is any other.
+pub(crate) fn refused_line(agent: &SessionAgentPayload) -> Option<&str> {
+    agent
+        .hook_refused
+        .as_ref()
+        .map(|refused| &refused.refusal)
+        .filter(|refusal| {
+            refusal.kind == RefusalKind::Error
+                && !reports_nothing(agent)
+                && stopped_on_screen(agent).is_none()
+        })
+        .map(|refusal| refusal.line.as_str())
 }
 
 /// What stopped the agent, while a screen only a person ends holds it as the
@@ -758,6 +808,32 @@ fn approval_prompt(agent: &SessionAgentPayload) -> bool {
         }
         _ => screen_prompt(),
     }
+}
+
+/// Whether what holds the pane is a menu or a panel that opened after the
+/// agent's turn finished, such as Codex's offer of another model near its
+/// usage limit or agy's survey: it asks the operator as any prompt does
+/// ([`approval_prompt`]) and is no part of that turn, whose answer is
+/// already given. The hook says the turn finished; where it reported none, as
+/// after a restart, the session read made under the screen's own state does.
+/// The agent's own question or plan approval is its turn's, whatever reported
+/// the end.
+pub(crate) fn menu_after_turn(agent: &SessionAgentPayload) -> bool {
+    let finished = match hook_turn(agent) {
+        Some(HookTurn::Done) => true,
+        Some(HookTurn::Waiting) => agent.hook.over_rest && agent.hook.under == Some(HookTurn::Done),
+        Some(HookTurn::Working | HookTurn::Idle) => false,
+        None => record(agent).is_some_and(|record| {
+            record.seq.is_some()
+                && record.seq == agent.state_change_seq
+                && record.ended == Some(hide_session::turns::TurnEnded::Completed)
+        }),
+    };
+    finished
+        && approval_prompt(agent)
+        && !limit_reached(agent)
+        && !native_question(agent)
+        && !session_wait(agent)
 }
 
 /// Whether the agent's hook reports a turn that waits on the operator, as
@@ -837,11 +913,15 @@ pub(crate) fn native_user_turn(
 /// so the worse thing waiting is the one the row names. The label's block or
 /// question is the last turn's end, which a turn that works again is past. A
 /// used-up usage limit is a block no label has to read: a reset or another
-/// account ends it.
+/// account ends it. So is any other refusal of the provider's the turn ended
+/// on ([`refused_line`]).
 pub(crate) fn agent_demand(agent: &SessionAgentPayload) -> AgentDemand {
     if reports_nothing(agent) {
         AgentDemand::None
-    } else if limit_reached(agent) || agent.label.as_ref().is_some_and(|label| label.blocked) {
+    } else if limit_reached(agent)
+        || refused_line(agent).is_some()
+        || agent.label.as_ref().is_some_and(|label| label.blocked)
+    {
         AgentDemand::Error
     } else if native_question(agent) || agent.label.as_ref().is_some_and(|label| label.question) {
         AgentDemand::Question
@@ -947,7 +1027,8 @@ pub(crate) fn work_vanished(facts: &crate::request_view::RowFacts) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TurnProjection {
     pub activity: AgentActivity,
-    /// A permission prompt or dialog holds the pane (`approval_prompt`).
+    /// A permission prompt or dialog holds the pane (`approval_prompt`), or
+    /// a window of the operator's covers its composer (`operators_window`).
     pub prompt: bool,
     /// The agent's own native question or a plan approval waits for the
     /// operator (`native_question`, `session_wait`).
@@ -969,7 +1050,7 @@ pub(crate) fn turn_projection(agent: &SessionAgentPayload) -> TurnProjection {
     let activity = agent_activity(agent);
     TurnProjection {
         activity,
-        prompt: approval_prompt(agent),
+        prompt: approval_prompt(agent) || operators_window(agent),
         operator_wait: native_question(agent) || session_wait(agent),
         reported: !reports_nothing(agent) && hook_turn(agent).is_some(),
         interrupted: activity == AgentActivity::Stopped && turn_interrupted(agent),
@@ -1200,8 +1281,8 @@ fn own_phase(
     projection: &TurnProjection,
 ) -> (TurnPhase, Option<TurnAsk>) {
     // The notice of a used-up limit holds the pane as a prompt does, and
-    // asks nothing: the turn is over.
-    if projection.prompt && !limit_reached(agent) {
+    // asks nothing: the turn is over. So does a window of the operator's.
+    if projection.prompt && !limit_reached(agent) && !operators_window(agent) {
         return (TurnPhase::Asking, Some(TurnAsk::Permission));
     }
     if projection.operator_wait {

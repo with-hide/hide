@@ -2029,6 +2029,7 @@ pub fn spawn_confirm(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixture::wire_path;
     use hide_host::worktrees::{ConfirmedRemoval, RemovalBranch, RemovalStop, remove_confirmed};
 
     /// Git run in the fixture, as the test sets it up.
@@ -2308,7 +2309,7 @@ mod tests {
         assert!(
             !git(&f.main, &["worktree", "list", "--porcelain"])
                 .unwrap()
-                .contains(&*worktree.to_string_lossy())
+                .contains(&wire_path(&worktree))
         );
         assert!(branch_exists(&f, "linked"));
     }
@@ -2387,10 +2388,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture names POSIX paths, which are not absolute on Windows"
-    )]
     fn a_stale_missing_pane_folder_does_not_block_unrelated_worktrees() {
         let f = Fixture::new();
         let clean = f.add("eligible");
@@ -2399,10 +2396,7 @@ mod tests {
 
         let unrelated = f.review(
             &f.main,
-            verified_pane_paths(
-                &node(),
-                vec![("p-stale".into(), Some(stale.to_string_lossy().into_owned()))],
-            ),
+            verified_pane_paths(&node(), vec![("p-stale".into(), Some(wire_path(&stale)))]),
         );
         assert_eq!(
             unrelated
@@ -2420,10 +2414,7 @@ mod tests {
             &f.main,
             verified_pane_paths(
                 &node(),
-                vec![(
-                    "p-stale".into(),
-                    Some(matching_stale.to_string_lossy().into_owned()),
-                )],
+                vec![("p-stale".into(), Some(wire_path(&matching_stale)))],
             ),
         );
         assert!(
@@ -2661,17 +2652,13 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-    )]
     fn removal_deletes_the_selected_worktree_with_its_build_output_and_keeps_the_branch() {
         let f = Fixture::new();
         let clean = f.add("with-cache");
         std::fs::create_dir_all(clean.join("target/debug")).unwrap();
         std::fs::write(clean.join("target/debug/artifact"), "regenerable").unwrap();
         let review = f.review(&f.main, Ok(Vec::new()));
-        let selected = vec![clean.to_string_lossy().into_owned()];
+        let selected = vec![wire_path(&clean)];
 
         let result = confirm(
             &review,
@@ -2768,10 +2755,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-    )]
     fn confirm_rechecks_stale_state_and_converges_partial_success_without_repeating_removal() {
         let f = Fixture::new();
         let clean = f.add("merged");
@@ -2780,7 +2763,7 @@ mod tests {
         let review = f.review(&f.main, Ok(vec![]));
         let paths: Vec<_> = [&clean, &changed, &failed]
             .iter()
-            .map(|p| p.to_string_lossy().into_owned())
+            .map(|path| wire_path(path))
             .collect();
         std::fs::write(changed.join("new"), "arrived after review").unwrap();
         let mut effects = Vec::new();
@@ -3049,10 +3032,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-    )]
     fn a_confirmed_worktree_closes_its_panes_before_it_is_removed_and_keeps_them_when_one_will_not_close()
      {
         let f = Fixture::new();
@@ -3069,7 +3048,7 @@ mod tests {
         };
         let selected: Vec<_> = [&closes, &stuck]
             .iter()
-            .map(|path| path.to_string_lossy().into_owned())
+            .map(|path| wire_path(path))
             .collect();
         let steps = std::cell::RefCell::new(Vec::new());
         let result = confirm(
@@ -3115,7 +3094,7 @@ mod tests {
         assert!(stuck.exists(), "a worktree whose pane stays is not removed");
         let steps = steps.into_inner();
         let at = |what: String| steps.iter().position(|step| *step == what).unwrap();
-        let closes_path = closes.to_string_lossy();
+        let closes_path = wire_path(&closes);
         assert!(
             at(format!("close 2 {closes_path}")) < at(format!("remove {closes_path}")),
             "panes close before the folder goes"

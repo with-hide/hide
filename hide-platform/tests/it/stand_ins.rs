@@ -26,9 +26,7 @@
 
 use std::collections::HashSet;
 use std::io::ErrorKind;
-use std::path::Path;
-#[cfg(unix)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -49,7 +47,6 @@ const READY_GUARD: Duration = Duration::from_secs(60);
 /// own folder would add a file on every run, and this cap fails that test
 /// instead. The workspace's own bodies reached 64, the cap until then, on
 /// 2026-11-19, when the first test past it failed in a clean build.
-#[cfg(unix)]
 const STORE_CAP: usize = 128;
 
 /// The files this process has already started once.
@@ -59,16 +56,13 @@ static READY: LazyLock<Mutex<HashSet<FileId>>> = LazyLock::new(Mutex::default);
 /// there, ready to run. A stand-in finds its test's files from `HOME`, which
 /// the program under test hands on to it, never from a path written into its
 /// body.
-#[cfg(unix)]
 pub fn program(at: &Path, body: &str) {
     place(&stand_in(body), at);
 }
 
 /// The stand-in program whose text is `body`, ready to run.
-#[cfg(unix)]
 fn stand_in(body: &str) -> PathBuf {
     use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
 
     // Beside the test binaries, so it goes with the build folder.
     let store = std::env::current_exe().unwrap().with_file_name("stand-ins");
@@ -101,8 +95,9 @@ fn stand_in(body: &str) -> PathBuf {
         file.write_all(body.as_bytes()).unwrap();
         // Read-only, so a test that wrote to its link would fail rather than
         // change the program every other test runs.
+        #[cfg(unix)]
         file.as_file()
-            .set_permissions(std::fs::Permissions::from_mode(0o555))
+            .set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o555))
             .unwrap();
         match file.persist_noclobber(&path) {
             Ok(_) => {}
@@ -124,7 +119,6 @@ fn stand_in(body: &str) -> PathBuf {
 /// Puts `program`, ready to run, at `at`, replacing what is there: as a hard
 /// link, or as a copy started once when `at` is on another filesystem.
 /// Native macOS executables are copied and signed without changing `program`.
-#[cfg(unix)]
 pub fn place(program: &Path, at: &Path) {
     std::fs::create_dir_all(at.parent().unwrap()).unwrap();
     if let Err(error) = std::fs::remove_file(at) {

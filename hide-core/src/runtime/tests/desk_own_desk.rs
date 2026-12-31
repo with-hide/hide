@@ -52,7 +52,7 @@ fn open_on_desk_as(
         "kind": "file",
         "workspace_id": workspace_id,
         "checkout_id": checkout_id,
-        "path": path.to_string_lossy(),
+        "path": wire_path(path),
     });
     if let (Some(payload), Some(how)) = (payload.as_object_mut(), how.as_object()) {
         payload.extend(how.clone());
@@ -77,7 +77,7 @@ fn front(runtime: &Runtime) -> (Option<String>, Option<String>) {
 }
 
 fn open_tab(runtime: &Runtime, path: &Path) -> Option<String> {
-    let path = path.to_string_lossy();
+    let path = wire_path(path);
     runtime
         .snapshot
         .editor
@@ -137,11 +137,11 @@ fn a_file_desk_opens_is_on_desks_desk_in_front_and_in_no_workspace_view() {
     assert_eq!(front(&runtime), before, "the front checkout stays");
     let views = desk_views(&mut runtime);
     assert_eq!(views.len(), 1);
-    assert_eq!(views[0].path, file.to_string_lossy());
+    assert_eq!(views[0].path, wire_path(&file));
     assert_eq!(views[0].state, crate::model::ViewDisplayState::Open);
     assert_eq!(
         views[0].origin.as_ref().map(|origin| origin.path.clone()),
-        Some(other.to_string_lossy().into_owned()),
+        Some(wire_path(&other)),
         "the View names its checkout"
     );
     let tab = open_tab(&runtime, &file).expect("the document is open");
@@ -150,7 +150,7 @@ fn a_file_desk_opens_is_on_desks_desk_in_front_and_in_no_workspace_view() {
         "its text rides the documents section"
     );
     assert!(
-        !shown(&mut runtime).contains(&file.to_string_lossy().into_owned()),
+        !shown(&mut runtime).contains(&wire_path(&file)),
         "no Workspace's View takes it in (B15)"
     );
 }
@@ -185,7 +185,7 @@ fn an_html_files_source_on_desks_desk_turns_into_its_page_in_the_same_tab() {
         .displays()
         .map(|display| (display.id.clone(), display.kind, display.url.clone()))
         .collect();
-    let url = hide_platform::path::to_file_url(&file.to_string_lossy(), "");
+    let url = hide_platform::path::to_file_url(&wire_path(&file), "");
     assert_eq!(
         shown,
         vec![(source.clone(), DisplayKind::Browser, Some(url))]
@@ -211,7 +211,7 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
 
     assert_eq!(runtime.snapshot.status.last_error, None);
     assert_eq!(front(&runtime), before, "the front checkout stays");
-    let url = hide_platform::path::to_file_url(&file.to_string_lossy(), "");
+    let url = hide_platform::path::to_file_url(&wire_path(&file), "");
     let pages: Vec<_> = runtime
         .desk_views()
         .expect("Desk's desk")
@@ -230,7 +230,7 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
     assert_eq!(page_url.as_deref(), Some(url.as_str()));
     assert_eq!(
         origin.as_ref().map(|origin| origin.path.clone()),
-        Some(other.to_string_lossy().into_owned()),
+        Some(wire_path(&other)),
         "it loads from the file's checkout"
     );
     assert_eq!(desk_front(&runtime), *id);
@@ -336,7 +336,7 @@ fn opening_the_same_file_again_brings_its_tab_forward_instead_of_a_second() {
         .iter()
         .find(|display| Some(&display.id) == area.active.as_ref())
         .expect("a tab in front");
-    assert_eq!(front.path, notes.to_string_lossy());
+    assert_eq!(front.path, wire_path(&notes));
 }
 
 #[test]
@@ -345,7 +345,7 @@ fn a_workspaces_open_never_lands_on_desks_desk_nor_desks_on_the_workspaces() {
     let notes = directory.join("notes.md");
     runtime.dispatch_json(&explorer_event(
         "file_open",
-        serde_json::json!({"path": notes.to_string_lossy(), "workspace_id": "workspace:order", "checkout_id": checkout_id, "preview": false}),
+        serde_json::json!({"path": wire_path(&notes), "workspace_id": "workspace:order", "checkout_id": checkout_id, "preview": false}),
     ));
     assert!(
         desk_views(&mut runtime).is_empty(),
@@ -354,10 +354,7 @@ fn a_workspaces_open_never_lands_on_desks_desk_nor_desks_on_the_workspaces() {
     let next = directory.join("next.md");
     std::fs::write(&next, "next\n").expect("fixture");
     open_on_desk(&mut runtime, "workspace:order", &checkout_id, &next);
-    assert_eq!(
-        shown(&mut runtime),
-        vec![notes.to_string_lossy().into_owned()]
-    );
+    assert_eq!(shown(&mut runtime), vec![wire_path(&notes)]);
     assert_eq!(desk_views(&mut runtime).len(), 1);
 }
 
@@ -367,7 +364,7 @@ fn a_workspace_closing_its_last_view_leaves_a_file_desks_desk_shows_and_desks_cl
     let file = directory.join("notes.md");
     runtime.dispatch_json(&explorer_event(
         "file_open",
-        serde_json::json!({"path": file.to_string_lossy(), "workspace_id": "workspace:order", "checkout_id": checkout_id, "preview": false}),
+        serde_json::json!({"path": wire_path(&file), "workspace_id": "workspace:order", "checkout_id": checkout_id, "preview": false}),
     ));
     open_on_desk(&mut runtime, "workspace:order", &checkout_id, &file);
     let tab = open_tab(&runtime, &file).expect("one shared document");
@@ -492,10 +489,10 @@ fn past_thirty_two_views_the_one_looked_at_longest_ago_closes() {
         .collect();
     assert_eq!(paths.len(), crate::view_layout::MAX_VIEW_DISPLAYS);
     assert!(
-        !paths.contains(&files[0].to_string_lossy().into_owned()),
+        !paths.contains(&wire_path(&files[0])),
         "B28: the oldest went"
     );
-    assert!(paths.contains(&files[32].to_string_lossy().into_owned()));
+    assert!(paths.contains(&wire_path(&files[32])));
     assert_eq!(open_tab(&runtime, &files[0]), None, "its document with it");
 }
 
@@ -519,7 +516,7 @@ fn desk_switched_off_lets_its_documents_go_keeps_its_tabs_and_reads_them_back_on
     ));
     assert_eq!(open_tab(&runtime, &file), None, "B33: let go");
     assert!(
-        shown(&mut runtime).contains(&edited.to_string_lossy().into_owned()),
+        shown(&mut runtime).contains(&wire_path(&edited)),
         "the unsaved one goes to its checkout's View"
     );
     assert!(runtime.snapshot.desk_view.is_none(), "no desk while off");
@@ -573,7 +570,7 @@ fn desks_desk_survives_a_restart_through_desks_store() {
     let display = room.views.displays().next().unwrap();
     assert_eq!(
         display.origin.as_ref().map(|origin| origin.path.clone()),
-        Some(directory.to_string_lossy().into_owned())
+        Some(wire_path(&directory))
     );
     assert_eq!(display.tab_id, None, "the binding is never stored");
 }
@@ -619,7 +616,7 @@ pub(super) fn agent_open(
         runtime,
         id,
         Action::OpenFile {
-            path: path.to_string_lossy().into_owned(),
+            path: wire_path(path),
             source: false,
         },
     )
@@ -638,12 +635,12 @@ fn a_file_desks_agent_opens_goes_in_front_of_desks_desk() {
     assert_eq!(front(&runtime), before, "no checkout comes forward");
     let views = desk_views(&mut runtime);
     assert_eq!(views.len(), 1);
-    assert_eq!(views[0].path, file.to_string_lossy());
+    assert_eq!(views[0].path, wire_path(&file));
     assert_eq!(
         runtime.snapshot.desk_view.as_ref().map(|view| view.opened),
         Some(1)
     );
-    assert!(!shown(&mut runtime).contains(&file.to_string_lossy().into_owned()));
+    assert!(!shown(&mut runtime).contains(&wire_path(&file)));
 
     // The same command again answers the same open.
     let again = agent_open(&mut runtime, "r-1", &file).unwrap();
@@ -665,7 +662,7 @@ fn a_file_desks_agent_opens_in_a_turn_rides_on_its_reply() {
 
     let files = runtime.test_turn_end();
 
-    let path = file.to_string_lossy().into_owned();
+    let path = wire_path(&file);
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(files[0].device, crate::node::TEST_NODE);
     assert_eq!(files[0].path, path);
@@ -709,7 +706,7 @@ fn an_agent_open_desks_desk_has_no_room_for_is_refused_and_opens_when_asked_agai
     assert!(
         !desk_views(&mut runtime)
             .iter()
-            .any(|view| view.path == file.to_string_lossy())
+            .any(|view| view.path == wire_path(&file))
     );
 
     let first = desk_views(&mut runtime)[0].id.clone();
@@ -721,7 +718,7 @@ fn an_agent_open_desks_desk_has_no_room_for_is_refused_and_opens_when_asked_agai
     assert!(
         desk_views(&mut runtime)
             .iter()
-            .any(|view| view.path == file.to_string_lossy())
+            .any(|view| view.path == wire_path(&file))
     );
 }
 
@@ -745,7 +742,7 @@ fn the_core_refuses_desks_diff_a_checkout_action_a_missing_file_a_disconnected_m
             &mut runtime,
             "diff",
             Action::OpenDiff {
-                path: file.to_string_lossy().into_owned()
+                path: wire_path(&file)
             }
         )),
         "desk_diff_unsupported"
@@ -769,7 +766,7 @@ fn the_core_refuses_desks_diff_a_checkout_action_a_missing_file_a_disconnected_m
         reason(agent_open(&mut runtime, "outside", &stray)),
         "desk_file_outside_project"
     );
-    let sibling = PathBuf::from(format!("{}x/a.rs", other.to_string_lossy()));
+    let sibling = PathBuf::from(format!("{}x/a.rs", wire_path(&other)));
     assert_eq!(
         reason(agent_open(&mut runtime, "sibling", &sibling)),
         "desk_file_outside_project"
@@ -820,7 +817,7 @@ fn a_page_desks_agent_opens_goes_in_front_of_desks_desk_as_its_open_to_look_at()
     let (mut runtime, other, _) = desk_runtime_with_other("own-desk-agent-page");
     let deck = other.join("덱 1.html");
     std::fs::write(&deck, "<title>덱</title>\n").expect("fixture");
-    let url = hide_platform::path::to_file_url(&deck.to_string_lossy(), "");
+    let url = hide_platform::path::to_file_url(&wire_path(&deck), "");
     // The seat's thread's desk, which the fixture keeps in front.
     let desk = runtime.front_desk_key();
     let before = front(&runtime);
@@ -844,7 +841,7 @@ fn a_page_desks_agent_opens_goes_in_front_of_desks_desk_as_its_open_to_look_at()
     );
     assert_eq!(
         shown.origin.map(|origin| origin.path),
-        Some(other.to_string_lossy().into_owned()),
+        Some(wire_path(&other)),
         "it loads from the file's checkout"
     );
     assert_eq!(desk_front(&runtime), opened.view_id);
@@ -899,7 +896,7 @@ fn a_page_desks_agent_opens_goes_in_front_of_desks_desk_as_its_open_to_look_at()
     assert_eq!(pages(&runtime), 2);
 
     // A deck opened at a slide lands there: the address keeps its fragment.
-    let slide = hide_platform::path::to_file_url(&deck.to_string_lossy(), "#slide3");
+    let slide = hide_platform::path::to_file_url(&wire_path(&deck), "#slide3");
     let at = agent_page(&mut runtime, "p-3", &slide).expect("Desk opens the deck at a slide");
     assert_eq!(
         page(&runtime, &at.view_id).url.as_deref(),
@@ -915,7 +912,7 @@ fn a_page_desks_agent_opens_goes_in_front_of_desks_desk_as_its_open_to_look_at()
 fn desks_agent_is_refused_a_page_outside_every_project_a_file_that_is_not_html_and_a_pages_own_target()
  {
     let (mut runtime, other, _) = desk_runtime_with_other("own-desk-agent-page-refused");
-    let page = |path: &Path| hide_platform::path::to_file_url(&path.to_string_lossy(), "");
+    let page = |path: &Path| hide_platform::path::to_file_url(&wire_path(path), "");
     let reason = |result: Result<ActionResult, Refusal>| result.unwrap_err().reason;
     let outside = other.with_file_name("own-desk-agent-page-refused-outside");
     std::fs::create_dir_all(&outside).unwrap();
@@ -953,7 +950,7 @@ fn desks_agent_is_refused_a_page_outside_every_project_a_file_that_is_not_html_a
     // A `..` that leaves the project is read where it leads.
     let up = format!(
         "{}/../{}/mock.html",
-        other.to_string_lossy(),
+        wire_path(&other),
         outside.file_name().unwrap().to_string_lossy()
     );
     assert_eq!(
@@ -969,10 +966,7 @@ fn desks_agent_is_refused_a_page_outside_every_project_a_file_that_is_not_html_a
         reason(agent_page(
             &mut runtime,
             "host",
-            &format!(
-                "file://elsewhere{}",
-                other.join("mock.html").to_string_lossy()
-            )
+            &page(&other.join("mock.html")).replacen("file://", "file://elsewhere", 1)
         )),
         "invalid_address"
     );
@@ -1208,7 +1202,7 @@ fn desk_opens_nothing_while_its_process_is_not_running() {
 fn desks_explorer_changes_its_sessions_checkout_and_opens_its_created_file_nowhere() {
     let (mut runtime, other, _) = desk_runtime_with_other("own-desk-explorer");
     let before = front(&runtime);
-    let root = other.to_string_lossy().into_owned();
+    let root = wire_path(&other);
 
     runtime.dispatch_json(&explorer_event(
         "dir_create",
@@ -1503,21 +1497,13 @@ fn an_output_that_does_not_open_on_desks_desk_stays_to_look_at() {
     use crate::view_layout::DisplayKind;
     let (mut runtime, checkout_id, directory) = desk_runtime("own-desk-output-refused");
     runtime.snapshot.status.engine.state = "connected".into();
-    let key = (
-        runtime.node.as_str().to_owned(),
-        directory.to_string_lossy().into_owned(),
-    );
+    let key = (runtime.node.as_str().to_owned(), wire_path(&directory));
 
     // An outside file is the desktop window's grant, which Desk's desk never holds.
     let shot = directory
         .with_file_name("own-desk-outside")
         .join("shot.png");
-    let outside = session_view(
-        &mut runtime,
-        &key,
-        DisplayKind::External,
-        &shot.to_string_lossy(),
-    );
+    let outside = session_view(&mut runtime, &key, DisplayKind::External, &wire_path(&shot));
     open_output(&mut runtime, &key, &outside);
     assert!(unseen(&runtime, &key, &outside));
 
@@ -1551,12 +1537,7 @@ fn an_output_that_does_not_open_on_desks_desk_stays_to_look_at() {
     );
     let plan = directory.join("plan.md");
     std::fs::write(&plan, "plan\n").expect("fixture");
-    let file = session_view(
-        &mut runtime,
-        &key,
-        DisplayKind::File,
-        &plan.to_string_lossy(),
-    );
+    let file = session_view(&mut runtime, &key, DisplayKind::File, &wire_path(&plan));
     open_output(&mut runtime, &key, &file);
     assert!(
         unseen(&runtime, &key, &file),
@@ -1612,7 +1593,7 @@ fn desks_desk_comes_back_with_its_document_on_a_runtime_started_from_its_saved_s
     let bytes = crate::desk::encode_for_test(runtime.desk_stored_for_test());
 
     // B8: a second runtime over the same checkout, Desk's store read from the file.
-    let (second, _) = tab_order_runtime(&directory.to_string_lossy());
+    let (second, _) = tab_order_runtime(&wire_path(&directory));
     let mut second = with_new_views(second, "own-desk-restart-second");
     second.read_desk_store_for_test(
         crate::desk::decode_for_test(&bytes).expect("the saved store reads"),
@@ -1621,7 +1602,7 @@ fn desks_desk_comes_back_with_its_document_on_a_runtime_started_from_its_saved_s
     let views = desk_views(&mut second);
 
     assert_eq!(views.len(), 1);
-    assert_eq!(views[0].path, file.to_string_lossy());
+    assert_eq!(views[0].path, wire_path(&file));
     assert_eq!(views[0].state, crate::model::ViewDisplayState::Open);
     assert!(
         open_tab(&second, &file).is_some(),
@@ -1648,13 +1629,13 @@ fn a_file_desk_cannot_read_opens_as_a_tab_saying_why_and_retry_reads_it_once_it_
 
     let views = desk_views(&mut runtime);
     assert_eq!(views.len(), 1, "the open is a View of Desk's desk");
-    assert_eq!(views[0].path, file.to_string_lossy());
+    assert_eq!(views[0].path, wire_path(&file));
     let reason = runtime
         .snapshot
         .editor
         .tabs
         .iter()
-        .find(|tab| tab.path == file.to_string_lossy())
+        .find(|tab| tab.path == wire_path(&file))
         .and_then(|tab| tab.unavailable_reason.clone());
     assert!(reason.is_some(), "its tab says why it could not be read");
 
@@ -1669,7 +1650,7 @@ fn a_file_desk_cannot_read_opens_as_a_tab_saying_why_and_retry_reads_it_once_it_
         .editor
         .tabs
         .iter()
-        .find(|tab| tab.path == file.to_string_lossy())
+        .find(|tab| tab.path == wire_path(&file))
         .expect("the tab stays");
     assert_eq!(tab.unavailable_reason, None, "Retry read the file");
     assert_eq!(desk_views(&mut runtime).len(), 1);
@@ -1683,10 +1664,7 @@ fn a_named_output_open_gets_a_receipt_naming_the_display_it_placed_in_front_of_d
     use crate::view_layout::DisplayKind;
     let (mut runtime, _, directory) = desk_runtime("own-desk-output-receipt");
     runtime.snapshot.status.engine.state = "connected".into();
-    let key = (
-        runtime.node.as_str().to_owned(),
-        directory.to_string_lossy().into_owned(),
-    );
+    let key = (runtime.node.as_str().to_owned(), wire_path(&directory));
     let desk = (runtime.node.as_str().to_owned(), "hide:desk".to_owned());
 
     let page = session_view(
@@ -1710,12 +1688,7 @@ fn a_named_output_open_gets_a_receipt_naming_the_display_it_placed_in_front_of_d
 
     let plan = directory.join("plan.md");
     std::fs::write(&plan, "plan\n").expect("fixture");
-    let file = session_view(
-        &mut runtime,
-        &key,
-        DisplayKind::File,
-        &plan.to_string_lossy(),
-    );
+    let file = session_view(&mut runtime, &key, DisplayKind::File, &wire_path(&plan));
     open_output_named(&mut runtime, &key, &file, "follow:file");
     let receipt = open_receipt(&runtime, "follow:file").expect("the file's receipt");
     assert!(receipt.ok);
@@ -1728,7 +1701,7 @@ fn a_named_output_open_gets_a_receipt_naming_the_display_it_placed_in_front_of_d
         .expect("the front display");
     assert_eq!(
         (shown.kind, shown.path.as_str()),
-        (DisplayKind::File, plan.to_string_lossy().as_ref())
+        (DisplayKind::File, wire_path(&plan).as_str())
     );
 
     // An open without a name writes no receipt; a refused one says it was refused.
@@ -1744,12 +1717,7 @@ fn a_named_output_open_gets_a_receipt_naming_the_display_it_placed_in_front_of_d
     let shot = directory
         .with_file_name("own-desk-outside-receipt")
         .join("shot.png");
-    let outside = session_view(
-        &mut runtime,
-        &key,
-        DisplayKind::External,
-        &shot.to_string_lossy(),
-    );
+    let outside = session_view(&mut runtime, &key, DisplayKind::External, &wire_path(&shot));
     open_output_named(&mut runtime, &key, &outside, "follow:outside");
     let refused = open_receipt(&runtime, "follow:outside").expect("the refusal's receipt");
     assert_eq!((refused.ok, refused.display_id), (false, None));
@@ -1781,7 +1749,7 @@ fn desk_in_front(runtime: &Runtime) -> (Option<u64>, String, u64) {
 
 fn write(path: &Path) -> String {
     std::fs::write(path, "text\n").expect("fixture");
-    path.to_string_lossy().into_owned()
+    wire_path(path)
 }
 
 #[test]
@@ -2021,7 +1989,7 @@ fn a_threads_desk_reads_its_document_back_when_its_thread_comes_in_front_after_a
 
     // A second runtime over the same checkout, Desk's store read from the
     // file and the same thread line there, as a start reads them.
-    let (second, _) = tab_order_runtime(&directory.to_string_lossy());
+    let (second, _) = tab_order_runtime(&wire_path(&directory));
     let mut second = with_new_views(second, "thread-desk-restart-second");
     second.read_desk_store_for_test(
         crate::desk::decode_for_test(&bytes).expect("the saved store reads"),
@@ -2040,7 +2008,7 @@ fn a_threads_desk_reads_its_document_back_when_its_thread_comes_in_front_after_a
     show_desk(&mut second, Some(thread));
     let views = desk_views(&mut second);
     assert_eq!(views.len(), 1);
-    assert_eq!(views[0].path, file.to_string_lossy());
+    assert_eq!(views[0].path, wire_path(&file));
     assert_eq!(views[0].state, crate::model::ViewDisplayState::Open);
     assert!(
         open_tab(&second, &file).is_some(),
@@ -2150,7 +2118,7 @@ fn a_view_of_an_html_file_opens_from_its_row_as_its_page_whoever_opened_it() {
     let (mut runtime, other, _) = desk_runtime_with_other("own-desk-html-view");
     let deck = other.join("1-4 덱.html");
     std::fs::write(&deck, "<title>덱</title>\n").expect("fixture");
-    let url = hide_platform::path::to_file_url(&deck.to_string_lossy(), "");
+    let url = hide_platform::path::to_file_url(&wire_path(&deck), "");
     let node = runtime.node.as_str().to_owned();
     // The seat's thread's desk, which the fixture keeps in front.
     let desk = runtime.front_desk_key();
@@ -2185,10 +2153,7 @@ fn a_view_of_an_html_file_opens_from_its_row_as_its_page_whoever_opened_it() {
             .iter()
             .map(|(_, url, origin)| (url.clone(), origin.clone()))
             .collect::<Vec<_>>(),
-        [(
-            Some(url.clone()),
-            Some(other.to_string_lossy().into_owned())
-        )],
+        [(Some(url.clone()), Some(wire_path(&other)))],
         "one page at the deck's address, loading from its checkout"
     );
     let page = opened[0].0.clone();
@@ -2203,13 +2168,8 @@ fn a_view_of_an_html_file_opens_from_its_row_as_its_page_whoever_opened_it() {
     assert!(!unseen(&runtime, &desk, &bots), "and is seen");
 
     // A session's View of the same file, in its checkout, opens the same page.
-    let key = (node, other.to_string_lossy().into_owned());
-    let session = session_view(
-        &mut runtime,
-        &key,
-        DisplayKind::File,
-        &deck.to_string_lossy(),
-    );
+    let key = (node, wire_path(&other));
+    let session = session_view(&mut runtime, &key, DisplayKind::File, &wire_path(&deck));
     open_output_named(&mut runtime, &key, &session, "follow:session");
     assert_eq!(pages(&runtime).len(), 1, "no second page");
     let receipt = open_receipt(&runtime, "follow:session").expect("its receipt");

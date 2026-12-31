@@ -5,7 +5,7 @@ pub(crate) use super::agent_turn::{
 };
 use super::agent_turn::{background_pending, reports_nothing};
 use super::to_read::{StopVerdict, StoppedTurn};
-use super::turn::{AgentGroup, derive_from_axes, sort_agents};
+use super::turn::{AgentGroup, derive_from_axes, rests_refused, sort_agents};
 use crate::model::{AgentWait, PaneReadRecord, SidebarAgentSnapshot};
 use crate::sidebar::SessionAgentPayload;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -408,8 +408,10 @@ fn close_order(children: &[Vec<usize>], parents: &[Option<usize>]) -> Vec<Vec<us
     order
 }
 
-/// A row with no demand of its own that is stopped, idle or done: the half
-/// of the waiting-on-children judgement the row answers for itself.
+/// A row that asks nothing of its own and is stopped, idle or done: the half
+/// of the waiting-on-children judgement the row answers for itself. A turn its
+/// provider refused asks nothing (`rests_refused`), and what still runs under
+/// it wakes the agent as under any other.
 fn quiet_itself(agent: &SidebarAgentSnapshot) -> bool {
     quiet(agent, false)
 }
@@ -420,7 +422,9 @@ fn quiet_itself(agent: &SidebarAgentSnapshot) -> bool {
 /// under it is as quiet as it was.
 fn quiet(agent: &SidebarAgentSnapshot, laid_aside: bool) -> bool {
     let (demand, activity, _) = axes_of(agent);
-    (demand == AgentDemand::None || laid_aside && !agent.laid_asks.is_empty())
+    (demand == AgentDemand::None
+        || rests_refused(agent)
+        || laid_aside && !agent.laid_asks.is_empty())
         && activity == AgentActivity::Stopped
         && !agent.blocked
 }
@@ -469,8 +473,26 @@ pub(crate) fn subagents_waited_on(agent: &SidebarAgentSnapshot) -> u32 {
 ///
 /// Its own subagents still running are settled the same way, after its
 /// children and before its own wait.
+///
+/// A refusal of the provider's leads the operator's row until they read it.
+/// Read, or on a row whose demands are its parent's, it leaves the row waiting
+/// on what still runs under it, which wakes the agent.
 pub(crate) fn settle_wait(agent: &mut SidebarAgentSnapshot) {
     let subagents = subagents_running(agent);
+    if rests_refused(agent) {
+        let leads = agent.own_unread
+            && !matches!(ownership_of(agent), Ownership::Delegated | Ownership::Bot);
+        agent.wait = if leads {
+            None
+        } else if agent.children_moving {
+            Some(AgentWait::Children)
+        } else if subagents {
+            Some(AgentWait::Subagents)
+        } else {
+            agent.own_wait
+        };
+        return;
+    }
     if !agent.children_moving && !subagents {
         return;
     }
@@ -644,7 +666,7 @@ impl DescendantState {
 /// reply) or its subagents.
 fn descendant_state(agent: &SidebarAgentSnapshot, own_wait: Option<AgentWait>) -> DescendantState {
     use crate::model::TurnPhase;
-    let (demand, _, _) = axes_of(agent);
+    let demand = demand_upward(agent);
     let waits = own_wait.is_some() || subagents_running(agent);
     match demand {
         AgentDemand::Error => DescendantState::Error,
@@ -657,6 +679,19 @@ fn descendant_state(agent: &SidebarAgentSnapshot, own_wait: Option<AgentWait>) -
             _ if agent.completed => DescendantState::Done,
             _ => DescendantState::Ready,
         },
+    }
+}
+
+/// The demand a row sends up its lineage, which reads it before the row's wait
+/// is settled: a turn its provider refused sends its error once nothing of its
+/// own runs that wakes it.
+fn demand_upward(agent: &SidebarAgentSnapshot) -> AgentDemand {
+    if !rests_refused(agent) {
+        axes_of(agent).0
+    } else if subagents_running(agent) || background_wait(agent, false) {
+        AgentDemand::None
+    } else {
+        AgentDemand::Error
     }
 }
 
@@ -678,7 +713,8 @@ pub(crate) fn sent_signals<'a>(
 /// and its completion, each on its own so that a demand being cleared from a
 /// finished child does not read as a fresh completion (PRD B5, B6).
 fn descendant_signals_of(agent: &SidebarAgentSnapshot) -> Vec<crate::model::DescendantSignal> {
-    let (demand, activity, _) = axes_of(agent);
+    let (_, activity, _) = axes_of(agent);
+    let demand = demand_upward(agent);
     let mut signals = Vec::with_capacity(2 + agent.unseen_views.len());
     if demand != AgentDemand::None {
         signals.push(crate::model::DescendantSignal {
@@ -734,9 +770,11 @@ pub fn prune_lineage_expansion(
 /// these same enums, so the round trip is total.
 pub(crate) fn axes_of(agent: &SidebarAgentSnapshot) -> (AgentDemand, AgentActivity, bool) {
     // A question the core laid only over a row with no demand of its own,
-    // so one stepping behind the agent's turn leaves it none.
+    // so one stepping behind the agent's turn leaves it none. Nor has a
+    // refused turn whose row waits on what runs under it (`settle_wait`).
     let demand = match agent.demand.as_str() {
         _ if laid_ask_steps_back(agent) => AgentDemand::None,
+        "error" if agent.wait.is_some() && rests_refused(agent) => AgentDemand::None,
         "error" => AgentDemand::Error,
         "question" => AgentDemand::Question,
         "approval" => AgentDemand::Approval,

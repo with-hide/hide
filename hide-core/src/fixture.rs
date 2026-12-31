@@ -27,6 +27,32 @@ pub(crate) fn integrated_shell(home: &std::path::Path) -> hide_host::shell_integ
     }
 }
 
+/// `path` as the core is handed it and keeps it: the daemon, the node and
+/// the command line spell every folder and file one way
+/// (`hide_platform::path`), `C:/repo` on Windows, so a fixture hands the core
+/// this and expects it back. A device's path is left as it is written.
+#[cfg(test)]
+pub(crate) fn wire_path(path: &std::path::Path) -> String {
+    hide_platform::path::to_wire_lossy(path)
+}
+
+/// A program that does nothing for a minute, for a test that ends a running
+/// one. Each system's own; a test ends it long before.
+#[cfg(test)]
+pub(crate) fn waiting_program() -> std::process::Command {
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("ping");
+        command.args(["-n", "60", "127.0.0.1"]);
+        command
+    } else {
+        let mut command = std::process::Command::new("sleep");
+        command.arg("60");
+        command
+    };
+    command.stdout(std::process::Stdio::null());
+    command
+}
+
 /// Synthetic fixtures live below the canonical OS temp directory. These
 /// bucket spellings come from Pi 1.0.4 and omp 18.7.0, independently of the
 /// product's locator, so a wrong locator cannot move the expected fixture.

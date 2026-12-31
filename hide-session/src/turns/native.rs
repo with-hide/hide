@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use super::content::Asked;
+use super::refusal::Refusal;
 use super::{
     NATIVE_ID_LIMIT_BYTES, QUESTION_CALL_LIMIT, ToolTurnMark, TurnMark, TurnMode, UserTurnContent,
 };
@@ -298,6 +299,22 @@ pub(crate) fn claude(item: &Value) -> Mark {
             && item.get("isSidechain").and_then(Value::as_bool) == Some(false);
         return Ok(end.then_some(TurnMark::Completed { turn: None }));
     }
+    // What a person typed into the running turn answers what it asked and
+    // starts none: the agent takes it between two calls and goes on.
+    if crate::claude_queued_words(item).is_some() {
+        return Ok(Some(TurnMark::Tools(vec![ToolTurnMark::WentOn])));
+    }
+    // The refusal the turn stopped on, which a `turn_duration` seldom
+    // follows; one the agent goes on after is taken back by its next word
+    // (`TurnTracker`).
+    if item.get("isSidechain").and_then(Value::as_bool) != Some(true)
+        && let Some(refusal) = Refusal::of_claude_record(item)
+    {
+        return Ok(Some(TurnMark::Refused {
+            turn: None,
+            refusal,
+        }));
+    }
     let Some(blocks) = item.pointer("/message/content").and_then(Value::as_array) else {
         return Ok(None);
     };
@@ -421,7 +438,13 @@ pub(crate) fn codex(item: &Value) -> Mark {
                     },
                 )
             }
-            Some("task_complete") => Some(TurnMark::Completed { turn: turn()? }),
+            Some("task_complete") => Some(match Refusal::of_codex_end(payload) {
+                Some(refusal) => TurnMark::Refused {
+                    turn: turn()?,
+                    refusal,
+                },
+                None => TurnMark::Completed { turn: turn()? },
+            }),
             Some("turn_aborted") => Some(TurnMark::Aborted { turn: turn()? }),
             _ => None,
         },

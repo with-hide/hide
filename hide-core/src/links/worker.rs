@@ -1894,9 +1894,10 @@ mod tests {
 
     const CREATED: u64 = 1_790_000_000_000;
 
-    /// A Claude Code session file that printed pull request 7.
+    /// A Claude Code session file that printed pull request 7, by the path a
+    /// listing names it by: this system's own spelling (`links::Candidate`).
     fn printed_a_pull_request(home: &Path, id: &str, at: &str) -> String {
-        let folder = home.join(".claude/projects/-work-app");
+        let folder = home.join(".claude").join("projects").join("-work-app");
         std::fs::create_dir_all(&folder).unwrap();
         let lines = [
             serde_json::json!({"type": "user", "uuid": format!("{id}-u"), "parentUuid": null,
@@ -2419,10 +2420,6 @@ mod tests {
     /// machine. The time moves on past it, and the file is read once a
     /// reader takes it (D-17, B32).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-    )]
     fn a_refused_file_holds_no_listing_back_and_is_read_once_a_reader_takes_it() {
         for device in [None, Some("mini")] {
             let home = tempfile::tempdir().unwrap();
@@ -2499,10 +2496,6 @@ mod tests {
     /// A read the node itself failed is a failure of the listing, not a
     /// refused file: its time stays, and the file is listed again (B32).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-    )]
     fn a_failed_read_keeps_the_listings_time_and_the_file_is_read_next() {
         for device in [None, Some("mini")] {
             let home = tempfile::tempdir().unwrap();

@@ -363,22 +363,24 @@ export async function moveBuffer(from: BufferKey, to: BufferKey): Promise<"moved
 }
 
 /**
- * What a full draft store means for one editor tab (PRD S5.5 B44). A tab
- * whose draft could not be stored keeps editing, since its only copy is in
- * this tab and saving or exporting it is how the operator gets out; every
- * other clean document is held read-only, so no new edit is made that could
- * not be kept. Nothing stored is evicted to make room, on any device.
+ * Whether two texts differ at most in how their lines end. Nobody edits a
+ * line end in the editor: another tool rewrote the file's, as a checkout
+ * under another `core.autocrlf` does, so such a draft holds no edit.
  */
+function sameLines(a: string, b: string): boolean {
+  return a === b || a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
+}
+
 /**
  * A stored draft of a tab closed without a save (S5.5 B10-B12, B44). It goes
- * only when it is exactly the text the core holds for that file; anything
+ * only when its lines are the ones the core holds for that file; anything
  * else, including a background tab whose draft this page never loaded or a
  * document that turned read-only, stays as a recovery item to open, export
  * or discard.
  */
 export function storedDraftOnClose(stored: StoredBuffer | null, document: { contents_utf8: string | null; dirty: boolean } | null): "none" | "delete" | "keep" {
   if (!stored) return "none";
-  return document && !document.dirty && document.contents_utf8 === stored.contents ? "delete" : "keep";
+  return document && !document.dirty && document.contents_utf8 !== null && sameLines(document.contents_utf8, stored.contents) ? "delete" : "keep";
 }
 
 /**
@@ -471,6 +473,13 @@ export function closeWithSaveOutcome(watch: CloseWatch, next: CloseWatchFrame): 
   return { outcome: "wait", sawSave: watch.sawSave };
 }
 
+/**
+ * What a full draft store means for one editor tab (PRD S5.5 B44). A tab
+ * whose draft could not be stored keeps editing, since its only copy is in
+ * this tab and saving or exporting it is how the operator gets out; every
+ * other clean document is held read-only, so no new edit is made that could
+ * not be kept. Nothing stored is evicted to make room, on any device.
+ */
 export function draftStorageHold(input: { storageFull: boolean; unstored: boolean; dirty: boolean }): "unstored" | "held" | null {
   if (input.unstored) return "unstored";
   if (input.storageFull && !input.dirty) return "held";
@@ -488,7 +497,7 @@ export function bufferDecision(buffer: StoredBuffer, document: { contents_utf8: 
   // The same contents in a dirty core is the core holding this draft in
   // memory, not on disk: a refused or pending save. The stored copy is the
   // only one a restart keeps, so it stays until the core reports clean.
-  if (buffer.contents === (document.contents_utf8 ?? "")) return document.dirty ? "keep" : "drop";
+  if (sameLines(buffer.contents, document.contents_utf8 ?? "")) return document.dirty ? "keep" : "drop";
   // The core's copy is the disk version (clean) or an older draft; the
   // operator's newest draft is the one to show either way.
   return "restore";

@@ -46,11 +46,11 @@ A failure goes to the guard's log, never to the agent (B5).
 The count is the same per-pane record and the same report to the core as Claude Code's (above), changed under an exclusive lock on `panes.lock` in the hooks' records folder (private to the account), so subagents started in parallel are all counted, and a lock not taken within one second is written down as the pane's last report failure.
 An update never empties the record before it writes it: ext4 sends such a file to the disk as it is closed and the next update waits for that, so on a machine whose disk was busy parallel starts ran out of that second and were not counted (with-hide/hide#3292).
 A subagent start adds one working, a subagent stop moves one from working to done.
-Grok's `Stop` from inside a subagent leaves the count alone, and the main session's `Stop` sets working to the number of `subagent` entries in `backgroundTasks`, so a background subagent stays counted past the turn and its own `SubagentStop` ends it (D-06); a payload that is cut off or unreadable leaves the count alone.
+A Grok event from inside a subagent, its prompt and tool calls among them, which run after the main turn ended too (1.0.116), reports nothing of the pane but the subagent's own start and stop; the main session's `Stop` sets working to the number of `subagent` entries in `backgroundTasks`, so a background subagent stays counted past the turn and its own `SubagentStop` ends it (D-06); a payload that is cut off or unreadable leaves the count alone.
 The core judges a Grok pane instrumented by that agent's hook piece in the kit (`hide_core::agent_hooks::kit_hook_status` for the agent's `HookDialect`, as for Pi's and omp's extension), not by a Claude Code or Codex component.
 
 
-`hide-agent-hooks/tests/it/grok_cursor_hooks.rs` runs the built helper with Grok's documented payloads and historical Cursor payloads beside a stand-in `hide` that keeps the status reports.
+`hide-agent-hooks/tests/it/grok_cursor_hooks.rs` runs the built helper with Grok's documented payloads and historical Cursor payloads beside a stand-in daemon that keeps the status reports.
 `web/e2e/grok-cursor-hooks.spec.ts` runs Grok's hooks from inside a Grok stand-in's own process in its pane (`agentRunner` in `web/e2e/agent-pane.ts`), because hided takes a status report only from a process it proves runs in the pane.
 It asserts Grok's answers and counts, retired Cursor's silence and lack of daemon calls or counts, and a single count when Grok runs all three of Hide's hooks for one subagent.
 

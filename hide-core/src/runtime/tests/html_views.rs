@@ -19,7 +19,7 @@ fn open(runtime: &mut Runtime, checkout_id: &str, path: &Path, source: bool) {
     runtime.dispatch_json(&explorer_event(
         "file_open",
         serde_json::json!({
-            "path": path.to_string_lossy(),
+            "path": wire_path(path),
             "workspace_id": "workspace:order",
             "checkout_id": checkout_id,
             "source": source,
@@ -77,7 +77,7 @@ fn the_view(runtime: &mut Runtime) -> (String, DisplayKind, String, Option<Strin
 }
 
 fn document_open(runtime: &Runtime, path: &Path) -> bool {
-    let path = path.to_string_lossy();
+    let path = wire_path(path);
     runtime
         .snapshot
         .editor
@@ -90,7 +90,7 @@ fn document_open(runtime: &Runtime, path: &Path) -> bool {
 fn an_html_file_opens_as_its_page_and_its_switch_turns_the_one_tab_between_page_and_source() {
     let (mut runtime, checkout_id, directory) = html_runtime("html-one-tab");
     let file = directory.join("index.html");
-    let page = hide_platform::path::to_file_url(&file.to_string_lossy(), "");
+    let page = hide_platform::path::to_file_url(&wire_path(&file), "");
 
     open(&mut runtime, &checkout_id, &file, false);
     assert_eq!(runtime.snapshot.status.last_error, None);
@@ -107,7 +107,7 @@ fn an_html_file_opens_as_its_page_and_its_switch_turns_the_one_tab_between_page_
     assert_eq!(same, id, "the same tab, in place");
     assert_eq!(
         (kind, path.as_str(), url),
-        (DisplayKind::File, &*file.to_string_lossy(), None)
+        (DisplayKind::File, &*wire_path(&file), None)
     );
     assert!(document_open(&runtime, &file));
 
@@ -145,7 +145,7 @@ fn a_source_with_unsaved_work_does_not_turn_into_its_page() {
         .editor
         .tabs
         .iter()
-        .find(|tab| tab.path == file.to_string_lossy())
+        .find(|tab| tab.path == wire_path(&file))
         .expect("its document")
         .id
         .clone();

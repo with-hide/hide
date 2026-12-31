@@ -81,9 +81,9 @@ usage = false
 mcp = "{GROK_HOME}/config.toml"
 mcp_format = "grok"
 [screen]
-version = "2026.12.30.1"
+version = "2026.12.31.1"
 min_engine_version = 3
-updated_at = "2026-12-30T00:00:00Z"
+updated_at = "2026-12-31T00:00:00Z"
 
 # Added by Hide: the dialog Grok puts over its composer when the account has
 # used up its plan (`You hit your free usage limit.` with its offers of a
@@ -99,6 +99,23 @@ priority = 1310
 region = "whole_recent"
 visible_blocker = true
 regex = ['(?m)^\s*┃\s+You(?:[’\x{27}]ve)? hit (?:your|the) [\w -]*(?:limit|cap)\b[^\n]*(?:\n\s*┃[^\n]*)*\n\s*(?:Tab:[^\n]*)?Shift\+x:dismiss\s*\z']
+
+# Added by Hide: Grok's question whether to trust the folder it starts in,
+# drawn before its first prompt under the title of a Grok at rest (1.0.116,
+# captured 2026-12-31). A line typed there is lost and its Enter answers the
+# question. The choices end the screen but for the version under them, so an
+# answer that quotes the question does not read as it.
+[[screen.rules]]
+id = "trust_folder"
+state = "blocked"
+asks = "folder_trust"
+priority = 1305
+region = "whole_recent"
+visible_blocker = true
+all = [
+  { line_regex = ['^\s*Do you trust the contents of this directory\?\s*$'] },
+  { regex = ['(?m)^\s*Yes, proceed\s+y\s*\n\s*No, quit\s+n\s*(?:\n\s*Grok Build\s+\S+\s*)?\z'] },
+]
 
 [[screen.rules]]
 id = "osc_title_blocked"

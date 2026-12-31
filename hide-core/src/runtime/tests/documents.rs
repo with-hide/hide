@@ -53,10 +53,23 @@ pub(super) struct FakeDevice {
     reads: Mutex<Vec<String>>,
     pins: Mutex<HashMap<String, hide_node_link::RootIdentity>>,
     closes: Mutex<Vec<&'static str>>,
+    /// The account home the device answers with, else this process's.
+    home: Option<PathBuf>,
 }
 
 impl FakeDevice {
     pub(super) fn new() -> Arc<Self> {
+        Self::with_home(None)
+    }
+
+    /// A device whose account home is `home`, for a test about a folder in or
+    /// outside it: where the temporary folder stands to this process's own
+    /// home differs by system.
+    pub(super) fn at_home(home: &Path) -> Arc<Self> {
+        Self::with_home(Some(home.to_path_buf()))
+    }
+
+    fn with_home(home: Option<PathBuf>) -> Arc<Self> {
         Arc::new(Self {
             answer: Mutex::new(Answer::Normally),
             gate: Mutex::new(Gate::default()),
@@ -65,7 +78,15 @@ impl FakeDevice {
             reads: Mutex::new(Vec::new()),
             pins: Mutex::new(HashMap::new()),
             closes: Mutex::new(Vec::new()),
+            home,
         })
+    }
+
+    fn node(&self) -> hide_node::Local {
+        match &self.home {
+            Some(home) => hide_node::Local::new(Some(home.clone())),
+            None => hide_node::Local::of_process(),
+        }
     }
 
     fn answer(&self, answer: Answer) {
@@ -151,19 +172,19 @@ impl NodeLink for FakeDevice {
                 "The connection ended before the device answered".to_owned(),
             )),
             Answer::LoseAfterEffectThenDrop if is_save => {
-                let _ = hide_node::Local::of_process().call(call, timeout);
+                let _ = self.node().call(call, timeout);
                 *self.answer.lock().unwrap() = Answer::Unreachable;
                 Err(LinkError::Unknown(
                     "The connection ended before the device answered".to_owned(),
                 ))
             }
             Answer::LoseAfterEffect if is_save => {
-                let _ = hide_node::Local::of_process().call(call, timeout);
+                let _ = self.node().call(call, timeout);
                 Err(LinkError::Unknown(
                     "The connection ended before the device answered".to_owned(),
                 ))
             }
-            _ => hide_node::Local::of_process().call(call, timeout),
+            _ => self.node().call(call, timeout),
         }
     }
 
@@ -200,17 +221,12 @@ impl Fixture {
         let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         std::fs::write(root.join("a.txt"), "old\n").unwrap();
         let mut runtime = runtime();
-        let checkout_id = crate::device_catalog::checkout_id(DEVICE, &root.to_string_lossy());
+        let checkout_id = crate::device_catalog::checkout_id(DEVICE, &wire_path(&root));
         let mut remote = workspace(
             WORKSPACE,
             "Remote",
-            &root.to_string_lossy(),
-            vec![checkout(
-                WORKSPACE,
-                &checkout_id,
-                &root.to_string_lossy(),
-                None,
-            )],
+            &wire_path(&root),
+            vec![checkout(WORKSPACE, &checkout_id, &wire_path(&root), None)],
         );
         remote.device_id = DEVICE.to_owned();
         remote.remote_target_id = Some(DEVICE.to_owned());
@@ -280,7 +296,7 @@ impl Fixture {
     }
 
     fn path(&self, name: &str) -> String {
-        self.root.join(name).to_string_lossy().into_owned()
+        wire_path(&self.root.join(name))
     }
 
     fn dispatch(&self, kind: &str, payload: Value) {
@@ -487,7 +503,7 @@ fn a_diff_shown_in_a_devices_checkout_behind_brings_it_forward_with_its_device()
         Weak::new(),
         crate::handle::ChangeNotifier::noop(),
     ));
-    let other = f.root.join("other").to_string_lossy().into_owned();
+    let other = wire_path(&f.root.join("other"));
     let other_id = crate::device_catalog::checkout_id(DEVICE, &other);
     let mut project = workspace(
         OTHER_WORKSPACE,
@@ -626,7 +642,7 @@ fn behind_reveal(views: &str) -> (Fixture, Arc<Mutex<Vec<Value>>>, HeldRevealRea
             Weak::new(),
             crate::handle::ChangeNotifier::noop(),
         ));
-        let other = f.root.join("other").to_string_lossy().into_owned();
+        let other = wire_path(&f.root.join("other"));
         let other_id = crate::device_catalog::checkout_id(DEVICE, &other);
         let mut project = workspace(
             OTHER_WORKSPACE,
@@ -1144,7 +1160,7 @@ fn a_slow_local_read_blocks_nothing_and_a_reveal_moves_only_when_it_lands() {
     let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
     std::fs::create_dir_all(root.join("nested")).unwrap();
     std::fs::write(root.join("nested/b.txt"), "local\n").unwrap();
-    let root_text = root.to_string_lossy().into_owned();
+    let root_text = wire_path(&root);
     let mut runtime = runtime();
     runtime.snapshot.navigator.workspaces = vec![workspace(
         "workspace:local",
@@ -1206,7 +1222,7 @@ fn a_slow_local_read_blocks_nothing_and_a_reveal_moves_only_when_it_lands() {
         runtime.snapshot.editor.document.is_some()
     });
     let runtime = shared.lock().unwrap();
-    let file_text = file.to_string_lossy().into_owned();
+    let file_text = wire_path(&file);
     assert!(runtime.snapshot.ui_state.explorer_shown);
     assert_eq!(
         runtime.snapshot.ui_state.selected_path.as_deref(),
@@ -1217,7 +1233,7 @@ fn a_slow_local_read_blocks_nothing_and_a_reveal_moves_only_when_it_lands() {
             .snapshot
             .ui_state
             .expanded_paths
-            .contains(&root.join("nested").to_string_lossy().into_owned())
+            .contains(&wire_path(&root.join("nested")))
     );
     let document = runtime.snapshot.editor.document.as_ref().unwrap();
     assert_eq!(document.contents_utf8.as_deref(), Some("local\n"));
@@ -1302,7 +1318,7 @@ fn a_device_file_tab_joins_the_device_strip_and_survives_session_syncs() {
 fn a_device_explorer_change_runs_on_its_host_and_the_open_tab_follows_it() {
     let f = Fixture::new();
     f.open_and_wait("a.txt");
-    let root = f.root.to_string_lossy().into_owned();
+    let root = wire_path(&f.root);
 
     f.dispatch(
         "file_create",
@@ -1374,7 +1390,7 @@ fn a_device_folder_replaced_after_it_was_listed_takes_no_change_or_open() {
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("a.txt"), "first").unwrap();
     let device = FakeDevice::new();
-    let root_text = root.to_string_lossy().into_owned();
+    let root_text = wire_path(&root);
     crate::node_access::list_folder(device.as_ref(), &root_text, "").unwrap();
 
     std::fs::rename(&root, dir.path().join("moved")).unwrap();
@@ -1385,29 +1401,18 @@ fn a_device_folder_replaced_after_it_was_listed_takes_no_change_or_open() {
         path: root_text.clone(),
         identity: None,
     };
-    let rename = files::ExplorerOperation::rename(
-        &root_text,
-        &root.join("a.txt").to_string_lossy(),
-        "b.txt",
-    )
-    .unwrap();
+    let rename =
+        files::ExplorerOperation::rename(&root_text, &wire_path(&root.join("a.txt")), "b.txt")
+            .unwrap();
     assert!(files::apply_explorer_operation(device.as_ref(), &place, &rename).is_err());
     assert!(root.join("a.txt").is_file(), "the new folder is untouched");
 
-    let refused = files::open_document(
-        device.as_ref(),
-        &place,
-        &root.join("a.txt").to_string_lossy(),
-    );
+    let refused = files::open_document(device.as_ref(), &place, &wire_path(&root.join("a.txt")));
     assert!(refused.is_err());
     // The refused open unpinned the root; the operator's next open adopts
     // the folder now at that path.
-    let (document, _) = files::open_document(
-        device.as_ref(),
-        &place,
-        &root.join("a.txt").to_string_lossy(),
-    )
-    .unwrap();
+    let (document, _) =
+        files::open_document(device.as_ref(), &place, &wire_path(&root.join("a.txt"))).unwrap();
     assert_eq!(document.contents_utf8.as_deref(), Some("second"));
 }
 
@@ -1491,7 +1496,7 @@ fn a_device_checkouts_history_comes_from_its_helper_and_stays_with_its_device() 
 
     let local_id = "workspace:local-same-path";
     let local_checkout = "checkout:local-same-path";
-    let path = f.root.to_string_lossy().into_owned();
+    let path = wire_path(&f.root);
     runtime.snapshot.navigator.workspaces.push(workspace(
         local_id,
         "Local",
@@ -1669,7 +1674,7 @@ fn helper_ready(runtime: &mut Runtime, device: &Arc<FakeDevice>) {
 #[test]
 fn a_device_workspaces_displays_wait_for_its_helper_after_a_restart() {
     let f = Fixture::new();
-    let root = f.root.to_string_lossy().into_owned();
+    let root = wire_path(&f.root);
     let views_dir = f.runtime_dir("hide-document-views-");
     let file_display;
     {
@@ -1825,7 +1830,7 @@ fn a_quit_mid_restore_keeps_the_stored_layout_byte_for_byte() {
     // The last session: a.txt's diff and a preview of b.txt in one area,
     // and a.txt in the area beside it, which was in use.
     let mut views = crate::workspace_views::WorkspaceViews::default();
-    let entry = views.entry(DEVICE, &f.root.to_string_lossy());
+    let entry = views.entry(DEVICE, &wire_path(&f.root));
     entry.show_tray(crate::workspace_views::PENDING_TRAY);
     let layout = &mut entry
         .tray_entry(crate::workspace_views::PENDING_TRAY)
@@ -1912,7 +1917,7 @@ fn a_preview_open_landing_right_after_its_restore_read_replaces_that_preview() {
     let file = views_dir.join("workspace-views.json");
     let mut views = crate::workspace_views::WorkspaceViews::default();
     let layout = &mut views
-        .entry(DEVICE, &f.root.to_string_lossy())
+        .entry(DEVICE, &wire_path(&f.root))
         .tray_entry(crate::workspace_views::PENDING_TRAY)
         .layout;
     let restored = layout.new_display(&f.path("b.txt"), DisplayKind::File, None, true);
@@ -2060,7 +2065,7 @@ fn a_gui_file_read_opens_file_views_when_its_document_lands() {
 fn a_gui_file_read_cannot_recreate_its_closed_agent_tab() {
     let f = Fixture::new();
     let views_dir = f.runtime_dir("hide-gui-closed-read-");
-    let key = (DEVICE.to_owned(), f.root.to_string_lossy().into_owned());
+    let key = (DEVICE.to_owned(), wire_path(&f.root));
     {
         let mut runtime = f.shared.lock().unwrap();
         studio_connecting(&mut runtime);
@@ -2099,10 +2104,7 @@ fn a_gui_file_read_cannot_recreate_its_closed_agent_tab() {
             .reconcile_agent_topology(&key, &[("tab-b".to_owned(), false)])
             .unwrap();
         runtime.sync_workspace_view();
-        runtime.prune_view_callers(
-            &(DEVICE.to_owned(), f.root.to_string_lossy().into_owned()),
-            &["tab-b"],
-        );
+        runtime.prune_view_callers(&(DEVICE.to_owned(), wire_path(&f.root)), &["tab-b"]);
         runtime.sync_workspace_view();
         runtime.snapshot.workspace_view.clone()
     };
@@ -2157,10 +2159,7 @@ fn a_coalesced_gui_read_serves_each_live_requesting_tab() {
             runtime.snapshot.navigator.workspaces[0].checkouts[0]
                 .tabs
                 .retain(|tab| tab.id.as_deref() != Some("tab-a"));
-            runtime.prune_view_callers(
-                &(DEVICE.to_owned(), f.root.to_string_lossy().into_owned()),
-                &["tab-b"],
-            );
+            runtime.prune_view_callers(&(DEVICE.to_owned(), wire_path(&f.root)), &["tab-b"]);
         }
         f.device.release_read("a.txt");
         f.wait("the shared read completion", |runtime| {
@@ -2302,7 +2301,7 @@ fn a_coalesced_gui_read_cannot_replace_closed_new_tabs() {
     }
     f.wait("the held node read", |_| f.device.waiting() > 0);
     for id in ids {
-        f.dispatch("view_layout", serde_json::json!({"workspace": {"device_id": DEVICE, "path": f.root.to_string_lossy()}, "action": "close", "display_id": id}));
+        f.dispatch("view_layout", serde_json::json!({"workspace": {"device_id": DEVICE, "path": wire_path(&f.root)}, "action": "close", "display_id": id}));
     }
     f.device.release_read("a.txt");
     f.wait("the refused GUI completion", |runtime| {
@@ -2371,7 +2370,7 @@ fn a_coalesced_gui_read_refuses_a_destination_past_the_views_cap() {
                 );
             }
         }
-        f.dispatch("view_layout", serde_json::json!({"workspace": {"device_id": DEVICE, "path": f.root.to_string_lossy()}, "action": "close", "display_id": id}));
+        f.dispatch("view_layout", serde_json::json!({"workspace": {"device_id": DEVICE, "path": wire_path(&f.root)}, "action": "close", "display_id": id}));
     }
     f.device.release_read("a.txt");
     f.wait("the bounded read completion", |runtime| {
@@ -2446,7 +2445,7 @@ fn a_gui_read_survives_another_tabs_clean_buffer_retirement() {
         };
         area.active.clone().unwrap()
     };
-    f.dispatch("view_layout", serde_json::json!({"workspace": {"device_id": DEVICE, "path": f.root.to_string_lossy()}, "action": "close", "display_id": id}));
+    f.dispatch("view_layout", serde_json::json!({"workspace": {"device_id": DEVICE, "path": wire_path(&f.root)}, "action": "close", "display_id": id}));
     f.device.release_read("a.txt");
     f.wait("the original GUI read completion", |runtime| {
         runtime.snapshot.editor.opening.is_empty()
@@ -2471,7 +2470,7 @@ fn a_gui_read_survives_another_tabs_clean_buffer_retirement() {
 #[test]
 fn the_same_path_on_two_devices_is_two_documents_in_two_views() {
     let f = Fixture::new();
-    let path = f.root.to_string_lossy().into_owned();
+    let path = wire_path(&f.root);
     let (local_id, local_checkout) = ("workspace:local-same-path", "checkout:local-same-path");
     let views_dir = f.runtime_dir("hide-document-views-");
     {
@@ -2484,9 +2483,8 @@ fn the_same_path_on_two_devices_is_two_documents_in_two_views() {
             &path,
             vec![checkout(local_id, local_checkout, &path, None)],
         ));
-        let opened = std::fs::File::open(&f.root).unwrap();
         runtime.set_file_roots(crate::files::FileRoots::from_identities(
-            hide_node::hold_roots(vec![(f.root.clone(), opened)]).1,
+            hide_node::hold_roots(vec![super::workspace_view::opened_root(f.root.clone())]).1,
         ));
         runtime.workspace_views =
             Some(WorkspaceViewStore::open(views_dir.join("views.json"), Default::default()).0);
@@ -2564,7 +2562,7 @@ fn the_same_path_on_two_devices_is_two_documents_in_two_views() {
 #[test]
 fn a_retried_view_shows_opening_while_its_read_is_in_flight() {
     let f = Fixture::new();
-    let root = f.root.to_string_lossy().into_owned();
+    let root = wire_path(&f.root);
     let views_dir = f.runtime_dir("hide-document-views-");
     let file = views_dir.join("workspace-views.json");
     let mut views = crate::workspace_views::WorkspaceViews::default();
@@ -2645,7 +2643,7 @@ impl Fixture {
     }
 
     fn root_text(&self) -> String {
-        self.root.to_string_lossy().into_owned()
+        wire_path(&self.root)
     }
 
     fn diagnostics(&self, kind: &str) -> usize {
@@ -2761,7 +2759,7 @@ fn a_drop_is_written_from_its_staged_files_under_free_names() {
         serde_json::json!({
             "destination": f.root_text(),
             "items": [
-                {"path": "a.txt", "directory": false, "staged": staged.to_string_lossy()},
+                {"path": "a.txt", "directory": false, "staged": wire_path(&staged)},
                 {"path": "dir", "directory": true},
             ],
         }),
@@ -3045,7 +3043,7 @@ fn a_named_desk_open_of_a_file_still_being_read_gets_its_receipt_when_the_read_l
         runtime.start_test_desk();
         runtime
     });
-    let key = (DEVICE.to_owned(), f.root.to_string_lossy().into_owned());
+    let key = (DEVICE.to_owned(), wire_path(&f.root));
     let path = f.path("a.txt");
     let view = {
         let mut runtime = f.shared.lock().unwrap();

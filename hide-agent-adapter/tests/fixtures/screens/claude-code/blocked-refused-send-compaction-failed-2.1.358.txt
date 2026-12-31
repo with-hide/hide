@@ -1,0 +1,36 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /tmp/example/work
+
+
+❯ CMD:midfail
+
+  Ran 2 shell commands
+  ⎿  Prompt is too long · automatic compaction failed: summarization produced empty response · /clear to start
+     fresh
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                           auto-compact next
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Once fixed, send a message
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
