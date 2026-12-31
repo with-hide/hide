@@ -389,9 +389,11 @@ struct Stream {
     /// The other end's bytes for the socket; dropped when the stream closes,
     /// which lets its writer finish.
     queue: Option<mpsc::SyncSender<Vec<u8>>>,
-    /// The socket, shut both ways when the stream is aborted; none until it
-    /// is connected.
-    socket: Option<TcpStream>,
+    /// The socket its reader and its writer use, shut both ways when the
+    /// stream is aborted; none until it is connected. One handle shared, not
+    /// clones of it: an abort through a clone can miss
+    /// (`hide_platform::sockets::abort`).
+    socket: Option<Arc<TcpStream>>,
     closed: bool,
     /// Set when the stream is aborted (the other end's close, a failed
     /// write, an overflow, the connection's end): its reader stops sending,
@@ -562,18 +564,16 @@ impl Shared {
     /// stream closed meanwhile shuts the socket instead.
     fn attach(self: &Arc<Self>, id: u32, socket: TcpStream, queued: mpsc::Receiver<Vec<u8>>) {
         let _ = socket.set_write_timeout(Some(WRITE_WITHIN));
-        let handles = socket
-            .try_clone()
-            .and_then(|reading| socket.try_clone().map(|held| (reading, held)));
-        let (reading, cancel) = {
+        let socket = Arc::new(socket);
+        let cancel = {
             let mut streams = lock(&self.streams);
-            match (streams.get_mut(&id), handles) {
-                (Some(stream), Ok((reading, held))) if !stream.closed => {
-                    stream.socket = Some(held);
+            match streams.get_mut(&id) {
+                Some(stream) if !stream.closed => {
+                    stream.socket = Some(Arc::clone(&socket));
                     stream.running += 2;
-                    (reading, Arc::clone(&stream.cancel))
+                    Arc::clone(&stream.cancel)
                 }
-                (stream, _) => {
+                stream => {
                     hide_platform::sockets::abort(&socket);
                     if let Some(stream) = stream {
                         shut(stream, true);
@@ -586,9 +586,10 @@ impl Shared {
             }
         };
         let shared = Arc::clone(self);
+        let reading = Arc::clone(&socket);
         let reader = std::thread::Builder::new()
             .name("link-mux-read".to_owned())
-            .spawn(move || shared.read_stream(id, reading, &cancel));
+            .spawn(move || shared.read_stream(id, &reading, &cancel));
         if reader.is_err() {
             self.abort(id);
             self.finished(id);
@@ -596,7 +597,7 @@ impl Shared {
         let shared = Arc::clone(self);
         let writer = std::thread::Builder::new()
             .name("link-mux-write".to_owned())
-            .spawn(move || shared.write_stream(id, socket, queued));
+            .spawn(move || shared.write_stream(id, &socket, queued));
         if writer.is_err() {
             self.abort(id);
             self.finished(id);
@@ -606,7 +607,7 @@ impl Shared {
     /// The socket's bytes to the other end, then a close in order after
     /// them, until the stream is cancelled; a close that could not wait its
     /// turn goes ahead of data instead.
-    fn read_stream(&self, id: u32, mut socket: TcpStream, cancel: &AtomicBool) {
+    fn read_stream(&self, id: u32, mut socket: &TcpStream, cancel: &AtomicBool) {
         let mut buffer = vec![0_u8; MAX_FRAME];
         loop {
             match socket.read(&mut buffer) {
@@ -629,7 +630,7 @@ impl Shared {
     /// write fails or waits past [`WRITE_WITHIN`], which aborts it. A
     /// stream that closed once its writer wrote all it was given ends
     /// normally: its reader is not cancelled.
-    fn write_stream(&self, id: u32, mut socket: TcpStream, queued: mpsc::Receiver<Vec<u8>>) {
+    fn write_stream(&self, id: u32, mut socket: &TcpStream, queued: mpsc::Receiver<Vec<u8>>) {
         let mut failed = false;
         while let Ok(bytes) = queued.recv() {
             if socket.write_all(&bytes).is_err() {
@@ -639,7 +640,7 @@ impl Shared {
         }
         drop(queued);
         // Ends the stream's reader too, which shares the socket.
-        hide_platform::sockets::abort(&socket);
+        hide_platform::sockets::abort(socket);
         if failed {
             self.abort(id);
         } else {

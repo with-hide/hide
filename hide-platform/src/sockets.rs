@@ -10,11 +10,16 @@
 
 use std::net::{Shutdown, TcpStream};
 
-/// Ends `socket` both ways, through whichever handle on it (a `try_clone`
-/// shares the stream): a read blocked on it returns an end or an error, a
+/// Ends `socket` both ways: a read blocked on it returns an end or an error, a
 /// write blocked on it fails, and so does every later one. Its peer reads the
 /// end after the bytes already sent. A socket that already ended is left as it
 /// is.
+///
+/// Threads that end one another's calls share the handle the stream was
+/// connected with (an `Arc`), not a `try_clone` of it: on Windows a clone made
+/// right after `connect_timeout` can answer for ever that the stream is not
+/// connected (rust-lang/rust#163997), and then only the calls blocked at this
+/// moment end, not a later one.
 pub fn abort(socket: &TcpStream) {
     // The stream is shut before anything is woken, so a call that was about
     // to block fails at once instead of sleeping past the wake.
