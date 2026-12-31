@@ -334,7 +334,6 @@ impl LabelWorker {
         if self.read_in_flight == Some(Unit::Thread(number)) {
             self.read_in_flight = None;
         }
-        let asks = self.asks();
         let Some(thread) = self
             .threads
             .get_mut(&number)
@@ -457,14 +456,14 @@ impl LabelWorker {
             record.line.clear();
             record.end = None;
         }
-        self.record_thread(number, &transcript, asks);
+        self.record_thread(number, &transcript);
         changed | self.decide(&Unit::Thread(number), now)
     }
 
     /// Writes what the read found to the record: the thread's requests and
     /// letters (D-04), its title before Hide AI named it, and its bot and
     /// places (D-09, D-11).
-    fn record_thread(&self, number: u64, transcript: &ThreadTranscript, asks: bool) {
+    fn record_thread(&self, number: u64, transcript: &ThreadTranscript) {
         let Some(client) = client_in(&self.ledger) else {
             return;
         };
@@ -491,7 +490,7 @@ impl LabelWorker {
             .iter()
             .filter(|request| {
                 request.letter_from.is_none()
-                    && (!asks || request.at_unix_ms < self.summaries_on_since)
+                    && (!self.summaries || request.at_unix_ms < self.summaries_on_since)
             })
             .map(|request| request.offset)
             .collect();

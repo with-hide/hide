@@ -8366,13 +8366,16 @@ fn what_is_typed_into_a_running_turn_takes_no_answer_from_the_request() {
     }
 }
 
-/// A turn that ends while Hide AI cannot be asked is judged once it can, and
-/// the question it ended on is in the session's record as any other is.
+/// A turn that ends while Hide AI cannot be asked is judged once it can, with
+/// one call, and the question it ended on is in the session's record as any
+/// other is: whether the call was refused or none was made, as in a pause at
+/// the usage limit.
 #[test]
 fn an_end_judged_once_hide_ai_is_back_is_in_the_sessions_record() {
     use crate::links::ledger::{LedgerAnswer, LedgerCall};
     let question = "A와 B 중 어느 쪽으로 할까요?";
-    for outage in [false, true] {
+    for (refused, paused) in [(false, false), (true, false), (false, true)] {
+        let away = format!("refused: {refused}, paused: {paused}");
         let limits = Arc::new(hide_ai::UsageLimits::new());
         let used = |percent| {
             let reading = hide_ai::UsageReading {
@@ -8385,7 +8388,7 @@ fn an_end_judged_once_hide_ai_is_back_is_in_the_sessions_record() {
                 &std::collections::BTreeMap::from([(item, reading)]),
             );
         };
-        used(if outage { 95.0 } else { 0.0 });
+        used(if refused { 95.0 } else { 0.0 });
         let harness = Harness::with_usage_gate(Some(Arc::clone(&limits)));
         harness.respond(json!({
             "goal": "배포 방법 결정 작업", "goal_update": "replace", "line": question,
@@ -8402,14 +8405,24 @@ fn an_end_judged_once_hide_ai_is_back_is_in_the_sessions_record() {
             harness.counting_source(),
             Arc::new(Mutex::new(Some(client.clone()))),
         );
-        let path = later_session(
-            &harness,
+        // Asked once there is a record to write, and before Hide AI is back.
+        let path = harness.session(
+            "a",
+            "native-a",
             &[("user", "배포 방법을 정해줘"), ("assistant", question)],
         );
+        let at = client.ledger_started_at().unwrap() as i64;
+        let at = jiff::Timestamp::from_millisecond(at).unwrap().to_string();
+        let dated = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("2026-10-01T00:00:00Z", &at)
+            .replace("2026-10-01T00:00:01Z", &at);
+        std::fs::write(&path, dated).unwrap();
         let rests = agent(&path, "idle", 3);
-        observe(&mut worker, &rests);
         let mut now = Instant::now();
-        if outage {
+        worker.set_paused(paused, now);
+        observe(&mut worker, &rests);
+        if refused {
             let deadline = now + Duration::from_secs(20);
             loop {
                 let (_, logged) = crate::diagnostics::capture(|| {
@@ -8418,8 +8431,8 @@ fn an_end_judged_once_hide_ai_is_back_is_in_the_sessions_record() {
                     worker.drain(now, unix_now_ms());
                     worker.tick(now);
                 });
-                let refused = "analysis.provider_unavailable";
-                if logged.iter().any(|entry| entry["kind"] == refused) {
+                let unavailable = "analysis.provider_unavailable";
+                if logged.iter().any(|entry| entry["kind"] == unavailable) {
                     break;
                 }
                 assert!(Instant::now() < deadline, "the call was not refused");
@@ -8427,12 +8440,13 @@ fn an_end_judged_once_hide_ai_is_back_is_in_the_sessions_record() {
             used(0.0);
             now += Duration::from_secs(600);
         }
+        if paused {
+            settle(&mut worker, &woken);
+            worker.set_paused(false, now);
+        }
         let deadline = Instant::now() + Duration::from_secs(20);
         while shown(&worker, &rests).is_none_or(|label| !label.question) {
-            assert!(
-                Instant::now() < deadline,
-                "the end was not judged: {outage}"
-            );
+            assert!(Instant::now() < deadline, "the end was not judged: {away}");
             let _ = woken.recv_timeout(Duration::from_millis(50));
             now += Duration::from_millis(500);
             worker.drain(now, unix_now_ms());
@@ -8451,6 +8465,7 @@ fn an_end_judged_once_hide_ai_is_back_is_in_the_sessions_record() {
             }
             let _ = woken.recv_timeout(Duration::from_millis(50));
         };
-        assert_eq!(asks, [question], "Hide AI was away: {outage}");
+        assert_eq!(asks, [question], "{away}");
+        assert_eq!(harness.backend.calls(), 1, "{away}");
     }
 }
