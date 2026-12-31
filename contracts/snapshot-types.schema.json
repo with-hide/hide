@@ -40539,7 +40539,7 @@
             "letter_kind",
             "reply_to"
           ],
-          "description": "`hide letter send <to>`: a letter, with its body when it was written\non the command line, its `--kind` as typed (`request`, `report`,\n`progress`, `block`; `letter_kind`, since `kind` names the part),\nand the letter it answers (`--reply-to`). `hide letter reply <id>` is\na letter of kind `reply` to `<id>`: it names no addressee (`to` is none).\nThe reply's intent identifies its retained envelope in the ledger\n(`address_replies` in hide-core) until the addressee is known. The intent\nstays in the core and never reaches a screen. The answer either call printed names the\nagent the letter went to (`letter_addressee`), which takes the place\nof the word the command was given, a pane id or a name alike."
+          "description": "`hide letter send <to>`: a letter, with its body, the one written on\nthe command line or else the one its answer printed (`letter_body`),\nits `--kind` as typed (`request`, `report`, `progress`, `block`;\n`letter_kind`, since `kind` names the part), and the letter it\nanswers (`--reply-to`). `hide letter reply <id>` is\na letter of kind `reply` to `<id>`: it names no addressee (`to` is none).\nThe reply's intent identifies its retained envelope in the ledger\n(`address_replies` in hide-core) until the addressee is known. The intent\nstays in the core and never reaches a screen. The answer either call printed names the\nagent the letter went to (`letter_addressee`), which takes the place\nof the word the command was given, a pane id or a name alike."
         },
         {
           "type": "object",

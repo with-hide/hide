@@ -22,10 +22,11 @@ pub enum HideCall {
         intent: Option<String>,
         agent_id: Option<String>,
     },
-    /// `hide letter send <to>`: a letter, with its body when it was written
-    /// on the command line, else the one its answer printed (`letter_body`), its `--kind` as typed (`request`, `report`,
-    /// `progress`, `block`; `letter_kind`, since `kind` names the part),
-    /// and the letter it answers (`--reply-to`). `hide letter reply <id>` is
+    /// `hide letter send <to>`: a letter, with its body, the one written on
+    /// the command line or else the one its answer printed (`letter_body`),
+    /// its `--kind` as typed (`request`, `report`, `progress`, `block`;
+    /// `letter_kind`, since `kind` names the part), and the letter it
+    /// answers (`--reply-to`). `hide letter reply <id>` is
     /// a letter of kind `reply` to `<id>`: it names no addressee (`to` is none).
     /// The reply's intent identifies its retained envelope in the ledger
     /// (`address_replies` in hide-core) until the addressee is known. The intent
