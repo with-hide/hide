@@ -22,7 +22,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
+use hide_platform::power::Awake;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
@@ -51,6 +53,12 @@ mod waits;
 pub(crate) const AUTOMATION_ROLE: &str = "automation";
 /// A gap between two ticks past this means the machine slept (D-15).
 const SLEEP_GAP_MS: u64 = 60_000;
+/// A machine awake for nobody runs its automations once it has been up this
+/// long: only that tells one that stays up, a Mac kept from sleep with its
+/// lid closed or a PC the network woke, from one up for a moment mid-sleep,
+/// which the system marks the same. Such a moment was 4 s at the median and
+/// 99 s at the longest, of 172 a Mac made in five days.
+const UNATTENDED_UP: Duration = Duration::from_secs(3 * 60);
 /// Runs are followed at most this often; a tick between is a comparison.
 const DRIVE_INTERVAL_MS: u64 = 1_000;
 /// How long an attempt may take to show its agent's row, a folder its
@@ -164,15 +172,15 @@ impl Default for StartWork {
     }
 }
 
-/// Whether this machine is awake for its user
-/// (`hide_platform::power::awake_for_user`); a test hands in its own.
-pub(crate) type Awake = Box<dyn Fn() -> std::io::Result<bool> + Send + Sync>;
+/// How this machine is awake (`hide_platform::power::awake`); a test hands in
+/// its own.
+pub(crate) type ReadAwake = Box<dyn Fn() -> std::io::Result<Awake> + Send + Sync>;
 
-struct AwakeRead(Awake);
+struct AwakeRead(ReadAwake);
 
 impl Default for AwakeRead {
     fn default() -> Self {
-        Self(Box::new(hide_platform::power::awake_for_user))
+        Self(Box::new(hide_platform::power::awake))
     }
 }
 
@@ -472,7 +480,7 @@ impl Runtime {
 
     /// What a test says of the machine being awake, which no test can move.
     #[cfg(test)]
-    pub(super) fn set_automation_awake(&mut self, awake: Awake) {
+    pub(super) fn set_automation_awake(&mut self, awake: ReadAwake) {
         self.automations.awake = AwakeRead(awake);
     }
 
@@ -672,13 +680,15 @@ impl Runtime {
         changed
     }
 
-    /// Whether the machine is awake for its user; one that cannot say runs
-    /// its automations. The log says each time the clock stops or goes on.
+    /// Whether the machine is awake for its user, or stays up for nobody
+    /// (`UNATTENDED_UP`); one that cannot say runs its automations. The log
+    /// says each time the clock stops or goes on.
     fn awake_for_automations(&mut self) -> bool {
         let read = (self.automations.awake.0)();
         let clock = match &read {
-            Ok(true) => "awake",
-            Ok(false) => "asleep",
+            Ok(Awake::ForUser) => "awake",
+            Ok(Awake::Unattended { up }) if *up >= UNATTENDED_UP => "unattended",
+            Ok(Awake::Unattended { .. }) => "asleep",
             Err(_) => "unread",
         };
         if std::mem::replace(&mut self.automations.clock, clock) != clock {
@@ -687,7 +697,7 @@ impl Runtime {
                 "message": read.as_ref().err().map(ToString::to_string),
             }));
         }
-        read.unwrap_or(true)
+        clock != "asleep"
     }
 
     /// The panes of the runs a window shows in the automation screen: on

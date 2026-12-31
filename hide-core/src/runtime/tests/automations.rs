@@ -19,6 +19,7 @@ use crate::engine::fake::FakeEngine;
 use crate::runtime::automations::{AUTOMATION_ROLE, Start};
 use crate::sidebar::SessionAgentPayload;
 use hide_node_link::panes::HookTurn;
+use hide_platform::power::Awake;
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 
@@ -774,6 +775,26 @@ impl Harness {
         added["id"].as_str().unwrap().to_owned()
     }
 
+    /// An automation in the repository that runs daily, not started now.
+    fn daily(&self) -> String {
+        let added = self
+            .call(json!({
+                "call": "add", "name": "Issues", "task": "Sort the new issues",
+                "schedule": {"kind": "daily", "time": later()}, "agent": {"kind": "claude"},
+                "folder": REPO,
+            }))
+            .unwrap();
+        added["id"].as_str().unwrap().to_owned()
+    }
+
+    /// The machine is awake as `how` says from now on.
+    fn awake(&self, how: Awake) {
+        self.runtime
+            .lock()
+            .unwrap()
+            .set_automation_awake(Box::new(move || Ok(how)));
+    }
+
     /// One tick `seconds` after the last, and every worker it started done.
     /// The core reads the real clock for what a call or a worker's answer
     /// schedules, so the tick is never before it: a test that waits out a
@@ -969,6 +990,13 @@ impl Harness {
             }
         }
         runtime.publish_delivery(Arc::new(ledger), false);
+    }
+}
+
+/// Awake for nobody, `seconds` after the machine last slept.
+fn unattended(seconds: u64) -> Awake {
+    Awake::Unattended {
+        up: Duration::from_secs(seconds),
     }
 }
 
@@ -1501,34 +1529,19 @@ fn an_ended_turn_is_judged_once_its_session_is_read() {
 fn a_time_due_in_a_moment_awake_mid_sleep_waits_for_the_users_wake() {
     let state = tempfile::tempdir().unwrap();
     let mut harness = Harness::new(&state);
-    let awake = Arc::new(AtomicBool::new(true));
-    let read = Arc::clone(&awake);
-    harness
-        .runtime
-        .lock()
-        .unwrap()
-        .set_automation_awake(Box::new(move || Ok(read.load(Ordering::SeqCst))));
-    let id = harness
-        .call(json!({
-            "call": "add", "name": "Issues", "task": "Sort the new issues",
-            "schedule": {"kind": "daily", "time": later()}, "agent": {"kind": "claude"},
-            "folder": REPO,
-        }))
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let id = harness.daily();
     harness.tick(1);
 
+    // Each look falls in a wake of its own, the longest a Mac made.
     harness.next_time_in_a_moment(&id);
-    awake.store(false, Ordering::SeqCst);
-    harness.tick(3600);
-    harness.tick(1);
-    harness.tick(1200);
+    for (asleep, up) in [(3600, 1), (1, 2), (1200, 99)] {
+        harness.awake(unattended(up));
+        harness.tick(asleep);
+    }
     assert!(harness.asked().is_empty());
     assert!(harness.records(&id).is_empty());
 
-    awake.store(true, Ordering::SeqCst);
+    harness.awake(Awake::ForUser);
     harness.tick(2);
     assert_eq!(harness.asked(), [intent(&id, 1, 1)]);
     let records = harness.records(&id);
@@ -1537,6 +1550,40 @@ fn a_time_due_in_a_moment_awake_mid_sleep_waits_for_the_users_wake() {
         (&records[0]["trigger"], &records[1]["reason"]),
         (&json!("missed"), &json!("asleep"))
     );
+}
+
+/// A machine that stays up with nobody there, a Mac kept from sleep with its
+/// lid closed or a PC the network or a timer woke, runs its automations: a
+/// time that came as it woke runs once, late, when it has been up longer than
+/// any wake of a moment, and the next one runs at its time.
+#[test]
+fn a_machine_that_stays_up_for_nobody_runs_its_automations() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.daily();
+    harness.tick(1);
+
+    harness.next_time_in_a_moment(&id);
+    for (later, up) in [(3600, 1), (178, 179)] {
+        harness.awake(unattended(up));
+        harness.tick(later);
+        assert!(harness.asked().is_empty(), "up {up} s");
+    }
+    harness.awake(unattended(180));
+    harness.tick(1);
+    assert_eq!(harness.asked(), [intent(&id, 1, 1)]);
+    assert_eq!(harness.records(&id)[0]["trigger"], "missed");
+
+    let pane = pane_of(&intent(&id, 1, 1));
+    for turn in [HookTurn::Working, HookTurn::Done] {
+        harness.report(&pane, turn, |_| {}, |_| {});
+        harness.tick(1);
+    }
+    harness.next_time_in_a_moment(&id);
+    harness.awake(unattended(3600));
+    harness.tick(1);
+    assert_eq!(harness.asked(), [intent(&id, 1, 1), intent(&id, 2, 1)]);
+    assert_eq!(harness.records(&id)[0]["trigger"], "scheduled");
 }
 
 /// A machine that cannot say whether it is awake for its user runs its
