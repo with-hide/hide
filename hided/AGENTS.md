@@ -22,6 +22,7 @@ Do not copy those contracts here.
 | An agent family | `--kind <kind>` | `--agent`, retired on `skill` and `mcp` `on`/`off` |
 | The operator's sidebar group a new agent's tab goes in, by its name | `--group <name>` on `agent spawn`, made when missing | `--tab-group`; `--beside`, which gives the agent no tab of its own |
 | The text an agent starts with | `--brief <text>` | `--task`, retired on `automation add` and `edit` |
+| A text given in a file, for the option that takes it on the line | that option with `-file`: `--brief-file <path>`, `--body-file <path>` on `letter send` and `reply` | `--file`, which names a plan document or a file a post carries; standard input, which Windows PowerShell 5.1 hands on without its Korean |
 | A message one agent sends another, kept with its answer | topic `letter` (`hide letter send\|reply\|show\|cancel\|ack`) | `request`, which names a letter's kind (`--kind request`) and the verb of `device request` and `bot request`; the topic word `request` is the letters' retired spelling |
 | The checkout a pane works in | topic `checkout` (`show`, `purpose`, `remove`) | `workspace`, the engine's word, which only a program's own command keeps (`workspace bootstrap`) |
 | The project a command works in | `--repo <path>`, cleared by `--no-repo` | `--folder` and `--own-folder`, retired on `automation add` and `edit` |

@@ -96,7 +96,13 @@ hide watch stop watch-2
 hide letter send parent-name --kind progress --intent task-plan-1 --body 'Plan: core first, then web.'
 hide letter send parent-name --kind report --intent task-complete-1 --body 'The check passed.'
 hide letter send child-name --intent task-stop-1 --body 'Stop and report what you have.' --force
+hide letter send parent-name --kind report --intent task-complete-2 --body-file /tmp/report.md
 ```
+
+`--body-file <path>` on `send` and `reply` takes the text from a UTF-8 file in the caller's account in place of `--body`, as `hide agent spawn --brief-file` takes a brief, so quotes and line breaks go whole through every shell.
+Windows PowerShell 5.1 starts a program without the double quotes of its arguments, so there a `--body` with quotes loses them or is refused for a stray word, and `hide guide letters` tells agents to use a file.
+The file is read as the text it is in the forms a shell there writes it, UTF-8 with or without a byte order mark and UTF-16 with one, its line ends as LF and the line end it closes with left out; a file in another code page is refused, naming `Set-Content -Encoding utf8` (`hided/src/text_file.rs`, which reads the plan, report and brief files too).
+`web/e2e/letter-file.spec.ts` sends one from each system's own shell.
 
 `hide letter` was spelled with the topic word `request` until the command line's one-name-per-thing pass; that spelling (`request send`, `reply`, `show`, `cancel` and `ack` after `hide`) still runs as the same command for good, because session files, an operator's edited skills and calling tools keep it, and the contract keeps those entries marked `retired_for` ([The contract a calling tool checks](#the-contract-a-calling-tool-checks)).
 `request` stays a letter's kind (`--kind request`), the verb of `hide device request` and a guidance-only spelling of `hide bot request`.
