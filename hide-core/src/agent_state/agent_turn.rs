@@ -2241,7 +2241,6 @@ mod tests {
             (TurnPhase::Resting, 9_500),
             "answered while Hide was away"
         );
-        let mut starts = Turns::default();
         // While the read is still to come, `seen` says what shows the agent
         // went on: its screen, its hook, or a rest the engine counts anew.
         for seen in ["screen", "hook", "rest"] {
