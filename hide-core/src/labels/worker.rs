@@ -4271,23 +4271,6 @@ impl LabelWorker {
                     self.log_failure(&unit, "analysis.retried", &failure.detail());
                     return cleared;
                 }
-                // Only a turn the session's own work began is recorded as
-                // unjudged when its judgment fails: a watch alert or a reply
-                // leaves no mark (B4, D-09).
-                if outcome.ends_turn()
-                    && outcome.work_author
-                    && let Some(session) = outcome.ledger_session.clone()
-                    && let Some(offset) = outcome.offset
-                    && let Some(client) = client_in(&self.ledger)
-                    && let Err(code) = client.ledger(LedgerUpdate::Unjudged {
-                        session,
-                        offsets: vec![offset],
-                    })
-                {
-                    crate::diagnostic!(
-                        json!({"component":"labels","kind":"ledger.enqueue_failed","pane_id":pane_id,"code":code})
-                    );
-                }
                 match failure.retry_after() {
                     Some(wait) => {
                         let record = record_of(&mut self.records, &mut self.thread_records, &unit)
@@ -4307,6 +4290,25 @@ impl LabelWorker {
                         outcome.settle(record);
                         cleared |= record.finalize_notice().is_some();
                         self.dirty = true;
+                        // Only a turn the session's own work began is recorded
+                        // as unjudged when its judgment fails: a watch alert or
+                        // a reply leaves no mark (B4, D-09). An end asked about
+                        // again later is not unjudged yet: the record takes no
+                        // judgment after that mark.
+                        if outcome.ends_turn()
+                            && outcome.work_author
+                            && let Some(session) = outcome.ledger_session.clone()
+                            && let Some(offset) = outcome.offset
+                            && let Some(client) = client_in(&self.ledger)
+                            && let Err(code) = client.ledger(LedgerUpdate::Unjudged {
+                                session,
+                                offsets: vec![offset],
+                            })
+                        {
+                            crate::diagnostic!(
+                                json!({"component":"labels","kind":"ledger.enqueue_failed","pane_id":pane_id,"code":code})
+                            );
+                        }
                         self.log_failure(&unit, "analysis.abandoned", &failure.detail());
                     }
                 }
