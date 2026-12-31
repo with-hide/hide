@@ -3899,10 +3899,14 @@ fn daemon_binary() -> Result<std::path::PathBuf, String> {
 }
 
 /// The `hided` beside this CLI, told what this CLI decided; it reads the rest
-/// of its configuration from the environment it inherits.
+/// of its configuration from the environment it inherits. The state folder is
+/// told whole: one named from this command's folder would be another from the
+/// daemon's ([`spawn_daemon`]).
 fn daemon_command(env: &Env, keep_alive: bool) -> Result<Command, String> {
+    let state_dir = std::path::absolute(&env.state_dir)
+        .map_err(|error| format!("the state folder {}: {error}", env.state_dir.display()))?;
     let mut command = Command::new(daemon_binary()?);
-    command.env("HIDE_STATE_DIR", &env.state_dir);
+    command.env("HIDE_STATE_DIR", state_dir);
     if env.bind.port() != 0 {
         command.env("HIDE_PORT", env.bind.port().to_string());
     }
