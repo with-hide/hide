@@ -483,6 +483,7 @@ enum Command {
         device_id: String,
         pane_id: String,
         expected: Context,
+        id: String,
         reply: Sender<Result<hide_core::links::agent_asks::FoldScope, String>>,
     },
     WorkspaceAction {
@@ -2313,6 +2314,7 @@ impl CoreHandle {
         device: &str,
         pane: &str,
         expected: &Context,
+        id: &str,
     ) -> Result<hide_core::links::agent_asks::FoldScope, String> {
         let (reply, rx) = mpsc::channel();
         self.commands
@@ -2320,6 +2322,7 @@ impl CoreHandle {
                 device_id: device.to_owned(),
                 pane_id: pane.to_owned(),
                 expected: expected.clone(),
+                id: id.to_owned(),
                 reply,
             })
             .map_err(|_| "ask_unavailable".to_owned())?;
@@ -3258,9 +3261,10 @@ fn serve(
                 device_id,
                 pane_id,
                 expected,
+                id,
                 reply,
             } => {
-                let _ = reply.send(core.fold_ask_scope(&device_id, &pane_id, &expected));
+                let _ = reply.send(core.fold_ask_scope(&device_id, &pane_id, &expected, &id));
             }
             Command::WorkspaceAction {
                 device_id,

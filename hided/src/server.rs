@@ -2454,7 +2454,8 @@ impl ScopedRequest {
             | Self::ProjectOpen(..)
             | Self::AppAct(..) => Need::Work,
             Self::Memory(command) => access::memory_need(command),
-            Self::Plan(..) | Self::FoldAsk { .. } | Self::MemoryHook(..) => Need::Agent,
+            Self::Plan(..) | Self::MemoryHook(..) => Need::Agent,
+            Self::FoldAsk { .. } => Need::OwnAsk,
         }
     }
 }
@@ -3112,6 +3113,7 @@ async fn scoped_client_loop(
                                             &cap.context.device_id,
                                             &cap.pane_id,
                                             &cap.context,
+                                            &id,
                                         )
                                         .and_then(|scope| scope.run(&id, &reason))
                                         .map_err(|code| {
@@ -3914,11 +3916,16 @@ fn handle_client_text(
             #[serde(deny_unknown_fields)]
             struct Activity {
                 in_use: bool,
+                #[serde(default)]
+                idle_seconds: Option<u64>,
             }
             let activity: Activity = serde_json::from_value(event["payload"].clone())
                 .map_err(|_| "desktop_activity.in_use must be a boolean".to_owned())?;
-            state.desktop_notices.activity(connection, activity.in_use);
+            let sits = state.desktop_notices.activity(connection, activity.in_use);
             state.mobile.wake_follower();
+            if let Some(in_use) = sits {
+                dispatch_computer_use(&state.core, connection, in_use, activity.idle_seconds);
+            }
             return Ok(ClientAction::Replies(Vec::new()));
         }
         Some("desktop_notices") => {
@@ -4853,6 +4860,26 @@ fn dispatch_window_screen(core: &CoreHandle, connection: u64, now: &crate::deman
         hide_core::diagnostic!(json!({
             "component": "hided",
             "kind": "window_screen.observation_failed",
+            "connection": connection,
+            "message": error,
+        }));
+    }
+}
+
+/// Tells the core whether someone sits at this machine now, and when its
+/// host last saw an input (`computer_use`).
+fn dispatch_computer_use(core: &CoreHandle, connection: u64, in_use: bool, idle: Option<u64>) {
+    let input =
+        idle.map(|idle| hide_core::links::now_ms().saturating_sub(idle.saturating_mul(1000)));
+    let event = json!({
+        "schema_version": SCHEMA_VERSION,
+        "kind": "computer_use",
+        "payload": {"in_use": in_use, "last_input_unix_ms": input},
+    });
+    if let Err(error) = core.dispatch(event.to_string().into_bytes()) {
+        hide_core::diagnostic!(json!({
+            "component": "hided",
+            "kind": "computer_use.observation_failed",
             "connection": connection,
             "message": error,
         }));

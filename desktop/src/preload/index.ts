@@ -23,9 +23,9 @@ import { createLiveSpeechBridge } from "./liveSpeech";
 contextBridge.exposeInMainWorld("hideHost", {
   kind: "electron",
   platform: process.platform,
-  onComputerUse(listener: (inUse: boolean) => void): () => void {
-    const handler = (_event: IpcRendererEvent, value: unknown) => {
-      if (typeof value === "boolean") listener(value);
+  onComputerUse(listener: (inUse: boolean, idleSeconds?: number) => void): () => void {
+    const handler = (_event: IpcRendererEvent, value: unknown, idle: unknown) => {
+      if (typeof value === "boolean") listener(value, typeof idle === "number" ? idle : undefined);
     };
     ipcRenderer.on(COMPUTER_USE_CHANNEL, handler);
     // Register before requesting the current value: a transition cannot be lost.

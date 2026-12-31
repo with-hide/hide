@@ -391,6 +391,10 @@ pub struct PhoneThreadRow {
     /// The usage limit its last turn stopped at (`DeskThreadRow::limit`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<DeskLimit>,
+    /// Its stop left no answer unfinished (`DeskThreadRow::stop_settled`);
+    /// absent otherwise, so an older phone reads past it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub stop_settled: bool,
     /// What the sessions it started made, which its head draws as the
     /// desktop's does (`DeskThreadMade`, mission-135); absent while they
     /// made nothing, and from a Mac before it, whose phone head shows the
@@ -830,6 +834,7 @@ impl PhoneThreadRow {
             mark_read: row.mark_read,
             blocked: row.blocked,
             limit: row.limit.clone().map(phone_limit),
+            stop_settled: row.stop_settled,
             made: PhoneThreadMade::of(&row.made),
             missions: row.row_missions.clone(),
             work: row.work.clone(),
@@ -1121,6 +1126,7 @@ mod tests {
             mark_read: false,
             blocked: None,
             limit: None,
+            stop_settled: false,
             made: DeskThreadMade::default(),
             asking_missions: Vec::new(),
             missions: Vec::new(),

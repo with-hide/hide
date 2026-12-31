@@ -2691,8 +2691,12 @@ pub(crate) mod grok {
             )
             .unwrap();
         let completed = native.read().unwrap();
-        assert_eq!(completed.events.len(), 1);
-        assert_eq!(completed.events[0].text, "반쯤");
+        // No prompt came before it, so its turn is the agent's own.
+        let [line, words] = &completed.events[..] else {
+            panic!("the record once: {:?}", completed.events);
+        };
+        assert!(line.begins_own_turn());
+        assert_eq!(words.text, "반쯤");
         native.resume(&completed);
 
         let body = fs::read(&native.path).unwrap();
@@ -2705,7 +2709,7 @@ pub(crate) mod grok {
             replaced
                 .events
                 .iter()
-                .filter(|event| event.kind == LabelEventKind::Human)
+                .filter(|event| event.is_message())
                 .count(),
             3
         );
@@ -4355,17 +4359,22 @@ fn a_codex_goal_is_the_operators_request_and_its_turn_reminder_is_not() {
         ..request(Agent::Codex)
     };
     let transcript = read(&hide_session::Accounts::new(home.path()), &request).unwrap();
-    let humans = transcript
+    let requests = transcript
         .events
         .iter()
-        .filter(|event| event.kind == LabelEventKind::Human)
+        .filter(|event| event.is_message())
         .map(|event| event.text.as_str())
         .collect::<Vec<_>>();
     assert_eq!(
-        humans,
+        requests,
         ["/goal 출시 전 검수 리포트를 \"확실하게\" 정리해줘\n\n에이전트별로 나눠서"],
         "the objective, unwrapped and decoded, is the one request, marked as the goal command"
     );
+    let own = transcript
+        .events
+        .iter()
+        .filter(|event| event.begins_own_turn());
+    assert_eq!(own.count(), 1, "Codex went on with the goal by itself once");
     assert!(
         transcript
             .events

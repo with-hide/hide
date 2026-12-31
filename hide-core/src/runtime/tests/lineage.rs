@@ -3391,3 +3391,35 @@ fn a_parent_read_with_its_device_child_stays_read_on_every_pass_until_the_child_
     );
     let _ = std::fs::remove_file(&runtime.state_path);
 }
+
+/// A waiting state the projection cannot vouch for is not drawn
+/// (docs/status-model/quiet-row-and-sources.md): the last state of a child on
+/// a device that went away may be long over.
+#[test]
+fn a_root_waits_on_no_child_of_a_device_that_went_away() {
+    let mut runtime = runtime();
+    runtime.node = crate::node::NodeId::parse("machine-local").unwrap();
+    runtime.set_front_device(Some("machine-local".to_owned()));
+    runtime
+        .device_machine_ids
+        .insert("mini".to_owned(), "machine-mini".to_owned());
+    let local = [("w1:p1", None, "idle", ""), ("w1:p3", None, "idle", "")];
+    ingest_lineage(&mut runtime, &local);
+    device_child(&mut runtime, "working", 1);
+    ingest_lineage(&mut runtime, &local);
+    assert_eq!(
+        agent_row(&runtime, "w1:p1").wait,
+        Some(crate::model::AgentWait::Children)
+    );
+    for remote in &mut runtime.snapshot.status.remote {
+        remote.state = "stale".to_owned();
+    }
+    ingest_lineage(&mut runtime, &local);
+    let parent = agent_row(&runtime, "w1:p1");
+    assert_eq!(
+        (parent.wait, parent.group.as_str()),
+        (None, "seen"),
+        "nothing says the child still works"
+    );
+    let _ = std::fs::remove_file(&runtime.state_path);
+}

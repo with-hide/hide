@@ -23,6 +23,14 @@ pub(super) struct OperatorLook {
     threads: BTreeSet<u64>,
 }
 
+impl OperatorLook {
+    /// Whether it holds `pane`, on this machine or a device.
+    pub(super) fn holds(&self, pane: &str) -> bool {
+        let devices = self.devices.values().flatten();
+        self.local.iter().chain(devices).any(|one| one == pane)
+    }
+}
+
 /// Which of this machine's panes the lineage pass saw, and how each one's
 /// connection stood, so a Reopen's published state ends with the need for it.
 #[derive(Default)]
@@ -1486,12 +1494,12 @@ impl Runtime {
     /// These are the panes the read axis reads as of now
     /// (`agent_state::apply_read_state`).
     fn looked_at(&self, focus: Option<&str>) -> Vec<String> {
-        let viewed = self.look.any_shows().then(|| self.pane_viewing.shown());
+        let viewed = self.look.any_looks().then(|| self.pane_viewing.shown());
         focus
             .into_iter()
             .map(str::to_owned)
             .chain(self.look.phones().iter().cloned())
-            .chain(self.look.shown_there().iter().cloned())
+            .chain(self.look.looked_there().cloned())
             .chain(viewed.into_iter().flatten().cloned())
             .collect()
     }
@@ -1547,7 +1555,7 @@ impl Runtime {
     }
 
     /// The same for every machine's rows.
-    fn reading_look(&self) -> OperatorLook {
+    pub(super) fn reading_look(&self) -> OperatorLook {
         if self.look.selecting() {
             self.read_look.clone()
         } else {
@@ -1871,6 +1879,7 @@ impl Runtime {
                 "unread": change.record.unread,
             }));
         }
+        self.keep_unseen_reads(changes);
         self.persist_ui_state();
     }
 
@@ -4728,7 +4737,7 @@ impl Runtime {
         // A device that is not connected keeps its last session for the
         // lineage below, but its rows are neither shown nor closable, so no
         // close ever names them (PRD close-agent-subtree D-16), and nothing
-        // there is known to be making an answer.
+        // there is known to be making an answer or to work on.
         let unreachable = self
             .snapshot
             .status
@@ -4738,6 +4747,9 @@ impl Runtime {
             .filter_map(|remote| remote.session.as_ref())
             .flat_map(|session| session.agents.iter().map(|agent| agent.pane_id.clone()))
             .collect::<HashSet<_>>();
+        for agent in &mut agents {
+            agent.out_of_reach = unreachable.contains(&agent.pane_id);
+        }
         self.lay_awaited_replies(&mut agents, &unreachable);
         self.lay_checks(&mut agents);
         self.lay_hide_ai(&mut agents);

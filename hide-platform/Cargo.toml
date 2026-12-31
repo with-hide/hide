@@ -16,7 +16,6 @@ interprocess = "=2.4.4"
 percent-encoding = "=2.3.2"
 # Reads the `bin` of the package an npm launcher runs (`programs::Start`).
 serde_json = "=1.0.157"
-trash = { version = "=5.2.9", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 # Runs a tied child's supervisor before `main` when this program is started
@@ -25,12 +24,28 @@ ctor = { version = "=1.0.13", default-features = false, features = ["std", "proc
 libc = "=0.2.190"
 notify = "=8.2.0"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Hands an item to the Trash and says where the Trash keeps it (`trash`).
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSError",
+    "NSFileManager",
+    "NSString",
+    "NSURL",
+] }
+
 [target.'cfg(windows)'.dependencies]
 junction = "=2.1.0"
-# trash refuses to compile on Windows unless one COM apartment mode is chosen
-# (it is deliberately a compile error). Apartment-threaded is its own default.
-trash = { version = "=5.2.9", default-features = false, features = ["coinit_apartmentthreaded"] }
 widestring = "=1.2.1"
+# The shell's file operation, which recycles an item and says where the
+# Recycle Bin keeps it (`trash`): COM, which `windows-sys` does not carry.
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
+# What `windows`' `implement` writes its code against.
+windows-core = "=0.62.2"
 windows-sys = { version = "=0.61.2", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
@@ -63,6 +78,13 @@ windows-sys = { version = "=0.61.2", features = [
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+# Reads the Trash from outside this crate, as a file manager does.
+trash = { version = "=5.2.9", default-features = false }
+
+# trash refuses to compile on Windows unless one COM apartment mode is chosen
+# (it is deliberately a compile error). Apartment-threaded is its own default.
+[target.'cfg(windows)'.dev-dependencies]
+trash = { version = "=5.2.9", default-features = false, features = ["coinit_apartmentthreaded"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

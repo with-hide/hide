@@ -38,7 +38,11 @@ impl Runtime {
         let question = self.desk_thread_question(line, &facts)?;
         Some(match question.ask {
             DeskThreadAskKind::Bot { .. } => ThreadQuestion::Own(line.open_ask()?.question.clone()),
-            DeskThreadAskKind::Question { line } => ThreadQuestion::Reply(line),
+            DeskThreadAskKind::Question { .. } => ThreadQuestion::Reply(
+                line.open_questions()
+                    .map(|question| (question.line, question.ids))
+                    .collect(),
+            ),
             DeskThreadAskKind::Session {
                 name,
                 line,
@@ -2135,6 +2139,7 @@ mod tests {
                 line: "Ship it?".into(),
                 question: true,
                 end: None,
+                ids: Vec::new(),
             });
         bot.runtime.compose_desk_threads();
         let verdict = DeskThreadAskKind::Question {

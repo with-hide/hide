@@ -1,15 +1,18 @@
 //! The save contract (PRD S5.5 B13-B15): a save never discards a change that
 //! was complete at the path before it took effect, never leaves the original
 //! truncated, and refuses a target it cannot replace faithfully.
-#![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+#[cfg(unix)]
+use std::os::unix::fs::{PermissionsExt, symlink, symlink as symlink_dir};
+#[cfg(windows)]
+use std::os::windows::fs::{symlink_dir, symlink_file as symlink};
 use std::path::{Path, PathBuf};
 
 use hide_host::document::{self, revision_of};
 use hide_host::save::{Exchange, SaveStage, save, save_observed, save_with};
 use hide_host::{ErrorCode, Root};
+use hide_platform::fs::identity::file_id;
 
 struct Fixture {
     _outer: tempfile::TempDir,
@@ -63,6 +66,7 @@ fn leftovers(folder: &Path) -> Vec<String> {
 #[test]
 fn a_save_replaces_the_contents_and_keeps_the_permissions() {
     let f = fixture("a.txt", "old");
+    #[cfg(unix)]
     fs::set_permissions(f.checkout.join("a.txt"), fs::Permissions::from_mode(0o640)).unwrap();
     let opened = document::open(f.root.dir(), Path::new("a.txt")).unwrap();
     let saved = save(
@@ -74,12 +78,15 @@ fn a_save_replaces_the_contents_and_keeps_the_permissions() {
     .unwrap();
     assert_eq!(fs::read_to_string(f.checkout.join("a.txt")).unwrap(), "new");
     assert_eq!(saved.revision, revision_of(b"new"));
-    let mode = fs::metadata(f.checkout.join("a.txt"))
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o7777;
-    assert_eq!(mode, 0o640);
+    #[cfg(unix)]
+    assert_eq!(
+        fs::metadata(f.checkout.join("a.txt"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777,
+        0o640
+    );
     assert!(leftovers(&f.checkout).is_empty());
 }
 
@@ -231,7 +238,9 @@ fn a_file_deleted_in_the_window_is_not_recreated() {
 
 /// The checkout is moved away and another folder takes its path while the
 /// save runs: the opened handle still names the verified file, so the write
-/// lands there and nothing is written into the impostor.
+/// lands there and nothing is written into the impostor. On Windows the open
+/// handle keeps the checkout from being moved at all.
+#[cfg(unix)]
 #[test]
 fn a_checkout_replaced_during_the_save_does_not_redirect_it() {
     let f = fixture("a.txt", "old");
@@ -289,7 +298,7 @@ fn a_link_inside_the_checkout_saves_its_target_and_a_link_out_of_it_is_refused()
     let outside = f.checkout.parent().unwrap().join("outside");
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("secret.txt"), "secret").unwrap();
-    symlink(&outside, f.checkout.join("escape")).unwrap();
+    symlink_dir(&outside, f.checkout.join("escape")).unwrap();
     symlink(
         outside.join("secret.txt"),
         f.checkout.join("secret-link.txt"),
@@ -310,22 +319,63 @@ fn a_link_inside_the_checkout_saves_its_target_and_a_link_out_of_it_is_refused()
 fn read_only_and_hard_linked_files_are_refused_unchanged() {
     let f = fixture("a.txt", "old");
     let path = f.checkout.join("a.txt");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    let writable = fs::metadata(&path).unwrap().permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&path, read_only).unwrap();
     let error = save(f.root.dir(), Path::new("a.txt"), b"x", &revision_of(b"old")).unwrap_err();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert_eq!(fs::read_to_string(&path).unwrap(), "old");
 
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::set_permissions(&path, writable).unwrap();
     fs::hard_link(&path, f.checkout.join("twin.txt")).unwrap();
     let error = save(f.root.dir(), Path::new("a.txt"), b"x", &revision_of(b"old")).unwrap_err();
     assert_eq!(error.code, ErrorCode::Unsupported);
     assert_eq!(fs::read_to_string(&path).unwrap(), "old");
 }
 
+/// A repository an elevated terminal cloned, or a drive an earlier Windows
+/// left: another owner's file whose access list lets this account write. The
+/// same owner's file that the list lets it only read is refused.
+#[cfg(windows)]
+#[test]
+fn a_file_of_another_owner_is_saved_where_its_access_list_lets_this_account_write() {
+    let f = fixture("a.txt", "old");
+    let icacls = |arguments: &[&str]| {
+        let done = std::process::Command::new("icacls")
+            .arg(f.checkout.join("a.txt"))
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    let everyone = "*S-1-1-0:(WD,AD)";
+    icacls(&["/setowner", "*S-1-5-18"]);
+    icacls(&["/deny", everyone]);
+    let error = save(
+        f.root.dir(),
+        Path::new("a.txt"),
+        b"new",
+        &revision_of(b"old"),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(fs::read_to_string(f.checkout.join("a.txt")).unwrap(), "old");
+    icacls(&["/remove:d", "*S-1-1-0"]);
+    save(
+        f.root.dir(),
+        Path::new("a.txt"),
+        b"new",
+        &revision_of(b"old"),
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(f.checkout.join("a.txt")).unwrap(), "new");
+}
+
 #[test]
 fn saving_what_is_already_there_writes_nothing() {
     let f = fixture("a.txt", "same");
-    let before = fs::metadata(f.checkout.join("a.txt")).unwrap();
+    let before = file_id(&f.checkout.join("a.txt")).unwrap();
     let saved = save(
         f.root.dir(),
         Path::new("a.txt"),
@@ -334,9 +384,7 @@ fn saving_what_is_already_there_writes_nothing() {
     )
     .unwrap();
     assert_eq!(saved.revision, revision_of(b"same"));
-    let after = fs::metadata(f.checkout.join("a.txt")).unwrap();
-    use std::os::unix::fs::MetadataExt;
-    assert_eq!(before.ino(), after.ino());
+    assert_eq!(file_id(&f.checkout.join("a.txt")).unwrap(), before);
 }
 
 /// A save repeated after its answer was lost finds its own bytes there.
@@ -393,6 +441,7 @@ fn a_revision_read_waits_for_a_save_in_progress_in_the_folder() {
 /// A filesystem without an atomic exchange (NFS answers `EINVAL`): the save
 /// links the original aside, renames the new file over the path, and leaves
 /// nothing beside it.
+#[cfg(unix)]
 #[test]
 fn without_the_exchange_a_save_renames_over_the_file_and_keeps_the_permissions() {
     use std::os::unix::fs::MetadataExt;

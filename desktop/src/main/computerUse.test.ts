@@ -15,7 +15,8 @@ it("reports only transitions at ten minutes of system input, and releases its ti
   vi.useFakeTimers();
   const power = new PowerMonitor();
   const reports: boolean[] = [];
-  const use = new ComputerUse(power, (value) => reports.push(value));
+  let since = -1;
+  const use = new ComputerUse(power, (value, idle) => { reports.push(value); since = idle; });
   use.start();
   power.idle = 599;
   vi.advanceTimersByTime(COMPUTER_USE_POLL_MS);
@@ -23,6 +24,8 @@ it("reports only transitions at ten minutes of system input, and releases its ti
   power.idle = 600;
   vi.advanceTimersByTime(COMPUTER_USE_POLL_MS * 2);
   expect(reports).toEqual([true, false]);
+  // How long nobody was there goes with it: what a window showed since then was seen by nobody.
+  expect(since).toBe(600);
   power.idle = 0;
   vi.advanceTimersByTime(COMPUTER_USE_POLL_MS);
   expect(reports).toEqual([true, false, true]);
@@ -47,7 +50,7 @@ it("reports lock and sleep immediately, retains them across polling, and reads a
   expect(reports).toEqual([true, false, true, false, true]);
   power.state = "locked";
   vi.advanceTimersByTime(COMPUTER_USE_POLL_MS);
-  expect(use.current()).toBe(false);
+  expect(use.current()[0]).toBe(false);
   use.stop();
 });
 
@@ -58,9 +61,9 @@ it("treats an unavailable idle source as in use, while still honoring sleep and 
   power.idle = 900;
   const use = new ComputerUse(power, () => undefined);
   use.start();
-  expect(use.current()).toBe(true);
+  expect(use.current()[0]).toBe(true);
   power.emit("suspend");
-  expect(use.current()).toBe(false);
+  expect(use.current()[0]).toBe(false);
   use.stop();
 });
 

@@ -16,6 +16,7 @@ use crate::request_view::RowPlace;
 /// What one pane waited on in the state it was seen in.
 #[derive(Default)]
 struct Awaited {
+    /// The state its turn stood in, else the engine's of its screen.
     state: Option<u64>,
     numbers: BTreeSet<u32>,
     ended: Option<ChecksEnded>,
@@ -182,10 +183,11 @@ impl Runtime {
                 .awaited
                 .entry(row.pane_id.clone())
                 .or_default();
-            if awaited.state != row.state_change_seq {
+            let state = crate::agent_state::agent_turn::stands_since(row).or(row.state_change_seq);
+            if awaited.state != state {
                 // The agent moved on: what it waited on before is not news.
                 *awaited = Awaited {
-                    state: row.state_change_seq,
+                    state,
                     ..Awaited::default()
                 };
             }

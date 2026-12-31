@@ -422,8 +422,10 @@ MACOS_PATHS = (
 # written once: its process, host, local stream, file and launchd login-item
 # forms and their contract tests carry `target_os = "macos"` and reach `os
 # contract (macOS)` and `omp SDK (macos)`; a file with none (the WSL listing,
-# the Windows listeners, path spelling) is proved on Linux and Windows.
-MACOS_CODE = (("hide-platform/*", re.compile(r'target_os\s*=\s*"macos"')),)
+# the Windows listeners, path spelling) is proved on Linux and Windows. Its
+# manifest names macOS dependencies and holds no code: like every crate's, it
+# is proved on macOS by main's push run.
+MACOS_CODE = (("hide-platform/*.rs", re.compile(r'target_os\s*=\s*"macos"')),)
 
 
 def macos_path(status, name, root=ROOT):

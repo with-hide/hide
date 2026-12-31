@@ -38,6 +38,9 @@
 //! know, once every record its process wrote was read, and read once more
 //! [`RUNNING_READ`] after the turn's last ask, since a record may reach the
 //! file after the turn closed.
+//!
+//! While a turn the agent started on its own runs, the record is read on the
+//! same interval for how that turn ends ([`super::own_end`]).
 
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -52,6 +55,7 @@ use hide_session::thread::{
 };
 use serde_json::{Value, json};
 
+use super::own_end::{OwnTurn, Reading};
 use super::seat::SeatOrder;
 use crate::node_access::NodeLink;
 use crate::recover::Resident;
@@ -142,6 +146,9 @@ pub(super) struct Record {
     whole: bool,
     /// The last read stopped at [`MAX_PAGES`], before the record's end.
     behind: bool,
+    /// The turn the agent started on its own that runs, until the record
+    /// says how it ended.
+    own: Option<Reading>,
 }
 
 /// Work still running that the list holds no room for, by kind: counted, so
@@ -230,6 +237,7 @@ impl Record {
             choice_moved: false,
             whole: false,
             behind: false,
+            own: None,
         })
     }
 
@@ -273,6 +281,15 @@ impl Record {
     fn turn(&mut self, tag: u64, since_ms: u64) {
         self.opened_ms.get_or_insert(since_ms);
         remember_turn(&mut self.turns, tag, since_ms);
+    }
+
+    /// What the seat last said of the turn its agent started on its own, none
+    /// once none runs.
+    fn own_turn(&mut self, told: Option<OwnTurn>) {
+        match (&mut self.own, told) {
+            (Some(own), Some(turn)) if own.tag() == turn.tag => own.told(turn),
+            (own, turn) => *own = turn.map(Reading::new),
+        }
     }
 
     /// The work this process's agent started and the record has not said
@@ -438,10 +455,16 @@ impl Record {
                 self.whole = self.reaches_back(&page);
             }
             self.whole &= !page.may_hide_work();
-            let updates = page
+            let updates: Vec<Value> = page
                 .updates
                 .iter()
-                .filter_map(|update| serde_json::to_value(update).ok());
+                .filter_map(|update| serde_json::to_value(update).ok())
+                .collect();
+            if let Some(own) = &mut self.own {
+                for update in &updates {
+                    own.take(update, forward);
+                }
+            }
             marks.extend(self.marks(updates, forward));
             if !self.behind {
                 break;
@@ -487,6 +510,8 @@ impl Record {
 struct Pending {
     turns: VecDeque<(u64, u64)>,
     node: Option<Arc<dyn NodeLink>>,
+    /// The seat's newest word of the turn its agent started on its own.
+    own: Option<Option<OwnTurn>>,
     /// The seat let its [`Follow`] go: the thread ends once what is pending
     /// was read.
     closed: bool,
@@ -551,6 +576,19 @@ impl Follow {
         pending(&self.shared).ask(tag, since_ms, node);
         self.shared.1.notify_one();
     }
+
+    /// Reads on for how turn `turn`, which the agent started on its own,
+    /// ends, told as [`SeatOrder::OwnEnd`]; for no turn once it is over or a
+    /// prompt took it over.
+    pub(super) fn own_turn(&self, turn: Option<OwnTurn>, node: Arc<dyn NodeLink>) {
+        let mut pending = pending(&self.shared);
+        pending.own = Some(turn);
+        if turn.is_some() {
+            pending.node = Some(node);
+        }
+        drop(pending);
+        self.shared.1.notify_one();
+    }
 }
 
 impl Drop for Follow {
@@ -563,7 +601,7 @@ impl Drop for Follow {
 /// Reads the record each time something is pending, taking every ask that
 /// waited behind a slow read as one read, since one read takes everything
 /// written until then; and, while work the record started has not ended,
-/// listed or counted unlisted,
+/// listed or counted unlisted, or a turn the agent started on its own runs,
 /// again every `every` through the node the last ask named, forward from
 /// where the last read ended, until nothing runs or the seat lets it go. An
 /// ask that found nothing running is read once more `every` later, before the
@@ -582,13 +620,16 @@ fn follow(
         let turns = {
             let mut waiting = pending(shared);
             loop {
+                if let Some(own) = waiting.own.take() {
+                    record.own_turn(own);
+                }
                 if waiting.node.is_some() {
                     break;
                 }
                 if waiting.closed {
                     return;
                 }
-                if node.is_some() && (read_again || record.runs()) {
+                if node.is_some() && (read_again || record.runs() || record.own.is_some()) {
                     let (next, wait) = shared
                         .1
                         .wait_timeout(waiting, every)
@@ -638,6 +679,15 @@ fn follow(
                 idle,
             });
             if sent.is_err() {
+                return;
+            }
+        }
+        if let Some(own) = &mut record.own
+            && let Some(cut) = own.over()
+        {
+            let tag = own.tag();
+            record.own = None;
+            if orders.send(SeatOrder::OwnEnd { grant, tag, cut }).is_err() {
                 return;
             }
         }

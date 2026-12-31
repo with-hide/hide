@@ -2400,6 +2400,9 @@ fn projects_follow_authoritative_activity_and_identical_snapshots_settle() {
             "Unchanged activity must not resend the navigator"
         );
     }
+    // Its turn ends now, which is what the row says it changed by.
+    payload.agents[0].agent_status = "done".into();
+    payload.agents[0].state_change_seq = Some(11);
     payload.agents[0].changed_at_unix_ms = Some(1_788_873_000_000);
     runtime.ingest_session(Ok(payload));
     assert!(

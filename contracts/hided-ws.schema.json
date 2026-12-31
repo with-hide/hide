@@ -1102,7 +1102,7 @@
       }
     },
     "desktopActivityPayload": {
-      "description": "Desktop-only desktop_activity event, never dispatched to the core. The main host reports system use on connection, use transitions and input resumed after a five-second pause; disconnect withdraws it. A true report counts as computer input. hided rests phone pushes only while any desktop reports in_use, at least one wants Needs You notifications and no later accepted phone action has taken over.",
+      "description": "Desktop-only desktop_activity event, of which hided tells the core only whether anyone sits at the computer, each time that changes. The main host reports system use on connection, use transitions and input resumed after a five-second pause; disconnect withdraws it. A true report counts as computer input. hided rests phone pushes only while any desktop reports in_use, at least one wants Needs You notifications and no later accepted phone action has taken over.",
       "type": "object",
       "required": [
         "in_use"
@@ -1110,6 +1110,11 @@
       "properties": {
         "in_use": {
           "type": "boolean"
+        },
+        "idle_seconds": {
+          "description": "How long the computer had no input, as the host reads it: what a window showed since then was seen by nobody once the computer is out of use. Absent from an older host, whose windows then only stop looking from now on.",
+          "type": "integer",
+          "minimum": 0
         }
       },
       "additionalProperties": false

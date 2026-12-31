@@ -95,9 +95,11 @@ impl BlockedChildren {
                 // keeps its block and lays nothing until it has.
                 let child = row.delegated && row.lineage_parent_pane_id.is_some();
                 if child || (!row.delegated && mission_workers.contains(&row.pane_id)) {
+                    // The turn says since when it asks, across a start of the
+                    // core too, so a raise goes on under the key it had.
                     let start = self.starts.entry(row.pane_id.clone()).or_insert(Start {
                         session: row.lineage_session.clone(),
-                        since: at,
+                        since: crate::agent_state::agent_turn::stands_since(row).unwrap_or(at),
                     });
                     if start.session.is_none() {
                         start.session = row.lineage_session.clone();

@@ -699,8 +699,11 @@ fn judge_typed(event: &LabelEvent, input: &mut InputView<'_>, log: &LogTarget<'_
 /// and the few prompts around it while Hide waits for its record.
 const MAX_PROMPT_DIGESTS: usize = 8;
 
+/// A message that asks something: the line before a turn the agent began by
+/// itself is no one's request (`LabelEvent::own_turn`), so the turn it stands
+/// before is still an answer to the request before it.
 fn is_request(event: &LabelEvent) -> bool {
-    !event.text.trim().is_empty() || event.images > 0
+    event.is_message() && (!event.text.trim().is_empty() || event.images > 0)
 }
 
 fn capped(text: &str) -> (String, bool) {

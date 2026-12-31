@@ -235,6 +235,9 @@ impl Runtime {
             Steered::Unknown => line.paused = true,
             Steered::Taken => {
                 let message = body.queued.remove(at);
+                if message.author.is_operator() {
+                    line.operator_said(&message.text);
+                }
                 body.conversation.push(DeskItem::User {
                     id,
                     text: message.text,

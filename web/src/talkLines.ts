@@ -161,7 +161,7 @@ function ownLineWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1], t
   // A wait for a seat is the operator's to take back (`취소`), so it stays.
   if (turn) return { tone: "quiet", text: null, turn, ...(row.state === "waiting" ? {} : YIELDS) };
   if (at.resting) return { tone: "quiet", text: deskAskLine(at.resting, t), turn: null, ...(at.resting.ask.kind === "mission" || at.resting.ask.kind === "session" ? { yields: "ask" as const } : {}) };
-  if (row.state === "stopped") return { tone: "stop", text: at.limit ?? t("desk.notice.turn_failed"), turn: null };
+  if (row.state === "stopped" && !row.stop_settled) return { tone: "stop", text: at.limit ?? t("desk.notice.turn_failed"), turn: null };
   const text = previewText(row, at.jobs, t)?.text ?? null;
   return row.mark === "done" ? { tone: "read", text, turn: null } : { tone: "quiet", text, turn: null, ...YIELDS };
 }
@@ -192,7 +192,7 @@ export function lineAt(row: DeskThreadRow, words: Pick<LineWords, "turn"> | null
   return words?.turn?.since ?? ask?.since_unix_ms ?? row.moved_at_unix_ms ?? row.last_reply_at_unix_ms ?? row.last_at_unix_ms;
 }
 
-/** Whether the line's answer can be asked for again in place: it stopped, nothing only the operator can undo holds it, and its agent's limit does not stand. */
-export function lineRetries(row: Pick<DeskThreadRow, "state" | "blocked" | "limit">, now: number): boolean {
-  return row.state === "stopped" && row.blocked === null && !limitStands(row.limit, now);
+/** Whether the line's answer can be asked for again in place: it stopped with one unfinished, nothing only the operator can undo holds it, and its agent's limit does not stand. */
+export function lineRetries(row: Pick<DeskThreadRow, "state" | "stop_settled" | "blocked" | "limit">, now: number): boolean {
+  return row.state === "stopped" && !row.stop_settled && row.blocked === null && !limitStands(row.limit, now);
 }

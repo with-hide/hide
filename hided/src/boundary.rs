@@ -525,10 +525,7 @@ impl Boundary {
             .iter()
             .find(|candidate| candidate.source.path == wanted)
             .filter(|candidate| Self::root_is_current(candidate))?;
-        Some(hide_node_link::RootIdentity {
-            device: root.identity.volume(),
-            inode: u64::try_from(root.identity.index()).ok()?,
-        })
+        Some(hide_host::root::wire_identity(root.identity))
     }
 
     fn root_is_current(root: &RegisteredRoot) -> bool {

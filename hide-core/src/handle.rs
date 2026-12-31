@@ -2778,18 +2778,19 @@ impl Core {
         lock_recover(&self.runtime).asks_give_scope(device, caller, session_id)
     }
 
-    /// What `hide session fold-ask` from `caller`'s pane writes through, run off
-    /// the owner thread by the caller (`FoldScope::run`).
+    /// What `hide session fold-ask` of question `id` from `caller`'s pane or
+    /// Hide Bot seat writes through, run off the owner thread by the caller (`FoldScope::run`).
     pub fn fold_ask_scope(
         &self,
         device: &str,
         caller: &str,
         expected: &crate::workspace_control::Context,
+        id: &str,
     ) -> Result<crate::links::agent_asks::FoldScope, String> {
         if !check_owner_thread(self, "asks.fold") {
             return Err("ask_unavailable".into());
         }
-        lock_recover(&self.runtime).fold_ask_scope(device, caller, expected)
+        lock_recover(&self.runtime).fold_ask_scope(device, caller, expected, id)
     }
 
     pub fn workspace_control_query(

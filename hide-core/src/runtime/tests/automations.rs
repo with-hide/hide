@@ -1698,6 +1698,70 @@ fn work_a_finished_turn_left_holds_the_terminal_and_not_the_run() {
     }
 }
 
+/// The work a finished turn left wakes the agent for a turn of its own, and
+/// the provider refuses that one: the session's records say each of it. The
+/// run was answered already, so it is neither tried again nor given the words
+/// of the refused turn, and its terminal closes once nothing runs in it.
+#[test]
+fn a_run_answered_before_its_agent_woke_and_was_refused_stays_answered() {
+    use hide_session::turns::{TurnMark, TurnTracker, refusal::Refusal};
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    let pane = pane_of(&intent(&id, 1, 1));
+    harness.tick(1);
+    let (mut session, mut offset) = (TurnTracker::default(), 0);
+    let mut read = |harness: &mut Harness, marks: &[TurnMark], left: u32, text: &str| {
+        for mark in marks {
+            session.fold(offset, mark);
+            offset += 1;
+        }
+        let turn = match session.ended() {
+            Some(_) => HookTurn::Done,
+            None => HookTurn::Working,
+        };
+        let refused = session.refusal().cloned();
+        harness.report(
+            &pane,
+            turn,
+            |agent| {
+                agent.hook = crate::agent_state::agent_turn::Hook::reported(Some(turn), false)
+                    .background(left);
+                agent.hook_refused =
+                    refused.map(|refusal| crate::agent_hooks::facts::TurnRefused {
+                        refusal,
+                        at_unix_ms: 1,
+                    });
+            },
+            says(7, text),
+        );
+        harness.tick(1);
+        (harness.run(&id), harness.kept_answer(&id, 1), turn)
+    };
+    let answered = (json!("succeeded"), json!(1), Value::Null);
+    let started = Some("Tests started.".to_owned());
+
+    let (run, _, turn) = read(&mut harness, &[TurnMark::Prompt, TurnMark::Reply], 0, "");
+    assert_eq!((run.0, turn), (json!("running"), HookTurn::Working));
+    let ended = [TurnMark::Completed { turn: None }];
+    let seen = read(&mut harness, &ended, 1, "Tests started.");
+    assert_eq!(seen, (answered.clone(), started.clone(), HookTurn::Done));
+
+    let seen = read(&mut harness, &[TurnMark::Reply], 0, "The tests");
+    assert_eq!(seen, (answered.clone(), started.clone(), HookTurn::Working));
+    assert!(harness.open().contains(&pane), "at work again");
+    let line = "API Error: 500 Internal server error.";
+    let refused = [TurnMark::Refused {
+        turn: None,
+        refusal: Refusal::claude("server_error", line),
+    }];
+    let seen = read(&mut harness, &refused, 0, line);
+    assert_eq!(seen, (answered, started, HookTurn::Done));
+    harness.tick(1);
+    assert_eq!(harness.asked(), [intent(&id, 1, 1)], "not tried again");
+    assert_eq!(harness.closed(), [pane.as_str()]);
+}
+
 /// A run ends before its answer is judged, which is when the whole of it can
 /// be read: it is read then, once, while the run's terminal is open.
 #[test]

@@ -6,12 +6,19 @@
 // stderr, so a report from before Playwright attaches or just before quit is kept.
 
 const fs = require("node:fs");
-const { app } = require("electron");
+const { app, powerMonitor } = require("electron");
 const { disabledTestFeatures } = require("../../web/e2e/browser-launch.cjs");
 
 // Merge the launcher's effective features before app readiness. An explicit
 // executable (the fused candidate) runs without Playwright's default loader.
 if (process.platform === "win32") app.commandLine.appendSwitch("disable-features", disabledTestFeatures(app.commandLine.getSwitchValue("disable-features")));
+
+// A test's presses reach the page and are no input of the system's. On a
+// runner nobody sits at, the host would say the computer was left
+// (`computerUse.ts`), and nothing a test looks at would be read: the test is
+// who sits there.
+powerMonitor.getSystemIdleState = () => "active";
+powerMonitor.getSystemIdleTime = () => 0;
 
 const file = app.commandLine.getSwitchValue("hide-e2e-focus-report");
 if (!file) throw new Error("focus-guard.cjs needs --hide-e2e-focus-report=<file>");

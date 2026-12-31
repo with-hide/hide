@@ -525,14 +525,15 @@ pub(super) fn turn_read_finished(facts: Option<&crate::request_view::RowFacts>) 
 /// Whether the row moves its own work on: running with nothing asked of
 /// anyone, or stopped on a background task its session proves or on its pull
 /// request's running checks. A demand waits on someone else, and one whose
-/// activity the engine cannot classify is not vouched for, so neither is
-/// progress.
+/// activity the engine cannot classify, or whose device went away, is not
+/// vouched for, so none of them is progress.
 pub(crate) fn progressing(agent: &SidebarAgentSnapshot) -> bool {
     let (demand, activity, _) = axes_of(agent);
-    (demand == AgentDemand::None && activity == AgentActivity::Working)
-        || subagents_running(agent)
-        || background_wait(agent, false)
-        || checks_wait(agent, false)
+    !agent.out_of_reach
+        && ((demand == AgentDemand::None && activity == AgentActivity::Working)
+            || subagents_running(agent)
+            || background_wait(agent, false)
+            || checks_wait(agent, false))
 }
 
 /// Whether a quiet row waits on its pull request's running checks, or on the
@@ -894,7 +895,14 @@ pub struct ReadRecordChange {
     pub pane_id: String,
     pub record: PaneReadRecord,
     pub evicted: bool,
+    /// What stood before a read of the whole row (`read_now`); none for any
+    /// other move.
+    pub before: Option<ReadBefore>,
 }
+
+/// The record a read replaced; none on a pane that had none.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReadBefore(pub Option<PaneReadRecord>);
 
 /// One connection to an engine, as the read axis needs to know it.
 ///
@@ -966,6 +974,7 @@ fn record_settled(record: &PaneReadRecord) -> bool {
 fn read_fingerprint(agent: &SidebarAgentSnapshot) -> PaneReadRecord {
     PaneReadRecord {
         state_change_seq: agent.state_change_seq,
+        turn_since: super::agent_turn::stands_since(agent),
         session_id: agent.session_id.clone(),
         demand: agent.demand.clone(),
         activity: agent.activity.clone(),
@@ -1019,11 +1028,13 @@ pub(crate) fn look_unread(agent: &SidebarAgentSnapshot) -> bool {
     !agent.unseen_views.is_empty() && (agent.unread || agent.views_unread)
 }
 
-/// Every question the row shows now: the core's questions laid on it and
-/// the questions its session put to the operator that still wait, laid or
-/// not (`SidebarAgentSnapshot::open_asks`). Reading the row reads them all.
+/// Every question the row shows now: the core's questions laid on it, the
+/// ones its turn ended on, and the questions its session put to the operator
+/// that still wait, laid or not (`SidebarAgentSnapshot::open_asks`). Reading
+/// the row reads them all.
 fn asks_on(agent: &SidebarAgentSnapshot) -> BTreeSet<String> {
     let mut asks = agent.laid_asks.clone();
+    asks.extend(agent.own_asks.iter().cloned());
     if let Some(open) = &agent.open_asks {
         asks.extend(open.items.iter().map(|item| open.ask_id(&item.id)));
     }
@@ -1096,11 +1107,12 @@ pub fn read_now(
     if prior == Some(&current) {
         return None;
     }
-    records.insert(agent.pane_id.clone(), current.clone());
+    let before = records.insert(agent.pane_id.clone(), current.clone());
     Some(ReadRecordChange {
         pane_id: agent.pane_id.clone(),
         record: current,
         evicted: false,
+        before: Some(ReadBefore(before)),
     })
 }
 
@@ -1190,8 +1202,8 @@ fn uncovered(
     }
     if !record_covers_turn(record, current, agent) && !turn_covered(record, current) {
         let mut turn = Vec::new();
-        if record.state_change_seq != current.state_change_seq {
-            turn.push("state_change_seq");
+        if !same_state(record, current) {
+            turn.push("state");
         }
         if record.session_id.is_some()
             && current.session_id.is_some()
@@ -1247,10 +1259,20 @@ pub(crate) fn laid_ask_steps_back(agent: &SidebarAgentSnapshot) -> bool {
     !agent.laid_asks.is_empty() && agent.laid_read && agent.own_unread
 }
 
-/// Whether a record covers the agent's own turn itself: its sequence,
-/// session, demand, activity and completion.
+/// Whether a record was read in the state the agent's turn stands in now
+/// (`AgentTurnSnapshot::since_unix_ms`). A record written before it was kept
+/// is compared by the engine's number until it is read or judged here again.
+fn same_state(record: &PaneReadRecord, current: &PaneReadRecord) -> bool {
+    match (record.turn_since, current.turn_since) {
+        (Some(read), Some(now)) => read == now,
+        _ => record.state_change_seq == current.state_change_seq,
+    }
+}
+
+/// Whether a record covers the agent's own turn itself: its state, session,
+/// demand, activity and completion.
 fn turn_covered(record: &PaneReadRecord, current: &PaneReadRecord) -> bool {
-    record.state_change_seq == current.state_change_seq
+    same_state(record, current)
         && (record.session_id.is_none()
             || current.session_id.is_none()
             || record.session_id == current.session_id)
@@ -1331,6 +1353,7 @@ pub fn prune_read_records(
             pane_id,
             record: PaneReadRecord::default(),
             evicted: true,
+            before: None,
         });
     }
     for (pane_id, record) in records.iter_mut() {
@@ -1343,6 +1366,7 @@ pub fn prune_read_records(
                 pane_id: pane_id.clone(),
                 record: record.clone(),
                 evicted: false,
+                before: None,
             });
         }
     }
@@ -1416,6 +1440,7 @@ pub fn apply_read_state(
             // Read while the pane was still being restored, so it holds no
             // state to compare: what the pane settles on is what was read.
             record.state_change_seq = agent.state_change_seq;
+            record.turn_since = super::agent_turn::stands_since(agent);
             record.server = Some(connection.server_of(agent).to_owned());
             record.session_id = agent.session_id.clone().or(record.session_id.take());
             record.demand = agent.demand.clone();
@@ -1427,6 +1452,17 @@ pub fn apply_read_state(
             // Only this server's numbering is taken; what the operator read
             // stays, so the pane is judged against it from now on.
             record.state_change_seq = agent.state_change_seq;
+            record.turn_since = super::agent_turn::stands_since(agent);
+            record.server = Some(connection.server_of(agent).to_owned());
+            moved = true;
+        } else if first_settled
+            && !record.unread
+            && record.state_change_seq == agent.state_change_seq
+            && record.turn_since != super::agent_turn::stands_since(agent)
+        {
+            // The engine goes on counting and has not moved since the read,
+            // so what was read is what the turn, made anew, stands in.
+            record.turn_since = super::agent_turn::stands_since(agent);
             record.server = Some(connection.server_of(agent).to_owned());
             moved = true;
         } else if settled_here && record.server.is_none() {
@@ -1462,6 +1498,7 @@ pub fn apply_read_state(
                 pane_id: agent.pane_id.clone(),
                 record: record.clone(),
                 evicted: false,
+                before: None,
             });
         }
     }
@@ -1491,6 +1528,7 @@ pub fn apply_read_state(
                 pane_id: agent.pane_id.clone(),
                 record: record.clone(),
                 evicted: false,
+                before: None,
             });
         }
     }

@@ -1069,6 +1069,8 @@ impl Runtime {
         let mut clock = std::collections::HashMap::new();
         let mut changed = false;
         for index in 0..self.missions.book.missions.len() {
+            let mission = &self.missions.book.missions[index];
+            let asleep = self.asleep_workers(mission, ledger.as_deref());
             let mission = &mut self.missions.book.missions[index];
             let mut delay_ended = false;
             if mission.delay.is_some()
@@ -1100,6 +1102,20 @@ impl Runtime {
                     }));
                     node.hold = None;
                     lifted.push(node.key.clone());
+                    // The wait its Conductor set is over, and a worker asleep
+                    // moves nothing until someone wakes it.
+                    if asleep.contains(&node.key)
+                        && node.status == NodeStatus::Working
+                        && node.warnings.is_empty()
+                    {
+                        node.warnings.push(NodeWarning {
+                            kind: crate::missions::WarningKind::Stopped,
+                            from_unix_ms: now,
+                            since_unix_ms: now,
+                            told_unix_ms: None,
+                            cause: None,
+                        });
+                    }
                 }
             }
             if !lifted.is_empty() {
@@ -1213,6 +1229,32 @@ impl Runtime {
             self.save_missions();
         }
         changed
+    }
+
+    /// The nodes of `mission` whose worker Hide holds asleep, by key.
+    fn asleep_workers(
+        &self,
+        mission: &Mission,
+        ledger: Option<&crate::delivery::ledger::Ledger>,
+    ) -> Vec<String> {
+        if !mission.nodes.iter().any(|node| node.hold.is_some()) {
+            return Vec::new();
+        }
+        let sleeping = self.mission_sleeping(mission, ledger);
+        mission
+            .nodes()
+            .filter(|node| {
+                let record = node
+                    .agent_id
+                    .as_deref()
+                    .and_then(|id| ledger?.agents.iter().find(|record| record.id == id));
+                record.is_some_and(|record| {
+                    WorkerLife::of(super::missions::worker_life(record, &sleeping))
+                        == WorkerLife::Asleep
+                })
+            })
+            .map(|node| node.key.clone())
+            .collect()
     }
 
     /// Whether an agent of `node`, its worker or a checker bound to it, may

@@ -33,6 +33,8 @@ enum Read {
     PlanProposed,
     /// An asynchronous question the agent asked and went on working past.
     AsyncQuestion,
+    /// A question of the agent's own tool, which holds its turn.
+    Question,
     /// A turn that ran and was interrupted.
     Interrupted,
     /// A turn that ran until its provider refused it.
@@ -92,6 +94,10 @@ fn marks(reads: &[Read]) -> Vec<TurnMark> {
                 turn: turn.clone(),
                 mode: TurnMode::Other,
             }],
+            Read::Question => vec![TurnMark::Tools(vec![ToolTurnMark::Asked {
+                call: "call-1".to_owned(),
+                content: None,
+            }])],
             Read::AsyncQuestion => vec![
                 TurnMark::Started {
                     turn: turn.clone(),
@@ -1669,6 +1675,292 @@ fn only_a_turn_that_ended_done_is_finished_and_it_is_keyed_by_its_number() {
                 "{kind}"
             );
         }
+    }
+}
+
+/// What the turn stands in names it, whatever the screen shows
+/// (docs/status-model/read-axis.md, row-presentation.md rule 4): its end is
+/// news once, its question one ask, and a screen that alone moved is nothing.
+mod by_the_turn {
+    use super::*;
+
+    fn at(kind: &'static str, screen: &'static str, hook: Option<HookTurn>) -> Witnesses {
+        Witnesses {
+            kind,
+            engine_status: screen,
+            hook,
+            session: &[],
+        }
+    }
+
+    fn step(runtime: &mut Runtime, witnesses: &Witnesses, seq: u64) {
+        if let Some(turn) = witnesses.hook {
+            hook_reports(runtime, witnesses.kind, turn);
+        }
+        ingest_at(runtime, witnesses, seq, false);
+    }
+
+    fn row(runtime: &Runtime) -> crate::model::SidebarAgentSnapshot {
+        runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|row| row.pane_id == PANE)
+            .expect("the agent is a row")
+            .clone()
+    }
+
+    fn look_and_leave(runtime: &mut Runtime) {
+        runtime.set_operator_focus(Some(PANE.to_owned()));
+        runtime.set_operator_focus(None);
+        assert!(!row(runtime).unread, "looked at");
+    }
+
+    fn turn_under_one_screen_state(kind: &'static str, screen: &'static str) {
+        let mut runtime = runtime();
+        step(&mut runtime, &at(kind, screen, Some(HookTurn::Working)), 5);
+        step(&mut runtime, &at(kind, screen, Some(HookTurn::Done)), 5);
+        assert_eq!(row(&runtime).group, "done", "{kind} {screen} first turn");
+        let first = row(&runtime).turn.number;
+        look_and_leave(&mut runtime);
+        step(&mut runtime, &at(kind, screen, Some(HookTurn::Working)), 5);
+        assert_eq!(row(&runtime).group, "working", "{kind} {screen}");
+        step(&mut runtime, &at(kind, screen, Some(HookTurn::Done)), 5);
+        let second = row(&runtime);
+        assert!(second.turn.number > first, "{kind} {screen}: a new turn");
+        assert_eq!(
+            (second.unread, second.group.as_str()),
+            (true, "done"),
+            "{kind} with the screen read {screen} throughout: the second turn's end is news"
+        );
+    }
+
+    #[test]
+    fn claude_second_turn_end_is_news_while_the_screen_reads_working_throughout() {
+        turn_under_one_screen_state("claude", "working");
+    }
+
+    #[test]
+    fn claude_second_turn_end_is_news_while_the_screen_reads_done_throughout() {
+        turn_under_one_screen_state("claude", "done");
+    }
+
+    #[test]
+    fn omp_second_turn_end_is_news_though_its_screen_has_no_rules() {
+        turn_under_one_screen_state("omp", "idle");
+    }
+
+    /// No turn ran: the hook still says the last turn is done, the screen
+    /// alone went working and came back.
+    #[test]
+    fn a_read_row_stays_read_when_only_the_screen_flaps_under_a_finished_hook_turn() {
+        let mut runtime = runtime();
+        step(
+            &mut runtime,
+            &at("claude", "working", Some(HookTurn::Working)),
+            5,
+        );
+        step(&mut runtime, &at("claude", "done", Some(HookTurn::Done)), 6);
+        look_and_leave(&mut runtime);
+        let number = row(&runtime).turn.number;
+        step(&mut runtime, &at("claude", "working", None), 7);
+        assert!(!row(&runtime).unread, "the screen alone reads working");
+        step(&mut runtime, &at("claude", "done", None), 8);
+        assert_eq!(row(&runtime).turn.number, number, "no new turn");
+        assert!(!row(&runtime).unread, "nothing new to read");
+    }
+
+    /// docs/status-model/quiet-row-and-sources.md, The four groups: a pane
+    /// whose native question waits for the operator stays in Needs You
+    /// whether or not it was read.
+    #[test]
+    fn a_native_question_stays_in_needs_you_once_it_was_looked_at() {
+        asked_and_looked_at("omp", "idle", &[Read::Question]);
+    }
+
+    #[test]
+    fn an_async_question_stays_in_needs_you_once_it_was_looked_at() {
+        asked_and_looked_at("codex", "blocked", &[Read::AsyncQuestion]);
+    }
+
+    fn asked_and_looked_at(kind: &'static str, screen: &'static str, read: &'static [Read]) {
+        let mut runtime = runtime();
+        let asking = Witnesses {
+            session: read,
+            ..at(kind, screen, Some(HookTurn::Working))
+        };
+        step(&mut runtime, &asking, 5);
+        assert_eq!(row(&runtime).demand, "question", "{kind}");
+        assert_eq!(row(&runtime).group, "needs_you", "{kind} unread");
+        look_and_leave(&mut runtime);
+        assert_eq!(row(&runtime).group, "needs_you", "{kind} read, unanswered");
+    }
+
+    /// A session the operator resolved comes back when its agent takes a new
+    /// turn, whether or not the engine's state number moved.
+    #[test]
+    fn a_resolved_session_comes_back_on_a_turn_its_screen_does_not_show() {
+        for (kind, screen) in [("omp", "idle"), ("claude", "working")] {
+            let mut runtime = runtime();
+            step(&mut runtime, &at(kind, screen, Some(HookTurn::Working)), 5);
+            step(&mut runtime, &at(kind, screen, Some(HookTurn::Done)), 5);
+            look_and_leave(&mut runtime);
+            assert!(
+                runtime
+                    .resolve_session(PANE, crate::agent_state::sessions::ResolveSource::Operator),
+                "{kind}"
+            );
+            step(&mut runtime, &at(kind, screen, Some(HookTurn::Working)), 5);
+            assert_eq!(row(&runtime).activity, "working", "{kind}");
+            assert!(row(&runtime).resolved.is_none(), "{kind}: at work again");
+        }
+    }
+
+    /// docs/ui-behavior/session-thread/waiting-line.md: waiting lines go one
+    /// at a time, the next at the rest after the turn the one before opened,
+    /// and a line that opened a turn never offers `이어 보내기`.
+    #[test]
+    fn the_second_waiting_line_goes_after_the_firsts_turn_though_the_screen_never_moved() {
+        for (kind, screen) in [("claude", "working"), ("omp", "idle")] {
+            let mut runtime = runtime();
+            runtime.set_terminals(Arc::new(
+                crate::runtime::session_thread::tests::GrantingTerminals::default(),
+            ) as _);
+            let fake = crate::engine::fake::FakeEngine::start(|method, _| {
+                assert_eq!(method, "prompt_agent");
+                crate::engine::fake::reply(())
+            });
+            crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+            // The session's read is settled; the turn stays the one laid.
+            let quiet = |runtime: &mut Runtime| {
+                runtime.delivery_observations.get_mut(PANE).unwrap().turn =
+                    crate::delivery::doorbell::Turn::Read;
+            };
+            step(&mut runtime, &at(kind, screen, Some(HookTurn::Working)), 5);
+            for words in ["first", "second"] {
+                runtime
+                    .queue_input(PANE, words.into(), Vec::new(), 0, String::new())
+                    .unwrap();
+            }
+            step(&mut runtime, &at(kind, screen, Some(HookTurn::Done)), 5);
+            quiet(&mut runtime);
+            let now = crate::runtime::unix_milliseconds();
+            runtime.send_queued_lines(now);
+            assert_eq!(fake.calls_of("prompt_agent").len(), 1, "{kind}: the first");
+            // The turn the line opened, as the hook reports it, and its end.
+            step(&mut runtime, &at(kind, screen, Some(HookTurn::Working)), 5);
+            quiet(&mut runtime);
+            runtime.send_queued_lines(now + 3_000);
+            step(&mut runtime, &at(kind, screen, Some(HookTurn::Done)), 5);
+            quiet(&mut runtime);
+            step(&mut runtime, &at(kind, screen, None), 5);
+            quiet(&mut runtime);
+            runtime.send_queued_lines(now + 60_000);
+            let typed: Vec<_> = fake
+                .calls_of("prompt_agent")
+                .iter()
+                .map(|call| call["text"].as_str().unwrap_or_default().to_owned())
+                .collect();
+            assert_eq!(typed, ["first", "second"], "{kind}: at rest again");
+        }
+    }
+
+    /// Claude Code rests on a background agent, wakes by itself and rests on
+    /// it again: the turn goes on (ADR 0064), so its number stays, and the
+    /// screen reads working throughout. Its second end is news all the same.
+    #[test]
+    fn an_end_after_a_wake_under_running_background_work_is_news() {
+        let mut runtime = runtime();
+        let reports = |runtime: &mut Runtime, turn: HookTurn, refused| {
+            let report = hide_node_link::panes::HookStatusReport {
+                runtime: "claude-code".to_owned(),
+                version: hide_agent_hooks::HOOK_VERSION,
+                session: Some(NATIVE.to_owned()),
+                turn: Some(turn),
+                counts: None,
+                subagents: None,
+                session_start: false,
+                waiting: None,
+                account: None,
+                refused,
+                asked: None,
+                background: (turn == HookTurn::Done).then_some(1),
+                tells_cover: None,
+            };
+            runtime
+                .ingest_hook_status(crate::node::TEST_NODE, PANE, &report)
+                .expect("the report is recorded");
+            // Each report comes at a time of its own.
+            let now = unix_milliseconds();
+            while unix_milliseconds() == now {
+                std::hint::spin_loop();
+            }
+            ingest_at(runtime, &at("claude", "working", Some(turn)), 5, false);
+        };
+        let counted = |runtime: &mut Runtime, turn| reports(runtime, turn, None);
+        counted(&mut runtime, HookTurn::Working);
+        counted(&mut runtime, HookTurn::Done);
+        let first = row(&runtime);
+        assert_eq!(first.wait_count, 1, "it waits on its background work");
+        look_and_leave(&mut runtime);
+        counted(&mut runtime, HookTurn::Working);
+        counted(&mut runtime, HookTurn::Done);
+        let second = row(&runtime);
+        assert_eq!(second.turn.number, first.turn.number, "the turn goes on");
+        assert!(second.own_unread, "its second end is news");
+        // So is one its provider refused, which leads the row until it was
+        // read and waits on the same work after.
+        look_and_leave(&mut runtime);
+        counted(&mut runtime, HookTurn::Working);
+        reports(&mut runtime, HookTurn::Done, Some(refusal()));
+        let refused = row(&runtime);
+        assert_eq!(
+            (refused.own_unread, refused.group.as_str(), refused.wait),
+            (true, "needs_you", None)
+        );
+        look_and_leave(&mut runtime);
+        let read = row(&runtime);
+        assert_eq!(read.wait, Some(crate::model::AgentWait::Background));
+    }
+
+    /// A dialog stands while its screen is drawn anew: one ask. The next one
+    /// of the same turn is another, though the turn is the same.
+    #[test]
+    fn a_dialog_rings_once_however_its_screen_flaps_and_the_next_rings_too() {
+        let mut runtime = runtime();
+        let asks = |runtime: &mut Runtime, screen: &'static str, seq: u64| {
+            step(runtime, &at("claude", screen, None), seq);
+            row(runtime).state.ask_keys.clone()
+        };
+        step(
+            &mut runtime,
+            &at("claude", "working", Some(HookTurn::Working)),
+            5,
+        );
+        step(
+            &mut runtime,
+            &at("claude", "blocked", Some(HookTurn::Waiting)),
+            6,
+        );
+        let first = row(&runtime).state.ask_keys.clone();
+        assert!(!first.is_empty());
+        asks(&mut runtime, "working", 7);
+        assert_eq!(asks(&mut runtime, "blocked", 8), first, "drawn anew");
+
+        step(
+            &mut runtime,
+            &at("claude", "working", Some(HookTurn::Working)),
+            9,
+        );
+        step(
+            &mut runtime,
+            &at("claude", "blocked", Some(HookTurn::Waiting)),
+            10,
+        );
+        let second = row(&runtime);
+        assert!(!second.state.ask_keys.is_empty());
+        assert_ne!(second.state.ask_keys, first, "another ask");
     }
 }
 

@@ -326,6 +326,141 @@ struct QuestionCall {
     unreplied: Option<Vec<u32>>,
 }
 
+/// How far a turn the agent began by itself has come in the records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OwnTurn {
+    /// It called tools and said nothing yet.
+    Begun,
+    /// It said something, so what stands before its words was given.
+    Said,
+}
+
+/// Tells the turns an agent began by itself (its background work woke it) from
+/// a person's: the agent's records after a turn's recorded end, with no
+/// message between. Fed one read's records in order; what it knows goes on in
+/// the tracker between reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct OwnTurns {
+    /// The last turn is over, and no message began one since.
+    over: bool,
+    own: Option<OwnTurn>,
+}
+
+impl OwnTurns {
+    /// Goes on from the tracker the last read left, none for a read that
+    /// starts over.
+    pub(crate) fn after(last: Option<&TurnTracker>) -> Self {
+        if let Some(reading) = last.and_then(|last| last.reading) {
+            return reading;
+        }
+        Self {
+            // A turn of the agent's own takes back the end it began after
+            // ([`ToolTurnMark::Stands`], a refusal it went on past).
+            over: last.is_some_and(|last| {
+                last.own_turn.is_some()
+                    || last
+                        .last
+                        .as_ref()
+                        .is_some_and(|turn| turn.end.is_some() && !turn.answered)
+            }),
+            own: last.and_then(|last| last.own_turn),
+        }
+    }
+
+    /// A message came: the turn is its writer's.
+    pub(crate) fn message(&mut self) {
+        (self.over, self.own) = (false, None);
+    }
+
+    /// The agent said something: whether these are the first words of a turn
+    /// it began by itself.
+    pub(crate) fn words(&mut self) -> bool {
+        self.over && self.own.replace(OwnTurn::Said) != Some(OwnTurn::Said)
+    }
+
+    /// A record's mark, after the words of the same record.
+    pub(crate) fn mark(&mut self, mark: &TurnMark) {
+        if mark.ends_turn() {
+            (self.over, self.own) = (true, None);
+        } else if self.over && mark.by_agent() {
+            self.own.get_or_insert(OwnTurn::Begun);
+        }
+    }
+}
+
+// What a mark says of the turn it stands in, for everything that tells one
+// turn from the next. Every mark is named, so a new one is answered for here
+// before it compiles.
+impl TurnMark {
+    /// Whether the record ends the turn, whoever ended it.
+    fn ends_turn(&self) -> bool {
+        match self {
+            Self::Completed { .. }
+            | Self::Refused { .. }
+            | Self::Aborted { .. }
+            | Self::Interrupted => true,
+            Self::Tools(marks) => marks.iter().any(ToolTurnMark::ends_turn),
+            Self::Started { .. }
+            | Self::Plan { .. }
+            | Self::PlanContent { .. }
+            | Self::Human
+            | Self::HumanTurn
+            | Self::Prompt
+            | Self::Reply
+            | Self::ContinuedElsewhere { .. }
+            | Self::Unreadable
+            | Self::Wake(_) => false,
+        }
+    }
+
+    /// Whether the agent itself wrote the record, words or a call; a call's
+    /// result is its program's.
+    fn by_agent(&self) -> bool {
+        match self {
+            Self::Reply => true,
+            Self::Tools(marks) => marks.iter().any(ToolTurnMark::by_agent),
+            Self::Started { .. }
+            | Self::Plan { .. }
+            | Self::PlanContent { .. }
+            | Self::Completed { .. }
+            | Self::Refused { .. }
+            | Self::Aborted { .. }
+            | Self::Interrupted
+            | Self::Human
+            | Self::HumanTurn
+            | Self::Prompt
+            | Self::ContinuedElsewhere { .. }
+            | Self::Unreadable
+            | Self::Wake(_) => false,
+        }
+    }
+}
+
+impl ToolTurnMark {
+    fn ends_turn(&self) -> bool {
+        match self {
+            Self::Stands { ended } => ended.is_some(),
+            Self::Asked { .. }
+            | Self::AskedAsync { .. }
+            | Self::Answered { .. }
+            | Self::WentOn
+            | Self::Replied { .. }
+            | Self::Called { .. } => false,
+        }
+    }
+
+    fn by_agent(&self) -> bool {
+        match self {
+            Self::Asked { .. }
+            | Self::AskedAsync { .. }
+            | Self::Called { .. }
+            | Self::Stands { .. } => true,
+            Self::Answered { .. } | Self::WentOn | Self::Replied { .. } => false,
+        }
+    }
+}
+
 /// The last turn of a session as far as it has been read. Byte offsets
 /// deduplicate reread records; native call IDs deduplicate only within the
 /// current turn, whose bounded history resets on a new human/start record.
@@ -390,6 +525,15 @@ pub struct TurnTracker {
     /// ([`WakeMark::Boot`]) started since.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     continued_elsewhere: bool,
+    /// The turn the agent began by itself after the one above ended, while it
+    /// runs ([`OwnTurns`]): the end above is not this one's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    own_turn: Option<OwnTurn>,
+    /// Where a read with more to come stopped. A reader that starts over reads
+    /// records again that this tracker folded, so until it reached the end it
+    /// says nothing of the turn above, which stands as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reading: Option<OwnTurns>,
     /// The session the conversation last went on in, read only while
     /// `continued_elsewhere` holds. A tracker saved before it was kept has
     /// the fact without the session until the record is read again.
@@ -569,7 +713,7 @@ impl TurnTracker {
     /// since; `None` for a turn still running, one a person answered, or
     /// records that do not settle it.
     pub fn ended(&self) -> Option<TurnEnded> {
-        if self.unreadable {
+        if self.unreadable || self.own_turn.is_some() {
             return None;
         }
         let turn = self.last.as_ref().filter(|turn| !turn.answered)?;
@@ -603,8 +747,35 @@ impl TurnTracker {
     pub fn end_unrecorded(&self) -> bool {
         !self.unreadable
             && self.last.as_ref().is_some_and(|turn| {
-                turn.records_each && !turn.answered && turn.end.is_none() && !turn.unreplied
+                turn.records_each
+                    && !turn.answered
+                    && (turn.end.is_none() && !turn.unreplied || self.own_turn.is_some())
             })
+    }
+
+    /// A tracker whose last turn ended, for a read that starts where a turn
+    /// the agent began by itself does ([`OwnTurns`]).
+    pub(crate) fn at_an_end() -> Self {
+        let mut tracker = Self::default();
+        tracker.current(&None).end = Some(End::Completed);
+        tracker
+    }
+
+    /// Keeps the turn the agent began by itself, as far as the read reached;
+    /// one with `more` to come is only gone on from.
+    /// Words a person typed into one make it theirs and begin no other
+    /// ([`ToolTurnMark::WentOn`]): it runs on past the end before it.
+    pub(crate) fn set_own_turn(&mut self, turns: OwnTurns, more: bool) {
+        self.reading = more.then_some(turns);
+        if more {
+            return;
+        }
+        self.own_turn = turns.own;
+        if !turns.over
+            && let Some(turn) = self.last.as_mut().filter(|turn| !turn.answered)
+        {
+            (turn.end, turn.refused) = (None, None);
+        }
     }
 
     /// Whether the records read hold something a dialog could ask the
@@ -791,7 +962,19 @@ impl TurnTracker {
             TurnMark::Started { .. } | TurnMark::Human | TurnMark::HumanTurn | TurnMark::Prompt
         ) {
             self.continued_elsewhere = false;
+            self.own_turn = None;
         }
+        if mark.by_agent()
+            && self
+                .last
+                .as_ref()
+                .is_some_and(|turn| turn.end.is_some() && !turn.answered)
+        {
+            self.own_turn.get_or_insert(OwnTurn::Begun);
+        }
+        // The end of a turn the agent began by itself is that one's, whatever
+        // ended the turn before it.
+        let own_ends = mark.ends_turn() && self.own_turn.take().is_some();
         match mark {
             TurnMark::Started { turn, mode } => {
                 self.wake_vanished = false;
@@ -931,8 +1114,10 @@ impl TurnTracker {
             // An interrupted turn stays interrupted whichever record comes
             // last: Claude Code can write its turn's end after the
             // interruption of a tool call.
-            TurnMark::Completed { turn } => self.complete(turn, None),
-            TurnMark::Refused { turn, refusal } => self.complete(turn, Some(refusal.clone())),
+            TurnMark::Completed { turn } => self.complete(turn, None, own_ends),
+            TurnMark::Refused { turn, refusal } => {
+                self.complete(turn, Some(refusal.clone()), own_ends);
+            }
             TurnMark::Aborted { turn } => {
                 if self
                     .last
@@ -1041,14 +1226,15 @@ impl TurnTracker {
 
     /// The turn `turn` names ended with no one stopping it, refused by the
     /// provider when `refused` says so. The end Claude Code records after
-    /// some refusals is that refused turn's.
-    fn complete(&mut self, turn: &Option<String>, refused: Option<Refusal>) {
+    /// some refusals is that refused turn's, unless the agent began one by
+    /// itself since (`own`).
+    fn complete(&mut self, turn: &Option<String>, refused: Option<Refusal>, own: bool) {
         let current = self.current(turn);
-        if current.end.is_none() {
+        if current.end.is_none() || own {
             current.end = Some(End::Completed);
             current.answered = false;
         }
-        if refused.is_some() {
+        if refused.is_some() || own {
             current.refused = refused;
         }
     }
@@ -1576,5 +1762,107 @@ mod tests {
         all.push(answered("c", true));
         all.push(started("last"));
         assert_eq!(loss(all), None);
+    }
+
+    /// agy's records of a turn that ended and one its own task woke it for:
+    /// how the session's last turn stands after each read, and whether a line
+    /// was laid before words of that read, as `label_transcript::read` lays
+    /// it.
+    #[test]
+    fn a_turn_agy_woke_for_is_its_own_however_its_records_are_read() {
+        let step = |status: &str, kind: &str, source: &str, calls: &[&str]| {
+            let calls: Vec<_> = calls
+                .iter()
+                .map(|name| serde_json::json!({"name": name}))
+                .collect();
+            serde_json::json!({"step_index": 1, "source": source, "type": kind,
+                "status": status, "content": "words", "tool_calls": calls})
+        };
+        let prompt = step("DONE", "USER_INPUT", "USER_EXPLICIT", &[]);
+        let answer = step("DONE", "PLANNER_RESPONSE", "MODEL", &[]);
+        let calls = step("DONE", "PLANNER_RESPONSE", "MODEL", &["run_command"]);
+        let woke = step("DONE", "SYSTEM_MESSAGE", "SYSTEM", &[]);
+        let cut = step("CANCELED", "GENERIC", "MODEL", &[]);
+        let read = |tracker: &mut TurnTracker, records: &[&serde_json::Value]| {
+            let mut own = OwnTurns::after(Some(tracker));
+            let mut line = false;
+            for record in records {
+                if **record == prompt {
+                    own.message();
+                } else if **record == answer {
+                    line |= own.words();
+                }
+                let mark = crate::antigravity::turn(record).unwrap().unwrap();
+                own.mark(&mark);
+                let at = tracker.through;
+                tracker.fold(at, &mark);
+            }
+            tracker.set_own_turn(own, false);
+            (tracker.ended(), line)
+        };
+        let ended = Some(TurnEnded::Completed);
+        let stopped = Some(TurnEnded::Interrupted);
+        let unanswered = Some(TurnEnded::Unanswered);
+        for (reads, expected) in [
+            (
+                // It called a tool and said nothing in the read between.
+                vec![vec![&prompt, &answer], vec![&woke, &calls], vec![&answer]],
+                vec![(ended, false), (None, false), (ended, true)],
+            ),
+            (
+                vec![vec![&prompt, &answer, &woke, &calls, &answer]],
+                vec![(ended, true)],
+            ),
+            (
+                vec![vec![&prompt, &answer], vec![&woke, &calls], vec![&cut]],
+                vec![(ended, false), (None, false), (stopped, false)],
+            ),
+            (
+                vec![vec![&prompt, &answer], vec![&woke, &answer], vec![&prompt]],
+                vec![(ended, false), (ended, true), (unanswered, false)],
+            ),
+        ] {
+            let mut tracker = TurnTracker::default();
+            let seen: Vec<_> = reads
+                .iter()
+                .map(|records| read(&mut tracker, records))
+                .collect();
+            assert_eq!(seen, expected);
+        }
+    }
+
+    /// A refusal ends a turn, so what the agent does after it with no message
+    /// between is a turn of its own, and ends as that one does.
+    #[test]
+    fn a_turn_woken_after_a_refusal_is_its_own() {
+        let refusal = |line: &str| Refusal::claude("server_error", line);
+        let refused = |line: &str| TurnMark::Refused {
+            turn: None,
+            refusal: refusal(line),
+        };
+        let mut own = OwnTurns::after(None);
+        own.message();
+        own.mark(&TurnMark::Prompt);
+        own.mark(&refused("API Error: 500"));
+        assert!(own.words(), "its first words after the refusal");
+
+        let ended = TurnMark::Completed { turn: None };
+        for (end, expected) in [
+            (&ended, None),
+            (&refused("API Error: 529"), Some("API Error: 529")),
+        ] {
+            let mut tracker = TurnTracker::default();
+            for mark in [
+                &TurnMark::Prompt,
+                &refused("API Error: 500"),
+                &TurnMark::Reply,
+                end,
+            ] {
+                tracker.fold(tracker.through, mark);
+            }
+            assert_eq!(tracker.ended(), Some(TurnEnded::Completed));
+            let line = tracker.refusal().map(|refusal| refusal.line.as_str());
+            assert_eq!(line, expected);
+        }
     }
 }

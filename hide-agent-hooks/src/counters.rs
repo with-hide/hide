@@ -254,14 +254,18 @@ const LOCK_WAIT: Duration = Duration::from_millis(1_000);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Change<'a> {
     /// A session started. The record already is that session's when the event
-    /// names it (a resume or a compaction of the same session keeps its
-    /// subagents); an event that names none starts the record over.
+    /// names it; an event that names none starts the record over.
     SessionStarted,
-    /// A new Codex process took the session over: a `SessionStart` from
-    /// `startup` or `resume`. The old process's subagents ended with it
-    /// without a `SubagentStop`, so none is working any more and none is
-    /// counted done; otherwise it is [`Change::SessionStarted`].
+    /// A new process took the session over: a `SessionStart` from `startup`
+    /// or `resume`. The old process's subagents ended with it without a
+    /// `SubagentStop`, so none is working any more and none is counted done;
+    /// otherwise it is [`Change::SessionStarted`].
     Reopened,
+    /// The agent compacted its conversation: a `SessionStart` from `compact`,
+    /// which it sends in the middle of a turn as much as at rest. The session,
+    /// its turn, its open approvals and its subagents go on; only what a
+    /// subagent was asked for is forgotten.
+    Compacted,
     /// One subagent started: by id when the agent names it, and a subagent that
     /// stopped and is running again is not counted done any more.
     Started(Option<&'a str>),
@@ -309,7 +313,8 @@ impl<'a> Change<'a> {
     /// subagent sends no `SubagentStart`: the older tools open each of its
     /// turns with a `UserPromptSubmit` that names it, and its tool calls name
     /// it with either. A `SessionStart` from `startup` or `resume` is a new
-    /// Codex process, which runs none of the old one's subagents.
+    /// process of the agent, which runs none of the old one's subagents, and
+    /// one from `compact` starts nothing.
     pub fn of(
         runtime: Option<AgentRuntime>,
         event: HookEvent,
@@ -317,13 +322,11 @@ impl<'a> Change<'a> {
         stopped: Option<&'a [String]>,
     ) -> Self {
         match event {
-            HookEvent::SessionStart
-                if runtime == Some(AgentRuntime::Codex)
-                    && matches!(input.source.as_deref(), Some("startup" | "resume")) =>
-            {
-                Self::Reopened
-            }
-            HookEvent::SessionStart => Self::SessionStarted,
+            HookEvent::SessionStart => match input.source.as_deref() {
+                Some("startup" | "resume") => Self::Reopened,
+                Some("compact") => Self::Compacted,
+                _ => Self::SessionStarted,
+            },
             HookEvent::UserPromptSubmit if input.subagent.is_some() => {
                 Self::Started(input.subagent.as_deref())
             }
@@ -1069,8 +1072,7 @@ pub fn apply_in(
     let previous_counters = record.counters();
     match change {
         // A session that names itself has its own record already, or is the
-        // record's own (a resume or a compaction keeps its subagents); one
-        // that names none cannot say which, and starts over.
+        // record's own; one that names none cannot say which, and starts over.
         Change::SessionStarted | Change::Reopened => {
             if who.session.is_none() {
                 record = Record::default();
@@ -1082,6 +1084,7 @@ pub fn apply_in(
             record.turn = None;
             record.waiting.clear();
         }
+        Change::Compacted => record.asked.clear(),
         Change::Started(Some(subagent)) => record.start(subagent, told, now_unix_ms())?,
         Change::Working(subagent) => record.start(subagent, told, now_unix_ms())?,
         Change::Started(None) => record.working = record.working.saturating_add(1),

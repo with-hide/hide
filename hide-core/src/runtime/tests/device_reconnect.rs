@@ -198,6 +198,7 @@ impl Labels {
             reference: Some(("id".to_owned(), SESSION.to_owned())),
             cwd: Some(PATH.to_owned()),
             state_change_seq: seq,
+            turn: crate::labels::tests::stands(status, seq),
         };
         observe(worker, &child);
         settle_with_ticks(worker, woken);
@@ -401,4 +402,75 @@ fn a_device_turn_that_works_again_after_a_wait_keeps_its_start() {
         started.is_some_and(|at| (before..=after).contains(&at)),
         "{started:?} not in {before}..={after}"
     );
+}
+
+/// The device's agent finished a turn, its link went, and a prompt began
+/// another while no report could reach the core: the hook's own file keeps
+/// that turn as running, so no later call of it reports, and the next engine
+/// reads the agent at work.
+#[test]
+fn a_device_turn_begun_while_its_link_was_down_works_over_the_finished_one() {
+    let state = tempfile::tempdir().unwrap();
+    let mut runtime = core_with_device(state.path());
+    let mut labels = Labels::new();
+    runtime.begin_read_connection(Some(DEVICE));
+    hook(&mut runtime, HookTurn::Working);
+    device_pass(&mut runtime, &mut labels, "working", 1);
+    hook(&mut runtime, HookTurn::Done);
+    device_pass(&mut runtime, &mut labels, "done", 2);
+    assert!(!child(&runtime).state.working);
+
+    reconnect(&mut runtime, &mut labels);
+    device_pass(&mut runtime, &mut labels, "unknown", 0);
+    device_pass(&mut runtime, &mut labels, "working", 1);
+    assert!(child(&runtime).state.working, "the agent works");
+}
+
+/// The device's agent rests on a command it left running, its link goes, the
+/// command ends and wakes the agent, and the woken turn ends too, all while
+/// no report could reach the core. Its session file says each of it.
+#[test]
+fn a_command_that_ended_while_the_link_was_down_is_waited_on_no_more() {
+    let state = tempfile::tempdir().unwrap();
+    let mut runtime = core_with_device(state.path());
+    let mut labels = Labels::new();
+    runtime.begin_read_connection(Some(DEVICE));
+    hook(&mut runtime, HookTurn::Working);
+    device_pass(&mut runtime, &mut labels, "working", 1);
+    labels.finish();
+    runtime
+        .ingest_hook_status(
+            DEVICE,
+            DEVICE_PANE,
+            &HookStatusReport {
+                runtime: "claude-code".to_owned(),
+                version: hide_agent_hooks::HOOK_VERSION,
+                session: Some(SESSION.to_owned()),
+                turn: Some(HookTurn::Done),
+                counts: None,
+                subagents: None,
+                session_start: false,
+                waiting: None,
+                account: None,
+                refused: None,
+                asked: None,
+                background: Some(1),
+                tells_cover: None,
+            },
+        )
+        .unwrap();
+    device_pass(&mut runtime, &mut labels, "done", 2);
+    assert_eq!(child(&runtime).wait_count, 1, "it waits on its command");
+
+    labels.write(&[
+        json!({"type": "user", "origin": {"kind": "task-notification"},
+            "message": {"role": "user", "content":
+                "<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n</task-notification>"}}),
+    ]);
+    labels.finish();
+    reconnect(&mut runtime, &mut labels);
+    device_pass(&mut runtime, &mut labels, "unknown", 0);
+    device_pass(&mut runtime, &mut labels, "done", 1);
+    let row = child(&runtime);
+    assert_eq!((row.wait, row.wait_count), (None, 0), "nothing runs");
 }

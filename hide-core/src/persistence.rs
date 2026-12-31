@@ -1547,6 +1547,7 @@ mod tests {
             "w1:p1".to_owned(),
             PaneReadRecord {
                 state_change_seq: Some(7),
+                turn_since: Some(1_700),
                 session_id: Some("session-7".to_owned()),
                 demand: "question".to_owned(),
                 activity: "stopped".to_owned(),

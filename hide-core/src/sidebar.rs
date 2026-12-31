@@ -63,7 +63,17 @@ impl SessionTabMoves {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+impl SessionSnapshotPayload {
+    /// The same agents and nothing else, for a reading of their turns.
+    pub(crate) fn with_agents_alone(&self) -> Self {
+        Self {
+            agents: self.agents.clone(),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct SessionSnapshotPayload {
     #[serde(skip)]
     pub tab_focus: Option<SessionTabFocus>,
@@ -270,6 +280,15 @@ pub struct SessionAgentPayload {
     /// When the core last saw this agent change state, in epoch ms.
     #[serde(default)]
     pub changed_at_unix_ms: Option<u64>,
+    /// Where the agent stood at `changed_at_unix_ms`, while the label record
+    /// has it from before this engine: what a pane first seen goes on from.
+    #[serde(skip)]
+    pub(crate) stood: Option<crate::model::TurnPhase>,
+    /// The core's first read of the agent's session since it started is still
+    /// to come (`PaneRecord::unread`): what only the session says, a question
+    /// the screen does not show, is not known yet.
+    #[serde(skip)]
+    pub(crate) session_unread: bool,
     /// The agent's turn, made where the hook facts are laid
     /// (`agent_state::agent_turn`), never read from the engine.
     #[serde(skip)]
@@ -1024,6 +1043,8 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         laid_more: 0,
         laid_asks: BTreeSet::new(),
         held_asks: BTreeSet::new(),
+        own_asks: BTreeSet::new(),
+        out_of_reach: false,
         laid_read: false,
         views_unread: false,
         asks_read: 0,
@@ -2268,6 +2289,7 @@ mod tests {
             "read-idle".to_owned(),
             PaneReadRecord {
                 state_change_seq: Some(1),
+                turn_since: None,
                 session_id: None,
                 demand: "none".to_owned(),
                 activity: "stopped".to_owned(),
@@ -2926,22 +2948,22 @@ mod tests {
     #[test]
     fn read_record_notices_an_axis_change_at_the_same_sequence() {
         let mut records = BTreeMap::new();
-        let mut working = projected(json!([{
-            "pane_id":"a","agent_status":"working","state_change_seq":7,
-            "tokens":{"status_working":"\u{25cf}","activity":"0000000000001"}
+        let mut rested = projected(json!([{
+            "pane_id":"a","agent_status":"done","state_change_seq":7,
+            "tokens":{"status_done":"\u{25cf}","activity":"0000000000001"}
         }]));
         apply_read_state(
-            &mut working,
+            &mut rested,
             Default::default(),
             &mut records,
             &mut connection(),
             &["a"],
         );
-        assert!(!working[0].unread);
+        assert!(!rested[0].unread);
 
         let mut asking = projected(json!([{
-            "pane_id":"a","agent_status":"working","state_change_seq":7,
-            "tokens":{"status_question_new":"?","status_working":"\u{25cf}","activity":"0000000000001"}
+            "pane_id":"a","agent_status":"done","state_change_seq":7,
+            "tokens":{"status_question_new":"?","status_done":"\u{25cf}","activity":"0000000000001"}
         }]));
         apply_read_state(
             &mut asking,
@@ -3355,6 +3377,7 @@ mod tests {
     fn a_record_saved_before_servers_were_named_is_judged_by_sequence_once() {
         let legacy = |seq: u64| PaneReadRecord {
             state_change_seq: Some(seq),
+            turn_since: None,
             session_id: Some("s1".to_owned()),
             demand: "none".to_owned(),
             activity: "stopped".to_owned(),

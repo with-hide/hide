@@ -81,21 +81,13 @@ pub(crate) fn open_regular(dir: &Dir, relative: &Path) -> HostResult<std::fs::Fi
 fn stamp(file: &std::fs::File, metadata: &std::fs::Metadata) -> std::io::Result<FileStamp> {
     use std::time::UNIX_EPOCH;
     let id = hide_platform::fs::identity::file_id_of(file)?;
-    // The wire carries a 64-bit inode; a 128-bit file id (ReFS) is refused
-    // rather than cut short.
-    let inode = u64::try_from(id.index()).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "this volume's file identity does not fit the wire",
-        )
-    })?;
     let modified_ns = match metadata.modified()?.duration_since(UNIX_EPOCH) {
         Ok(after) => after.as_nanos() as i128,
         Err(before) => -(before.duration().as_nanos() as i128),
     };
     Ok(FileStamp {
         device: id.volume(),
-        inode,
+        inode: crate::root::wire_number(id),
         modified_ns,
     })
 }

@@ -215,8 +215,8 @@ export class DesktopHost {
   private readonly editor: Editor;
   /** This app's own updates; made at start, since electron-updater needs the app ready. */
   private updates: AppUpdates | null = null;
-  private readonly computerUse = new ComputerUse(powerMonitor, (inUse) => {
-    this.window?.webContents.send(COMPUTER_USE_CHANNEL, inUse);
+  private readonly computerUse = new ComputerUse(powerMonitor, (inUse, idleSeconds) => {
+    this.window?.webContents.send(COMPUTER_USE_CHANNEL, inUse, idleSeconds);
   });
 
   constructor(
@@ -287,7 +287,7 @@ export class DesktopHost {
     this.listenWake();
     bindLiveSpeechChannels(LIVE_SPEECH_CHANNELS, (event) => (this.fromShell(event) ? event.sender : null), this.liveSpeech);
     ipcMain.on(COMPUTER_USE_GET_CHANNEL, (event: IpcMainEvent) => {
-      if (this.fromShell(event)) event.sender.send(COMPUTER_USE_CHANNEL, this.computerUse.current());
+      if (this.fromShell(event)) event.sender.send(COMPUTER_USE_CHANNEL, ...this.computerUse.current());
     });
     this.computerUse.start();
     // An optional feature: a failure to set it up is the log's, and the window opens regardless.

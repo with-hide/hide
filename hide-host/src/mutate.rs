@@ -18,9 +18,10 @@ use std::path::Path;
 
 use cap_std::fs::{Dir, OpenOptions};
 use hide_platform::fs::{atomic, identity};
+use hide_platform::host::Trashed;
 
 use crate::error::{ErrorCode, HostError, HostResult};
-use crate::root::{Root, open_parent};
+use crate::root::{Root, open_parent, wire_number};
 pub use hide_node_link::mutate::{Changed, valid_name};
 
 /// A new empty file, or a new folder, named `name` in `parent`.
@@ -79,107 +80,41 @@ pub fn move_into(dir: &Dir, relative: &Path, destination: &Path) -> HostResult<C
 }
 
 /// The identity of an item as a listing shows it and a trash checks it: the
-/// id of the entry itself, a link's own and not its target's. The wire
-/// carries 64 bits; a 128-bit file id (ReFS) is refused rather than cut
-/// short, because a truncated id could call a replaced item unchanged.
+/// id of the entry itself, a link's own and not its target's.
 pub fn item_inode(parent: &Dir, name: &OsStr) -> io::Result<u64> {
-    let id = identity::entry_id(parent, name)?;
-    u64::try_from(id.index()).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::Unsupported,
-            "this volume's file identity does not fit the wire",
-        )
-    })
+    identity::entry_id(parent, name).map(wire_number)
 }
 
 /// Moves `relative` to the Trash of the machine that holds it.
 ///
 /// `expected_inode` is the item the operator confirmed: an item replaced at
-/// that path while the prompt was open is refused and stays. The platform
-/// Trash call takes a pathname, which a change to the checkout's spelling
-/// could redirect, so the item is first moved through its opened parent into
-/// a private folder outside the checkout, checked again there, and only then
-/// handed to the Trash from that independent path. A Trash that refuses it
-/// puts it back where it was; an item that cannot be put back stays in the
-/// private folder, which the refusal names (B17, B18).
+/// that path while the prompt was open is refused and stays, and one that
+/// replaces it as the Trash takes it is put back (B17, B18,
+/// `hide_platform::host::trash`).
 pub fn trash(root: &Root, relative: &Path, expected_inode: Option<u64>) -> HostResult<Changed> {
     let (parent, name) = open_parent(root.dir(), relative)?;
-    let item = name.to_string_lossy().into_owned();
+    let item = name.to_string_lossy();
+    let changed = || {
+        HostError::new(
+            ErrorCode::Conflict,
+            format!("{item} changed while the prompt was open; nothing was moved"),
+        )
+    };
     require_item(&parent, &name)?;
-    let current = item_inode(&parent, &name)
+    let checked = identity::entry_id(&parent, &name)
         .map_err(|error| HostError::io(&error, format!("{item} could not be inspected")))?;
-    if expected_inode.is_some_and(|expected| current != expected) {
-        return Err(HostError::new(
-            ErrorCode::Conflict,
-            format!("{item} changed while the prompt was open; nothing was moved"),
-        ));
+    if expected_inode.is_some_and(|expected| wire_number(checked) != expected) {
+        return Err(changed());
     }
-    let stage = tempfile::Builder::new()
-        .prefix("hide-trash-")
-        .tempdir()
-        .map_err(|error| HostError::io(&error, "Trash staging could not be created"))?;
-    if stage_is_inside(stage.path(), root.dir())
-        .map_err(|error| HostError::io(&error, "Trash staging could not be inspected"))?
-    {
-        return Err(HostError::new(
+    match hide_platform::host::trash(&parent, &name, checked) {
+        Ok(Trashed::Moved) => Ok(Changed {}),
+        Ok(Trashed::Replaced) => Err(changed()),
+        Ok(Trashed::Unsettled(why)) => Err(HostError::new(ErrorCode::Io, format!("{item}: {why}"))),
+        Err(error) => Err(HostError::new(
             ErrorCode::Unsupported,
-            "Trash staging must be outside the checkout; nothing was moved",
-        ));
+            format!("{item} could not be moved to the Trash: {error}"),
+        )),
     }
-    let staged = Dir::open_ambient_dir(stage.path(), cap_std::ambient_authority())
-        .map_err(|error| HostError::io(&error, "Trash staging could not be opened"))?;
-    atomic::rename_no_replace(&parent, &name, &staged, &name).map_err(|error| {
-        if error.kind() == io::ErrorKind::CrossesDevices {
-            HostError::new(
-                ErrorCode::Unsupported,
-                format!("{item} is on another volume than the Trash staging; it was left in place"),
-            )
-        } else {
-            describe(
-                &error,
-                &item,
-                &display_name(relative.parent().unwrap_or(Path::new(""))),
-            )
-        }
-    })?;
-    // The item is only in the staging folder now: put it back on any
-    // refusal, and keep the folder for the operator if that fails too.
-    let put_back = |reason: HostError| -> HostError {
-        match atomic::rename_no_replace(&staged, &name, &parent, &name) {
-            Ok(()) => reason,
-            Err(error) => {
-                let kept = stage.path().join(&name);
-                HostError::new(
-                    ErrorCode::Io,
-                    format!(
-                        "{}; {item} could not be put back ({error}) and is kept at {}",
-                        reason.message,
-                        kept.display()
-                    ),
-                )
-            }
-        }
-    };
-    let refusal = if let Some(expected) = expected_inode
-        && item_inode(&staged, &name).ok() != Some(expected)
-    {
-        put_back(HostError::new(
-            ErrorCode::Conflict,
-            format!("{item} changed while the prompt was open; nothing was moved"),
-        ))
-    } else {
-        match hide_platform::host::trash(&stage.path().join(&name)) {
-            Ok(()) => return Ok(Changed {}),
-            Err(reason) => put_back(HostError::new(
-                ErrorCode::Unsupported,
-                format!("{item} could not be moved to the Trash: {reason}; it was left in place"),
-            )),
-        }
-    };
-    if staged.symlink_metadata(Path::new(&name)).is_ok() {
-        let _ = stage.keep();
-    }
-    Err(refusal)
 }
 
 pub(crate) fn open_folder(dir: &Dir, relative: &Path) -> HostResult<Dir> {
@@ -242,17 +177,4 @@ fn describe(error: &io::Error, name: &str, folder: &str) -> HostError {
         _ => format!("{name} could not be written: {error}"),
     };
     described
-}
-
-/// Whether the private staging folder lies inside the checkout, compared by
-/// the opened root's identity and not by its mutable spelling.
-fn stage_is_inside(stage: &Path, root: &Dir) -> io::Result<bool> {
-    let root = identity::file_id_of(root)?;
-    let real = identity::canonical(stage)?;
-    for ancestor in real.ancestors() {
-        if identity::file_id(ancestor)? == root {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
