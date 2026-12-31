@@ -411,9 +411,10 @@ mod real_shell_tests {
 
 /// The lines run by Windows PowerShell 5.1, every Windows pane's shell, in a
 /// folder it could read as a pattern or as syntax, with the program under
-/// that name too: a line it reads otherwise starts nothing there
-/// (`Start-Process` took the shell's folder for a wildcard pattern, so no
-/// agent started in `[2026] shop`).
+/// that name too. Each test reads the folder the program ran in, since a line
+/// PowerShell reads otherwise still ends with 0: `Start-Process` took the
+/// shell's folder for a wildcard pattern, and an agent started in
+/// `[2026] shop` ran in PowerShell's own folder.
 #[cfg(all(test, windows))]
 mod windows_powershell_tests {
     use super::*;

@@ -268,11 +268,11 @@ pub fn cli_path_with(home: &Path, shell_path: Option<&OsStr>) -> Option<OsString
 
 /// The `Path` a new terminal of the account gets on Windows, asked of the
 /// system each time ([`account_environment`]): a folder an installer puts
-/// there never reaches a process already running, so without it an agent
-/// installed while Hide runs read as not installed until Hide ended, in a
-/// pane that ran it (a pane's own `PATH` gains the same folders, in the same
-/// place: `merge_registry_environment` in `vendor/portable-pty`). Empty
-/// elsewhere, where the login shell is asked, and where it could not be read.
+/// there never reaches a process already running, so an agent installed while
+/// Hide runs would read as not installed until Hide ended. A pane's own
+/// `PATH` gains the same folders, last too (`merge_registry_environment` in
+/// `vendor/portable-pty`). Empty on macOS and Linux, where the login shell is
+/// asked, and where it could not be read, which is logged.
 fn path_of_a_new_windows_terminal() -> OsString {
     if !cfg!(windows) {
         return OsString::new();
