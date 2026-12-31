@@ -41,7 +41,9 @@ enum Taken {
         /// system keeps one.
         note: Option<PathBuf>,
     },
-    /// It is not where the Trash keeps things: what is known of it.
+    /// It is not where the Trash keeps things: what is known of it. Linux
+    /// moves the item itself, so it always knows.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     Unsettled(String),
 }
 
