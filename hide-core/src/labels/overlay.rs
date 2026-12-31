@@ -64,6 +64,8 @@ struct ProvenLabel {
     /// How the session's last turn ended, with the engine state it was read
     /// under.
     turn_ended: Option<(u64, hide_session::turns::TurnEnded)>,
+    /// Why the provider refused that turn, when that ended it.
+    refused: Option<hide_session::turns::refusal::Refusal>,
     /// The engine state of the read that found the conversation went on in
     /// another session of the agent.
     continued_elsewhere: Option<u64>,
@@ -118,6 +120,11 @@ impl LabelOverlay {
                     turn: record.turn_read(),
                     user_turn: record.user_turn(),
                     turn_ended: record.turn_ended(),
+                    refused: record
+                        .turns
+                        .as_ref()
+                        .and_then(hide_session::turns::TurnTracker::refusal)
+                        .cloned(),
                     continued_elsewhere: record.continued_elsewhere(),
                     continued_in: record.continued_in().map(str::to_owned),
                     answered_calls: record.answered_calls(),
@@ -352,7 +359,9 @@ impl LabelOverlay {
                         .unwrap_or_default(),
                 ),
             };
-            facts.record = std::mem::take(&mut facts.record).awaiting_operator(awaiting_operator);
+            facts.record = std::mem::take(&mut facts.record)
+                .refused(label.refused.clone())
+                .awaiting_operator(awaiting_operator);
             if let Some((_, read)) = label.wake.as_ref() {
                 let live = read
                     .expiries

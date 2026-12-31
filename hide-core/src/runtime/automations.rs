@@ -2763,8 +2763,8 @@ impl Runtime {
         key: &RunKey,
         row: &crate::model::SidebarAgentSnapshot,
     ) -> Option<&'static str> {
-        // A run a used-up limit ended is told in its record: its terminal
-        // holds nothing for a person.
+        // A run a used-up limit or a refusal of the provider's ended is told
+        // in its record: its terminal holds nothing for a person.
         if !crate::agent_state::stopped_at_limit(row) {
             if crate::agent_state::rest_refusal(row).is_some() {
                 return Some("refusal");
@@ -2772,7 +2772,10 @@ impl Runtime {
             if row.blocked {
                 return Some("blocked");
             }
-            if row.group == crate::agent_state::AgentGroup::NeedsYou.name() {
+            let refused = crate::agent_state::rests_refused(row)
+                && row.raised.is_empty()
+                && row.human_turn.is_none();
+            if row.group == crate::agent_state::AgentGroup::NeedsYou.name() && !refused {
                 return Some("needs_you");
             }
         }

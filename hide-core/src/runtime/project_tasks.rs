@@ -143,10 +143,7 @@ impl Runtime {
         let working: HashSet<String> = rows
             .iter()
             .filter(|(_, row)| {
-                matches!(
-                    AgentUse::of(&row.demand, row.blocked, &row.activity),
-                    AgentUse::Working | AgentUse::Waiting
-                )
+                matches!(AgentUse::of_row(row), AgentUse::Working | AgentUse::Waiting)
             })
             .map(|(session, _)| (*session).to_owned())
             .collect();

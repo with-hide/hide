@@ -26,9 +26,7 @@ pub(crate) fn cleanup_facts(
         )
         .map(|agent| (agent.pane_id.as_str(), agent))
         .collect();
-    let state = |agent: &crate::model::SidebarAgentSnapshot| {
-        AgentUse::of(&agent.demand, agent.blocked, &agent.activity)
-    };
+    let state = AgentUse::of_row;
     workspace
         .checkouts
         .iter()

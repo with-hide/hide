@@ -8283,3 +8283,75 @@ fn a_woken_end_with_work_still_running_that_asks_nothing_is_judged_once_it_stand
         assert_eq!(harness.backend.calls(), 2, "it stood twenty minutes");
     }
 }
+
+/// What reaches a running turn begins none: a letter's bell, which Hide types
+/// and Claude Code records as a person's words, leaves the operator's request
+/// the answer of its own turn, and so do words of the operator's, whose answer
+/// the same words are.
+#[test]
+fn what_is_typed_into_a_running_turn_takes_no_answer_from_the_request() {
+    for (bell, words) in [
+        (true, "🦉 리뷰어 보고: 통과했어요"),
+        (false, "그리고 문서도 고쳐줘"),
+    ] {
+        let harness = Harness::new();
+        let (mut worker, woken, _) = harness.worker(harness.store());
+        let path = harness.session(
+            "a",
+            "native-a",
+            &[
+                ("user", "요청 보기 만들어줘"),
+                ("assistant", "먼저 확인해 볼게요"),
+            ],
+        );
+        harness.input.record("w1:p1", turn_at(0) - 300, false);
+        if bell {
+            let letter = crate::labels::input::Letter {
+                from: "reviewer".into(),
+                kind: "report".into(),
+                operator: false,
+                answer: false,
+            };
+            let at = turn_at(5) - 100;
+            harness
+                .input
+                .record_bell("w1:p1", at, words, "리뷰어", letter);
+        } else {
+            harness.input.record("w1:p1", turn_at(5) - 100, true);
+        }
+        let mut lines = std::fs::read_to_string(&path).unwrap();
+        for record in [
+            json!({"type": "attachment", "sessionId": "native-a", "isSidechain": false,
+                "timestamp": "2026-10-01T00:00:05Z", "attachment": {"type": "queued_command",
+                "commandMode": "prompt", "prompt": words, "origin": {"kind": "human"}}}),
+            json!({"type": "assistant", "sessionId": "native-a",
+                "timestamp": "2026-10-01T00:00:09Z", "message": {"role": "assistant",
+                "content": [{"type": "text", "text": "다 만들었습니다"}]}}),
+            json!({"type": "system", "subtype": "turn_duration", "isSidechain": false,
+                "sessionId": "native-a", "timestamp": "2026-10-01T00:00:10Z"}),
+        ] {
+            lines.push_str(&format!("{record}\n"));
+        }
+        std::fs::write(&path, lines).unwrap();
+        harness.backend.answer("요청 보기", "done", "");
+        let idle = agent(&path, "idle", 3);
+        observe(&mut worker, &idle);
+        settle(&mut worker, &woken);
+        let mut rows = [shown_row(&worker, &idle)];
+        crate::request_view::apply(
+            &mut rows,
+            |_| None,
+            &crate::model::GithubSnapshot::default(),
+            crate::code_host::CodeHosts::STANDARD,
+            &Default::default(),
+            &mut Default::default(),
+            1_000,
+        );
+        let request = rows[0].request.as_ref().unwrap();
+        let head = request
+            .answer
+            .as_ref()
+            .and_then(|answer| answer.head.as_deref());
+        assert_eq!(head, Some("다 만들었습니다"), "{words}");
+    }
+}

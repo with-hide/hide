@@ -21,7 +21,7 @@ use crate::native_file::{owner, root_holding};
 use crate::source::facts::Header;
 use crate::sqlite::SEARCH_ROWS;
 use crate::store::{Records, SessionFiles, Store};
-use crate::turns::{ToolTurnMark, TurnMark};
+use crate::turns::{ToolTurnMark, TurnEnded, TurnMark, TurnMode};
 use crate::usage::{Calls, Counted, CountedFiles, Refusal};
 use crate::{
     Agent, ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
@@ -673,8 +673,19 @@ const QUESTION_TOOL: &str = "ask_question";
 /// by its `questions` (`question`, plain-string `options`,
 /// `is_multi_select`). agy writes no result naming the call, and the call
 /// holds agy until it is answered, so any later step answers it: the call's
-/// own result, a message, an error ([`ToolTurnMark::WentOn`]). A prompt the
-/// operator typed answers it as the turn it starts, through its event.
+/// own result, a message, an error ([`ToolTurnMark::WentOn`]).
+///
+/// A prompt starts a turn, whoever wrote it: Hide types a letter's bell as
+/// one too. What a hook hands agy (`SYSTEM_SDK`) starts none. agy records no
+/// turn's end of its own, so the model's answer says where the turn stands
+/// ([`ToolTurnMark::Stands`]): one that calls no tool finished it, as agy's
+/// `Stop` hook calls it (`NO_TOOL_CALL`), and a step the operator cut is
+/// `CANCELED` (agy 1.6.6, whose `Stop` hook does not run then). A tool's
+/// result says nothing else, since a second tool's may be written after the
+/// one that was cut. In the 872 turns of one Mac's conversations (2026-12-31)
+/// the model wrote nothing after an answer without a tool call until a prompt
+/// or a message handed it more work, 27 prompts had no answer at all and 8
+/// turns ended on a cut step.
 ///
 /// Only a step counts: every record agy writes is an object with its
 /// `step_index` and its `type` ([`step_index`]). A value that is not one says
@@ -684,8 +695,11 @@ pub(crate) fn turn(item: &Value) -> std::result::Result<Option<TurnMark>, SkipRe
     let Some(step) = step_index(item) else {
         return Err(SkipReason::MalformedRecord);
     };
-    if typed_by_operator(item) {
-        return Ok(None);
+    if item["type"] == "USER_INPUT" && item["source"] != "SYSTEM_SDK" {
+        return Ok(Some(TurnMark::Started {
+            turn: None,
+            mode: TurnMode::Other,
+        }));
     }
     let mut marks = vec![ToolTurnMark::WentOn];
     let calls = item
@@ -712,6 +726,23 @@ pub(crate) fn turn(item: &Value) -> std::result::Result<Option<TurnMark>, SkipRe
         marks.push(ToolTurnMark::Asked {
             call: format!("{step}:{at}"),
             content,
+        });
+    }
+    let cut = item["status"] == "CANCELED";
+    if item["type"] == "PLANNER_RESPONSE" {
+        let calls = item["tool_calls"]
+            .as_array()
+            .is_some_and(|calls| !calls.is_empty());
+        marks.push(ToolTurnMark::Stands {
+            ended: match item["status"].as_str() {
+                _ if cut => Some(TurnEnded::Interrupted),
+                Some("DONE") if !calls => Some(TurnEnded::Completed),
+                _ => None,
+            },
+        });
+    } else if cut && item["source"] == "MODEL" {
+        marks.push(ToolTurnMark::Stands {
+            ended: Some(TurnEnded::Interrupted),
         });
     }
     Ok(Some(TurnMark::Tools(marks)))

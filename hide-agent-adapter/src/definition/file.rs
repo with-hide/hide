@@ -1106,8 +1106,8 @@ impl Hooks {
 
     /// Whether the dialect's hook says when a wait it reported ends, answered
     /// or dismissed, as Hide's extension does for a dialog or a panel of
-    /// Pi's (`ui_prompt_end`) and its plugin for a window over OpenCode's
-    /// prompt. Such a wait may stand over a turn that already
+    /// Pi's (`ui_prompt_end`) and a question of omp's own, and its plugin
+    /// for a window over OpenCode's prompt. Such a wait may stand over a turn that already
     /// finished, so neither the session file nor the screen under it ends it:
     /// only the hook does (docs/agent-hooks.md, The turn the hook reports).
     pub const fn ends_waits(self) -> bool {

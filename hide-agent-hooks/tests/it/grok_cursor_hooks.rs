@@ -494,10 +494,12 @@ fn a_grok_session_start_reports_the_session_it_starts() {
 
 // Issue 3182: Grok runs its session start beside the prompt it was started
 // with, and on a busy machine that hook's input can come past its read. The
-// pane's session then comes with the main session's prompt and turn end, and
-// never from a subagent's, which names the subagent's own session.
+// pane's session then comes with the main session's prompt and turn end. A
+// subagent runs the same hooks beside it, after the main turn ended too (Grok
+// 1.0.116): they say nothing of the pane's session or its turn. The tasks the
+// turn's end lists besides subagents are what it waits on.
 #[test]
-fn a_grok_prompt_and_turn_end_name_the_session_no_session_start_named() {
+fn a_grok_main_sessions_events_name_the_session_and_its_turn_and_a_subagents_say_nothing() {
     let machine = Machine::new("registered");
     for (event, grok_event, payload) in [
         (
@@ -518,7 +520,20 @@ fn a_grok_prompt_and_turn_end_name_the_session_no_session_start_named() {
         (
             "Stop",
             "stop",
-            json!({"sessionId":"grok-session", "stopHookActive":false, "backgroundTasks":[]}),
+            json!({"sessionId":"grok-session", "stopHookActive":false, "backgroundTasks":[
+                {"id":"a", "type":"subagent", "status":"running"},
+                {"id":"b", "type":"shell", "status":"running", "command":"sleep 30"}]}),
+        ),
+        (
+            "UserPromptSubmit",
+            "user_prompt_submit",
+            json!({"sessionId":"child", "subagentType":"general", "prompt":"look on"}),
+        ),
+        (
+            "PreToolUse",
+            "pre_tool_use",
+            json!({"sessionId":"child", "subagentType":"general", "toolName":"run_terminal_command",
+                "toolInput":{"command":"ls"}}),
         ),
     ] {
         let env = [
@@ -528,18 +543,20 @@ fn a_grok_prompt_and_turn_end_name_the_session_no_session_start_named() {
         let run = machine.run_event("grok", event, &payload.to_string(), Some(PANE), &env);
         assert!(run.status_ok, "{event}: {run:?}");
     }
-    let named: Vec<_> = machine
+    let said: Vec<_> = machine
         .status_reports()
         .iter()
-        .map(|report| report["session"].as_str().map(str::to_owned))
+        .map(|report| {
+            let word = |field: &str| report[field].as_str().map(str::to_owned);
+            (word("session"), word("turn"), report["background"].as_u64())
+        })
         .collect();
-    // A subagent's turn end reports nothing; its prompt names no session.
+    let main = || Some("grok-session".to_owned());
     assert_eq!(
-        named,
+        said,
         [
-            None,
-            Some("grok-session".to_owned()),
-            Some("grok-session".to_owned())
+            (main(), Some("working".to_owned()), None),
+            (main(), Some("done".to_owned()), Some(1)),
         ]
     );
 }

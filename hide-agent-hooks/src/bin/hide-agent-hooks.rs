@@ -293,17 +293,23 @@ fn run_basic_hook(agent: GuidanceAgent, arguments: &[String], started: Instant) 
     if dialect == HookDialect::Cursor && inside_grok() {
         return;
     }
-    // Stop has one payload shared by its intake and subagent count; a
+    // One payload is shared by what answers the event and what reports it: a
+    // tool call's and a turn end's say whether they are a subagent's, a
     // session start's names the session it starts.
     let payload = matches!(
         event,
-        HookEvent::Stop | HookEvent::UserPromptSubmit | HookEvent::SessionStart
+        HookEvent::PreToolUse
+            | HookEvent::Stop
+            | HookEvent::UserPromptSubmit
+            | HookEvent::SessionStart
     )
     .then(|| read_stdin_within(GUARD_PAYLOAD_BUDGET))
     .flatten();
     let deadline = started + GUARD_BUDGET;
     let (answer, later) = std::panic::catch_unwind(|| match event {
-        HookEvent::PreToolUse => basic_tool_call(dialect, agent.id(), started, deadline),
+        HookEvent::PreToolUse => {
+            basic_tool_call(dialect, agent.id(), payload.as_ref(), started, deadline)
+        }
         HookEvent::Stop | HookEvent::UserPromptSubmit => (
             None,
             basic_turn_event(dialect, event, payload.as_ref(), deadline),
@@ -411,16 +417,17 @@ fn basic_turn_event(
 fn basic_tool_call(
     dialect: HookDialect,
     runtime_id: &str,
+    payload: Option<&(Vec<u8>, bool)>,
     started: Instant,
     deadline: Instant,
 ) -> (Option<String>, Option<(Turn, Later)>) {
-    let Some((payload, truncated)) = read_stdin_within(GUARD_PAYLOAD_BUDGET) else {
+    let Some((payload, truncated)) = payload else {
         if let Some(home) = home_directory() {
             hide_agent_hooks::guardrails::record_failure(&home, runtime_id, "payload_deadline");
         }
         return (None, None);
     };
-    if let Some(reason) = guard_refusal(dialect, runtime_id, started, &payload, truncated) {
+    if let Some(reason) = guard_refusal(dialect, runtime_id, started, payload, *truncated) {
         let answer = match dialect {
             HookDialect::Cursor => basic::cursor_deny(&reason),
             // Grok takes Claude Code's refusal envelope.
@@ -429,7 +436,7 @@ fn basic_tool_call(
         return (Some(answer), None);
     }
     let later = home_directory().and_then(|home| {
-        let session = basic::session(&payload, truncated, dialect).unwrap_or_else(|failure| {
+        let session = basic::session(payload, *truncated, dialect).unwrap_or_else(|failure| {
             hide_agent_hooks::delivery::diagnose_failure(&home, &failure);
             None
         })?;
@@ -521,16 +528,13 @@ fn antigravity_event(event: HookEvent, started: Instant) {
     };
     let counted = hide_agent_adapter::adapter(runtime)
         .is_some_and(|adapter| adapter.subagent_counts.is_some());
-    let report = |change, who, turn: Option<HookTurn>, told: Told<'_>| {
+    let report = |change, who, heard: Heard<'_>| {
         report_pane(
             &home,
             event,
             change,
             who,
-            Heard {
-                told,
-                ..Heard::said(turn.map_or(Said::Nothing, Said::Turn))
-            },
+            heard,
             counted,
             Instant::now() + report::REPORT_TIMEOUT,
         )
@@ -549,13 +553,16 @@ fn antigravity_event(event: HookEvent, started: Instant) {
                 task: task.as_deref(),
                 ..Told::default()
             };
-            report(Change::Working(&conversation), reporter(parent), None, told)
+            let heard = Heard {
+                told,
+                ..Heard::said(Said::Nothing)
+            };
+            report(Change::Working(&conversation), reporter(parent), heard)
         }
         (HookEvent::Stop, Some(parent)) => report(
             Change::Stopped(Some(&conversation)),
             reporter(parent),
-            None,
-            Told::default(),
+            Heard::said(Said::Nothing),
         ),
         (_, Some(_)) => {}
         (HookEvent::SessionStart, None) => {
@@ -596,8 +603,7 @@ fn antigravity_event(event: HookEvent, started: Instant) {
             report(
                 Change::SessionStarted,
                 reporter(&conversation),
-                None,
-                Told::default(),
+                Heard::said(Said::Nothing),
             );
         }
         // Every model call of a turn runs `PreInvocation`; the prompt's
@@ -619,8 +625,7 @@ fn antigravity_event(event: HookEvent, started: Instant) {
             report(
                 Change::None,
                 reporter(&conversation),
-                Some(HookTurn::Working),
-                Told::default(),
+                Heard::said(Said::Turn(HookTurn::Working)),
             );
         }
         (HookEvent::Stop, None) => {
@@ -628,16 +633,22 @@ fn antigravity_event(event: HookEvent, started: Instant) {
             // gone on with.
             let goes_on = read.finished
                 && antigravity_later(&home, &conversation, PullPoint::TurnEnd, started);
-            report(
-                Change::None,
-                reporter(&conversation),
-                Some(if goes_on {
-                    HookTurn::Working
-                } else {
-                    HookTurn::Done
-                }),
-                Told::default(),
-            );
+            // A subagent ended without a word of its own is not running once
+            // nothing of the conversation is.
+            let change = if read.idle {
+                Change::Listed { running: &[] }
+            } else {
+                Change::None
+            };
+            let heard = if goes_on {
+                Heard::said(Said::Turn(HookTurn::Working))
+            } else {
+                Heard {
+                    refused: read.refused.as_ref(),
+                    ..Heard::said(Said::Turn(HookTurn::Done))
+                }
+            };
+            report(change, reporter(&conversation), heard);
         }
         (
             HookEvent::PreToolUse
@@ -808,6 +819,15 @@ fn report_basic(
     goes_on: bool,
     started: Instant,
 ) {
+    // Grok runs its hooks inside a subagent too, whose prompt, tool calls and
+    // end are nothing of the pane's turn or its session: only a subagent's
+    // start and stop move the count.
+    if !matches!(event, HookEvent::SubagentStart | HookEvent::SubagentStop)
+        && payload.is_some_and(|(payload, truncated)| basic::in_subagent(payload, *truncated))
+    {
+        return;
+    }
+    let mut background = None;
     let (change, turn) = match (dialect, event) {
         (_, HookEvent::SessionStart) => (Change::SessionStarted, None),
         (_, HookEvent::SubagentStart) => (Change::Started(None), None),
@@ -818,8 +838,11 @@ fn report_basic(
             };
             match basic::grok_stop(payload, *truncated) {
                 basic::GrokStop::Ignore => return,
-                basic::GrokStop::Running { running, .. } => {
-                    (Change::Settled { running }, Some(HookTurn::Done))
+                basic::GrokStop::Running {
+                    subagents, others, ..
+                } => {
+                    background = Some(others);
+                    (Change::Settled { running: subagents }, Some(HookTurn::Done))
                 }
             }
         }
@@ -850,7 +873,7 @@ fn report_basic(
     // Every event of the main session names the pane's session, as Claude
     // Code's and Codex's hooks do: the session start, so the core knows it
     // before the first turn (PRD engine-bundle-4-herdr-removal, mission c3),
-    // and each prompt and turn end after it. Grok runs the session start
+    // and each prompt, tool call and turn end after it. Grok runs the session start
     // beside a first prompt it was started with, and that hook's input can
     // come past its read on a busy machine; the session then comes with the
     // prompt instead of never (issue 3182). An event inside a subagent names
@@ -865,7 +888,10 @@ fn report_basic(
         event,
         change,
         who,
-        Heard::said(turn.map_or(Said::Nothing, Said::Turn)),
+        Heard {
+            background: background.filter(|_| !goes_on),
+            ..Heard::said(turn.map_or(Said::Nothing, Said::Turn))
+        },
         counted,
         started + report::REPORT_TIMEOUT,
     );
@@ -1497,7 +1523,7 @@ fn run_hook(arguments: &[String], started: Instant) -> bool {
     let refused = (event == HookEvent::StopFailure && turn.is_some())
         .then_some(payload.as_ref())
         .flatten()
-        .and_then(|(bytes, truncated)| HookRefusal::read(bytes, *truncated));
+        .and_then(|(bytes, truncated)| report::stop_failure(bytes, *truncated));
     // What the event says of a subagent beyond its id: Claude Code names
     // each one's kind (`agent_type`; Codex's is always `default`) and, at a
     // turn's end, the task of each still running; Codex opens the subagent's

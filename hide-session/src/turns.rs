@@ -11,8 +11,10 @@
 
 pub(crate) mod content;
 pub(crate) mod native;
+pub mod refusal;
 pub(crate) mod wake;
 pub use content::{CHOICE_LIMIT, UserTurnContent, UserTurnFact, UserTurnKind};
+use refusal::Refusal;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +29,8 @@ pub enum TurnEnded {
     /// record, Codex's aborted turn).
     Interrupted,
     /// The turn has no agent record after its start, in a format that
-    /// records the agent's every reply (Claude Code, Codex): it never ran.
+    /// records the agent's every reply (Claude Code, Codex, Grok and
+    /// Antigravity): it never ran.
     /// Claude Code 2.1.332 records nothing of a prompt interrupted before its
     /// first output, so its turn reads so only under an agent at rest;
     /// Codex 0.172.0 records the turn aborted with nothing of the agent's
@@ -77,6 +80,11 @@ pub enum TurnMark {
     Tools(Vec<ToolTurnMark>),
     /// The turn finished.
     Completed { turn: Option<String> },
+    /// The provider refused the turn, which ended it.
+    Refused {
+        turn: Option<String>,
+        refusal: Refusal,
+    },
     /// The turn was interrupted.
     Aborted { turn: Option<String> },
     /// A person's message.
@@ -200,8 +208,17 @@ pub enum ToolTurnMark {
     /// still open was answered, and so was any an earlier record the tracker
     /// could not read or keep may have held, so the turn is known again.
     /// Only a record the reader certified as one of the agent's steps gives
-    /// it (`antigravity::step_index`).
+    /// it (`antigravity::step_index`), and what a person typed into Claude
+    /// Code's running turn, which answers it as well and starts no turn. It
+    /// says nothing of the agent having answered the prompt.
     WentOn,
+    /// Where the model's own answer leaves the turn, in a format that
+    /// records no end apart from it (Antigravity): how it ended, or `None`
+    /// while the turn goes on, which takes back an end an earlier answer
+    /// left, as when a background task wakes the agent again.
+    Stands {
+        ended: Option<TurnEnded>,
+    },
     /// The operator's reply to question number `question` of an async call.
     Replied {
         call: String,
@@ -272,6 +289,13 @@ struct Turn {
     plan_content: Option<UserTurnContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     end: Option<End>,
+    /// Why the provider refused the turn, for one that ended so.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "refusal::deserialize_kept"
+    )]
+    refused: Option<Refusal>,
     /// A person wrote after the turn ended.
     #[serde(default)]
     answered: bool,
@@ -327,9 +351,15 @@ impl OwnTurns {
     /// starts over.
     pub(crate) fn after(last: Option<&TurnTracker>) -> Self {
         Self {
-            over: last
-                .and_then(|last| last.last.as_ref())
-                .is_some_and(|turn| turn.end.is_some() && !turn.answered),
+            // A turn of the agent's own takes back the end it began after
+            // ([`ToolTurnMark::Stands`], a refusal it went on past).
+            over: last.is_some_and(|last| {
+                last.own_turn.is_some()
+                    || last
+                        .last
+                        .as_ref()
+                        .is_some_and(|turn| turn.end.is_some() && !turn.answered)
+            }),
             own: last.and_then(|last| last.own_turn),
         }
     }
@@ -362,7 +392,10 @@ impl TurnMark {
     /// Whether the record ends the turn, whoever ended it.
     fn ends_turn(&self) -> bool {
         match self {
-            Self::Completed { .. } | Self::Aborted { .. } | Self::Interrupted => true,
+            Self::Completed { .. }
+            | Self::Refused { .. }
+            | Self::Aborted { .. }
+            | Self::Interrupted => true,
             Self::Tools(marks) => marks.iter().any(ToolTurnMark::ends_turn),
             Self::Started { .. }
             | Self::Plan { .. }
@@ -387,6 +420,7 @@ impl TurnMark {
             | Self::Plan { .. }
             | Self::PlanContent { .. }
             | Self::Completed { .. }
+            | Self::Refused { .. }
             | Self::Aborted { .. }
             | Self::Interrupted
             | Self::Human
@@ -402,6 +436,7 @@ impl TurnMark {
 impl ToolTurnMark {
     fn ends_turn(&self) -> bool {
         match self {
+            Self::Stands { ended } => ended.is_some(),
             Self::Asked { .. }
             | Self::AskedAsync { .. }
             | Self::Answered { .. }
@@ -413,7 +448,10 @@ impl ToolTurnMark {
 
     fn by_agent(&self) -> bool {
         match self {
-            Self::Asked { .. } | Self::AskedAsync { .. } | Self::Called { .. } => true,
+            Self::Asked { .. }
+            | Self::AskedAsync { .. }
+            | Self::Called { .. }
+            | Self::Stands { .. } => true,
             Self::Answered { .. } | Self::WentOn | Self::Replied { .. } => false,
         }
     }
@@ -684,6 +722,14 @@ impl TurnTracker {
         }
     }
 
+    /// Why the provider refused the last turn, when that ended it
+    /// ([`Self::ended`] says it completed: no one stopped it).
+    pub fn refusal(&self) -> Option<&Refusal> {
+        self.ended()
+            .filter(|ended| *ended == TurnEnded::Completed)
+            .and(self.last.as_ref()?.refused.as_ref())
+    }
+
     /// Whether the last turn's end is still to be recorded, in a format that
     /// records every turn's end (Claude Code writes `turn_duration` for a
     /// finished turn and `[Request interrupted` for a stopped one): read
@@ -707,8 +753,15 @@ impl TurnTracker {
     }
 
     /// Keeps the turn the agent began by itself, as far as the read reached.
+    /// Words a person typed into one make it theirs and begin no other
+    /// ([`ToolTurnMark::WentOn`]): it runs on past the end before it.
     pub(crate) fn set_own_turn(&mut self, turns: &OwnTurns) {
         self.own_turn = turns.own;
+        if !turns.over
+            && let Some(turn) = self.last.as_mut().filter(|turn| !turn.answered)
+        {
+            (turn.end, turn.refused) = (None, None);
+        }
     }
 
     /// Whether the records read hold something a dialog could ask the
@@ -937,6 +990,7 @@ impl TurnTracker {
                     plan: false,
                     plan_content: None,
                     end: None,
+                    refused: None,
                     answered: false,
                     // A format with a start record (Codex) marks each of
                     // the agent's records after it (`TurnMark::Reply`).
@@ -957,8 +1011,10 @@ impl TurnTracker {
                 current.plan_content = Some(content.clone());
             }
             TurnMark::Tools(marks) => {
-                if let Some(turn) = &mut self.last {
-                    turn.unreplied = false;
+                // A step that is not the agent's own word (what a hook or
+                // the program hands it) answers no prompt.
+                if marks.iter().any(|mark| *mark != ToolTurnMark::WentOn) {
+                    self.replied();
                 }
                 for mark in marks {
                     match mark {
@@ -1016,6 +1072,14 @@ impl TurnTracker {
                                 question.content = None;
                             }
                         }
+                        ToolTurnMark::Stands { ended } => {
+                            if let Some(turn) = &mut self.last {
+                                turn.end = ended.map(|ended| match ended {
+                                    TurnEnded::Completed => End::Completed,
+                                    TurnEnded::Interrupted | TurnEnded::Unanswered => End::Aborted,
+                                });
+                            }
+                        }
                         ToolTurnMark::Replied { call, question } => {
                             if let Some(known) = self
                                 .questions
@@ -1036,12 +1100,9 @@ impl TurnTracker {
             // An interrupted turn stays interrupted whichever record comes
             // last: Claude Code can write its turn's end after the
             // interruption of a tool call.
-            TurnMark::Completed { turn } => {
-                let current = self.current(turn);
-                if current.end.is_none() || own_ends {
-                    current.end = Some(End::Completed);
-                    current.answered = false;
-                }
+            TurnMark::Completed { turn } => self.complete(turn, None, own_ends),
+            TurnMark::Refused { turn, refusal } => {
+                self.complete(turn, Some(refusal.clone()), own_ends);
             }
             TurnMark::Aborted { turn } => {
                 if self
@@ -1076,24 +1137,27 @@ impl TurnTracker {
                     plan: false,
                     plan_content: None,
                     end: None,
+                    refused: None,
                     answered: false,
                     unreplied: *mark == TurnMark::Prompt,
                     records_each: *mark == TurnMark::Prompt,
                 });
                 self.end_turn_calls();
             }
-            TurnMark::Reply => {
-                if let Some(turn) = &mut self.last {
-                    turn.unreplied = false;
-                }
-            }
+            TurnMark::Reply => self.replied(),
             TurnMark::Interrupted => {
                 self.clear_questions();
                 if let Some(turn) = &mut self.last {
                     turn.end = Some(End::Aborted);
                 }
             }
-            TurnMark::Unreadable => self.unreadable = true,
+            TurnMark::Unreadable => {
+                self.unreadable = true;
+                // It may be the agent's word.
+                if let Some(turn) = &mut self.last {
+                    turn.unreplied = false;
+                }
+            }
             TurnMark::ContinuedElsewhere { session } => {
                 self.continued_elsewhere = true;
                 self.continued_in = Some(session.clone());
@@ -1132,6 +1196,33 @@ impl TurnTracker {
             unreplied,
         });
         true
+    }
+
+    /// The agent wrote a record of the last turn, so a refusal before it did
+    /// not end that turn: Claude Code goes on after some (14 of the 279
+    /// refusals one Mac's sessions of 30 days hold, 2026-12-31).
+    fn replied(&mut self) {
+        if let Some(turn) = &mut self.last {
+            turn.unreplied = false;
+            if turn.refused.take().is_some() {
+                turn.end = None;
+            }
+        }
+    }
+
+    /// The turn `turn` names ended with no one stopping it, refused by the
+    /// provider when `refused` says so. The end Claude Code records after
+    /// some refusals is that refused turn's, unless the agent began one by
+    /// itself since (`own`).
+    fn complete(&mut self, turn: &Option<String>, refused: Option<Refusal>, own: bool) {
+        let current = self.current(turn);
+        if current.end.is_none() || own {
+            current.end = Some(End::Completed);
+            current.answered = false;
+        }
+        if refused.is_some() || own {
+            current.refused = refused;
+        }
     }
 
     fn clear_questions(&mut self) {
@@ -1196,6 +1287,7 @@ impl TurnTracker {
                 plan: pending,
                 plan_content: None,
                 end: None,
+                refused: None,
                 answered: false,
                 unreplied: false,
                 records_each: false,
@@ -1656,5 +1748,107 @@ mod tests {
         all.push(answered("c", true));
         all.push(started("last"));
         assert_eq!(loss(all), None);
+    }
+
+    /// agy's records of a turn that ended and one its own task woke it for:
+    /// how the session's last turn stands after each read, and whether a line
+    /// was laid before words of that read, as `label_transcript::read` lays
+    /// it.
+    #[test]
+    fn a_turn_agy_woke_for_is_its_own_however_its_records_are_read() {
+        let step = |status: &str, kind: &str, source: &str, calls: &[&str]| {
+            let calls: Vec<_> = calls
+                .iter()
+                .map(|name| serde_json::json!({"name": name}))
+                .collect();
+            serde_json::json!({"step_index": 1, "source": source, "type": kind,
+                "status": status, "content": "words", "tool_calls": calls})
+        };
+        let prompt = step("DONE", "USER_INPUT", "USER_EXPLICIT", &[]);
+        let answer = step("DONE", "PLANNER_RESPONSE", "MODEL", &[]);
+        let calls = step("DONE", "PLANNER_RESPONSE", "MODEL", &["run_command"]);
+        let woke = step("DONE", "SYSTEM_MESSAGE", "SYSTEM", &[]);
+        let cut = step("CANCELED", "GENERIC", "MODEL", &[]);
+        let read = |tracker: &mut TurnTracker, records: &[&serde_json::Value]| {
+            let mut own = OwnTurns::after(Some(tracker));
+            let mut line = false;
+            for record in records {
+                if **record == prompt {
+                    own.message();
+                } else if **record == answer {
+                    line |= own.words();
+                }
+                let mark = crate::antigravity::turn(record).unwrap().unwrap();
+                own.mark(&mark);
+                let at = tracker.through;
+                tracker.fold(at, &mark);
+            }
+            tracker.set_own_turn(&own);
+            (tracker.ended(), line)
+        };
+        let ended = Some(TurnEnded::Completed);
+        let stopped = Some(TurnEnded::Interrupted);
+        let unanswered = Some(TurnEnded::Unanswered);
+        for (reads, expected) in [
+            (
+                // It called a tool and said nothing in the read between.
+                vec![vec![&prompt, &answer], vec![&woke, &calls], vec![&answer]],
+                vec![(ended, false), (None, false), (ended, true)],
+            ),
+            (
+                vec![vec![&prompt, &answer, &woke, &calls, &answer]],
+                vec![(ended, true)],
+            ),
+            (
+                vec![vec![&prompt, &answer], vec![&woke, &calls], vec![&cut]],
+                vec![(ended, false), (None, false), (stopped, false)],
+            ),
+            (
+                vec![vec![&prompt, &answer], vec![&woke, &answer], vec![&prompt]],
+                vec![(ended, false), (ended, true), (unanswered, false)],
+            ),
+        ] {
+            let mut tracker = TurnTracker::default();
+            let seen: Vec<_> = reads
+                .iter()
+                .map(|records| read(&mut tracker, records))
+                .collect();
+            assert_eq!(seen, expected);
+        }
+    }
+
+    /// A refusal ends a turn, so what the agent does after it with no message
+    /// between is a turn of its own, and ends as that one does.
+    #[test]
+    fn a_turn_woken_after_a_refusal_is_its_own() {
+        let refusal = |line: &str| Refusal::claude("server_error", line);
+        let refused = |line: &str| TurnMark::Refused {
+            turn: None,
+            refusal: refusal(line),
+        };
+        let mut own = OwnTurns::after(None);
+        own.message();
+        own.mark(&TurnMark::Prompt);
+        own.mark(&refused("API Error: 500"));
+        assert!(own.words(), "its first words after the refusal");
+
+        let ended = TurnMark::Completed { turn: None };
+        for (end, expected) in [
+            (&ended, None),
+            (&refused("API Error: 529"), Some("API Error: 529")),
+        ] {
+            let mut tracker = TurnTracker::default();
+            for mark in [
+                &TurnMark::Prompt,
+                &refused("API Error: 500"),
+                &TurnMark::Reply,
+                end,
+            ] {
+                tracker.fold(tracker.through, mark);
+            }
+            assert_eq!(tracker.ended(), Some(TurnEnded::Completed));
+            let line = tracker.refusal().map(|refusal| refusal.line.as_str());
+            assert_eq!(line, expected);
+        }
     }
 }

@@ -2,6 +2,7 @@
 //! alphabetical placement remains presentation; core resolves status priority
 //! first and publishes only the tied candidates in each priority tier.
 use super::scope::{RowRef, descendants, row_references};
+use crate::agent_state::{AgentDemand, demand_of};
 use crate::model::{DescendantCountsSnapshot, SidebarAgentSnapshot, WorkspaceSnapshot};
 #[cfg(test)]
 use schemars::JsonSchema;
@@ -351,7 +352,9 @@ pub(super) fn folded(
             for row in descendants.iter().filter(|row| same(row)) {
                 result.badge_descendants += 1;
                 match row.demand.as_str() {
-                    "error" => result.badge_counts.error += 1,
+                    "error" if demand_of(row) == AgentDemand::Error => {
+                        result.badge_counts.error += 1
+                    }
                     "approval" => result.badge_counts.approval += 1,
                     "question" => result.badge_counts.question += 1,
                     _ if crate::agent_state::agent_turn::unfinished(row) => {

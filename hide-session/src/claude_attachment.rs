@@ -4,8 +4,9 @@
 //! message, as `{"type":"attachment","attachment":{"type":...}}`. The wake
 //! reader (`turns::wake`) takes a process start and a finished task from the
 //! kinds below, and the conversation reader (`parse_claude_line`) takes a
-//! hook's added context from [`Attachment::HookContext`]; both ask this
-//! module, so the shape is not judged twice. Any other kind is not read.
+//! hook's added context from [`Attachment::HookContext`] and a person's words
+//! from [`Attachment::QueuedWords`]; both ask this module, so the shape is
+//! not judged twice. Any other kind is not read.
 
 use serde_json::Value;
 
@@ -15,6 +16,10 @@ pub(crate) enum Attachment<'a> {
     HookSuccess { hook_name: Option<&'a str> },
     /// A command the agent queued for itself, such as a task notification.
     QueuedCommand { prompt: Option<&'a str> },
+    /// What a person typed while the agent worked, handed to it between two
+    /// of its calls: a string, or blocks where it holds an image. Claude Code
+    /// writes these words nowhere else in the session (2.1.358).
+    QueuedWords { words: &'a Value },
     /// The context a hook returned to the model, which Claude Code itself
     /// wrote: one string per hook, or a single string.
     HookContext { content: &'a Value },
@@ -32,6 +37,11 @@ impl<'a> Attachment<'a> {
             "hook_success" => Some(Self::HookSuccess {
                 hook_name: attachment.get("hookName").and_then(Value::as_str),
             }),
+            "queued_command" if attachment["origin"]["kind"] == "human" => {
+                Some(Self::QueuedWords {
+                    words: attachment.get("prompt")?,
+                })
+            }
             "queued_command" => Some(Self::QueuedCommand {
                 prompt: attachment.get("prompt").and_then(Value::as_str),
             }),

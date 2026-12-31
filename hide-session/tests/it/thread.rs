@@ -1146,11 +1146,15 @@ fn each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind() {
                 json!({"type":"assistant","uuid":"c2","timestamp":"2026-12-05T23:43:19.055Z","isApiErrorMessage":true,"error":"model_not_found","message":{"model":"<synthetic>","role":"assistant","stop_reason":"stop_sequence","content":[{"type":"text","text":"There's an issue with the selected model (claude-no-such-model-9). It may not exist or you may not have access to it. Run /model to pick a different model."}]}}),
                 json!({"type":"user","uuid":"c3","timestamp":"2026-11-25T04:15:30.000Z","message":{"role":"user","content":"이어서 해줘"}}),
                 json!({"type":"assistant","uuid":"c4","timestamp":"2026-11-25T04:15:33.574Z","isApiErrorMessage":true,"error":"rate_limit","apiErrorStatus":429,"message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your 5-hour limit · resets 4:20pm (Asia/Seoul)"}]}}),
+                // The provider's own load is not the account's limit, whatever its kind says (2.1.358).
+                json!({"type":"user","uuid":"c5","timestamp":"2026-12-31T00:00:00.000Z","message":{"role":"user","content":"다시"}}),
+                json!({"type":"assistant","uuid":"c6","timestamp":"2026-12-31T00:00:01.000Z","isApiErrorMessage":true,"error":"rate_limit","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error: Server is temporarily limiting requests (not your usage limit)"}]}}),
             ],
             vec![
                 ("interrupted", Some(1796514019252)),
                 ("error", Some(1796514199055)),
                 ("limit", Some(1795580133574)),
+                ("error", Some(1798675201000)),
             ],
         ),
         (
@@ -1320,6 +1324,29 @@ fn a_message_that_opens_with_a_summary_sentence_is_left_out_whole() {
     let page = placed.read(None).unwrap();
     assert!(json_of(&page).is_empty());
     assert_eq!(page.skipped.get("injected"), Some(&1));
+}
+
+/// What the operator typed while Claude Code worked is an attachment of the
+/// session, and is drawn as the words they are; a hook's or a task's is not.
+#[test]
+fn words_typed_while_claude_code_works_are_in_the_conversation() {
+    let placed = Placed::new(&SAMPLES[0]);
+    let queued = |origin: &str, prompt: Value| {
+        json!({"type": "attachment", "uuid": format!("q-{origin}"), "isSidechain": false,
+            "timestamp": "2026-12-31T00:00:00Z", "attachment": {"type": "queued_command",
+            "prompt": prompt, "origin": {"kind": origin}}})
+    };
+    let records = [
+        queued("peer", json!("another session")),
+        queued("human", json!("A로 해줘")),
+        queued("human", json!([{"type": "text", "text": "이 화면처럼"}])),
+    ];
+    let contents: String = records.iter().map(|record| format!("{record}\n")).collect();
+    std::fs::write(&placed.path, contents).unwrap();
+    assert_eq!(
+        texts(&placed.read(None).unwrap()),
+        ["A로 해줘", "이 화면처럼"]
+    );
 }
 
 /// Claude Code's own records are left out by their marks whatever their
