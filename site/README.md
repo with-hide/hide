@@ -54,7 +54,7 @@ only what the shipped code does: [`public/privacy.html`](public/privacy.html) is
 what the desktop app, this site, the relay, the phone app and Hide AI send, and a
 change to any of those changes this page in the same release.
 
-Use Node.js 22.7 or later, which recognizes the browser ES module in `public/downloads.js` without a package manifest of its own.
+Use Node.js 22.23.4 or later, the oldest Astro 7 builds on; the tests alone need 22.7, which recognizes the browser ES module in `public/downloads.js` without a package manifest of its own.
 To preview the built site, run `cd site && pnpm preview --host 127.0.0.1 --port 4399` and open `http://127.0.0.1:4399/` and `/docs/`.
 Browser modules require HTTP; opening `index.html` through `file:` is not the preview procedure.
 Check desktop at 1440 pixels and mobile at 390 pixels, the download page and the docs in dark and light (the landing has one look), including keyboard navigation, text wrapping, each system leading the download section, a phone's hero, loading, unavailable and retry states on the landing and `/download`, and search and the theme switch in the docs.
