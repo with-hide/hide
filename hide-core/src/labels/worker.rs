@@ -482,6 +482,9 @@ struct AnalysisMeta {
     owner: String,
     turn: u64,
     phase: AnalysisPhase,
+    /// Asked for what a permission prompt waits on, which the row says while
+    /// the turn goes on.
+    permission: bool,
     task_input_cursor: Option<u64>,
     goal_evidence: Option<String>,
     goal_evidence_start: Option<u64>,
@@ -493,6 +496,27 @@ struct AnalysisMeta {
     /// At a turn's end, the turn's own answer, which each new question's
     /// quoted sentence must be in; empty at its start.
     answer: String,
+}
+
+impl AnalysisMeta {
+    /// Whether this judges how the turn ended. The words read for a permission
+    /// prompt are of a turn that goes on once it is answered.
+    fn ends_turn(&self) -> bool {
+        self.phase == AnalysisPhase::TurnEnd && !self.permission
+    }
+
+    /// Notes what of the turn needs no more asking about. Its end settles the
+    /// start too, so a turn first seen at its end does not go back for a task
+    /// it no longer needs.
+    fn settle(&self, record: &mut PaneRecord) {
+        record.analysis_turn_start = Some(self.turn);
+        if self.ends_turn() {
+            record.analysis_turn_end = Some(self.turn);
+        }
+        if self.permission {
+            record.permission_read = Some(self.turn);
+        }
+    }
 }
 
 struct AnalysisOutcome {
@@ -910,11 +934,13 @@ impl LabelWorker {
             // A running agent is not waiting on anyone: the last turn's end
             // and sentence go off the row, and the new turn's analysis writes
             // anew, or they come back where it said nothing new (`settle_end`).
-            // An agent at rest that rests in another state than it did worked
-            // in between, even when no pass saw it work.
+            // An agent at rest or asking that stands so in another state than
+            // it did worked in between, even when no pass saw it work.
             let rested = stood.is_some_and(|phase| TurnStands { phase, since: 0 }.rests());
             let ran = turn.working()
-                || (turn_moved && rested && (turn.rests() || turn.phase == TurnPhase::Asking));
+                || (turn_moved
+                    && (rested || stood == Some(TurnPhase::Asking))
+                    && (turn.rests() || turn.phase == TurnPhase::Asking));
             if ran
                 && record
                     .end
@@ -3158,9 +3184,13 @@ impl LabelWorker {
             return record.notice_owed.take().is_some();
         };
         // A permission asked on the way ends no turn: the agent goes on with it
-        // once it has its answer, and a long turn asks many. A question or a
-        // plan its records hold is the agent's own word, read for the row.
-        if phase == AnalysisPhase::TurnEnd && pane.asking && record.user_turn().is_none() {
+        // once it has its answer. The first of a turn is read so the row says
+        // what it waits on, and no other, since a long turn asks many. A
+        // question or a plan its records hold is judged as an end: a turn can
+        // end on one (a plan of Codex), and its record keeps what was asked.
+        let permission =
+            phase == AnalysisPhase::TurnEnd && pane.asking && record.user_turn().is_none();
+        if permission && record.permission_read == Some(turn) {
             return false;
         }
         // The turn ended while its start was held: the end is due now.
@@ -3616,6 +3646,7 @@ impl LabelWorker {
             owner,
             turn,
             phase,
+            permission,
             task_input_cursor: task_input_cursor(events),
             goal_evidence: evidence,
             goal_evidence_start: evidence_start,
@@ -3702,7 +3733,7 @@ impl LabelWorker {
         // stands in is read. Until then what was judged is the end it was asked
         // about: the session's record takes it, and the row waits
         // (`settle_end`). A thread's answer names the reply it judged.
-        let set_aside = moved_on && !stale_turn && thread.is_none();
+        let set_aside = moved_on && !stale_turn && thread.is_none() && outcome.ends_turn();
         match result {
             Ok((provider, mut analysis)) => {
                 let relayed = take_relayed(analysis.work.as_mut(), &outcome.relay, &outcome.answer);
@@ -3738,6 +3769,11 @@ impl LabelWorker {
                     .and_then(|work| work.question_line(analysis.end, &outcome.answer))
                 {
                     analysis.line = sentence;
+                }
+                // Of a permission prompt the row takes its line alone: what the
+                // turn asked and left is judged once, at its end.
+                if outcome.permission {
+                    analysis.work = None;
                 }
                 // The questions are checked against the turn's own answer
                 // before anything keeps them; what the checks dropped or
@@ -4016,7 +4052,8 @@ impl LabelWorker {
                             .facts
                             .requester_at(offset)
                             .is_none_or(Requester::is_operator);
-                    let outcome_kept = !stale_display || stale_turn || set_aside;
+                    let outcome_kept =
+                        !outcome.permission && (!stale_display || stale_turn || set_aside);
                     if shown {
                         turns_changed = record.record_turn(
                             offset,
@@ -4039,13 +4076,7 @@ impl LabelWorker {
                 if stale_display {
                     record.task_input_cursor =
                         outcome.task_input_cursor.or(record.task_input_cursor);
-                    match outcome.phase {
-                        AnalysisPhase::TurnStart => record.analysis_turn_start = Some(outcome.turn),
-                        AnalysisPhase::TurnEnd => {
-                            record.analysis_turn_start = Some(outcome.turn);
-                            record.analysis_turn_end = Some(outcome.turn);
-                        }
-                    }
+                    outcome.settle(record);
                     self.dirty = true;
                     let said = SaidEnd {
                         end: analysis.end,
@@ -4122,20 +4153,12 @@ impl LabelWorker {
                     asks_again: asks_again.clone(),
                     asked: asked.iter().map(|(id, _)| id.clone()).collect(),
                 });
-                let judged_a_pane = outcome.phase == AnalysisPhase::TurnEnd && thread.is_none();
+                let judged_a_pane = outcome.ends_turn() && thread.is_none();
                 if judged_a_pane {
                     record.judged = Some(judged_end(record, &outcome, None));
                 }
                 record.task_input_cursor = outcome.task_input_cursor.or(record.task_input_cursor);
-                match outcome.phase {
-                    AnalysisPhase::TurnStart => record.analysis_turn_start = Some(outcome.turn),
-                    // Recording the start too keeps a turn first seen at its
-                    // end from going back for a task it no longer needs.
-                    AnalysisPhase::TurnEnd => {
-                        record.analysis_turn_start = Some(outcome.turn);
-                        record.analysis_turn_end = Some(outcome.turn);
-                    }
-                }
+                outcome.settle(record);
                 self.dirty = true;
                 // Enough to reconstruct a verdict later without any content.
                 crate::diagnostic!(json!({
@@ -4190,12 +4213,9 @@ impl LabelWorker {
                         .expect("checked above");
                     record.task_input_cursor =
                         outcome.task_input_cursor.or(record.task_input_cursor);
-                    record.analysis_turn_start = Some(outcome.turn);
-                    if outcome.phase == AnalysisPhase::TurnEnd {
-                        record.analysis_turn_end = Some(outcome.turn);
-                    }
+                    outcome.settle(record);
                     self.dirty = true;
-                    if outcome.phase == AnalysisPhase::TurnEnd
+                    if outcome.ends_turn()
                         && outcome.work_author
                         && let Some(session) = outcome.ledger_session.clone()
                         && let Some(offset) = outcome.offset
@@ -4234,13 +4254,15 @@ impl LabelWorker {
                     record.line.clear();
                     self.dirty = true;
                 }
-                if let Some(offset) = outcome.request_offset.filter(|_| !set_aside)
+                if let Some(offset) = outcome
+                    .request_offset
+                    .filter(|_| !set_aside && !outcome.permission)
                     && record.forget_turn_outcome(offset)
                 {
                     self.dirty = true;
                 }
                 let turns = self.unit_turns(&unit).expect("checked above");
-                if outcome.phase == AnalysisPhase::TurnEnd
+                if outcome.ends_turn()
                     && failure.timed_out()
                     && turns.schedule.end_retried != Some(outcome.turn)
                 {
@@ -4252,7 +4274,7 @@ impl LabelWorker {
                 // Only a turn the session's own work began is recorded as
                 // unjudged when its judgment fails: a watch alert or a reply
                 // leaves no mark (B4, D-09).
-                if outcome.phase == AnalysisPhase::TurnEnd
+                if outcome.ends_turn()
                     && outcome.work_author
                     && let Some(session) = outcome.ledger_session.clone()
                     && let Some(offset) = outcome.offset
@@ -4282,8 +4304,7 @@ impl LabelWorker {
                         // user takes the next one.
                         let record = record_of(&mut self.records, &mut self.thread_records, &unit)
                             .expect("checked above");
-                        record.analysis_turn_start = Some(outcome.turn);
-                        record.analysis_turn_end = Some(outcome.turn);
+                        outcome.settle(record);
                         cleared |= record.finalize_notice().is_some();
                         self.dirty = true;
                         self.log_failure(&unit, "analysis.abandoned", &failure.detail());
