@@ -112,6 +112,8 @@ struct Seen {
     activity: String,
     demand: String,
     blocked: bool,
+    /// What asks is a menu opened after the turn finished.
+    menu: bool,
     /// The doorbell's verdict for a letter that arrived just now.
     fresh: Result<(), Hold>,
     /// The verdict for a letter that has waited out a working agent.
@@ -353,6 +355,7 @@ fn pass(witnesses: &Witnesses) -> Seen {
         activity: row.activity.clone(),
         demand: row.demand.clone(),
         blocked: row.blocked,
+        menu: row.menu_after_turn,
         fresh,
         waited,
     }
@@ -432,6 +435,55 @@ fn a_menu_the_screen_shows_after_a_reported_turn_ended_is_an_approval_on_both_si
             assert_eq!(seen.fresh, Err(Hold::Blocked), "{kind} {hook:?}");
             assert_eq!(seen.waited, Err(Hold::Blocked), "{kind} {hook:?}");
         }
+    }
+}
+
+/// A menu opened after a turn that finished is no part of it, whether the
+/// hook says it finished or, with no hook's turn known, the session read made
+/// under the menu does; a permission of a turn still running, a plan the turn
+/// put up and a menu over a turn a key ended are what the turn left asking.
+#[test]
+fn a_menu_after_a_finished_turn_is_told_from_what_a_turn_asks() {
+    const FINISHED: &[Read] = &[Read::Finished];
+    const BEGUN: &[Read] = &[Read::Begun];
+    const PLAN: &[Read] = &[Read::PlanProposed];
+    const INTERRUPTED: &[Read] = &[Read::Interrupted];
+    for (case, kind, hook, session, menu) in [
+        ("finished", "codex", Some(HookTurn::Done), FINISHED, true),
+        ("finished", "claude", Some(HookTurn::Done), FINISHED, true),
+        (
+            "finished",
+            "antigravity",
+            Some(HookTurn::Done),
+            FINISHED,
+            true,
+        ),
+        ("read finished", "codex", None, FINISHED, true),
+        ("read running", "codex", None, BEGUN, false),
+        (
+            "a permission",
+            "claude",
+            Some(HookTurn::Waiting),
+            BEGUN,
+            false,
+        ),
+        ("a plan", "codex", Some(HookTurn::Done), PLAN, false),
+        ("a read plan", "codex", None, PLAN, false),
+        (
+            "a key's end",
+            "codex",
+            Some(HookTurn::Idle),
+            INTERRUPTED,
+            false,
+        ),
+    ] {
+        let seen = pass(&Witnesses {
+            kind,
+            engine_status: "blocked",
+            hook,
+            session,
+        });
+        assert_eq!((seen.blocked, seen.menu), (true, menu), "{kind}: {case}");
     }
 }
 
@@ -573,11 +625,13 @@ fn next_pass(
         .find(|row| row.pane_id == PANE)
         .expect("the agent is a row");
     let (activity, demand, blocked) = (row.activity.clone(), row.demand.clone(), row.blocked);
+    let menu = row.menu_after_turn;
     let later = unix_milliseconds() + 3_600_000;
     Seen {
         activity,
         demand,
         blocked,
+        menu,
         fresh: verdict(runtime, actor, later, later),
         waited: verdict(runtime, actor, later - 3_600_000, later),
     }
@@ -817,10 +871,8 @@ fn a_panel_over_a_resting_agent_begins_and_interrupts_no_turn() {
     assert_eq!(finished.ended, Some(TurnEnd::Done));
     assert_eq!(announced, [format!("done:{}", finished.number)]);
     hook_reports(&mut runtime, "pi", HookTurn::Waiting);
-    assert_eq!(
-        next_pass(&mut runtime, &actor, &rested, 5).waited,
-        Err(Hold::Blocked)
-    );
+    let over = next_pass(&mut runtime, &actor, &rested, 5);
+    assert_eq!((over.waited, over.menu), (Err(Hold::Blocked), true));
     hook_reports(&mut runtime, "pi", HookTurn::Done);
     ingest_at(&mut runtime, &rested, 5, false);
     let after = shown_turn(&runtime);
@@ -836,10 +888,8 @@ fn a_panel_over_a_resting_agent_begins_and_interrupts_no_turn() {
     };
     let (mut runtime, actor) = synced(&fresh);
     hook_reports(&mut runtime, "pi", HookTurn::Waiting);
-    assert_eq!(
-        next_pass(&mut runtime, &actor, &fresh, 4).waited,
-        Err(Hold::Blocked)
-    );
+    let over = next_pass(&mut runtime, &actor, &fresh, 4);
+    assert_eq!((over.waited, over.menu), (Err(Hold::Blocked), false));
     hook_reports(&mut runtime, "pi", HookTurn::Idle);
     ingest_at(&mut runtime, &fresh, 4, false);
     assert_eq!(shown_turn(&runtime).ended, None);

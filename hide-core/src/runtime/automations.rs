@@ -22,7 +22,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
+use hide_platform::power::Awake;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
@@ -37,11 +39,12 @@ use crate::automations::{
 };
 use crate::coordination::SPAWN_BUSY;
 use crate::latest_file::{LatestFile, read_capped};
-use crate::model::InterfaceLanguage;
+use crate::model::{InterfaceLanguage, SidebarAgentSnapshot, TurnPhase};
 use crate::product_analytics::{
     AutomationOutcome, AutomationRunner, AutomationSchedule, AutomationStart, AutomationTrigger,
     BotAutomation, Event,
 };
+use crate::request_view::TurnAnswerSnapshot;
 use crate::view_layout::{DisplayKind, KeptView};
 
 mod waits;
@@ -50,6 +53,12 @@ mod waits;
 pub(crate) const AUTOMATION_ROLE: &str = "automation";
 /// A gap between two ticks past this means the machine slept (D-15).
 const SLEEP_GAP_MS: u64 = 60_000;
+/// A machine awake for nobody runs its automations once it has been up this
+/// long: only that tells one that stays up, a Mac kept from sleep with its
+/// lid closed or a PC the network woke, from one up for a moment mid-sleep,
+/// which the system marks the same. Such a moment was 4 s at the median and
+/// 99 s at the longest, of 172 a Mac made in five days.
+const UNATTENDED_UP: Duration = Duration::from_secs(3 * 60);
 /// Runs are followed at most this often; a tick between is a comparison.
 const DRIVE_INTERVAL_MS: u64 = 1_000;
 /// How long an attempt may take to show its agent's row, a folder its
@@ -163,6 +172,18 @@ impl Default for StartWork {
     }
 }
 
+/// How this machine is awake (`hide_platform::power::awake`); a test hands in
+/// its own.
+pub(crate) type ReadAwake = Box<dyn Fn() -> std::io::Result<Awake> + Send + Sync>;
+
+struct AwakeRead(ReadAwake);
+
+impl Default for AwakeRead {
+    fn default() -> Self {
+        Self(Box::new(hide_platform::power::awake))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct AutomationsRuntime {
     book: Stored,
@@ -187,9 +208,14 @@ pub(crate) struct AutomationsRuntime {
     /// What last kept each finished run's terminal open, so the hold is
     /// logged when it changes, not on every look.
     close_held: HashMap<RunKey, &'static str>,
+    /// The answer last kept of each finished run whose terminal is open.
+    answers: HashMap<RunKey, TurnAnswerSnapshot>,
     /// The paths of this machine's automation folders, which no list shows.
     unlisted: HashSet<String>,
     last_tick_unix_ms: Option<u64>,
+    awake: AwakeRead,
+    /// What the last read of `awake` said, so the log names each change.
+    clock: &'static str,
     next_drive_unix_ms: u64,
     start: StartWork,
     /// Starts on a worker now, by run or opening.
@@ -452,6 +478,12 @@ impl Runtime {
         self.automations.start = StartWork(start);
     }
 
+    /// What a test says of the machine being awake, which no test can move.
+    #[cfg(test)]
+    pub(super) fn set_automation_awake(&mut self, awake: ReadAwake) {
+        self.automations.awake = AwakeRead(awake);
+    }
+
     /// The closes the book holds, as a test reads them.
     #[cfg(test)]
     pub(super) fn automation_cleanups(&self) -> Vec<crate::automations::Cleanup> {
@@ -594,7 +626,10 @@ impl Runtime {
 
     /// The clock (D-15, B12): run on the local coordinator's tick. A time
     /// that came is taken once; the runs and the closes they left are
-    /// followed at most once a second.
+    /// followed at most once a second. It stands still while the machine is
+    /// up for a moment of its own in the middle of a sleep, as it does in the
+    /// sleep: an agent started then is cut by the next one before it can
+    /// answer. The times that came are the ones missed asleep.
     pub(crate) fn tick_automations(&mut self, now: u64) -> bool {
         if self.automations.store.is_none()
             || self.live.is_none()
@@ -602,6 +637,9 @@ impl Runtime {
                 && self.automations.book.cleanups.is_empty())
         {
             self.automations.last_tick_unix_ms = Some(now);
+            return false;
+        }
+        if !self.awake_for_automations() {
             return false;
         }
         let notice = match self.automations.last_tick_unix_ms {
@@ -640,6 +678,26 @@ impl Runtime {
             changed |= self.sync_viewed_panes();
         }
         changed
+    }
+
+    /// Whether the machine is awake for its user, or stays up for nobody
+    /// (`UNATTENDED_UP`); one that cannot say runs its automations. The log
+    /// says each time the clock stops or goes on.
+    fn awake_for_automations(&mut self) -> bool {
+        let read = (self.automations.awake.0)();
+        let clock = match &read {
+            Ok(Awake::ForUser) => "awake",
+            Ok(Awake::Unattended { up }) if *up >= UNATTENDED_UP => "unattended",
+            Ok(Awake::Unattended { .. }) => "asleep",
+            Err(_) => "unread",
+        };
+        if std::mem::replace(&mut self.automations.clock, clock) != clock {
+            crate::diagnostic!(json!({
+                "component": "automations", "kind": "automation.clock", "machine": clock,
+                "message": read.as_ref().err().map(ToString::to_string),
+            }));
+        }
+        clock != "asleep"
     }
 
     /// The panes of the runs a window shows in the automation screen: on
@@ -2466,8 +2524,20 @@ impl Runtime {
     /// Reads a running run's agent (D-17, B22, B24): a finished turn is the
     /// run's answer; a refused, vanished or causeless stopped one a failed
     /// attempt, a refusal for the usage limit a skipped line; a turn a
-    /// person ended while looking at it a stopped run; a question, an
-    /// approval or a block waits on the operator in their Needs You.
+    /// person ended while looking at it a stopped run.
+    ///
+    /// The run lasts as long as its agent's turn (ADR 0064) and no longer.
+    /// What keeps it going, and what ends each: the turn at work, by its end
+    /// or its program's; a question or an approval the agent itself put up,
+    /// which stands in Needs You until it is answered, by the answer; an
+    /// ended turn whose session is not read yet, by that read (#902); the
+    /// subagents of an agent its provider refused, by their end; a row
+    /// not shown yet or missing, and a turn not begun yet, by their
+    /// deadlines; a row or a ledger that cannot be read now, by its next
+    /// read. What the ended turn left is not among them: what Hide AI or a
+    /// question of Hide's makes of its end, a menu the agent opened after it,
+    /// and the work it left running, which only its terminal waits for
+    /// (`close_hold`).
     fn follow_run(&mut self, key: &RunKey, now: u64) -> bool {
         let Some(agent_id) = self.run_of(key).and_then(|run| run.agent_id.clone()) else {
             return self.attempt_failed(key, Failure::Transient("agent_unknown".into()), now);
@@ -2520,29 +2590,36 @@ impl Runtime {
         if crate::agent_state::is_running(&row) {
             self.automations.worked.insert(key.clone());
         }
-        // A finished turn that waits only for the reply to a letter it sent
-        // is the run's answer: the reply is the recipient's work, and a
-        // recipient that takes long to take it in must not keep the run
-        // going and skip the times after it (with-hide/hide#3854). Its
-        // terminal still waits for the reply (`close_hold`).
-        match crate::agent_state::rest_refusal(&row) {
-            // A used-up limit ends the run below, whatever it asks of a person.
-            Some(_)
-                if !crate::agent_state::stopped_at_limit(&row)
-                    && !(row.completed && crate::agent_state::rests_on_a_reply(&row)) =>
-            {
-                return changed;
-            }
-            None if row.blocked => return changed,
-            _ => {}
-        }
-        // A limit the agent shows on its screen alone (Codex CLI) reports no
-        // refusal, and its turn reads as finished.
-        let refusal = if crate::agent_state::stopped_at_limit(&row) {
+        // Whether the turn goes on is the turn's to say, never the row's
+        // demand: that also holds what was read into a turn already over,
+        // and a run it held went on for days. A used-up limit ends the run
+        // below, and so does any other refusal of the provider's, whatever
+        // it asks of a person; an agent moving to another account reads at
+        // work. A limit the agent shows on its screen alone (Codex CLI)
+        // reports no refusal, and its turn reads as finished.
+        let turn = row.turn.phase;
+        let refusal = if turn == TurnPhase::Working {
+            None
+        } else if row.at_limit {
             Some(hide_node_link::panes::RefusalKind::Limit)
         } else {
             row.refused.as_ref().map(|refused| refused.refusal.kind)
         };
+        let going = if refusal.is_some() {
+            // Its subagents end with its program, so it moves, tries again or
+            // ends only after them; the agents it started run in terminals of
+            // their own.
+            row.subagents > 0
+        } else {
+            // The activity of an ended turn still to be read is `working`:
+            // what the read finds, an answer, a question or neither, is its
+            // end.
+            let asking = turn == TurnPhase::Asking && !row.menu_after_turn;
+            turn == TurnPhase::Working || asking || row.activity == "working"
+        };
+        if going {
+            return changed;
+        }
         if let Some(refusal) = refusal {
             return match refusal {
                 // The account's limit: trying again before it resets would
@@ -2567,7 +2644,7 @@ impl Runtime {
                 }
             };
         }
-        if row.completed {
+        if row.completed || row.menu_after_turn {
             return self.run_succeeded(key, &row, now) | changed;
         }
         // The turn ended after work with no answer and no refusal. A person
@@ -2575,7 +2652,11 @@ impl Runtime {
         // automation screen (B16); otherwise it is a turn that stopped with
         // no cause, as a refusal reads for an agent whose hooks do not say
         // why (PRD Risks), tried again in the same conversation (D-17).
+        // One that cannot be read says neither.
         if self.automations.worked.contains(key) {
+            if turn == TurnPhase::Unknown {
+                return changed;
+            }
             if self.automations.viewing.contains_key(key) {
                 self.finish_run(
                     key,
@@ -2620,36 +2701,55 @@ impl Runtime {
 
     /// The task's answer (D-10, B14, B24): the run is done the moment it is
     /// recorded, so the next time is not skipped for it (D-14), and its
-    /// terminal closes once nothing in it waits on the operator (B15).
-    fn run_succeeded(
-        &mut self,
-        key: &RunKey,
-        row: &crate::model::SidebarAgentSnapshot,
-        now: u64,
-    ) -> bool {
-        let head = row
-            .request
-            .as_ref()
-            .and_then(|request| request.answer.as_ref());
-        let paragraph = head
-            .and_then(|answer| answer.head.as_deref())
-            .and_then(crate::automations::answer_paragraph);
-        // The whole message, read where the session runs, is the answer
-        // when it can be read; the row's first lines stand until then.
-        let whole = head
-            .filter(|answer| answer.whole)
-            .map(|answer| (row.pane_id.clone(), answer.offset));
+    /// terminal closes once nothing holds it (B15).
+    fn run_succeeded(&mut self, key: &RunKey, row: &SidebarAgentSnapshot, now: u64) -> bool {
         self.finish_run(key, RunState::Succeeded, None, Close::Idle, now);
-        let Some(run) = self.run_mut(key) else {
+        let Some(run) = self.run_of(key) else {
             return false;
         };
-        run.answer = paragraph;
         crate::diagnostic!(json!({
             "component": "automations", "kind": "automation.run_succeeded",
             "automation": key.0, "run": key.1, "attempt": run.attempt,
         }));
-        if let Some((pane_id, offset)) = whole {
-            self.read_whole_answer(key, pane_id, offset);
+        self.keep_run_answer(key, row);
+        true
+    }
+
+    /// Keeps the answer the finished run's agent gave to the run's own task,
+    /// as its row reads it, and whether it is another than the one kept. A
+    /// run ends with its turn, so the answer may be read only after it, and
+    /// what the turn left running may have the agent say more; both are the
+    /// run's while its terminal is open (`drive_close`). An answer to other
+    /// words, the operator's in that terminal, never is (D-10).
+    fn keep_run_answer(&mut self, key: &RunKey, row: &SidebarAgentSnapshot) -> bool {
+        let Some((answer, head)) = row
+            .request
+            .as_ref()
+            .and_then(|request| request.answer.as_ref())
+            .and_then(|answer| Some((answer, answer.head.as_ref()?)))
+        else {
+            return false;
+        };
+        let kept = match self.automations.answers.get(key) {
+            Some(known) => {
+                known.offset != answer.offset
+                    || (known.head == answer.head && known.whole == answer.whole)
+            }
+            // Kept by the core before this one, which knew what it answered.
+            None => self.run_of(key).is_some_and(|run| run.answer.is_some()),
+        };
+        if kept {
+            return false;
+        }
+        let Some(run) = self.run_mut(key) else {
+            return false;
+        };
+        // The whole message, read where the session runs, is the answer
+        // when it can be read; the row's first lines stand until then.
+        run.answer = crate::automations::answer_paragraph(head);
+        self.automations.answers.insert(key.clone(), answer.clone());
+        if answer.whole {
+            self.read_whole_answer(key, row.pane_id.clone(), answer.offset);
         }
         true
     }
@@ -2702,11 +2802,8 @@ impl Runtime {
         false
     }
 
-    /// Hands a finished run's terminal to its close once nothing in it
-    /// waits on the operator (B15): not working, nothing asked, no View
-    /// unseen, not on the operator's screen or in the automation screen,
-    /// and no letter on its way to it, as an automatic sleep waits
-    /// (`agent_sleep::Awake`).
+    /// Hands a finished run's terminal to its close once nothing holds it
+    /// (`close_hold`), and keeps the rest of its answer until then.
     /// A row missing for less than `ABSENT_GRACE_MS` holds the terminal as a
     /// running run's does: an engine restart lists it again.
     fn drive_close(&mut self, key: &RunKey, now: u64) -> bool {
@@ -2725,6 +2822,9 @@ impl Runtime {
                 }
                 RowLook::Shown(row) => {
                     self.automations.absent_since.remove(key);
+                    let answered = (row.completed || row.menu_after_turn)
+                        && self.run_of(key).map(|run| run.state) == Some(RunState::Succeeded)
+                        && self.keep_run_answer(key, &row);
                     let hold = self.close_hold(key, &row);
                     if self.automations.close_held.get(key).copied() != hold {
                         crate::diagnostic!(json!({
@@ -2738,7 +2838,7 @@ impl Runtime {
                         };
                     }
                     if hold.is_some() {
-                        return false;
+                        return answered;
                     }
                 }
                 RowLook::Gone => {}
@@ -2746,6 +2846,7 @@ impl Runtime {
         }
         self.automations.absent_since.remove(key);
         self.automations.close_held.remove(key);
+        self.automations.answers.remove(key);
         if let Some(run) = self.run_mut(key) {
             run.closing = false;
         }
@@ -2753,30 +2854,39 @@ impl Runtime {
         true
     }
 
-    /// What keeps a finished run's terminal open now, if anything: a
-    /// refusal it rests on, a block, Needs You, the automation screen
-    /// showing it, a window drawing its tab (with no window attached
-    /// nothing is on screen, whatever pane the core has selected), or a
-    /// letter on its way to its agent.
-    fn close_hold(
-        &self,
-        key: &RunKey,
-        row: &crate::model::SidebarAgentSnapshot,
-    ) -> Option<&'static str> {
+    /// What keeps a finished run's terminal open now, if anything (B15): its
+    /// agent at work again, a question or an approval it put up, Needs You,
+    /// what its turn left while that has an end (`left_hold`), the automation
+    /// screen showing it, a window drawing its tab (with no window attached
+    /// nothing is on screen, whatever pane the core has selected), the
+    /// operator's words waiting for its rest, or a letter on its way to its
+    /// agent.
+    fn close_hold(&self, key: &RunKey, row: &SidebarAgentSnapshot) -> Option<&'static str> {
         // A run a used-up limit or a refusal of the provider's ended is told
         // in its record: its terminal holds nothing for a person.
         if !crate::agent_state::stopped_at_limit(row) {
-            if crate::agent_state::rest_refusal(row).is_some() {
-                return Some("refusal");
+            let turn = row.turn.phase;
+            if turn == TurnPhase::Working || row.activity == "working" {
+                return Some("working");
             }
-            if row.blocked {
+            // A menu opened after the turn stands in Needs You for the
+            // approval it reads as, and nobody has to answer it.
+            let menu = row.menu_after_turn;
+            if (turn == TurnPhase::Asking || row.blocked) && !menu {
                 return Some("blocked");
             }
+            // Nor has a refused turn, which tells the operator of itself.
             let refused = crate::agent_state::rests_refused(row)
                 && row.raised.is_empty()
                 && row.human_turn.is_none();
-            if row.group == crate::agent_state::AgentGroup::NeedsYou.name() && !refused {
+            if row.group == crate::agent_state::AgentGroup::NeedsYou.name()
+                && !(menu && row.demand == "approval")
+                && !refused
+            {
                 return Some("needs_you");
+            }
+            if self.left_hold(key, row) {
+                return Some("left");
             }
         }
         if self.automations.viewing.contains_key(key) {
@@ -2797,6 +2907,26 @@ impl Runtime {
             })
             .unwrap_or_default();
         letters.holds(row).then_some("letter")
+    }
+
+    /// Whether what a finished run's turn left keeps its terminal: work still
+    /// running, which wakes the agent for the rest of its answer, a question
+    /// Hide AI read, which may still be answered there though the operator
+    /// read it, or a menu opened since. The automation's next run takes the
+    /// place of any of them. With no time to come none does, so only work
+    /// that ends by itself keeps it: a server left up, a question or a menu
+    /// nobody answers would hold an agent no list shows for ever.
+    fn left_hold(&self, key: &RunKey, row: &SidebarAgentSnapshot) -> bool {
+        let Some(automation) = self.automations.book.find(&key.0) else {
+            return false;
+        };
+        let newest = automation.runs().map(|run| run.number).max() == Some(key.1);
+        let ends = row.turn.left.children > 0
+            || row.turn.left.subagents > 0
+            || row.turn.waits_on == Some(crate::model::TurnWait::Reply);
+        let left =
+            row.turn.phase == TurnPhase::Waiting || crate::agent_state::rest_refusal(row).is_some();
+        newest && left && (ends || automation.next_due_unix_ms.is_some())
     }
 
     /// Runs this machine's closes that are due on workers: a run's own close
@@ -4373,6 +4503,7 @@ impl Runtime {
         }
         self.automations.viewing.retain(|key, _| key.0 != id);
         self.automations.close_held.retain(|key, _| key.0 != id);
+        self.automations.answers.retain(|key, _| key.0 != id);
         let automation = self.automations.book.automations.remove(index);
         if let Some(own) = automation.own_folder() {
             self.retire_own_folder(own);
