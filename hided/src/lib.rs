@@ -109,6 +109,7 @@ pub mod session_cli;
 pub mod shell_exec;
 pub mod spawn;
 pub mod state_file;
+mod text_file;
 pub mod thread_cli;
 // The old folder is this Mac's history; no Windows build ever wrote it.
 #[cfg(unix)]

@@ -21,9 +21,10 @@ pub enum CommandKind {
     ImportHerdr {
         yes: bool,
     },
-    /// `hide agent spawn … --brief-file <path>`: the spawn, whose brief is
-    /// read from `path` in the caller's account when it runs.
-    AgentSpawnBriefFile {
+    /// `hide agent spawn … --brief-file <path>` and `hide letter send|reply
+    /// … --body-file <path>`: the command, whose text is read from `path` in
+    /// the caller's account when it runs.
+    DeliveryTextFile {
         command: hide_core::delivery::Command,
         path: String,
     },
@@ -659,6 +660,14 @@ pub fn refuses_as_json(args: &[String]) -> bool {
     )
 }
 
+/// A daemon's command, or one whose text waits in a file until it runs.
+fn delivery(command: hide_core::delivery::Command, text_file: Option<String>) -> CommandKind {
+    match text_file {
+        Some(path) => CommandKind::DeliveryTextFile { command, path },
+        None => CommandKind::Delivery(command),
+    }
+}
+
 pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
     // A retired spelling (`hide plan` for `hide task`) is read as the
     // command it is now before anything else reads a word: the one table
@@ -898,13 +907,7 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 .map_err(|refusal| format!("{refusal}\n{}", usage(crate::agent_cli::USAGE)))?;
             crate::agent_cli::parse(iter)
                 .map_err(wrong_agent)
-                .map(|parsed| match parsed.brief_file {
-                    Some(path) => CommandKind::AgentSpawnBriefFile {
-                        command: parsed.command,
-                        path,
-                    },
-                    None => CommandKind::Delivery(parsed.command),
-                })
+                .map(|parsed| delivery(parsed.command, parsed.brief_file))
         }
         Some("ps") => {
             crate::cli_contract::admit(&args[1..])
@@ -939,7 +942,7 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             crate::cli_contract::admit(&args[1..])
                 .map_err(|refusal| format!("{refusal}\n{}", usage(lines)))?;
             crate::delivery_cli::parse(topic, iter)
-                .map(CommandKind::Delivery)
+                .map(|parsed| delivery(parsed.command, parsed.body_file))
                 .map_err(|reason| wrong(reason, lines))
         }
         Some("browser") if args.get(2).map(String::as_str) == Some("help") => match args.get(3) {
@@ -1448,7 +1451,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                 &kind,
                 CommandKind::WorkspaceBootstrap
                     | CommandKind::Delivery(_)
-                    | CommandKind::AgentSpawnBriefFile { .. }
+                    | CommandKind::DeliveryTextFile { .. }
                     | CommandKind::Mission(_)
                     | CommandKind::Plan(_)
                     | CommandKind::Automation(_)
@@ -1514,9 +1517,14 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                 crate::delivery_cli::run(&env, command)
             }
         }
-        CommandKind::AgentSpawnBriefFile { command, path } => {
-            let brief = crate::agent_cli::read_brief_file(&path)?;
-            crate::agent_cli::run(&env, crate::agent_cli::with_brief(command, brief))
+        CommandKind::DeliveryTextFile { command, path } => {
+            if matches!(&command, hide_core::delivery::Command::Agents { .. }) {
+                let brief = crate::agent_cli::read_brief_file(&path)?;
+                crate::agent_cli::run(&env, crate::agent_cli::with_brief(command, brief))
+            } else {
+                let letter = crate::delivery_cli::with_body_from(command, &path)?;
+                crate::delivery_cli::run(&env, letter)
+            }
         }
         CommandKind::Help
         | CommandKind::AgentSpawnHelp

@@ -30,13 +30,14 @@ Ask first only before a step that is hard to undo and that the operator did not 
 A letter is stored delivery from your pane to another agent's, with an answer, a receipt and a retry that never sends twice.
 
 ```
-hide letter send <target> --intent <key> --body <text> [--kind request|block|report|progress] [--now | --force]
-hide letter reply <id> --intent <key> --body <text>
+hide letter send <target> --intent <key> (--body <text> | --body-file <path>) [--kind request|block|report|progress] [--now | --force]
+hide letter reply <id> --intent <key> (--body <text> | --body-file <path>)
 hide letter ack|cancel|show <id>
 hide inbox
 ```
 
 - A target is an agent's name or registration id from `hide agent list`, a pane id on your own machine, or `parent` for the agent that answers for you (refused `no_parent` when none does, and `participant_registering` for the few seconds the spawn that started you takes to register you: send the same letter again shortly); use a new `--intent` for each new letter, including the same text to another agent, and the same one only to retry that exact letter; a reused intent with another recipient, kind or body (for a reply, another letter replied to or another body) is refused `intent_conflict`.
+- Write a body with quotes or more than one line to a UTF-8 file outside your checkout and send it with `--body-file <path>`, which carries it whole through every shell. Windows PowerShell 5.1 drops the double quotes of a `--body`; there, pipe the text to `Set-Content -Encoding utf8 $env:TEMP\letter.md`.
 - The body's first line is its one-line summary, which the operator sees when Hide wakes the recipient, so begin with what happened or what you need.
 - `request` asks and waits for a reply; `block` says you cannot go on without one; `progress` is an interim report, such as a plan, and ends nothing: to an agent that waits on no answer of yours it rings no bell and reaches it with its next letter or `hide inbox`, so anything it has to act on is a `request` or `block`, while an agent that waits on your answer (your child whose turn asks you, or one whose `request` or `block` to you is still open) takes any letter of yours at once as that answer, woken if it sleeps; `report` says the work is finished, ends your parent's watch on you and wakes its reader if it sleeps; it needs no answer, so send no letter back only to thank or confirm.
 - When a letter you send does not wake its recipient, the answer says so in `waits`, with what reads it, and `hide letter show <id>` says the same while it waits: a `progress` to an agent that is asleep, and a Hide Bot thread's letter of any kind to a bot's lasting conversation, whose next turn reads it.
