@@ -312,14 +312,16 @@ mod tests {
 
     /// A line's exit code is the answer, read in its folder: `0` for a file
     /// that is there, another code for one that is not. The folder's name is
-    /// one Windows PowerShell 5.1 reads as a pattern, and a program the line
-    /// starts looks for the file, since PowerShell's own `Test-Path` reads a
-    /// relative path there as a pattern too.
+    /// one Windows PowerShell 5.1 reads as a pattern, which the folder beside
+    /// it matches, and a program the line starts looks for the file, since
+    /// PowerShell's own `Test-Path` reads a relative path there as a pattern
+    /// too.
     #[test]
     fn a_run_answers_its_exit_code_in_its_folder() {
         let root = folder();
-        let folder = root.path().join("[2026] shop");
+        let folder = root.path().join("app[1]");
         std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir(root.path().join("app1")).unwrap();
         std::fs::write(folder.join("there"), "").unwrap();
         let (present, absent, three) = if cfg!(windows) {
             (

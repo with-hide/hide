@@ -389,11 +389,14 @@ fn shell_for_line(line: &str) -> std::io::Result<Command> {
 /// What a Windows PowerShell Hide starts in a project's folder runs first
 /// (a pane's shell, a line of [`line_command`]). Windows PowerShell 5.1 takes
 /// the folder it is started in for a wildcard pattern, so in one whose name
-/// holds a `[` or two backticks it stands in its own program folder instead,
-/// without a word, and everything started from it, an agent included, works
-/// there. The process still has the folder it was given; a shell whose
-/// profile went elsewhere is left where it is.
-pub const POWERSHELL_KEEPS_ITS_FOLDER: &str = "if ($PWD.ProviderPath -eq $PSHOME) { Set-Location -LiteralPath ([Environment]::CurrentDirectory) }; ";
+/// holds a `[` or two backticks it stands in another folder without a word: a
+/// folder the pattern matches (`app1` for `app[1]`), else its own program
+/// folder. Everything started from it, an agent included, works there. The
+/// process still has the folder it was given, and the shell goes back to it
+/// from either place; one whose profile went elsewhere is left where it is.
+/// The program folder is asked first, since `-like` refuses a pattern whose
+/// `[` never closes.
+pub const POWERSHELL_KEEPS_ITS_FOLDER: &str = "if ($PWD.ProviderPath -eq $PSHOME -or $PWD.ProviderPath -like [Environment]::CurrentDirectory) { Set-Location -LiteralPath ([Environment]::CurrentDirectory) }; ";
 
 #[cfg(windows)]
 fn shell_for_line(line: &str) -> std::io::Result<Command> {
