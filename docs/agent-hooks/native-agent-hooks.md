@@ -50,7 +50,7 @@ Grok's `Stop` from inside a subagent leaves the count alone, and the main sessio
 The core judges a Grok pane instrumented by that agent's hook piece in the kit (`hide_core::agent_hooks::kit_hook_status` for the agent's `HookDialect`, as for Pi's and omp's extension), not by a Claude Code or Codex component.
 
 
-`hide-agent-hooks/tests/it/grok_cursor_hooks.rs` runs the built helper with Grok's documented payloads and historical Cursor payloads beside a stand-in `hide` that keeps the status reports.
+`hide-agent-hooks/tests/it/grok_cursor_hooks.rs` runs the built helper with Grok's documented payloads and historical Cursor payloads beside a stand-in daemon that keeps the status reports.
 `web/e2e/grok-cursor-hooks.spec.ts` runs Grok's hooks from inside a Grok stand-in's own process in its pane (`agentRunner` in `web/e2e/agent-pane.ts`), because hided takes a status report only from a process it proves runs in the pane.
 It asserts Grok's answers and counts, retired Cursor's silence and lack of daemon calls or counts, and a single count when Grok runs all three of Hide's hooks for one subagent.
 

@@ -15,6 +15,9 @@
 // the pane scrolls inside its fixed height while the body keeps the rest. The
 // split and the merge are not user events and never enter either history, so
 // undo stays inside the half it happened in.
+//
+// A view's text keeps the line ends its file has (`lineEnds.ts`): every text
+// is read from the views through `fileText` and brings its ends into them.
 
 import { Compartment, EditorState, Transaction, type Extension, type StateEffect } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -41,6 +44,7 @@ import { explorerContext, localDeviceId, type EditorDocumentSnapshot } from "../
 import { useShellStore } from "../store";
 import { LinkOpenContext } from "../linkOpen";
 import { splitFrontmatter } from "./frontmatter";
+import { endsOf, fileText, keepLineEnds, textOf } from "./lineEnds";
 import { lineOffset, onLineRequest, takeLine } from "./lineRequest";
 import { languageLoader } from "./languages";
 import { markdownLive, type LiveFiles } from "./markdownLivePlugin";
@@ -82,10 +86,16 @@ function topLine(view: EditorView): number {
   return view.lineBlockAtHeight(Math.max(0, height)).from;
 }
 
-/** Brings a view's text to `text` by the smallest change, outside its undo history. */
-function applyText(view: EditorView, text: string): void {
-  const change = minimalChange(view.state.doc.toString(), text);
-  if (change) view.dispatch({ changes: change, annotations: Transaction.addToHistory.of(false) });
+/** Brings a view to `text`, all of `file` or its half of it, by the smallest change, outside its undo history. */
+function applyText(view: EditorView, text: string, file: string): void {
+  if (textOf(view.state) === text) return;
+  const change = minimalChange(view.state.doc.toString(), view.state.toText(text).toString());
+  view.dispatch({ changes: change ?? [], effects: endsOf(text, file), annotations: Transaction.addToHistory.of(false) });
+}
+
+/** Replaces a view's whole text with `text`, all of `file` or its half of it. */
+function replaceText(view: EditorView, text: string, file: string): void {
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, effects: endsOf(text, file) });
 }
 
 // Live reads as a page and numbers no lines; the comment gutter stays beside the text.
@@ -191,15 +201,15 @@ export function CodeMirrorEditor({
   const readonly = held || document.readonly_reason !== null || document.document_kind !== "text" && document.document_kind !== "markdown";
   // The pane belongs to Live mode's markdown only; source mode and every
   // other kind keep one buffer (D-11).
-  const split = document.document_kind === "markdown" && live && splitFrontmatter(contents) !== null;
+  const block = document.document_kind === "markdown" && live ? splitFrontmatter(contents) : null;
+  const split = block !== null;
   // The body under a frontmatter pane starts after its lines; a comment is numbered in the whole file.
-  const offset = split ? (splitFrontmatter(contents)?.front.split("\n").length ?? 1) - 1 : 0;
+  const offset = block?.lines ?? 0;
   const model = useMemo(() => fileModel(contents, offset), [contents, offset]);
   const [shownBody, setShownBody] = useState<EditorView | null>(null);
   const { host: commentHost, blocks: commentBlocks } = useLineComments({ view: shownBody, ...comments, model, rows: model.lines().length - offset, saved: contents });
 
-  const combined = () =>
-    (frontView.current?.state.doc.toString() ?? "") + (bodyView.current?.state.doc.toString() ?? "");
+  const combined = () => (bodyView.current ? fileText(bodyView.current.state, frontView.current?.state ?? null) : "");
 
   // One view per display, and one pair while the frontmatter pane shows:
   // switching displays remounts (the parent keys by display), so the history
@@ -217,31 +227,28 @@ export function CodeMirrorEditor({
     pending.current = start?.pending ?? null;
     const parts = split ? splitFrontmatter(initial) : null;
     let channel: ReturnType<typeof joinDocument> | null = null;
-    // Both halves report one draft: the changed half comes from this update,
-    // the untouched one from its own view, and the block stays first (D-11).
-    const listeners = (half: "front" | "body") =>
-      EditorView.updateListener.of((update: ViewUpdate) => {
-        if (!update.docChanged) return;
-        // An undo or a redo is the operator's edit too, and the core must hear
-        // it or the next save writes the text they just undid. A change
-        // another view of the document applied carries no user event.
-        if (
-          !update.transactions.some(
-            (tr) =>
-              tr.isUserEvent("input") ||
-              tr.isUserEvent("delete") ||
-              tr.isUserEvent("move") ||
-              tr.isUserEvent("undo") ||
-              tr.isUserEvent("redo"),
-          )
+    // Both halves report one draft, and the block stays first (D-11).
+    const reports = EditorView.updateListener.of((update: ViewUpdate) => {
+      if (!update.docChanged) return;
+      // An undo or a redo is the operator's edit too, and the core must hear
+      // it or the next save writes the text they just undid. A change
+      // another view of the document applied carries no user event.
+      if (
+        !update.transactions.some(
+          (tr) =>
+            tr.isUserEvent("input") ||
+            tr.isUserEvent("delete") ||
+            tr.isUserEvent("move") ||
+            tr.isUserEvent("undo") ||
+            tr.isUserEvent("redo"),
         )
-          return;
-        const front = half === "front" ? update.state.doc.toString() : (frontView.current?.state.doc.toString() ?? "");
-        const body = half === "body" ? update.state.doc.toString() : (bodyView.current?.state.doc.toString() ?? "");
-        pending.current = front + body;
-        channel?.publish(front + body);
-        onDraftRef.current(front + body);
-      });
+      )
+        return;
+      const text = combined();
+      pending.current = text;
+      channel?.publish(text);
+      onDraftRef.current(text);
+    });
     // Ctrl+S saves inside a document on Windows and Linux, as in every editor,
     // without the window taking Ctrl+S from a terminal (XOFF, forward search).
     // On macOS the window's own ⌘S has answered before this keymap runs.
@@ -254,6 +261,7 @@ export function CodeMirrorEditor({
       indentOnInput(),
       bracketMatching(),
       highlightActiveLine(),
+      reports,
       baseTheme(),
       phrasesConf.of(phrasesRef.current),
       readonlyConf.of(readonlyExtensions(readonly)),
@@ -272,7 +280,7 @@ export function CodeMirrorEditor({
           keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
           languageConf.of([]),
           liveConf.of(liveExtensions(live, files, copy)),
-          listeners("body"),
+          keepLineEnds(parts ? parts.body : initial, initial),
         ],
       }),
       parent: bodyHost.current,
@@ -290,7 +298,7 @@ export function CodeMirrorEditor({
             keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
             frontmatterLive,
             liveFrontColumn,
-            listeners("front"),
+            keepLineEnds(parts.front, initial),
           ],
         }),
         parent: frontHost.current,
@@ -309,7 +317,7 @@ export function CodeMirrorEditor({
     // A terminal link's line (`lineRequest.ts`), taken when this view mounts
     // for the open or when the open only brought this view forward; a line
     // inside the frontmatter pane moves that pane.
-    const frontLines = parts ? parts.front.split("\n").length - 1 : 0;
+    const frontLines = parts?.lines ?? 0;
     const goToLine = () => {
       const asked = takeLine(pathRef.current);
       if (!asked) return;
@@ -332,10 +340,10 @@ export function CodeMirrorEditor({
       pending.current = text;
       if (frontEditor) {
         const incoming = splitFrontmatter(text);
-        applyText(frontEditor, incoming ? incoming.front : "");
-        applyText(bodyEditor, incoming ? incoming.body : text);
+        applyText(frontEditor, incoming ? incoming.front : "", text);
+        applyText(bodyEditor, incoming ? incoming.body : text, text);
       } else {
-        applyText(bodyEditor, text);
+        applyText(bodyEditor, text, text);
       }
     };
     channel = joinDocument(tabId, receive, () => ({ text: combined(), pending: pending.current }));
@@ -373,10 +381,10 @@ export function CodeMirrorEditor({
     const parts = split ? splitFrontmatter(incoming) : null;
     const front = frontView.current;
     if (parts && front) {
-      front.dispatch({ changes: { from: 0, to: front.state.doc.length, insert: parts.front } });
-      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: parts.body } });
+      replaceText(front, parts.front, incoming);
+      replaceText(editor, parts.body, incoming);
     } else {
-      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: incoming } });
+      replaceText(editor, incoming, incoming);
     }
   }, [document.contents_utf8, split]);
 

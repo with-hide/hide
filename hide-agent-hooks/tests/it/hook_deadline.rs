@@ -10,15 +10,11 @@ use hide_platform::process::OwnedChild;
 use crate::programs;
 
 fn hook_command(home: &Path, mode: &str, event: &str) -> Command {
-    let hook = programs::hook();
-    #[cfg(unix)]
-    let hook = {
-        // HOME is a child of the fixture root, so preparation cannot be
-        // mistaken for a product effect in the refusal test's empty HOME.
-        let at = home.parent().unwrap().join("bin/hide-agent-hooks");
-        crate::stand_ins::place(hook, &at);
-        at
-    };
+    // HOME is a child of the fixture root, so preparation cannot be mistaken
+    // for a product effect in the refusal test's empty HOME.
+    let bin = home.parent().unwrap().join("bin");
+    let hook = bin.join(hide_agent_hooks::HELPER_BINARY_NAME);
+    crate::stand_ins::place(programs::hook(), &hook);
     let mut command = Command::new(hook);
     command
         .args([mode, "--runtime", "claude-code", "--event", event])

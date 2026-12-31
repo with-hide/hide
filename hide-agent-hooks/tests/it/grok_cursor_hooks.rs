@@ -1,11 +1,9 @@
 //! Grok's active hooks and retired Cursor entries, run as
 //! each agent runs them: the compiled helper with the agent's documented
-//! payload on stdin, its documented environment, a stand-in `hide` that
-//! answers the daemon's calls and keeps the status reports. What it asserts is
+//! payload on stdin, its documented environment, and a stand-in daemon that
+//! answers the hook's requests and keeps the status reports. What it asserts is
 //! what the agent and the core observe: the answer on stdout, and the counts
 //! the core is told.
-
-#![cfg(unix)]
 
 #[cfg(target_os = "macos")]
 use std::time::Duration;

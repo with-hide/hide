@@ -4,12 +4,12 @@
 //! host against today's helper: a request or an answer that changed its
 //! meaning fails here.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use base64::Engine as _;
 use hide_agent_hooks::{hermes_plugin, pi_extension};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::plugin_helper::{Machine, PANE};
 
@@ -147,15 +147,19 @@ impl Turn {
     }
 }
 
-/// Plays one turn in a guarded project: `driver` is the host, run by the
-/// program `finder` names, in the environment `env` adds.
-#[allow(clippy::disallowed_methods)] // env_clear: the script and its helper see only what the host in this test gives
-fn play(finder: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &str)]) -> Turn {
-    // The program by its own path: the script runs with a PATH of its own.
-    let found = Command::new(finder[0]).args(&finder[1..]).output();
-    let found = found.unwrap_or_else(|error| panic!("{}: {error}", finder[0]));
-    let found = String::from_utf8(found.stdout).unwrap();
+/// Node by its own path: a script runs with a PATH of its own.
+fn node() -> PathBuf {
+    let found = Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output()
+        .expect("node runs Hide's Pi and omp extension; install Node 22 or later");
+    String::from_utf8(found.stdout).unwrap().trim().into()
+}
 
+/// Plays one turn in a guarded project: `driver` is the host, run by the
+/// program `host`, in the environment `env` adds.
+#[allow(clippy::disallowed_methods)] // env_clear: the script and its helper see only what the host in this test gives
+fn play(host: &Path, driver: &str, script: &str, file: &str, env: &[(&str, &str)]) -> Turn {
     let machine = Machine::new();
     let project = machine.guarded_project(".env");
     let folder = machine.home.parent().unwrap();
@@ -165,22 +169,24 @@ fn play(finder: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(machine.state().to_str().unwrap());
     let script = script
         .replace(
-            "/kit path/it's/hide-agent-hooks",
-            machine.helper.to_str().unwrap(),
+            r#""/kit path/it's/hide-agent-hooks""#,
+            &json!(machine.helper).to_string(),
         )
         .replace(
             "ROUTE = []",
             &format!("ROUTE = [\"--state-dir-b64\", \"{route}\"]"),
         );
     std::fs::write(&path, script).unwrap();
-    let mut command = Command::new(found.trim());
+    let mut command = Command::new(host);
     command
         .arg(tests().join(driver))
         .args([&path, &project, &folder.join("letter")])
         .current_dir(&project)
         .env_clear()
-        .env("HOME", &machine.home)
+        .env(hide_platform::host::HOME_VARIABLE, &machine.home)
         .env("PATH", "/usr/bin:/bin")
+        // Neither host starts on Windows without it.
+        .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .envs(env.iter().copied());
     let output = command.output().unwrap();
@@ -189,22 +195,17 @@ fn play(finder: &[&str], driver: &str, script: &str, file: &str, env: &[(&str, &
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let reports = std::fs::read_to_string(folder.join("status")).unwrap_or_default();
     Turn {
         given: serde_json::from_slice(&output.stdout).unwrap(),
         calls: machine.calls(),
-        // One after another, whatever stands between two told at once.
-        reports: serde_json::Deserializer::from_str(&reports)
-            .into_iter()
-            .collect::<Result<_, _>>()
-            .unwrap(),
+        reports: machine.reports(),
     }
 }
 
 /// A turn of `script` as Pi or omp runs it, in a pane or outside every one.
 fn hosted(script: &str, env: &[(&str, &str)]) -> Turn {
     play(
-        &["node", "-p", "process.execPath"],
+        &node(),
         "pi-extension/kept-open.mjs",
         &unhurried(script, "60000;"),
         "hide.mjs",
@@ -260,7 +261,7 @@ fn an_earlier_hermes_plugin_still_gets_its_guards_letters_and_guidance() {
     let versions = hermes_plugin::OLDEST_ANSWERED..hermes_plugin::VERSION;
     for (version, script) in kept("hermes-plugin", "py", versions, PLUGINS_WITHOUT) {
         let turn = play(
-            &["python3", "-c", "import sys; print(sys.executable)"],
+            Path::new(&crate::hermes_plugin::python()),
             "hermes-plugin/kept_open.py",
             &unhurried(&script, "60.0"),
             "__init__.py",

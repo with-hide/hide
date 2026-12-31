@@ -1,12 +1,10 @@
 //! Claude Code's hook inside another agent's session (PRD settings-cleanup
 //! D-25): run as the agent runs it, the compiled helper beside a stand-in
-//! `hide` that answers the letter pull with one letter and records every call.
+//! daemon that answers the letter pull with one letter and keeps every request.
 //! Outside such a session the hook takes and confirms the letter; inside
 //! Grok it takes and confirms nothing, and its counters, Memory and guidance
 //! are what they were; inside Cursor, whose own Hide hook speaks there, or
 //! OpenCode, whose session Hide no longer reads, it does nothing at all.
-
-#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,31 +13,31 @@ use std::time::{Duration, Instant};
 
 use hide_platform::process::OwnedChild;
 
+use serde_json::{Value, json};
+
 use crate::programs;
 use crate::stand_in_daemon::StandInDaemon;
-use crate::stand_ins;
 
 const PANE: &str = "w1:p1";
 
-/// The stand-in `hide`: it hands over one letter, confirms it, and records
-/// every call beside the test's HOME.
-const FAKE_HIDE: &str = r#"#!/bin/sh
-echo "$@" >> "${HOME%/*}/hide-calls"
-case "$2" in
-  letter_pull) echo '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"]}}' ;;
-  letter_confirm) echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
-  *) exit 1 ;;
-esac
-"#;
+/// The stand-in daemon hands over one letter, confirms it, and answers
+/// nothing else.
+fn answer(command: &Value) -> Option<Value> {
+    match command["kind"].as_str()? {
+        "letter_pull" => Some(
+            json!({"ok": true, "result": {"context": "LETTER-FOR-THIS-PANE", "ids": ["letter-1"]}}),
+        ),
+        "letter_confirm" => Some(json!({"ok": true, "result": {"confirmed": ["letter-1"]}})),
+        _ => None,
+    }
+}
 
-/// The helper linked beside a fake `hide`, which confirms its letters, and a
-/// daemon answering from the same table, which hands them over.
+/// The helper as the kit lays it out, and the daemon that hands it letters.
 struct Machine {
     daemon: StandInDaemon,
     _dir: tempfile::TempDir,
     home: PathBuf,
     hook: PathBuf,
-    calls: PathBuf,
 }
 
 impl Machine {
@@ -50,17 +48,11 @@ impl Machine {
         let bin = root.join("bin");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
-        let hook = bin.join("hide-agent-hooks");
-        stand_ins::place(programs::hook(), &hook);
-        stand_ins::program(&bin.join("hide"), FAKE_HIDE);
-        let calls = root.join("hide-calls");
-        let daemon = StandInDaemon::serve(&bin.join("hide"), &[("HOME", home.clone().into())]);
         Self {
-            daemon,
+            daemon: StandInDaemon::serve_table(answer),
             _dir: dir,
             home,
-            hook,
-            calls,
+            hook: programs::kit(&bin),
         }
     }
 
@@ -106,15 +98,12 @@ impl Machine {
         self.daemon.records()
     }
 
-    /// The letter requests the hook made; the guidance asks `hide` other
-    /// things (the Workspace, which the stand-in does not answer).
+    /// The letter requests the hook made; the guidance asks other things (the
+    /// Workspace, which the stand-in does not answer).
     fn calls(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.calls)
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| line.starts_with("hook letter_"))
-            .map(str::to_owned)
-            .collect()
+        let mut asked = self.daemon.words();
+        asked.retain(|words| words.starts_with("hook letter_"));
+        asked
     }
 
     /// Every file Hide's hook left under the home and in the daemon's

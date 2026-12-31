@@ -70,10 +70,7 @@ impl Account {
         let root = state.join("g").join("0123456789abcdef").join("i");
         let helper = root.join("current").join(HELPER_BINARY_NAME);
         std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
-        #[cfg(unix)]
         crate::stand_ins::place(crate::programs::hook(), &helper);
-        #[cfg(windows)]
-        std::fs::copy(crate::programs::hook(), &helper).unwrap();
         let install = route::install_of_guest_root(&root);
         for runtime in AgentRuntime::ALL {
             std::fs::create_dir_all(runtime.home_directory(&home)).unwrap();
@@ -214,8 +211,11 @@ fn started(entry: &Value, shell: &[&str]) -> Command {
 }
 
 /// On a Unix system both agents hand the entry's command to `sh -c`.
-#[cfg(unix)]
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "no agent runs an entry through `sh` there; windows_hook_command.rs starts the same entries as each does"
+)]
 fn a_guests_entries_say_nothing_anywhere_but_in_that_guests_panes() {
     let account = Account::with_a_guests_entries();
     for runtime in AgentRuntime::ALL {
