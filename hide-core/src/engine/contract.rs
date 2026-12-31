@@ -381,6 +381,20 @@ fn holder_root() -> (tempfile::TempDir, [std::path::PathBuf; 3]) {
     (root, folders)
 }
 
+/// `name` as a pane runs it: Windows PowerShell with Hide's integration, as
+/// every Windows pane does, any other shell by its name alone.
+fn pane_shell(name: &str) -> Vec<std::ffi::OsString> {
+    #[cfg(windows)]
+    if name == "powershell.exe" {
+        let user = hide_host::shell_integration::UserShell::default();
+        let launch = hide_host::shell_integration::install(std::path::Path::new(""), &user)
+            .unwrap()
+            .expect("Hide's integration reaches Windows PowerShell");
+        return launch.command.into_iter().map(Into::into).collect();
+    }
+    vec![name.into()]
+}
+
 /// The shell the contract's command lines are written for, whatever shell
 /// this account uses: a POSIX shell, and Windows PowerShell on Windows.
 fn contract_shell() -> Vec<std::ffi::OsString> {
@@ -1320,10 +1334,9 @@ fn an_own_engine_pane_names_itself_and_proves_its_recorded_shell() {
     built.stop();
 }
 
-/// A folder name of characters Windows allows and PowerShell, a wildcard or
+/// A folder name of characters every system allows and a shell, a wildcard or
 /// `cmd.exe` reads as something else.
-#[cfg(windows)]
-pub(crate) const NAME_A_SHELL_READS: &str =
+const NAME_A_SHELL_READS: &str =
     "[2026] a`b``c (d) & 100% %PATH% it's \u{2019} ; , ^ $HOME # ! + = @ ~ {x} 한글 \u{1f642}";
 
 /// A first input launched as a start's argument reaches the program npm's
@@ -1359,7 +1372,7 @@ fn launched_input_reaches_npms_program(shell: &str) {
             self.0.stop();
         }
     }
-    let running = Running(BuiltHolders::start_in(vec![shell.into()]));
+    let running = Running(BuiltHolders::start_in(pane_shell(shell)));
     let built = &running.0;
     let engine = &built.engine;
     engine.set_agent_definitions(std::sync::Arc::new(
@@ -1431,8 +1444,8 @@ fn launched_input_reaches_npms_program(shell: &str) {
         });
         let mut given = given().unwrap();
         assert_eq!(
-            std::path::Path::new(&given.remove(0)),
-            folder,
+            std::fs::canonicalize(given.remove(0)).unwrap(),
+            std::fs::canonicalize(&folder).unwrap(),
             "{shell} started the program in another folder than its own"
         );
         assert_eq!(given, words, "{shell} changed a word on its way");
@@ -1707,7 +1720,8 @@ fn launched_input_reaches_the_program_in(shell: std::ffi::OsString) {
 /// 7: by the name, PowerShell would pick npm's `.ps1`, and 5.1 drops the
 /// quotes inside an argument it hands on. Elsewhere the file is a script
 /// `/bin/sh` runs. The resume, from an operator's definition, holds a JSON
-/// argument (`"` and a space) and a session with both.
+/// argument (`"` and a space) and a session with both. The pane's folder has
+/// a name a shell reads as something else ([`NAME_A_SHELL_READS`]).
 #[cfg(unix)]
 #[test]
 #[ignore = "needs the built pane holder: HIDE_TEST_HOLDER_BIN"]
@@ -1803,7 +1817,8 @@ fn npm_install(install: &std::path::Path, script: &str) -> hide_node_link::proto
 }
 
 /// The stand-in's program as its node would answer for it, and the file it
-/// writes the words it was given into, one to a line.
+/// writes the folder it runs in and the words it was given into, one to a
+/// line.
 fn stand_in_start(
     install: &std::path::Path,
 ) -> (hide_node_link::protocol::StartForm, std::path::PathBuf) {
@@ -1814,7 +1829,7 @@ fn stand_in_start(
         let script = install.join("standin.sh");
         std::fs::write(
             &script,
-            "for word; do printf '%s\\n' \"$word\"; done > \"${0%/*}/argv\"\n",
+            "for word in \"$PWD\" \"$@\"; do printf '%s\\n' \"$word\"; done > \"${0%/*}/argv\"\n",
         )
         .unwrap();
         StartForm::Direct {
@@ -1826,7 +1841,7 @@ fn stand_in_start(
     let form = npm_install(
         install,
         &format!(
-            "require('fs').writeFileSync({}, process.argv.slice(2).map((word) => word + '\\n').join(''));",
+            "require('fs').writeFileSync({}, [process.cwd(), ...process.argv.slice(2)].map((word) => word + '\\n').join(''));",
             serde_json::to_string(given.to_str().unwrap()).unwrap()
         ),
     );
@@ -1839,9 +1854,11 @@ fn resumes_through_the_nodes_file(shell: &str) {
 
     const SESSION: &str = "s \"1\" two";
     let (_root, [home, state_dir, folder]) = holder_root();
+    let named = folder.join(NAME_A_SHELL_READS);
+    std::fs::create_dir(&named).unwrap();
     // Dropped before the folder and after both nodes, on every exit.
     let _processes = RecordedProcesses(state_dir.clone());
-    let folder = hide_platform::path::to_wire(&folder).unwrap();
+    let folder = hide_platform::path::to_wire(&named).unwrap();
     let engine_dir = hide_kit::layout::engine_dir(&state_dir);
     let install = tempfile::tempdir().unwrap();
     let (form, given) = stand_in_start(install.path());
@@ -1864,7 +1881,7 @@ fn resumes_through_the_nodes_file(shell: &str) {
         definitions.rejected
     );
     let open = || {
-        let (node, service) = built_node(&home, &state_dir, vec![shell.into()]);
+        let (node, service) = built_node(&home, &state_dir, pane_shell(shell));
         let place = super::own::Place {
             engine_dir: engine_dir.clone(),
             home: hide_platform::path::to_wire(&home).unwrap(),
@@ -1950,8 +1967,14 @@ fn resumes_through_the_nodes_file(shell: &str) {
         crate::agent_start::AGENT_START_DEADLINE,
         || words().is_some(),
     );
+    let mut words = words().unwrap();
     assert_eq!(
-        words().unwrap(),
+        std::fs::canonicalize(words.remove(0)).unwrap(),
+        std::fs::canonicalize(&named).unwrap(),
+        "{shell} resumed the program in another folder than its pane's"
+    );
+    assert_eq!(
+        words,
         ["--settings", "{\"a\": \"b c\"}", "--resume", SESSION],
         "{shell} changed a word of the resume on its way"
     );

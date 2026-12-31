@@ -386,6 +386,15 @@ fn shell_for_line(line: &str) -> std::io::Result<Command> {
     Ok(command)
 }
 
+/// What a Windows PowerShell Hide starts in a project's folder runs first
+/// (a pane's shell, a line of [`line_command`]). Windows PowerShell 5.1 takes
+/// the folder it is started in for a wildcard pattern, so in one whose name
+/// holds a `[` or two backticks it stands in its own program folder instead,
+/// without a word, and everything started from it, an agent included, works
+/// there. The process still has the folder it was given; a shell whose
+/// profile went elsewhere is left where it is.
+pub const POWERSHELL_KEEPS_ITS_FOLDER: &str = "if ($PWD.ProviderPath -eq $PSHOME) { Set-Location -LiteralPath ([Environment]::CurrentDirectory) }; ";
+
 #[cfg(windows)]
 fn shell_for_line(line: &str) -> std::io::Result<Command> {
     let system = host::variable("SystemRoot")
@@ -400,7 +409,9 @@ fn shell_for_line(line: &str) -> std::io::Result<Command> {
             .join("v1.0")
             .join("powershell.exe"),
     );
-    command.args(["-NoProfile", "-NonInteractive", "-Command", line]);
+    command
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(format!("{POWERSHELL_KEEPS_ITS_FOLDER}{line}"));
     Ok(command)
 }
 
