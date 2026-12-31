@@ -2148,7 +2148,7 @@ fn a_question_outlives_a_turn_the_agent_started_on_its_own() {
         let section = desk.runtime.snapshot.desk_threads.as_deref().unwrap();
         section.asks.iter().map(|ask| ask.id.clone()).collect()
     };
-    assert_eq!(asks(&desk), [id.clone()]);
+    assert_eq!(asks(&desk), std::slice::from_ref(&id));
     let loaded = desk.runtime.load_for_call(Some(thread));
     let tag = desk.runtime.desk_next_tag();
     desk.report(
