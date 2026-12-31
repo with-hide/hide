@@ -40,6 +40,20 @@ impl Permissions {
     }
 }
 
+/// Whether this account may put a file of its own in the place of the open
+/// one without changing who may use it. On Unix the new file is this
+/// account's, so only the owner may. On Windows the owner decides nothing:
+/// the access list does, which the replacement keeps ([`super::atomic`]), so
+/// whoever it lets write may, such as in a repository an elevated terminal
+/// cloned or on a drive an earlier Windows left.
+pub fn account_can_replace(handle: &impl Handle) -> io::Result<bool> {
+    sys::account_can_replace(handle)
+}
+
+/// Why [`account_can_replace`] says no here, as the end of a sentence about
+/// the file.
+pub const WHY_NOT_REPLACED: &str = sys::WHY_NOT_REPLACED;
+
 /// Whether this account may add or replace an entry in the folder `dir`,
 /// which decides whether a command that puts a file there needs `sudo`.
 /// Unix asks the kernel (`access` for write and search); Windows has no such
@@ -92,6 +106,13 @@ mod sys {
         Some(inner.0)
     }
 
+    pub(super) const WHY_NOT_REPLACED: &str =
+        "belongs to another user, and saving would change its owner";
+
+    pub(super) fn account_can_replace(handle: &impl Handle) -> io::Result<bool> {
+        crate::fs::private::handle_owned_by_current_user(handle)
+    }
+
     pub(super) fn is_executable(path: &Path) -> io::Result<bool> {
         Ok(fs::metadata(path)?.permissions().mode() & 0o111 != 0)
     }
@@ -126,11 +147,15 @@ mod sys {
     use std::fs;
     use std::io;
     use std::mem::MaybeUninit;
-    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
     use std::path::Path;
 
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, INVALID_HANDLE_VALUE,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_READONLY, GetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_READONLY, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FILE_WRITE_DATA, GetFileInformationByHandle, ReOpenFile,
     };
 
     use super::Handle;
@@ -167,6 +192,34 @@ mod sys {
 
     pub(super) fn unix_mode(_: &Inner) -> Option<u32> {
         None
+    }
+
+    pub(super) const WHY_NOT_REPLACED: &str = "does not let this account write to it";
+
+    /// The system is asked for a second handle that may write.
+    pub(super) fn account_can_replace(handle: &impl Handle) -> io::Result<bool> {
+        // SAFETY: the handle is open and borrowed for the call.
+        let writable = unsafe {
+            ReOpenFile(
+                handle.as_handle().as_raw_handle(),
+                FILE_WRITE_DATA,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                0,
+            )
+        };
+        if writable != INVALID_HANDLE_VALUE {
+            // SAFETY: the call made this handle and nothing else owns it.
+            drop(unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(writable) });
+            return Ok(true);
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error().map(|code| code as u32) {
+            Some(ERROR_ACCESS_DENIED) => Ok(false),
+            // The access was granted, and another program holds the file: the
+            // replacement waits for it and says so itself.
+            Some(ERROR_SHARING_VIOLATION) => Ok(true),
+            _ => Err(error),
+        }
     }
 
     /// The extensions `CreateProcess` and the shell run directly.

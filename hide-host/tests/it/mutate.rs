@@ -1,13 +1,16 @@
 //! The Explorer change contract (PRD S5.5 B16-B18): changes stay inside the
 //! opened checkout, never replace an existing item, and a trash moves only
 //! the item the operator confirmed.
-#![cfg(unix)]
 
+use std::ffi::OsStr;
 use std::fs;
-use std::os::unix::fs::{MetadataExt, symlink};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+#[cfg(windows)]
+use std::os::windows::fs::symlink_dir as symlink;
 use std::path::{Path, PathBuf};
 
-use hide_host::mutate::{create, move_into, rename, trash};
+use hide_host::mutate::{create, item_inode, move_into, rename, trash};
 use hide_host::{ErrorCode, Root};
 
 struct Fixture {
@@ -112,7 +115,11 @@ fn a_link_out_of_the_checkout_takes_no_change_there() {
     let outside = f.outer.path().join("outside");
     fs::create_dir(&outside).unwrap();
     symlink(&outside, f.checkout.join("escape")).unwrap();
-    symlink("../../outside", f.checkout.join("src/relative-escape")).unwrap();
+    symlink(
+        Path::new("..").join("..").join("outside"),
+        f.checkout.join("src/relative-escape"),
+    )
+    .unwrap();
 
     for folder in ["escape", "src/relative-escape"] {
         assert!(
@@ -142,9 +149,8 @@ fn a_link_out_of_the_checkout_takes_no_change_there() {
 #[test]
 fn a_trash_refuses_an_item_replaced_since_it_was_confirmed() {
     let f = fixture();
-    let confirmed = fs::symlink_metadata(f.checkout.join("src/a.txt"))
-        .unwrap()
-        .ino();
+    let confirmed =
+        item_inode(&f.root.dir().open_dir("src").unwrap(), OsStr::new("a.txt")).unwrap();
     fs::rename(f.checkout.join("src/a.txt"), f.checkout.join("src/old.txt")).unwrap();
     fs::write(f.checkout.join("src/a.txt"), "replacement").unwrap();
 

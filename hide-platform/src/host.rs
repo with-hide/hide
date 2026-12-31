@@ -19,6 +19,7 @@
 //! | `HOME` | macOS, Linux | no home folder, so no state, Herdr config or Trash location |
 //! | `USERPROFILE` | Windows | no home folder |
 //! | `XDG_STATE_HOME` | Linux | state lives under `~/.local/state` |
+//! | `XDG_DATA_HOME` | Linux | the Trash is under `~/.local/share` |
 //! | `LOCALAPPDATA` | Windows | no state folder |
 //! | `XDG_CONFIG_HOME` | all, as Herdr reads it | Herdr's config folder is the system's own |
 //! | `APPDATA` | Windows | Herdr's config folder is under `USERPROFILE` |
@@ -36,6 +37,10 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod trash;
+
+pub use trash::{Trashed, trash};
+
 /// The variable that names the account's home folder.
 pub const HOME_VARIABLE: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
 
@@ -44,6 +49,7 @@ pub const HOME_VARIABLE: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME"
 pub const VARIABLES: &[&str] = &[
     HOME_VARIABLE,
     "XDG_STATE_HOME",
+    "XDG_DATA_HOME",
     "LOCALAPPDATA",
     "XDG_CONFIG_HOME",
     "APPDATA",
@@ -378,36 +384,6 @@ pub fn is_system_shell(program: &str) -> bool {
 /// Linux, `%ComSpec%` (cmd.exe) on Windows.
 pub fn default_shell() -> io::Result<PathBuf> {
     absolute_variable(&process, if cfg!(windows) { "ComSpec" } else { "SHELL" })
-}
-
-/// Moves the file or folder at `path` to the system's Trash (the Recycle
-/// Bin on Windows, the account's freedesktop trash on Linux), from which the
-/// operator can restore it. On macOS the item goes through `NSFileManager`,
-/// not Finder: Finder's route runs `osascript` and asks for Automation
-/// permission on first use, which an SSH session cannot answer, and the file
-/// manager's needs neither a permission nor a subprocess. What it gives up is
-/// Finder's "Put Back" on some systems.
-pub fn trash(path: &Path) -> io::Result<()> {
-    // Only the macOS branch below changes the context.
-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let mut context = trash::TrashContext::default();
-    #[cfg(target_os = "macos")]
-    {
-        use trash::macos::{DeleteMethod, TrashContextExtMacos};
-        context.set_delete_method(DeleteMethod::NsFileManager);
-    }
-    context.delete(path).map_err(|error| match error {
-        trash::Error::CouldNotAccess { .. } => {
-            io::Error::new(io::ErrorKind::PermissionDenied, "it is not accessible")
-        }
-        trash::Error::TargetedRoot => {
-            io::Error::new(io::ErrorKind::InvalidInput, "it is a volume root")
-        }
-        trash::Error::Unknown { description } | trash::Error::Os { description, .. } => {
-            io::Error::other(description)
-        }
-        other => io::Error::other(other.to_string()),
-    })
 }
 
 /// Where the Tailscale installer puts its CLI outside the search path: the
