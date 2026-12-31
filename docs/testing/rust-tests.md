@@ -118,6 +118,7 @@ A first start that misses its deadline says what it was doing: its pid, the proc
 11. **Write it for Windows too, or say on it why it cannot hold there.**
     `windows check` runs a new test unless the [list of what it leaves out](runners-and-shards.md#where-the-windows-runners-went) holds its crate or module.
     Spell a path the core is given or answers with `hide_platform::path::to_wire`, never `to_string_lossy` (which gives `\` there), and set a file's time through a handle opened to write.
+    The core's state tests have a helper for each: `wire_path` (`hide-core/src/runtime/tests.rs`) spells a fixture's path, `opened_root` (`tests/workspace_view.rs`) opens a checkout folder, which `std::fs::File::open` does not on Windows, `helper_fact` (`tests/device_catalog.rs`) is what a device answers about a folder, and `waiting_program` (`hide-core/src/fixture.rs`) starts a program to end.
     A test whose fixture only a Unix has (a stand-in its `#!` line starts, a recorded POSIX folder) takes `#[cfg_attr(windows, ignore = "<why>")]`, the reason naming what of the fixture does not hold; a behaviour that fails on Windows is a bug, fixed or named by its issue in the reason.
 
 11. **A rule that must hold in any order is run in many orders, from fixed seeds.**
