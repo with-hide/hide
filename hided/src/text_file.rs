@@ -44,11 +44,11 @@ fn decoded(bytes: &[u8]) -> Option<String> {
     let utf8 = |bytes: &[u8]| std::str::from_utf8(bytes).ok().map(str::to_owned);
     match bytes {
         [0xEF, 0xBB, 0xBF, text @ ..] => utf8(text),
-        [0xFF, 0xFE, text @ ..] if text.len().is_multiple_of(2) => {
-            let units: Vec<u16> = text
-                .chunks_exact(2)
-                .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
-                .collect();
+        [0xFF, 0xFE, text @ ..] => {
+            let (units, []) = text.as_chunks::<2>() else {
+                return None;
+            };
+            let units: Vec<u16> = units.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
             String::from_utf16(&units).ok()
         }
         text => utf8(text),
