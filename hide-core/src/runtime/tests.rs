@@ -572,13 +572,7 @@ pub(super) fn scratch_dir(prefix: &str) -> tempfile::TempDir {
         .expect("a new scratch folder")
 }
 
-/// `path` as the core is handed it and keeps it: the daemon, the node and
-/// the command line spell every folder and file one way
-/// (`hide_platform::path`), `C:/repo` on Windows, so a fixture hands the core
-/// this and expects it back. A device's path is left as it is written.
-pub(super) fn wire_path(path: &Path) -> String {
-    hide_platform::path::to_wire_lossy(path)
-}
+pub(super) use crate::fixture::wire_path;
 
 /// Hands the runtime's folders to the test, which keeps them past the
 /// runtime: a restart test drops the runtime and starts another on its files.

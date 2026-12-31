@@ -27,6 +27,15 @@ pub(crate) fn integrated_shell(home: &std::path::Path) -> hide_host::shell_integ
     }
 }
 
+/// `path` as the core is handed it and keeps it: the daemon, the node and
+/// the command line spell every folder and file one way
+/// (`hide_platform::path`), `C:/repo` on Windows, so a fixture hands the core
+/// this and expects it back. A device's path is left as it is written.
+#[cfg(test)]
+pub(crate) fn wire_path(path: &std::path::Path) -> String {
+    hide_platform::path::to_wire_lossy(path)
+}
+
 /// A program that does nothing for a minute, for a test that ends a running
 /// one. Each system's own; a test ends it long before.
 #[cfg(test)]
