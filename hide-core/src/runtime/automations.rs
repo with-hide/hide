@@ -42,6 +42,7 @@ use crate::product_analytics::{
     AutomationOutcome, AutomationRunner, AutomationSchedule, AutomationStart, AutomationTrigger,
     BotAutomation, Event,
 };
+use crate::request_view::TurnAnswerSnapshot;
 use crate::view_layout::{DisplayKind, KeptView};
 
 mod waits;
@@ -199,9 +200,8 @@ pub(crate) struct AutomationsRuntime {
     /// What last kept each finished run's terminal open, so the hold is
     /// logged when it changes, not on every look.
     close_held: HashMap<RunKey, &'static str>,
-    /// The answer last kept of each finished run whose terminal is open: the
-    /// request it answers, by its offset, and its first lines.
-    answers: HashMap<RunKey, (u64, String)>,
+    /// The answer last kept of each finished run whose terminal is open.
+    answers: HashMap<RunKey, TurnAnswerSnapshot>,
     /// The paths of this machine's automation folders, which no list shows.
     unlisted: HashSet<String>,
     last_tick_unix_ms: Option<u64>,
@@ -2704,7 +2704,10 @@ impl Runtime {
             return false;
         };
         let kept = match self.automations.answers.get(key) {
-            Some((asked, said)) => *asked != answer.offset || said == head,
+            Some(known) => {
+                known.offset != answer.offset
+                    || (known.head == answer.head && known.whole == answer.whole)
+            }
             // Kept by the core before this one, which knew what it answered.
             None => self.run_of(key).is_some_and(|run| run.answer.is_some()),
         };
@@ -2717,9 +2720,7 @@ impl Runtime {
         // The whole message, read where the session runs, is the answer
         // when it can be read; the row's first lines stand until then.
         run.answer = crate::automations::answer_paragraph(head);
-        self.automations
-            .answers
-            .insert(key.clone(), (answer.offset, head.clone()));
+        self.automations.answers.insert(key.clone(), answer.clone());
         if answer.whole {
             self.read_whole_answer(key, row.pane_id.clone(), answer.offset);
         }

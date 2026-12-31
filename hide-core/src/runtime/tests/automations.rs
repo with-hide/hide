@@ -1501,6 +1501,44 @@ fn work_a_finished_turn_left_holds_the_terminal_and_not_the_run() {
     }
 }
 
+/// A run ends before its answer is judged, which is when the whole of it can
+/// be read: it is read then, once, while the run's terminal is open.
+#[test]
+fn an_answer_judged_after_the_run_ended_is_read_whole() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    let pane = pane_of(&intent(&id, 1, 1));
+    harness.tick(1);
+    harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
+    harness.tick(1);
+    let mut reads = Vec::new();
+    for whole in [false, true, true] {
+        harness.report(
+            &pane,
+            HookTurn::Done,
+            |agent| {
+                agent.label = serde_json::from_value(json!({"question": true})).unwrap();
+            },
+            |row| {
+                says(7, "The list is sorted. Merge it?")(row);
+                let request = row.request.as_mut().unwrap();
+                request.answer.as_mut().unwrap().whole = whole;
+            },
+        );
+        // No session is there to read, which each read asked for says.
+        let ((), records) = crate::diagnostics::capture(|| harness.tick(1));
+        reads.push(
+            records
+                .iter()
+                .filter(|record| record["kind"] == "automation.answer_unread")
+                .count(),
+        );
+    }
+    assert_eq!(harness.run(&id).0, "succeeded");
+    assert_eq!(reads, [0, 1, 0]);
+}
+
 /// A server a run left up has no end of its own: the next run takes its
 /// place, and what the agent answers the operator in that terminal is not
 /// the run's answer.
