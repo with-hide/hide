@@ -109,6 +109,60 @@ fn another_stopped_observation_keeps_the_same_turns_question() {
     assert_eq!(sent[0].state, push::NoticeState::NeedsYou);
 }
 
+/// The agent comes to rest again while Hide AI still judges its end, having
+/// worked in between or not, and wrote nothing more: what was judged under the
+/// rest before is not laid on this one, which is judged in its turn and rings
+/// its question once.
+#[test]
+fn a_rest_that_begins_while_the_one_before_is_judged_gets_a_judgment_of_its_own() {
+    for worked in [false, true] {
+        let harness = Harness::new();
+        let (mut worker, woken, working) = working(&harness);
+        let mut notices = push::Rings::default();
+        notices.observe(&projection(&worker, &working));
+        harness.backend.hold();
+        harness.backend.answer("알림 검증 작업", "done", "");
+        harness
+            .backend
+            .answer("알림 검증 작업", "question", "진행 방법을 골라주세요");
+        let first = stop(&harness, &working);
+        observe(&mut worker, &first);
+        drain_until(&mut worker, &woken, |_| harness.backend.calls() == 2);
+        if worked {
+            let again = ObservedAgent {
+                state_change_seq: 3,
+                turn: stands("working", 3),
+                status: "working".into(),
+                ..first.clone()
+            };
+            observe(&mut worker, &again);
+        }
+        let rests = ObservedAgent {
+            state_change_seq: 4,
+            turn: stands("done", 4),
+            ..first
+        };
+        observe(&mut worker, &rests);
+        harness.backend.release();
+        settle_with_ticks(&mut worker, &woken);
+        let shown = projection(&worker, &rests);
+        assert_eq!(
+            shown.agents().next().unwrap().group,
+            "needs_you",
+            "worked {worked}"
+        );
+        let sent = notices.observe(&shown).0;
+        assert_eq!(sent.len(), 1, "worked {worked}");
+        assert_eq!(sent[0].state, push::NoticeState::NeedsYou);
+        assert!(notices.observe(&projection(&worker, &rests)).0.is_empty());
+        assert_eq!(
+            harness.backend.calls(),
+            3,
+            "one judgment for each rest, worked {worked}"
+        );
+    }
+}
+
 #[test]
 fn disabling_summaries_releases_a_pending_notice_without_analysis() {
     let harness = Harness::new();
