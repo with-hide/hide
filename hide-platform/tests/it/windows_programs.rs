@@ -36,7 +36,9 @@ fn found_with(path: OsString) -> PathBuf {
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&output.stdout).into_owned();
-    let found = said.split_once("FOUND<").and_then(|(_, rest)| rest.split_once('>'));
+    let found = said
+        .split_once("FOUND<")
+        .and_then(|(_, rest)| rest.split_once('>'));
     PathBuf::from(found.unwrap_or_else(|| panic!("{output:?}")).0)
 }
 
@@ -47,10 +49,15 @@ fn found_with(path: OsString) -> PathBuf {
 #[test]
 fn a_program_only_the_accounts_path_holds_is_found_after_the_processs_own() {
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
-    let installed = system.join("WindowsPowerShell").join("v1.0").join("powershell.exe");
+    let installed = system
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
     let found = found_with(system.clone().into_os_string());
     assert!(
-        found.as_os_str().eq_ignore_ascii_case(installed.as_os_str()),
+        found
+            .as_os_str()
+            .eq_ignore_ascii_case(installed.as_os_str()),
         "{found:?}"
     );
 

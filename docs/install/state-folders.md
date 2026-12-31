@@ -87,7 +87,7 @@ Settings > Devices shows each of these on This Mac's row, with where it is or wh
 A part you remove by hand stays removed; Reinstall on that row puts it back.
 Each agent Hide knows also has a switch on that row, and Claude Code and Codex are on until you turn them off.
 An agent that is on gets the `hide` skill stub in the folder it reads skills from, and, where its documentation supports one, a `SessionStart` hook entry; every other agent is off until you switch it on, and an agent that is not installed on the machine has no switch there.
-An agent is installed when Hide finds its program where your terminal would: on your login shell's `PATH` and in the usual install folders; a folder the agent creates does not count.
+An agent is installed when Hide finds its program where your terminal would: on your login shell's `PATH` (on Windows, your account's `Path`, read again each time) and in the usual install folders; a folder the agent creates does not count.
 Switching an agent off takes out only the entries and stubs Hide wrote, and [agent-hooks.md](../agent-hooks.md#other-agents-skill-and-guidance-hook) lists every agent, its skill folder, and why a hook is or is not written for it.
 A `hided` run from neither the installed app nor a build Hide placed in `~/.hide/core` (which a login item's core runs from, on a machine connected as a server too) or `~/.hide/host-helper`, such as a development build, installs nothing on this Mac and says so there.
 Agent labels are made by hide's own daemon, so there is no labels part to install.

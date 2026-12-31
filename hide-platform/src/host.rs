@@ -210,8 +210,8 @@ pub struct LoginShell {
 /// that started it. The shell and everything it started end when `deadline`
 /// passes (`TimedOut`) or `stop` is raised (`Interrupted`); a shell that
 /// ends without printing the `PATH` marks says `InvalidData`. Windows has no
-/// login shell: a process there is given the account's own `Path`
-/// ([`account_environment`] reads the rest), so it says `Unsupported`.
+/// login shell: [`account_environment`] reads what a new terminal there gets,
+/// its `Path` included, so it says `Unsupported`.
 pub fn login_shell(
     shell: &Path,
     home: &Path,
@@ -222,7 +222,7 @@ pub fn login_shell(
     if cfg!(windows) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "Windows has no login shell; a process already has the account's Path",
+            "Windows has no login shell; account_environment reads what it would set up",
         ));
     }
     let mut command = std::process::Command::new(shell);
