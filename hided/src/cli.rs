@@ -3853,8 +3853,14 @@ fn daemon_command(env: &Env, keep_alive: bool) -> Result<Command, String> {
     Ok(command)
 }
 
+/// The daemon in the background, working in its state folder: it outlives this
+/// command, and Windows renames and removes no folder a process works in, which
+/// the one `hide .` was typed in would be. The caller holds that folder's
+/// connect lock, so it is there.
 fn spawn_daemon(env: &Env, keep_alive: bool) -> Result<std::process::Child, String> {
-    spawn_owned(&mut daemon_command(env, keep_alive)?).map_err(|error| error.to_string())
+    let mut command = daemon_command(env, keep_alive)?;
+    command.current_dir(&env.state_dir);
+    spawn_owned(&mut command).map_err(|error| error.to_string())
 }
 
 /// How long `hide connect` waits, on the wall clock, for the daemon it
