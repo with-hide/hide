@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::store::Records;
-use crate::turns::TurnTracker;
+use crate::turns::{OwnTurns, TurnTracker};
 use crate::{
     Agent, ConfirmedLabelSession, ConversationCheckpoint, ConversationCursor, EventKind,
     ReadRefusal, SessionIdentity, SessionLocator,
@@ -200,6 +200,10 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
             ConversationCheckpoint::for_turn(turn.agent, &path, turn.offset)
                 .map_err(|_| "work_turn_offset_invalid")?,
         );
+        // The offset is where a turn begins. One the agent began by itself
+        // starts at no person's message, so the read is told a turn ended
+        // before it; a person's message there begins theirs all the same.
+        request.turns = Some(TurnTracker::at_an_end());
     }
     let mut answer: Option<WorkTurn> = None;
     let mut chars = 0;
@@ -326,6 +330,42 @@ pub enum LabelEventKind {
     Interrupted,
 }
 
+/// Who a turn the agent began by itself is written as from.
+const OWN_TURN_SENDER: &str = "Hide";
+/// The words that stand before such a turn ([`LabelEvent::own_turn`]).
+const OWN_TURN: &str = "Work left running, or an event of the mission, woke the agent.";
+
+impl LabelEvent {
+    /// The line that stands before a turn no message began: the agent's
+    /// background work, or an event of its mission, woke it. It makes the
+    /// turn one of its own to judge and is no request. It takes the place and
+    /// the time of the turn's first words, so every read, from wherever it
+    /// starts, gives the turn the same line.
+    pub fn own_turn(offset: u64, at_unix_ms: u64) -> Self {
+        Self {
+            kind: LabelEventKind::Human,
+            at_unix_ms,
+            text: OWN_TURN.to_owned(),
+            offset,
+            images: 0,
+            sender: Some(OWN_TURN_SENDER.to_owned()),
+        }
+    }
+
+    /// Whether this is [`LabelEvent::own_turn`]'s line.
+    pub fn begins_own_turn(&self) -> bool {
+        self.kind == LabelEventKind::Human
+            && self.sender.as_deref() == Some(OWN_TURN_SENDER)
+            && self.text == OWN_TURN
+    }
+
+    /// Whether a person, or another agent's letter, wrote it: every message
+    /// but the line before a turn the agent began by itself.
+    pub fn is_message(&self) -> bool {
+        self.kind == LabelEventKind::Human && !self.begins_own_turn()
+    }
+}
+
 impl LabelEventKind {
     /// The speaker as the analysis context names it.
     pub const fn role(self) -> &'static str {
@@ -343,7 +383,7 @@ pub struct LabelTranscript {
     pub events: Vec<LabelEvent>,
     /// Resumes after the last complete record read.
     pub checkpoint: ConversationCheckpoint,
-    /// Resumes at the last human record this read returned, so a reader that
+    /// Resumes at the last message this read returned, so a reader that
     /// lost its events (a restart) can recover the current turn; `None` when
     /// this read returned no human record.
     pub anchor: Option<ConversationCheckpoint>,
@@ -470,7 +510,18 @@ pub fn read(
     let mut events = Vec::with_capacity(parsed.events.len());
     let mut memory_receipts = Vec::new();
     let mut skipped_receipts = 0;
+    // A read from the start, or one that started over, folds the whole file
+    // again; otherwise it continues the turn the previous read ended in.
+    let continued = match (&request.checkpoint, &parsed.rescan_reason) {
+        (Some(_), None) => request.turns.as_ref(),
+        _ => None,
+    };
+    let mut own_turns = OwnTurns::after(continued);
+    let mut marks = parsed.turn_marks.iter().peekable();
     for (event, offset) in parsed.events.iter().zip(&parsed.event_offsets) {
+        while let Some((_, mark)) = marks.next_if(|(at, _)| at < offset) {
+            own_turns.mark(mark);
+        }
         if event.context_reset {
             if memory_receipts.len() < RECEIPTS_PER_READ {
                 memory_receipts.push(MemoryReceiptPart {
@@ -497,6 +548,13 @@ pub fn read(
                 continue;
             }
         };
+        match kind {
+            LabelEventKind::Human => own_turns.message(),
+            LabelEventKind::Assistant if own_turns.words() => {
+                events.push(LabelEvent::own_turn(*offset, event.at_unix_ms));
+            }
+            LabelEventKind::Assistant | LabelEventKind::Interrupted => {}
+        }
         events.push(LabelEvent {
             kind,
             at_unix_ms: event.at_unix_ms,
@@ -508,13 +566,11 @@ pub fn read(
                 .flatten(),
         });
     }
-    // A read from the start, or one that started over, folds the whole file
-    // again; otherwise it continues the turn the previous read ended in.
+    for (_, mark) in marks {
+        own_turns.mark(mark);
+    }
     let turns = request.agent.reports_turns().then(|| {
-        let mut turns = match (&request.checkpoint, &parsed.rescan_reason) {
-            (Some(_), None) => request.turns.clone().unwrap_or_default(),
-            _ => TurnTracker::default(),
-        };
+        let mut turns = continued.cloned().unwrap_or_default();
         // More questions waiting than the tracker keeps leave the turn
         // unknown until a person writes or a new turn starts, and the read
         // goes on: failing it would read the same records again every time
@@ -526,6 +582,7 @@ pub fn read(
             turns.fold_open(*offset, mark);
         }
         turns.set_plan_hold(parsed.plan_hold.clone());
+        turns.set_own_turn(&own_turns);
         turns
     });
     let (tools, failed_tools) = fold_tools(request, &parsed);
@@ -548,7 +605,7 @@ pub fn read(
     let anchor = events
         .iter()
         .rev()
-        .find(|event| event.kind == LabelEventKind::Human)
+        .find(|event| event.is_message())
         .map(|event| cursor.checkpoint_at(event.offset))
         .transpose()
         .map_err(|_| "label_session_anchor_invalid".to_owned())?;

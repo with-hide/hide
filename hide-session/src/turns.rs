@@ -302,6 +302,80 @@ struct QuestionCall {
     unreplied: Option<Vec<u32>>,
 }
 
+/// How far a turn the agent began by itself has come in the records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OwnTurn {
+    /// It called tools and said nothing yet.
+    Begun,
+    /// It said something, so what stands before its words was given.
+    Said,
+}
+
+/// Tells the turns an agent began by itself (its background work woke it) from
+/// a person's: the agent's records after a turn's recorded end, with no
+/// message between. Fed one read's records in order; what it knows goes on in
+/// the tracker between reads.
+pub(crate) struct OwnTurns {
+    /// The last turn is over, and no message began one since.
+    over: bool,
+    own: Option<OwnTurn>,
+}
+
+impl OwnTurns {
+    /// Goes on from the tracker the last read left, none for a read that
+    /// starts over.
+    pub(crate) fn after(last: Option<&TurnTracker>) -> Self {
+        Self {
+            over: last
+                .and_then(|last| last.last.as_ref())
+                .is_some_and(|turn| turn.end.is_some() && !turn.answered),
+            own: last.and_then(|last| last.own_turn),
+        }
+    }
+
+    /// A message came: the turn is its writer's.
+    pub(crate) fn message(&mut self) {
+        (self.over, self.own) = (false, None);
+    }
+
+    /// The agent said something: whether these are the first words of a turn
+    /// it began by itself.
+    pub(crate) fn words(&mut self) -> bool {
+        self.over && self.own.replace(OwnTurn::Said) != Some(OwnTurn::Said)
+    }
+
+    /// A record's mark, after the words of the same record.
+    pub(crate) fn mark(&mut self, mark: &TurnMark) {
+        match mark {
+            TurnMark::Completed { .. } | TurnMark::Aborted { .. } | TurnMark::Interrupted => {
+                (self.over, self.own) = (true, None);
+            }
+            mark if self.over && by_agent(mark) => {
+                self.own.get_or_insert(OwnTurn::Begun);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether the agent itself wrote the record of `mark`, words or a call; a
+/// call's result is its program's.
+fn by_agent(mark: &TurnMark) -> bool {
+    match mark {
+        TurnMark::Reply => true,
+        TurnMark::Tools(marks) => marks.iter().any(|mark| {
+            matches!(
+                mark,
+                ToolTurnMark::Asked { .. }
+                    | ToolTurnMark::AskedAsync { .. }
+                    | ToolTurnMark::Called { .. }
+            )
+        }),
+        _ => false,
+    }
+}
+
 /// The last turn of a session as far as it has been read. Byte offsets
 /// deduplicate reread records; native call IDs deduplicate only within the
 /// current turn, whose bounded history resets on a new human/start record.
@@ -366,6 +440,10 @@ pub struct TurnTracker {
     /// ([`WakeMark::Boot`]) started since.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     continued_elsewhere: bool,
+    /// The turn the agent began by itself after the one above ended, while it
+    /// runs ([`OwnTurns`]): the end above is not this one's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    own_turn: Option<OwnTurn>,
     /// The session the conversation last went on in, read only while
     /// `continued_elsewhere` holds. A tracker saved before it was kept has
     /// the fact without the session until the record is read again.
@@ -545,7 +623,7 @@ impl TurnTracker {
     /// since; `None` for a turn still running, one a person answered, or
     /// records that do not settle it.
     pub fn ended(&self) -> Option<TurnEnded> {
-        if self.unreadable {
+        if self.unreadable || self.own_turn.is_some() {
             return None;
         }
         let turn = self.last.as_ref().filter(|turn| !turn.answered)?;
@@ -571,8 +649,23 @@ impl TurnTracker {
     pub fn end_unrecorded(&self) -> bool {
         !self.unreadable
             && self.last.as_ref().is_some_and(|turn| {
-                turn.records_each && !turn.answered && turn.end.is_none() && !turn.unreplied
+                turn.records_each
+                    && !turn.answered
+                    && (turn.end.is_none() && !turn.unreplied || self.own_turn.is_some())
             })
+    }
+
+    /// A tracker whose last turn ended, for a read that starts where a turn
+    /// the agent began by itself does ([`OwnTurns`]).
+    pub(crate) fn at_an_end() -> Self {
+        let mut tracker = Self::default();
+        tracker.current(&None).end = Some(End::Completed);
+        tracker
+    }
+
+    /// Keeps the turn the agent began by itself, as far as the read reached.
+    pub(crate) fn set_own_turn(&mut self, turns: &OwnTurns) {
+        self.own_turn = turns.own;
     }
 
     /// Whether the records read hold something a dialog could ask the
@@ -759,6 +852,15 @@ impl TurnTracker {
             TurnMark::Started { .. } | TurnMark::Human | TurnMark::HumanTurn | TurnMark::Prompt
         ) {
             self.continued_elsewhere = false;
+            self.own_turn = None;
+        }
+        if by_agent(mark)
+            && self
+                .last
+                .as_ref()
+                .is_some_and(|turn| turn.end.is_some() && !turn.answered)
+        {
+            self.own_turn.get_or_insert(OwnTurn::Begun);
         }
         match mark {
             TurnMark::Started { turn, mode } => {
@@ -889,8 +991,11 @@ impl TurnTracker {
             // last: Claude Code can write its turn's end after the
             // interruption of a tool call.
             TurnMark::Completed { turn } => {
+                // The end of a turn the agent began by itself is that one's,
+                // whatever ended the turn before it.
+                let own = self.own_turn.take().is_some();
                 let current = self.current(turn);
-                if current.end.is_none() {
+                if current.end.is_none() || own {
                     current.end = Some(End::Completed);
                     current.answered = false;
                 }
@@ -903,6 +1008,7 @@ impl TurnTracker {
                 {
                     self.clear_questions();
                 }
+                self.own_turn = None;
                 self.current(turn).end = Some(End::Aborted);
             }
             TurnMark::Human => {
@@ -941,6 +1047,7 @@ impl TurnTracker {
             }
             TurnMark::Interrupted => {
                 self.clear_questions();
+                self.own_turn = None;
                 if let Some(turn) = &mut self.last {
                     turn.end = Some(End::Aborted);
                 }
