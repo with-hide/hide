@@ -49,7 +49,7 @@ fn session() -> SessionSnapshotPayload {
             serde_json::json!({
                 "id": format!("agent-{index}"), "pane_id": pane, "agent": "claude",
                 "agent_status": if *pane == ASKING { "blocked" } else { "idle" },
-                "state_change_seq": 4, "cwd": CHECKOUT,
+                "run": 4, "state_change_seq": 4, "cwd": CHECKOUT,
                 "agent_session": {"kind": "id", "value": format!("11111111-2222-3333-4444-00000000000{index}")},
                 "tokens": {"task": format!("Task {index}")}
             })

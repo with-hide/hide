@@ -39,7 +39,7 @@ export function AgentStatusMark({ agent }: { agent: PhoneAgent }) {
 }
 
 /**
- * A mission's chip on a list row, line one before the time as on the desktop: `!` for the operator's turn and `k/n`, in its
+ * A mission's chip on a list row, line one before the time as on the desktop: its mark and `k/n`, in its
  * state's colour, edged in the warning colour while the operator's turn waits on a Hide Bot thread's row (`edge`), as the
  * desktop's chip is. With `onOpen` it is its own press over the row, in a touch target, opening the mission (a thread's row,
  * which stands for the mission, mission-147); without, the row is the press, as a Conductor's row is.
@@ -48,7 +48,7 @@ export function MissionRowChip({ mission, turn, edge = false, onOpen }: { missio
   const { t } = useInterfaceTranslation();
   const chip = (
     <PhoneChip aria-hidden="true" raised={edge && turn} className={cn("shrink-0 font-mono", TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))])} data-phone-row-mission={mission.id} data-phone-row-mission-turn={turn ? "true" : undefined}>
-      <MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
+      <MissionChipFace delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
     </PhoneChip>
   );
   if (!onOpen) return chip;

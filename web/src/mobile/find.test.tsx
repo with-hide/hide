@@ -4,7 +4,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
-import { freshPage, importPhoneApp, openHead, pageRoot, pairOn } from "./testPage";
+import { answersPing, freshPage, importPhoneApp, openHead, pageRoot, pairOn } from "./testPage";
 import type { PhoneAgent, PhoneThreadUpdate, ServerFrame } from "./protocol";
 
 vi.hoisted(() => {
@@ -27,7 +27,7 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
   send(data: string) {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close() {}
 }

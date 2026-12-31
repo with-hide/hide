@@ -12,10 +12,10 @@ use serde_json::Value;
 const STARTED: [&str; 9] = [
     "claude-code",
     "codex",
+    "antigravity",
     "grok",
     "pi",
     "omp",
-    "antigravity",
     "hermes",
     "opencode",
     "gjc",

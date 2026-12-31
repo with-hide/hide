@@ -1117,7 +1117,9 @@ if (AGENT === "omp") {
       assert.deepEqual(await asked("bisect", { good: "a", bad: "b", run: "cat .env" }), [["bash", "cat .env"]]);
       assert.deepEqual(await asked("python", { action: "execute", code: "open('.env')" }), [["eval", { code: "open('.env')", language: "py" }]]);
       const cells = [{ language: "py", code: "1" }, { language: "js", code: "2" }];
-      assert.deepEqual(await asked("eval", { cells }), [["eval", { code: "1", language: "py" }], ["eval", { code: "2", language: "js" }]]);
+      // Asked at once, so the stand-in hears the two in either order.
+      const both = (await asked("eval", { cells })).sort(([, one], [, other]) => one.language.localeCompare(other.language));
+      assert.deepEqual(both, [["eval", { code: "2", language: "js" }], ["eval", { code: "1", language: "py" }]]);
       assert.deepEqual(await asked("vim", { file: ".env", steps: [] }), [["edit", { path: ".env" }]]);
       const moved = { path: "a.txt", edits: [{ op: "update", rename: ".env", diff: "x" }] };
       assert.deepEqual(await asked("edit", moved), [["edit", { path: "a.txt", paths: [".env"] }]]);

@@ -993,6 +993,9 @@ fn scripted_start(
         else {
             panic!("an automation starts its agent with a spawn");
         };
+        // The account it was given is the one its wait for a limit judged,
+        // and the one that holds the conversation it opens again.
+        assert!(command.keeps_account());
         let answer = {
             let mut starts = starts.lock().unwrap();
             starts.asked.push((intent.clone(), brief.clone()));

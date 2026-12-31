@@ -39,7 +39,7 @@ it("gives an unpinned agent at 90 or more a free place, and past three the place
   onTestFinished(() => { weekly.weekly = declared; });
   weekly.weekly = { support: "supported" };
   const three = [pin("claude"), pin("codex"), pin("agy", "five_hour")];
-  expect(drawn(usage(three, { ...limits, grok: read({ weekly: 97 }) })).map(([agent]) => agent)).toEqual(["claude", "grok", "agy"]);
+  expect(drawn(usage(three, { ...limits, grok: read({ weekly: 97 }) })).map(([agent]) => agent)).toEqual(["claude", "agy", "grok"]);
   expect(drawn(usage(three, { ...limits, grok: read({ weekly: 89 }) })).map(([agent]) => agent)).toEqual(["claude", "codex", "agy"]);
 });
 

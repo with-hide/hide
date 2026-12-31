@@ -57,6 +57,7 @@ fn list(version: u64, env: Option<Vec<(&str, &str)>>) -> ProfileList {
             )),
         }],
         defaults: Default::default(),
+        who: Default::default(),
         unjudged: None,
     }
 }

@@ -20,6 +20,7 @@
 //! fills only what they do not report (D-18). An agent whose screen cannot be
 //! read, with no rules or a holder that cannot run them, is `unknown`.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -388,9 +389,24 @@ pub(super) struct PaneAgent {
     pub(super) live: Live,
 }
 
+/// Which run of an agent a pane holds: one number for each record the engine
+/// makes of an agent, the same through every state that run passes and never
+/// given to another while this process lives. Its state sequence cannot say
+/// that, since an agent also changes state while it quits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Run(pub(super) u64);
+
+impl Default for Run {
+    fn default() -> Self {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        Self(MADE.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+}
+
 /// What an agent does now.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Live {
+    pub(super) run: Run,
     /// When the engine typed its start, until the start settled
     /// ([`PaneAgent::launch_pending`]): the start's deadline runs from here
     /// and nothing moves it, so a program that keeps restarting its settle

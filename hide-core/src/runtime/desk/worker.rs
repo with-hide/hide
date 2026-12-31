@@ -881,10 +881,10 @@ mod tests {
             [
                 ("claude", fetched()),
                 ("codex", fetched()),
+                ("agy", (DeskAgentState::Ready, None)),
                 ("grok", (DeskAgentState::Ready, None)),
                 ("pi", fetched()),
                 ("omp", (DeskAgentState::Ready, None)),
-                ("agy", (DeskAgentState::Ready, None)),
                 // An agent a definition file adds runs its own program:
                 // nothing is fetched for it.
                 ("gjc", (DeskAgentState::Ready, None)),
@@ -909,11 +909,11 @@ mod tests {
             ("codex", (DeskAgentState::CliMissing, Some("codex".into())))
         );
         assert_eq!(
-            looked[3],
+            looked[4],
             ("pi", (DeskAgentState::CliMissing, Some("pi".into())))
         );
         assert_eq!(
-            looked[4],
+            looked[5],
             ("omp", (DeskAgentState::CliMissing, Some("omp".into())))
         );
         // The program an added agent's `[acp] run` starts with.

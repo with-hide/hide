@@ -9,7 +9,7 @@
 //! Where its CLI is found is not kept here: that is `hide_platform::programs`,
 //! the one search the install kit uses too. Settings, the router and the
 //! core's Settings reader all iterate [`PROVIDERS`], in the declarations'
-//! order (D-06, D-18): Claude Code, Codex, Grok, Pi, omp, Antigravity.
+//! order (D-06, D-18): Claude Code, Codex, Antigravity, Grok, Pi, omp.
 //!
 //! The id is a string the declaration owns, not a closed enum, so a file
 //! written by a newer Hide that names an agent this build does not know is
@@ -292,7 +292,7 @@ mod tests {
         let labels: Vec<_> = PROVIDERS.iter().map(|provider| provider.label()).collect();
         assert_eq!(
             labels,
-            ["Claude Code", "Codex", "Grok", "Pi", "omp", "Antigravity"]
+            ["Claude Code", "Codex", "Antigravity", "Grok", "Pi", "omp"]
         );
     }
 

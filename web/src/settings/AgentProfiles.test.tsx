@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { emptyScope } from "../../test/legacyAgentScope";
 import { createActions } from "../actions";
+import { ProfileStateCell } from "../components/agent-profiles";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { AccountSignIn, AgentProfileAnswer, Device, KitAgent, KitPiece, MachineAgentProfiles } from "../snapshot";
 import { useStartPanel } from "../startDraft";
@@ -22,7 +23,7 @@ const ok: KitPiece = { state: "installed", why: null, location: null, repairs: f
 const agent = (id: string, label: string, over: Partial<KitAgent> = {}): KitAgent => ({ id, label, availability: "available", enabled: true, chosen: true, skill: ok, hook: ok, doc_url: "", partial: false, features: [], sessions: null, update: null, ...over });
 const AGENTS = [agent("claude-code", "Claude Code"), agent("codex", "Codex"), agent("antigravity", "Antigravity"), agent("omp", "omp", { availability: "not_installed", enabled: false, chosen: false })];
 
-const listed = (profiles: MachineAgentProfiles["profiles"] = [], defaults: Record<string, string> = {}): MachineAgentProfiles => ({ state: "listed", version: 3, profiles, defaults });
+const listed = (profiles: MachineAgentProfiles["profiles"] = [], defaults: Record<string, string> = {}, who?: MachineAgentProfiles["who"]): MachineAgentProfiles => ({ state: "listed", version: 3, profiles, defaults, ...(who ? { who } : {}) });
 const work = { id: "p-work", kind: "claude-code", name: "work", account: "/home/me/accounts/work", program: null, env_keys: ["A"], version: 1, install: "own" as const, folder: "/home/me/accounts/work", hook: ok, skill: ok, startable: true, login: null };
 
 function device(profiles: MachineAgentProfiles | undefined): Device {
@@ -77,20 +78,19 @@ async function mount(profiles: MachineAgentProfiles | undefined, workspaces: unk
 
 it("adds nothing to the tab on a machine whose profiles were never read, and only an add button per agent with no profile (B1)", async () => {
   const unread = await mount(undefined);
-  expect(unread.all("[data-inline-profiles]")).toEqual([]);
+  expect(unread.all("[data-inline-profiles], [data-profile-add]")).toEqual([]);
   await unread.unmount();
 
   const empty = await mount(listed());
-  // Installed agents that keep accounts apart, Antigravity included for its program and variables.
-  expect(empty.all("[data-inline-profiles]").map((row) => row.dataset.inlineProfiles)).toEqual(["claude-code", "codex", "antigravity"]);
-  expect(empty.all("[data-profile-row]")).toEqual([]);
-  expect(empty.all("[data-profile-add]")).toHaveLength(3);
+  // One account needs no list: the add is in the agent's own row.
+  expect(empty.all("[data-inline-profiles]")).toEqual([]);
+  expect(empty.all("[data-agent-row] [data-profile-add]").map((add) => add.dataset.profileAdd)).toEqual(["claude-code", "codex", "antigravity"]);
   await empty.unmount();
 });
 
 it("adds a profile through the core, shows the machine's refusal under its field, and closes once it is added (B3, B4)", async () => {
   const tab = await mount(listed());
-  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-profile-add="claude-code"]'));
   // The two ways come first, and nothing opens before one is picked.
   expect(tab.q("[data-account-sign-in='choose']")).not.toBeNull();
   await tab.click(tab.q('[data-account-add-way="form"]'));
@@ -105,7 +105,7 @@ it("adds a profile through the core, shows the machine's refusal under its field
 
   // The node's reason is worded by the screen, not in the node's English.
   await tab.answer({ state: "refused", code: "profile_refused", field: "account", reason: "account_is_default", text: "the folder is where the default profile reads" });
-  expect(tab.q("[data-profile-dialog='add']")?.textContent).toContain("This is the agent's own folder. Use the Default profile for it.");
+  expect(tab.q("[data-profile-dialog='add']")?.textContent).toContain("This is the agent's own folder. Its account is the first one in the list.");
   expect(tab.q("[data-profile-dialog='add']")?.textContent).not.toContain("where the default profile reads");
   expect(tab.q("#profile-add-account")?.getAttribute("aria-invalid")).toBe("true");
   // A bound names its number; a node that sends no reason reads generically.
@@ -294,6 +294,74 @@ it("keeps only profile names and the default mark when the device disconnects", 
   await tab.unmount();
 });
 
+it("names the account an agent came with by whose it is, marks one default, and says which row is the same account again", async () => {
+  const again = { ...work, id: "p-again", name: "again" };
+  const kept = listed([work, again], {}, { "claude-code": { default: { name: "me@example.com" }, "p-work": { name: "work" }, "p-again": { name: "me@example.com", same_as: "default" } } });
+  const tab = await mount(kept);
+  const row = (id: string) => tab.q(`[data-inline-profiles="claude-code"] [data-profile-row="${id}"]`)!;
+  expect(row("default").textContent).toContain("me@example.com");
+  expect(row("default").textContent).not.toContain("Original sign-in");
+  expect(tab.all('[data-inline-profiles="claude-code"] [data-profile-default]').map((mark) => [mark.closest<HTMLElement>("[data-profile-row]")!.dataset.profileRow, mark.textContent])).toEqual([["default", "Default"]]);
+  // A name that is the email already says whose it is once; any other says both.
+  expect(row("p-work").querySelector("[data-profile-who]")).toBeNull();
+  expect(row("p-again").querySelector("[data-profile-who]")?.textContent).toBe("me@example.com");
+  expect(row("p-again").querySelector("[data-profile-same-as]")?.textContent).toBe("Same account as above");
+  await tab.unmount();
+});
+
+it("shows what an account has left as a bar, in the warning colour once it is about to run out", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const row = (usageLeft: number) => ({ id: "p", who: null, sameAs: null, builtIn: false, name: "work", isDefault: false, account: null, program: null, envKeys: [], install: null, login: null, usageLeft, wrapperFolder: false, shares: false });
+  for (const [left, low] of [[3, true], [10, true], [11, false]] as const) {
+    await act(async () => root.render(<ProfileStateCell profile={row(left)} />));
+    const usage = document.querySelector<HTMLElement>(`[data-profile-usage="${left}"]`)!;
+    expect(usage.textContent).toBe(`${left}% left`);
+    expect(usage.querySelector<HTMLElement>("[style]")?.style.width).toBe(`${left}%`);
+    expect(usage.dataset.profileLow === "true").toBe(low);
+    expect(usage.querySelector(".text-warning") !== null && usage.querySelector(".bg-warning") !== null).toBe(low);
+  }
+  await act(async () => root.unmount());
+});
+
+it("gives the keyboard to the add at the box's foot once the first account took the add out of the agent's row", async () => {
+  const tab = await mount(listed());
+  tab.q('[data-profile-add="claude-code"]')!.focus();
+  await tab.click(tab.q('[data-profile-add="claude-code"]'));
+  await tab.click(tab.q('[data-account-add-way="form"]'));
+  await tab.type(tab.q("#profile-add-name"), "work");
+  await tab.type(tab.q("#profile-add-account"), "~/accounts/work");
+  await tab.click(tab.q("[data-profile-submit]"));
+  const sent = tab.changes().at(-1)!;
+  await act(async () => {
+    const rest = useShellStore.getState().rest!;
+    useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, devices: [device(listed([work]))] }, status: { ...rest.status, agent_profile_answer: { request_id: sent.request_id, device_id: "local", state: "done" } } } } as never);
+  });
+  expect(tab.q("[data-profile-dialog='add']")).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(tab.q('[data-profiles-foot="claude-code"] [data-profile-add]')));
+  await tab.unmount();
+});
+
+it("offers one add for each agent that is on, and none for one that is off, whose accounts stay to open", async () => {
+  const other = { ...work, id: "p-codex", kind: "codex", name: "other" };
+  const on = await mount(listed([work, other]));
+  // At the box's foot where there is a box, in the row where there is none.
+  expect(on.all("[data-profiles-foot] [data-profile-add]").map((add) => add.dataset.profileAdd)).toEqual(["claude-code", "codex"]);
+  expect(on.all("[data-agent-row] [data-profile-add]").map((add) => add.dataset.profileAdd)).toEqual(["antigravity"]);
+  await on.unmount();
+  document.body.innerHTML = "";
+
+  AGENTS[1]!.enabled = false;
+  const off = await mount(listed([work, other]));
+  expect(off.all("[data-profile-add]").map((add) => add.dataset.profileAdd)).toEqual(["claude-code", "antigravity"]);
+  expect(off.all('[data-auto-switch="codex"]')).toEqual([]);
+  expect(off.q('[data-inline-profiles="codex"]')?.className).toContain("opacity-(--opacity-dimmed)");
+  await off.click(off.q('[data-inline-profiles="codex"] [data-profile-row="p-codex"] button'));
+  expect(off.q("[data-profile-dialog='edit']")).not.toBeNull();
+  AGENTS[1]!.enabled = true;
+  await off.unmount();
+});
+
 it("offers to switch accounts by itself only where a conversation can go to another account, and keeps one out of it from its dialog", async () => {
   const other = { ...work, id: "p-agy", kind: "antigravity", name: "agy" };
   const off = await mount(listed([work, other]));
@@ -322,7 +390,7 @@ it("names a new account of an agent that signs in on its own screen, adds it in 
   const blog = { agent_scope: emptyScope(), id: "w-blog", label: "blog", path: "/home/me/blog", device_id: "local", temporary: false, registered: true, checkouts: [{ id: "c-blog", workspace_id: "w-blog", label: "main", path: "/home/me/blog", exists: true, is_primary: true }] };
   const tab = await mount(listed(), [blog]);
   const starts = () => tab.events.filter((event) => event.kind === "agent_start_in_checkout").map((event) => event.payload as Record<string, unknown>);
-  await tab.click(tab.q('[data-inline-profiles="opencode"] [data-profile-add]'));
+  await tab.click(tab.q('[data-profile-add="opencode"]'));
   expect(tab.q('[data-account-add-way="browser"]')).toBeNull();
   await tab.click(tab.q('[data-account-add-way="open"]'));
   expect(tab.q("[data-account-open-types]")?.textContent).toBe("/connect");
@@ -346,7 +414,7 @@ it("names a new account of an agent that signs in on its own screen, adds it in 
 
 it("signs a new account in in the browser, offers its email as the name, and adds it", async () => {
   const tab = await mount(listed(), [], { auto_switch: { agents: ["claude-code"], skipped: [] } });
-  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-profile-add="claude-code"]'));
   await tab.click(tab.q('[data-account-add-way="browser"]'));
   expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "local", agent: "claude-code", away: false }]);
   expect(tab.q("[data-account-sign-in='waiting']")).not.toBeNull();
@@ -399,7 +467,7 @@ it("signs a device's account in with the page opened here, and a code to paste o
   const tab = await mount(listed(), [], {}, [studio]);
   const opened = vi.spyOn(window, "open").mockReturnValue(null);
   await tab.click(tab.q('[data-agents-machine="studio"]'));
-  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-profile-add="claude-code"]'));
   await tab.click(tab.q('[data-account-add-way="browser"]'));
   expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "studio", agent: "claude-code" }]);
   expect(tab.q("[data-account-sign-in-machine]")?.textContent).toBe("Studio");
@@ -421,7 +489,7 @@ it("signs a device's account in with the page opened here, and a code to paste o
   expect(tab.q("[data-account-sign-in-failed='code_refused']")).not.toBeNull();
   await tab.click(tab.q("[data-account-sign-in-back]"));
 
-  await tab.click(tab.q('[data-inline-profiles="codex"] [data-profile-add]'));
+  await tab.click(tab.q('[data-profile-add="codex"]'));
   await tab.click(tab.q('[data-account-add-way="browser"]'));
   await tab.signedIn({ address: "https://sign.in/device", elsewhere: "type_code", page_code: "ABCD-12345" });
   expect(tab.q("[data-account-sign-in-page-code]")?.textContent).toBe("ABCD-12345");
@@ -437,7 +505,7 @@ it("signs a device's account in with the page opened here, and a code to paste o
 it("signs this machine's account in the same way from a window at another computer", async () => {
   window.location.hash = "#node=laptop";
   const tab = await mount(listed());
-  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-profile-add="claude-code"]'));
   await tab.click(tab.q('[data-account-add-way="browser"]'));
   expect(tab.signIns()).toMatchObject([{ op: "start", device_id: "local", away: true }]);
   expect(tab.q("[data-account-sign-in-machine]")).not.toBeNull();
@@ -449,7 +517,7 @@ it("signs this machine's account in the same way from a window at another comput
 
 it("names the account the machine has already, says why nobody signed in, and ends what it leaves", async () => {
   const tab = await mount(listed([work]));
-  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-profile-add="claude-code"]'));
   await tab.click(tab.q('[data-account-add-way="browser"]'));
   await tab.signedIn({ state: "same_account", profile: "p-work", who: "me@example.invalid" });
   expect(tab.q("[data-account-sign-in='same']")?.textContent).toContain("me@example.invalid is already here as work");
@@ -468,7 +536,7 @@ it("names the account the machine has already, says why nobody signed in, and en
   expect(tab.q("[data-account-sign-in='choose']")).not.toBeNull();
   expect(tab.signIns().at(-1)?.op).toBe("end");
   // Leaving Settings ends one that waits.
-  await tab.click(tab.q('[data-inline-profiles="claude-code"] [data-profile-add]'));
+  await tab.click(tab.q('[data-profile-add="claude-code"]'));
   await tab.click(tab.q('[data-account-add-way="browser"]'));
   const waits = tab.signIns().at(-1)!;
   await tab.unmount();

@@ -1,4 +1,6 @@
+import { accountName } from "./accountName";
 import { AgentLogo } from "./AgentLogo";
+import { useInterfaceTranslation } from "./i18n/client";
 import { BotFace } from "./components/bot-mark";
 import { AutomationBadge } from "./components/automation-mark";
 import hideMark from "./assets/hide-mark.png";
@@ -40,19 +42,20 @@ function HideAiBadge({ ground }: { ground: BadgeGround }) {
   );
 }
 
-/** The letter a profile badge carries: the profile name's first, upper-cased where its script has case. */
+/** The letter an account's badge carries: its name's first, upper-cased where its script has case. */
 export function profileInitial(profile: string): string {
   return (Array.from(profile.trim())[0] ?? "").toLocaleUpperCase();
 }
 
 /**
- * The badge of an agent that runs with a profile other than its built-in
- * default (PRD agent-profiles B17): the profile name's first letter, on the
+ * The badge of an agent that runs in another account than the operator's
+ * default there (PRD agent-profiles B17): its name's first letter, on the
  * logo's lower-right corner where the Hide AI badge sits, or standing alone
  * in the logo's place while logos are hidden. Decorative: the caller's hover
  * and accessible name say the agent and the profile (`Claude Code · work`).
  */
 export function ProfileBadge({ profile, standalone = false }: { profile: string; standalone?: boolean }) {
+  const { t } = useInterfaceTranslation();
   return (
     <span
       aria-hidden="true"
@@ -62,7 +65,7 @@ export function ProfileBadge({ profile, standalone = false }: { profile: string;
         !standalone && "absolute -right-(--size-hairline) -bottom-(--size-hairline)",
       )}
     >
-      {profileInitial(profile)}
+      {profileInitial(accountName(t, profile))}
     </span>
   );
 }
@@ -77,8 +80,8 @@ function BotBadge({ bot }: { bot: string }) {
  * provider's icon wears the bolt (`AutomationBadge`).
  * `hideAi` marks an agent Hide AI started: the provider's icon wears the
  * badge. `bot` names the 전체-mode bot that started it, and the icon wears
- * that bot's owl. `profile` names the profile it runs with when that is not
- * its built-in default, and the icon wears its badge instead; the badges
+ * that bot's owl. `profile` names the account it runs in when that is not
+ * the operator's default there, and the icon wears its badge instead; the badges
  * share one corner, in that order, so an automation's, a Hide AI or a bot's
  * agent keeps who started it and names its profile in words only. A badge is
  * part of the row's name through the caller's accessible name, never carried

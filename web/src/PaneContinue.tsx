@@ -49,7 +49,7 @@ function ContinueMenu({ agent, stop, actions }: { agent: AgentRow; stop: AgentLi
   const name = asking ? continueName(t, { agent: other(asking), to: asking.name }) : "";
   const row = (item: StartItem, label: string, left: string | undefined) => (
     <DropdownMenuItem key={`${item.kind}/${item.profile}`} onSelect={() => (known(item) ? go(item) : setAsking(item))} trailing={left} data-pane-continue-to={other(item) ? `${item.kind}/${item.profile}` : item.profile}>
-      <AgentMark kind={item.kind} profile={item.name} />
+      <AgentMark kind={item.kind} profile={item.badge} />
       {label}
     </DropdownMenuItem>
   );

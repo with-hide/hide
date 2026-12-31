@@ -82,13 +82,13 @@ export function PaneMissionChip({ paneId, mission, actions }: { paneId: string; 
               aria-label={label}
               data-pane-mission-chip={mission.id}
               data-mission-chip-state={words.state}
+              data-mission-chip-turn={words.turn ?? undefined}
               className={cn(
                 "relative flex h-(--size-sidebar-line-detail) shrink-0 items-center overflow-hidden gap-xs rounded-xs border border-border bg-background px-xs text-micro text-muted-foreground outline-none hover:fill-hovered hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:border-ring data-[state=open]:text-foreground",
                 CHIP_TONE[words.state],
               )}
             >
               <Mark aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0", TONE_TEXT[tone])} data-mission-chip-tone={tone} />
-              {words.turn ? <span aria-hidden="true" className="font-semibold" data-mission-chip-turn={words.turn}>!</span> : null}
               {/* A mission delay holds every new start: a grey pause, said by the chip's name with its reason and how long it still holds. */}
               {delay ? <PauseIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-mission-chip-delay="true" /> : null}
               {/* A narrow pane keeps the mark, the count and the cells along the bottom edge; the word comes back as it widens, and the chip's name always says it. */}

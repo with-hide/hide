@@ -88,7 +88,7 @@ it("grows one line under the device for a failed part, with Reinstall, and the l
   const broken = remote("mini", { kit: kit([part("cli", "installed"), part("codex_hook", "failed", { why: { cause: "unreadable", value: "~/.codex/hooks.json" } })]) });
   const first = await mount(state([broken]));
   const line = first.q('[data-kit-problem="mini"]')!;
-  expect(line.textContent).toBe("✕Hide's kit: Codex hook: Failed: Hide could not read what is there: ~/.codex/hooks.json" + "Reinstall");
+  expect(line.textContent).toBe("Hide's kit: Codex hook: Failed: Hide could not read what is there: ~/.codex/hooks.json" + "Reinstall");
   await act(async () => { first.q('[data-kit-reinstall="mini"]')?.click(); });
   expect(sent(first.events, "kit_reinstall")).toHaveLength(1);
   await first.unmount();
@@ -111,7 +111,7 @@ it("says a pass that stopped before changing anything once, naming the folder an
   const refused = remote("mini", { kit: kit([], { refused: { cause: "unsafe", path: "/srv/shared", variable: null, stop: null } }) });
   const view = await mount(state([refused]));
   const line = view.q('[data-kit-refused="mini"]')!;
-  expect(line.textContent).toBe("✕Hide stopped before changing anything. Another account can change this, or it is a link: /srv/shared. Make it a folder only you can change, then try again." + "Retry");
+  expect(line.textContent).toBe("Hide stopped before changing anything. Another account can change this, or it is a link: /srv/shared. Make it a folder only you can change, then try again." + "Retry");
   expect(view.q('[data-kit-problem="mini"]')).toBeNull();
   await act(async () => { view.q('[data-kit-retry="mini"]')?.click(); });
   expect(sent(view.events, "kit_reinstall")).toEqual([{ schema_version: 2, kind: "kit_reinstall", payload: { device_id: "mini" } }]);
@@ -124,7 +124,7 @@ it("says a pass that stopped before changing anything once, naming the folder an
 
 it("says a refusal it cannot name as stopped, with Retry, never an empty line; too many projects is its own line", async () => {
   const future = await mount(state([remote("mini", { kit: kit([], { refused: { cause: "a_cause_from_a_newer_build", path: null, variable: null } as never }) })]));
-  expect(future.q('[data-kit-refused="mini"]')!.textContent).toBe("✕Hide stopped before changing anything, for a reason this version of Hide can't name. Update Hide, then try again." + "Retry");
+  expect(future.q('[data-kit-refused="mini"]')!.textContent).toBe("Hide stopped before changing anything, for a reason this version of Hide can't name. Update Hide, then try again." + "Retry");
   await future.unmount();
 
   const projects = await mount(state([remote("mini", { kit: kit([], { refused: { cause: "projects", path: null, variable: null, stop: null } }) })]));

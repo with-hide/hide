@@ -40,6 +40,7 @@ pub(super) fn ask(id: &str, text: &str, at: u64) -> MissedWork {
         operator_only: None,
         given: false,
         quote: None,
+        quoted_at_unix_ms: None,
         first: None,
     }
 }
@@ -151,6 +152,7 @@ fn a_question_still_waiting_holds_a_resting_root_row_in_needs_you_and_counts_the
         ask("m2", "영문 사업자명 알려주기", ASKED + 10),
         MissedWork {
             quote: Some("로그를 볼 Google 계정을 알려 주세요.".into()),
+            quoted_at_unix_ms: Some(ASKED + 20),
             operator_only: Some(true),
             ..ask("m1", "중계 서버 로그 Google 계정 알려주기", ASKED)
         },
@@ -180,10 +182,14 @@ fn a_question_still_waiting_holds_a_resting_root_row_in_needs_you_and_counts_the
         "lead-session"
     );
     // Each carries the sentence its answer asks it in, for the thread's
-    // question line; one recorded without it carries none.
+    // question line, and when a later answer asked it again in it, apart from
+    // when it was first asked; one recorded without them carries none.
     let items = &serde_json::to_value(&row).unwrap()["open_asks"]["items"];
     assert_eq!(items[0]["quote"], "로그를 볼 Google 계정을 알려 주세요.");
+    assert_eq!(items[0]["at_unix_ms"], ASKED);
+    assert_eq!(items[0]["quoted_at_unix_ms"], ASKED + 20);
     assert!(items[1].get("quote").is_none());
+    assert!(items[1].get("quoted_at_unix_ms").is_none());
     // And whether only a person can settle it, where the record says so.
     assert_eq!(items[0]["operator_only"], true);
     assert!(items[1].get("operator_only").is_none());

@@ -19,11 +19,10 @@
 //! What the engine writes comes as `voice_phrase` and, last, `voice_final`,
 //! and any refusal or failure as `voice_error {session, reason}`: a
 //! window's frames (`contracts/hided-ws.schema.json`, `voice`) with their
-//! payload's fields beside `type`, as every phone frame has them. The phone
-//! keeps at most [`WINDOW`] `voice_audio` frames unanswered, so a link that
-//! stalled and came back sends what it held without filling the frames
-//! hided takes from a phone at once (`relay::INBOUND_QUEUE`), an upload
-//! beside it included.
+//! payload's fields beside `type`, as every phone frame has them. A
+//! frame of sound takes a place beside an upload's among all the phone has
+//! out (`relay::INBOUND_QUEUE`), so a link that stalled and came back sends
+//! what it held without filling them.
 //!
 //! A phone downloads no model: a computer without one refuses the start
 //! (`model_missing`), and the phone's own words stand.
@@ -37,15 +36,12 @@ use crate::voice::Connection;
 /// The sound one `voice_audio` carries at most: 375 ms, in whole samples
 /// and whole three-byte groups of base64.
 pub const CHUNK: usize = 12_000;
-/// The `voice_audio` frames a phone keeps out that hided has not answered.
-pub const WINDOW: usize = 2;
 /// What a `voice_audio` frame holds beside its base64.
 const CHUNK_FRAME_EXTRA: usize = 192;
 
 const _: () = assert!(CHUNK.is_multiple_of(6));
 const _: () = assert!(CHUNK / 3 * 4 + CHUNK_FRAME_EXTRA <= super::phone::MAX_FRAME);
 const _: () = assert!(CHUNK <= hide_voice::MAX_CHUNK_BYTES);
-const _: () = assert!(WINDOW + super::uploads::WINDOW < super::relay::INBOUND_QUEUE);
 
 /// Whether a phone message of `kind` is dictation's.
 pub fn takes(kind: &str) -> bool {

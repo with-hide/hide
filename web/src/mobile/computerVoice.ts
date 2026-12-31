@@ -1,8 +1,8 @@
 // The computer's half of the phone's dictation (docs/ui-behavior/voice-input.md, On the phone): the microphone's sound goes to the
 // open computer inside the phone's encrypted session, in `voice_audio` frames of one phone message each (hided/src/mobile/dictation.rs
-// owns the frames and their numbers), and the engine a window dictates with answers its words. The computer confirms every frame, and
-// the phone keeps at most `WINDOW` unconfirmed: a link that stalled sends what waited, joined into full frames, without filling the
-// frames the computer takes at once. Sound waits here from the press until the computer took the session, so its first words are not
+// owns the frames and their numbers), and the engine a window dictates with answers its words. A frame goes only with a
+// place for it among all this phone sends (`outgoing.ts`), so a link that stalled sends what waited, joined into full frames. Sound
+// waits here from the press until the computer took the session, so its first words are not
 // lost. A computer that refuses, is late or goes away is told once (`failed`), and the phone's own words stand (`onDevice.ts`).
 
 import type { Computer, ComputerEvent } from "../voice/onDevice";
@@ -10,21 +10,27 @@ import type { PhoneMessage, ServerFrame } from "./protocol";
 
 /** The bytes of sound one `voice_audio` carries at most (hided `dictation::CHUNK`). */
 export const CHUNK = 12_000;
-/** `voice_audio` frames out that the computer has not confirmed (hided `dictation::WINDOW`). */
-export const WINDOW = 2;
 /** The sound that waits at most, the longest recording's: 16 kHz of 16-bit samples for two minutes. */
 export const HELD_BYTES = 120 * 32_000;
 
-type Session = { id: string; tell: (event: ComputerEvent) => void; taken: boolean; waiting: Uint8Array[]; held: number; out: number; seq: number; ending: boolean; ended: boolean };
+type Session = { id: string; tell: (event: ComputerEvent) => void; taken: boolean; waiting: Uint8Array[]; held: number; seq: number; ending: boolean; ended: boolean };
 
 let sender: (message: PhoneMessage) => boolean = () => false;
+/** Sends one frame of sound; false while there is no place for it, or no link (`Outgoing.bulk`). */
+let sounds: (message: PhoneMessage) => boolean = () => false;
 /** The open computer turns a phone's sound into text (its hello's `dictation`) and is connected. */
 let can = false;
 let session: Session | null = null;
 
-/** The connection's sender; set once by `connection.ts`. */
-export function bindComputerVoice(send: (message: PhoneMessage) => boolean): void {
+/** The connection's senders, `sound` for the sound itself; set once by `connection.ts`. */
+export function bindComputerVoice(send: (message: PhoneMessage) => boolean, sound: (message: PhoneMessage) => boolean): void {
   sender = send;
+  sounds = sound;
+}
+
+/** There is a place again for a frame of sound (`Outgoing`). */
+export function computerVoiceGoesOn(): void {
+  if (session) pump(session);
 }
 
 /** The computer said hello: whether it takes a phone's sound. */
@@ -48,8 +54,7 @@ export function onVoiceFrame(frame: Extract<ServerFrame, { type: `voice_${string
       now.tell({ kind: "started" });
       return pump(now);
     case "voice_taken":
-      now.out = Math.max(0, now.out - 1);
-      return pump(now);
+      return;
     case "voice_phrase":
       return now.tell({ kind: "phrase", index: frame.index, text: frame.text });
     case "voice_final":
@@ -70,11 +75,16 @@ function send(message: PhoneMessage): void {
   if (!sender(message)) fail("lost");
 }
 
-/** Sends what waits while the window has room, then the stop once every sound went. */
+/** Sends what waits while there are places, then the stop once every sound went. */
 function pump(now: Session): void {
-  while (session === now && now.taken && now.out < WINDOW && now.waiting.length > 0) {
-    now.out += 1;
-    send({ type: "voice_audio", session: now.id, seq: now.seq++, data: base64(next(now)) });
+  while (session === now && now.taken && now.waiting.length > 0) {
+    const sound = next(now);
+    if (!sounds({ type: "voice_audio", session: now.id, seq: now.seq, data: base64(sound) })) {
+      now.waiting.unshift(sound);
+      now.held += sound.length;
+      return;
+    }
+    now.seq += 1;
   }
   if (session === now && now.taken && now.ending && !now.ended && now.waiting.length === 0) {
     now.ended = true;
@@ -115,7 +125,7 @@ export const computerVoice: Computer = {
   ready: () => can,
   warm: () => void (can && sender({ type: "voice_model_warm" })),
   begin(id, tell) {
-    session = { id, tell, taken: false, waiting: [], held: 0, out: 0, seq: 0, ending: false, ended: false };
+    session = { id, tell, taken: false, waiting: [], held: 0, seq: 0, ending: false, ended: false };
     send({ type: "voice_start", session: id });
   },
   sound(id, bytes) {

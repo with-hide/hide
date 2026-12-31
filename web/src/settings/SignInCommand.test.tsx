@@ -92,7 +92,7 @@ describe.each(Object.entries(WORDS))("in %s", (lang, words) => {
   it("the Agents page says a signed-out agent needs its sign-in, with the command and Copy", async () => {
     const tab = await mount("agents");
     const row = tab.q('[data-profile-sign-in="codex"]')!;
-    expect(row.textContent).toBe(`!${words.signedOut}${words.run}codex login`);
+    expect(row.textContent).toBe(`${words.signedOut}${words.run}codex login`);
     expect(row.querySelector(`button[aria-label="${words.copy}"]`)).not.toBeNull();
     await tab.unmount();
   });

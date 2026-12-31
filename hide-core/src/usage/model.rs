@@ -5,6 +5,10 @@ use hide_agent_adapter::usage::Support;
 pub use hide_agent_adapter::usage::WindowKind;
 use serde::Serialize;
 
+/// The percent of a week at or under which an account is all but used up, as
+/// the screens draw it in the warning colour (`usageTone`, `web/src/usage.ts`).
+const NEARLY_SPENT_LEFT: f64 = 10.0;
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct UsageSnapshot {
     pub nodes: Vec<NodeUsage>,
@@ -249,6 +253,16 @@ impl UsageSnapshot {
         };
         let profile = row.profiles.iter().find(|row| row.id == profile)?;
         Some(profile.limits.as_ref().unwrap_or(&row.limits))
+    }
+    /// Whether the account `agent` with `profile` runs in is all but used up:
+    /// the week has no more left than Settings › Agents draws in the warning
+    /// colour, or a window of it is exhausted. One not read has room.
+    pub fn nearly_spent(&self, agent: &str, profile: Option<&str>, now_s: u64) -> bool {
+        let week = self
+            .account_limits(agent, profile)
+            .and_then(|limits| Self::weekly_of(limits, now_s));
+        week.is_some_and(|(used, _)| (100.0 - used).round() <= NEARLY_SPENT_LEFT)
+            || self.exhausted_until(agent, profile, now_s).is_some()
     }
     /// Wait through the latest exhausted window of the account `agent` with
     /// `profile` runs in, including the five-hour window and scoped weekly

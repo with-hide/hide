@@ -139,12 +139,11 @@ export function WorkPill({ tone, done, children, ...rest }: { tone: string; done
   );
 }
 
-/** What a mission chip shows, wherever it stands: `!` for the operator's turn, a pause while a delay holds it, its mark, and `k/n`. */
-export function MissionChipFace({ turn, delay, status, counts, icon = "size-(--size-icon-sm)" }: { turn: boolean; delay: boolean; status?: string; counts: string | null; icon?: string }) {
+/** What a mission chip shows, wherever it stands: a pause while a delay holds it, its mark, and `k/n`, all in the colour the chip gives it (`missionTone`), the operator's turn too. */
+export function MissionChipFace({ delay, status, counts, icon = "size-(--size-icon-sm)" }: { delay: boolean; status?: string; counts: string | null; icon?: string }) {
   const Mark = status === "done" ? CheckIcon : WaypointsIcon;
   return (
     <>
-      {turn ? <span aria-hidden="true" className="font-semibold">!</span> : null}
       {delay ? <PauseIcon aria-hidden="true" className={cn(icon, "shrink-0 text-muted-foreground")} /> : null}
       <Mark aria-hidden="true" className={cn(icon, "shrink-0")} />
       {counts ? <span className="font-mono tabular-nums">{counts}</span> : null}

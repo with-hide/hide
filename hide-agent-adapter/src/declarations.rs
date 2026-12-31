@@ -337,7 +337,8 @@ const GJC_NO_LIMITS: Support<LimitSource> = absent(
     "The agent exposes its own subscription limits.",
 );
 
-/// The supported order is also the stable Settings order.
+/// The supported order is also the stable Settings order, the three most used
+/// first (operator, 2026-12-30).
 pub const ADAPTERS: &[AgentAdapter] = &[
     AgentAdapter {
         key: AgentId::ClaudeCode,
@@ -541,6 +542,140 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         install_url: "https://learn.chatgpt.com/docs/codex/cli",
         updates: CODEX_UPDATES,
         logo_id: "codex",
+    },
+    AgentAdapter {
+        key: AgentId::Antigravity,
+        fake_home: journey::FakeHome::Exception {
+            auto_update: Some(journey::AutoUpdate::Environment {
+                name: ANTIGRAVITY_UPDATE_OFF.0,
+                value: ANTIGRAVITY_UPDATE_OFF.1,
+            }),
+            reason: "The API-key environment has not been proven.",
+        },
+        id: defs::ANTIGRAVITY.id,
+        definition: &defs::ANTIGRAVITY,
+        label: defs::ANTIGRAVITY.name,
+        picker_label: "Antigravity",
+        sidebar_label: Some("Antigravity"),
+        aliases: defs::ANTIGRAVITY.aliases,
+        executables: defs::ANTIGRAVITY.executables,
+        minimum: Some(MinimumVersion {
+            // The Windows guard was proven on 1.4.2; 1.4.0 on macOS only.
+            version: "1.4.2",
+            evidence: "docs/agent-hooks.md#the-oldest-version-of-each-agent",
+        }),
+        skill_location: SkillLocation::Antigravity,
+        skill_also_reads: &[],
+        hook: HookInstall::Guidance(GuidanceDialect::Antigravity),
+        guidance: Support::Supported(ContextRoute::GuidanceHook(GuidanceDialect::Antigravity)),
+        engine_kind: "agy",
+        ai: Support::Supported(AiProvider { id: "antigravity" }),
+        // On by default like Claude Code and Codex: the operator's amendment
+        // to PRD antigravity-first-class B1/D-14 (2026-10-16).
+        default_on: true,
+        prompt_hook: Some(PromptHook {
+            dialect: HookDialect::Antigravity,
+            context: true,
+        }),
+        guard: Some(HookDialect::Antigravity),
+        subagent_counts: Some(HookDialect::Antigravity),
+        memory: Support::Supported(ContextRoute::GuidanceHook(GuidanceDialect::Antigravity)),
+        // Rung only at rest, and only once the screen read right before the
+        // bell shows agy's empty prompt: its composer between the rules with
+        // nothing but its mode hint, and nothing under it but its status
+        // line. Every question, picker and dialog agy draws either replaces
+        // the rules (the folder-trust question, the first start) or is drawn
+        // under the composer (a permission or ask question, `/resume`,
+        // `/model`), so none reads as that prompt (`docs/delivery.md`, Safe
+        // intake and manual fallback; with-hide/hide#2580). While it works,
+        // letters reach it on a later model call of the turn, which its
+        // `PreInvocation` hook runs before and Hide answers with the letters
+        // due as an injected system message (`tool_letters`).
+        bell: Some(Bell {
+            covered_unseen: false,
+            names_inbox: false,
+            echoes_glyph: true,
+            chrome: &['●', '⎿', '┃'],
+        }),
+        scenes: scene_declarations::ANTIGRAVITY,
+        turn_end_letters: None,
+        tool_letters: Some(HookDialect::Antigravity),
+        session: Some(SessionFormat::Antigravity),
+        conversation: Some(SessionFormat::Antigravity),
+        titles: Support::Supported(SessionFormat::Antigravity),
+        thread: Support::Supported(ThreadReading {
+            format: SessionFormat::Antigravity,
+            absent: &[(ThreadPart::Effort, ANTIGRAVITY_EFFORT_IN_MODEL)],
+        }),
+        composer: Support::Supported(Composer {
+            region: Region::BetweenRules,
+            marker: &[">"],
+            // Its status line, `? for shortcuts` and on its right the mode
+            // and the model; a picker, the shortcuts list, a question or any
+            // other row drawn there is not its empty prompt
+            // (`tests/fixtures/composer/agy-1.5.11-*`).
+            under: Some(&["? for shortcuts"]),
+            // Its mode hint, such as `Auto mode: edits & safe commands
+            // auto-approved (shift+tab to cycle)`, whose words change with
+            // the mode, in palette grey; typed text and the paste mark are
+            // drawn in the default colour.
+            empty: &[Placeholder {
+                text: "",
+                style: Style::Palette(8),
+                cut: Cut::Never,
+                suggests: false,
+            }],
+            // (`tests/fixtures/composer/agy-3-pasted.ansi`)
+            pasted: Some(PasteMark {
+                words: "[Pasted text #{n} +{count} lines]",
+                count: LineCount::Lines,
+            }),
+            unmarked_suggestion: false,
+            pickers_measured: false,
+        }),
+        // Typed, never launched: agy 1.5.19 runs an `-i` prompt behind its
+        // folder trust question instead of holding it, so the conversation
+        // starts before the folder is trusted and agy keeps no folder for it
+        // (an empty `workspace_uris`, a hook payload with no `cwd`, and "no
+        // active workspace" in its own prompt), which no answer later puts
+        // back (measured 2026-11-29; agy 1.4.12 held it, 2026-11-01). Typed,
+        // the first input waits on the trust question like every other
+        // question on screen. Its running TUI is also a language server on a
+        // loopback port that takes a message, but only with a token set by
+        // a hidden start flag and a port read from its log: not declared.
+        input: TYPED_ONLY,
+        start: Some(defs::ANTIGRAVITY.launch()),
+        usage: UsageDeclaration {
+            limits: LimitDeclaration {
+                five_hour: Support::Supported(LimitSource::AntigravityUsage),
+                weekly: Support::Supported(LimitSource::AntigravityUsage),
+                scoped: Support::Supported(LimitSource::AntigravityUsage),
+                monthly: absent(
+                    AbsenceKind::NoSuchData,
+                    "The agent has no independent subscription window.",
+                    "The agent exposes its own subscription limits.",
+                ),
+            },
+            tokens: Support::Supported(TokenSource::AntigravityTranscript),
+            cost: absent(
+                AbsenceKind::NoSuchData,
+                "Google publishes no price table for the agent's models.",
+                "A public price table for the agent's models.",
+            ),
+            models: absent(
+                AbsenceKind::NoSuchData,
+                "The transcript does not name the model of a call.",
+                "The agent records the model beside each call's tokens.",
+            ),
+            attribution: Attribution {
+                session: Support::Supported(AttributionFrom::UsageRecord),
+                project: Support::Supported(AttributionFrom::UsageRecord),
+            },
+        },
+        doc_url: "https://antigravity.google/docs/skills/",
+        install_url: "https://antigravity.google/docs/install?tab=cli",
+        updates: ANTIGRAVITY_UPDATES,
+        logo_id: "antigravity",
     },
     AgentAdapter {
         key: AgentId::Grok,
@@ -897,140 +1032,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         install_url: "https://omp.sh/docs/quickstart",
         updates: OMP_UPDATES,
         logo_id: "omp",
-    },
-    AgentAdapter {
-        key: AgentId::Antigravity,
-        fake_home: journey::FakeHome::Exception {
-            auto_update: Some(journey::AutoUpdate::Environment {
-                name: ANTIGRAVITY_UPDATE_OFF.0,
-                value: ANTIGRAVITY_UPDATE_OFF.1,
-            }),
-            reason: "The API-key environment has not been proven.",
-        },
-        id: defs::ANTIGRAVITY.id,
-        definition: &defs::ANTIGRAVITY,
-        label: defs::ANTIGRAVITY.name,
-        picker_label: "Antigravity",
-        sidebar_label: Some("Antigravity"),
-        aliases: defs::ANTIGRAVITY.aliases,
-        executables: defs::ANTIGRAVITY.executables,
-        minimum: Some(MinimumVersion {
-            // The Windows guard was proven on 1.4.2; 1.4.0 on macOS only.
-            version: "1.4.2",
-            evidence: "docs/agent-hooks.md#the-oldest-version-of-each-agent",
-        }),
-        skill_location: SkillLocation::Antigravity,
-        skill_also_reads: &[],
-        hook: HookInstall::Guidance(GuidanceDialect::Antigravity),
-        guidance: Support::Supported(ContextRoute::GuidanceHook(GuidanceDialect::Antigravity)),
-        engine_kind: "agy",
-        ai: Support::Supported(AiProvider { id: "antigravity" }),
-        // On by default like Claude Code and Codex: the operator's amendment
-        // to PRD antigravity-first-class B1/D-14 (2026-10-16).
-        default_on: true,
-        prompt_hook: Some(PromptHook {
-            dialect: HookDialect::Antigravity,
-            context: true,
-        }),
-        guard: Some(HookDialect::Antigravity),
-        subagent_counts: Some(HookDialect::Antigravity),
-        memory: Support::Supported(ContextRoute::GuidanceHook(GuidanceDialect::Antigravity)),
-        // Rung only at rest, and only once the screen read right before the
-        // bell shows agy's empty prompt: its composer between the rules with
-        // nothing but its mode hint, and nothing under it but its status
-        // line. Every question, picker and dialog agy draws either replaces
-        // the rules (the folder-trust question, the first start) or is drawn
-        // under the composer (a permission or ask question, `/resume`,
-        // `/model`), so none reads as that prompt (`docs/delivery.md`, Safe
-        // intake and manual fallback; with-hide/hide#2580). While it works,
-        // letters reach it on a later model call of the turn, which its
-        // `PreInvocation` hook runs before and Hide answers with the letters
-        // due as an injected system message (`tool_letters`).
-        bell: Some(Bell {
-            covered_unseen: false,
-            names_inbox: false,
-            echoes_glyph: true,
-            chrome: &['●', '⎿', '┃'],
-        }),
-        scenes: scene_declarations::ANTIGRAVITY,
-        turn_end_letters: None,
-        tool_letters: Some(HookDialect::Antigravity),
-        session: Some(SessionFormat::Antigravity),
-        conversation: Some(SessionFormat::Antigravity),
-        titles: Support::Supported(SessionFormat::Antigravity),
-        thread: Support::Supported(ThreadReading {
-            format: SessionFormat::Antigravity,
-            absent: &[(ThreadPart::Effort, ANTIGRAVITY_EFFORT_IN_MODEL)],
-        }),
-        composer: Support::Supported(Composer {
-            region: Region::BetweenRules,
-            marker: &[">"],
-            // Its status line, `? for shortcuts` and on its right the mode
-            // and the model; a picker, the shortcuts list, a question or any
-            // other row drawn there is not its empty prompt
-            // (`tests/fixtures/composer/agy-1.5.11-*`).
-            under: Some(&["? for shortcuts"]),
-            // Its mode hint, such as `Auto mode: edits & safe commands
-            // auto-approved (shift+tab to cycle)`, whose words change with
-            // the mode, in palette grey; typed text and the paste mark are
-            // drawn in the default colour.
-            empty: &[Placeholder {
-                text: "",
-                style: Style::Palette(8),
-                cut: Cut::Never,
-                suggests: false,
-            }],
-            // (`tests/fixtures/composer/agy-3-pasted.ansi`)
-            pasted: Some(PasteMark {
-                words: "[Pasted text #{n} +{count} lines]",
-                count: LineCount::Lines,
-            }),
-            unmarked_suggestion: false,
-            pickers_measured: false,
-        }),
-        // Typed, never launched: agy 1.5.19 runs an `-i` prompt behind its
-        // folder trust question instead of holding it, so the conversation
-        // starts before the folder is trusted and agy keeps no folder for it
-        // (an empty `workspace_uris`, a hook payload with no `cwd`, and "no
-        // active workspace" in its own prompt), which no answer later puts
-        // back (measured 2026-11-29; agy 1.4.12 held it, 2026-11-01). Typed,
-        // the first input waits on the trust question like every other
-        // question on screen. Its running TUI is also a language server on a
-        // loopback port that takes a message, but only with a token set by
-        // a hidden start flag and a port read from its log: not declared.
-        input: TYPED_ONLY,
-        start: Some(defs::ANTIGRAVITY.launch()),
-        usage: UsageDeclaration {
-            limits: LimitDeclaration {
-                five_hour: Support::Supported(LimitSource::AntigravityUsage),
-                weekly: Support::Supported(LimitSource::AntigravityUsage),
-                scoped: Support::Supported(LimitSource::AntigravityUsage),
-                monthly: absent(
-                    AbsenceKind::NoSuchData,
-                    "The agent has no independent subscription window.",
-                    "The agent exposes its own subscription limits.",
-                ),
-            },
-            tokens: Support::Supported(TokenSource::AntigravityTranscript),
-            cost: absent(
-                AbsenceKind::NoSuchData,
-                "Google publishes no price table for the agent's models.",
-                "A public price table for the agent's models.",
-            ),
-            models: absent(
-                AbsenceKind::NoSuchData,
-                "The transcript does not name the model of a call.",
-                "The agent records the model beside each call's tokens.",
-            ),
-            attribution: Attribution {
-                session: Support::Supported(AttributionFrom::UsageRecord),
-                project: Support::Supported(AttributionFrom::UsageRecord),
-            },
-        },
-        doc_url: "https://antigravity.google/docs/skills/",
-        install_url: "https://antigravity.google/docs/install?tab=cli",
-        updates: ANTIGRAVITY_UPDATES,
-        logo_id: "antigravity",
     },
     AgentAdapter {
         key: AgentId::Hermes,

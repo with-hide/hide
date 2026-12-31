@@ -747,9 +747,9 @@ impl Runtime {
         };
         let provider = record.kind.clone();
         match result {
-            Ok(state_change_seq) => {
+            Ok(run) => {
                 record.phase = SleepPhase::Sleeping;
-                record.ended_seq = Some(state_change_seq);
+                record.ended_run = Some(run);
                 record.since_unix_ms = now;
                 let pending_wake = record.pending_wake.take();
                 // Keys for the sleeping pane are dropped at its node from now.
@@ -1454,6 +1454,7 @@ impl Runtime {
         self.snapshot.ui_state.agent_sleep.annotate(&mut agents);
         for agent in &mut agents {
             self.lay_limit_stop(agent);
+            self.lay_profile(agent);
             crate::agent_state::rederive(agent);
         }
         let Some(session) = self
@@ -1487,6 +1488,7 @@ impl Runtime {
         self.lay_wait_lines(&mut agents);
         for agent in &mut agents {
             self.lay_limit_stop(agent);
+            self.lay_profile(agent);
             crate::agent_state::rederive(agent);
         }
         if agents == self.snapshot.navigator.agents {

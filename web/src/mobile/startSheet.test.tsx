@@ -241,12 +241,12 @@ it("says what is left of the account each agent starts in where the machine list
   };
   await open(catalog(TARGETS));
   await act(async () => applyFrame({ type: "usage", ...usage }));
-  expect(await at(target("c1", "hide", "main", true))).toEqual(["Claude", "Codex", "Grok"]);
-  expect(await at({ ...target("c1", "hide", "main", true), profiles: { claude: "work" } })).toEqual(["Claude Code · work18% left", "Codex60% left", "Grok—"]);
+  expect(await at(target("c1", "hide", "main", true))).toEqual(["Claude", "Codex", "Antigravity"]);
+  expect(await at({ ...target("c1", "hide", "main", true), profiles: { claude: "work" } })).toEqual(["Claude Code · work18% left", "Codex60% left", "Antigravity—"]);
   expect(who().getAttribute("aria-label")).toBe("Claude Code · work");
   // A profile in the agent's default account says that account's figure.
   expect((await at({ ...target("c1", "hide", "main", true), profiles: { claude: "same" } }))[0]).toBe("Claude Code · same90% left");
-  expect(await at({ ...target("rc1", "contong", "main", true, "mini", "mini"), profiles: {} })).toEqual(["Claude Code—", "Codex—", "Grok—"]);
+  expect(await at({ ...target("rc1", "contong", "main", true, "mini", "mini"), profiles: {} })).toEqual(["Claude Code—", "Codex—", "Antigravity—"]);
 });
 
 it("types the model of an agent the computer lists none for, and an empty line is the agent's own", async () => {

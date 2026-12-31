@@ -38,10 +38,10 @@ pub use web::{WebAdapter, web_contract};
 pub enum AgentId {
     ClaudeCode,
     Codex,
+    Antigravity,
     Grok,
     Pi,
     Omp,
-    Antigravity,
     Hermes,
     OpenCode,
     Gjc,

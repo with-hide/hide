@@ -32,9 +32,9 @@ describe("Conductor settings", () => {
     const listed = candidateItems(device([profile("p-gate", "claude-code", "opengateway"), profile("p-work", "claude-code", "work")]));
     expect(listed.named).toBe(true);
     expect(listed.items.filter((item) => item.kind === "claude")).toEqual([
-      { kind: "claude", profile: "default", name: null },
-      { kind: "claude", profile: "p-gate", name: "opengateway" },
-      { kind: "claude", profile: "p-work", name: "work" },
+      { kind: "claude", profile: "default", name: null, badge: null },
+      { kind: "claude", profile: "p-gate", name: "opengateway", badge: "opengateway" },
+      { kind: "claude", profile: "p-work", name: "work", badge: "work" },
     ]);
     // A row kept before profiles is the built-in item; a row of a profile the machine no longer lists is gone.
     expect(candidateProfile({ agent: "claude", purpose: "", model: null, effort: null })).toBe("default");

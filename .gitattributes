@@ -1,9 +1,14 @@
 *.cmd text eol=crlf
-# Pi's and omp's extension's marker hashes its exact bytes, so a CRLF checkout would change
-# them: one source, and two pinned files.
-hide-agent-hooks/src/pi_extension/extension.js text eol=lf
+# The scripts Hide writes for an agent are made from these texts and their marker hashes the
+# exact bytes, so a checkout keeps LF: Pi's and omp's one source, OpenCode's two halves, and the
+# parts put into them. Three files are pinned as written.
+hide-agent-hooks/src/pi_extension/* text eol=lf
+hide-agent-hooks/src/opencode_plugin/* text eol=lf
+hide-agent-hooks/src/plugin/*.js text eol=lf
+hide-agent-hooks/src/global_guard/*.js text eol=lf
 hide-agent-hooks/tests/fixtures/hook-bytes/pi-extension.ts text eol=lf
 hide-agent-hooks/tests/fixtures/hook-bytes/omp-extension.ts text eol=lf
+hide-agent-hooks/tests/fixtures/hook-bytes/gjc-extension.ts text eol=lf
 # The scripts of earlier versions the helper still answers, as they were released.
 hide-agent-hooks/tests/fixtures/kept-open/* text eol=lf
 # Hermes's plugin likewise: its two files, the module's hash pinned in hermes_plugin.rs.

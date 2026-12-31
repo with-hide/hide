@@ -1595,6 +1595,10 @@ pub struct ProfilesSnapshot {
     /// Each agent's default profile where it is not the built-in one, by
     /// agent id.
     pub defaults: BTreeMap<String, String>,
+    /// Whose sign-in each account is, by agent id and then by profile id,
+    /// the built-in one's included; one the machine cannot say is left out.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub who: BTreeMap<String, BTreeMap<String, hide_node_link::profiles::AccountWho>>,
 }
 
 /// Whether the machine's profiles could be read.
@@ -1727,6 +1731,7 @@ impl ProfilesSnapshot {
             version: 0,
             profiles: Vec::new(),
             defaults: BTreeMap::new(),
+            who: BTreeMap::new(),
         }
     }
 
@@ -1769,6 +1774,7 @@ impl ProfilesSnapshot {
                 .iter()
                 .map(|(kind, id)| (kind.clone(), id.0.clone()))
                 .collect(),
+            who: list.who.clone(),
         };
         let places: Vec<hide_kit::ProfileReport> = list
             .profiles
@@ -1848,6 +1854,36 @@ impl ProfilesSnapshot {
             .find(|profile| profile.id == id && profile.runs(kind))
     }
 
+    /// The profile a start of the agent `kind` (any spelling) takes when
+    /// nothing else names one, by id: the operator's default while a start may
+    /// take it, else the built-in one.
+    pub(crate) fn default_of(&self, kind: &str) -> &str {
+        self.defaults
+            .get(runtime_id(kind))
+            .filter(|id| self.startable(kind, id).is_some())
+            .map_or(BUILT_IN_PROFILE, String::as_str)
+    }
+
+    /// Whose sign-in the account of `kind`'s profile `id` is, when its
+    /// machine can say.
+    pub(crate) fn sign_in(
+        &self,
+        kind: &str,
+        id: &str,
+    ) -> Option<&hide_node_link::profiles::AccountWho> {
+        self.who.get(runtime_id(kind))?.get(id)
+    }
+
+    /// Whether `kind`'s profiles `one` and `other` are signed in as the same
+    /// one, so a limit one of them met is the other's too.
+    pub(crate) fn one_sign_in(&self, kind: &str, one: &str, other: &str) -> bool {
+        let first = |id: &str| {
+            let who = self.sign_in(kind, id)?;
+            Some(who.same_as.clone().unwrap_or_else(|| id.to_owned()))
+        };
+        first(one).is_some_and(|one| Some(one) == first(other))
+    }
+
     /// The profiles of the agent `kind` (any spelling) a new start may take
     /// in the account `key`, the agent's default on this machine first, then
     /// the list's order: what a session found in that account resumes with,
@@ -1873,6 +1909,9 @@ impl ProfilesSnapshot {
         found
     }
 }
+
+/// The id of every agent's built-in profile (`ProfileId::default_profile`).
+pub(crate) const BUILT_IN_PROFILE: &str = "default";
 
 /// The id of the agent whose runtime `kind` (any spelling) speaks, `kind`
 /// itself where this machine knows none.
@@ -2587,6 +2626,11 @@ pub struct OpenAskSnapshot {
     /// on one recorded before Hide kept it, whose line shows `text`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
+    /// When the later answer that asks it again in `quote` was written, which
+    /// is where the thread goes for it; absent while that is the answer it
+    /// was first asked in, at `at_unix_ms`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quoted_at_unix_ms: Option<u64>,
     /// Whether only a person can settle it (a sign-in, an approval, a
     /// permission, information to type in), so no surface offers to leave it
     /// to the agent; absent on one recorded before Hide kept it.
@@ -8880,7 +8924,7 @@ pub struct PullRequestWork {
     pub review_requests: Vec<ReviewRequest>,
     pub asked_of_me: ReviewAsk,
     /// The checks of an open pull request that failed, by name, and how many
-    /// are still running: the second line's `✗ <name>` and `CI · N`.
+    /// are still running: the second line's failed check and `CI · N`.
     pub failed_checks: Vec<PrFailedCheck>,
     pub pending_checks: u32,
     /// The open head's complete GitHub rollup; absent when it was not read.

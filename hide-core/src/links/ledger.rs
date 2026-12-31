@@ -640,6 +640,11 @@ pub struct MissedWork {
     /// lights it in the message. None on a line recorded before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
+    /// When the later answer that asks it in `quote` was written; none while
+    /// that is the answer of `at_unix_ms`. Core only: the row carries it
+    /// (`OpenAskSnapshot`).
+    #[serde(skip)]
+    pub quoted_at_unix_ms: Option<u64>,
     /// For an open question a turn listed again as it closed the line before
     /// it: the line it was first asked in. A question answered and asked
     /// again in a later turn is a new one. Core only.

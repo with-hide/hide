@@ -5875,6 +5875,12 @@ impl Runtime {
                         })
                         .collect(),
                     efforts: known.efforts,
+                    who: agent
+                        .profiles
+                        .as_ref()
+                        .is_some_and(|profiles| !profiles.is_empty())
+                        .then(|| self.built_in_who(self.node.as_str(), id.definition_id()))
+                        .flatten(),
                     profiles: agent.profiles.map(|profiles| {
                         profiles
                             .into_iter()
@@ -8114,7 +8120,7 @@ mod tests {
             };
             assert_eq!(
                 names(runtime),
-                ["claude", "codex", "grok", "pi", "omp", "agy"]
+                ["claude", "codex", "agy", "grok", "pi", "omp"]
             );
             // The look the read ordered found its program.
             runtime.desk_report(Report::Availability(vec![(
@@ -8125,7 +8131,7 @@ mod tests {
             let listed = bar(runtime);
             assert_eq!(
                 names(runtime),
-                ["claude", "codex", "grok", "pi", "omp", "agy", "echo"]
+                ["claude", "codex", "agy", "grok", "pi", "omp", "echo"]
             );
             assert_eq!(
                 listed.last().unwrap(),
@@ -9909,10 +9915,10 @@ mod tests {
                 // A sign-in Hide AI checked releases that account's holds.
                 ("claude", "Claude Code", Some(true)),
                 ("codex", "Codex", Some(true)),
-                ("pi", "Pi", None),
-                ("omp", "omp", None),
                 // Hide AI reading it signed out is not its refusal.
                 ("agy", "Antigravity", None),
+                ("pi", "Pi", None),
+                ("omp", "omp", None),
                 // Those a built-in definition file adds, their programs in
                 // place: after the catalog's.
                 ("gjc", "Gajae-Code", None),

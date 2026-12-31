@@ -22,7 +22,7 @@ The stages a reply attaches go in its `input` as `stages`, at most eight and eac
 Pacing keeps every hop inside its cap without a new limit:
 
 - A chunk frame is at most 16,128 bytes of JSON (12,000 bytes as 16,000 of base64 and 128 for the rest), under the 16 KiB phone message hided reads (`phone::MAX_FRAME`), and so one envelope.
-- The phone keeps at most four upload frames (`WINDOW`) out that hided has not answered, of every kind and whichever file they name, half the eight frames hided takes from one phone before it reads them (`relay::INBOUND_QUEUE`), so a ping, a request and the phone's `ack`s, sent one for a burst ([Who paces what](routing.md#who-paces-what)), fit beside them (with a dictation's two frames beside an upload they may not); a cancel waits for a place like any other frame, and the next file begins only once there is one, so a cancel never opens a second window beside the frames still out.
+- At most four frames of files and dictated sound together are out that hided has not read, among all this phone sends ([What a phone has out](routing.md#what-a-phone-has-out)); a cancel waits for a place like any other frame, and the next file begins only once there is one, so a cancel never opens a second window beside the frames still out.
 - Four frames are about 64 KiB in the phone's socket, far under the 1 MiB the phone's relay socket buffers before it refuses a send (`send_limit`, `web/src/mobile/relaySocket.ts`).
 - Every chunk is charged to the room's 1 GiB a day as any frame is; when it is spent the relay closes the phone with `daily_limit`, the phone marks every file not yet in as failed with one line that says the day's budget is used up, and it does not retry.
 
@@ -47,7 +47,7 @@ A phone sends them only to a computer whose `hello` carries `dictation: true`, s
 | `voice_cancel` | `session` | none |
 
 `voice_phrase {session, index, text, start_ms, end_ms}` comes after each pause, and a failure on the way ends the session with `voice_error`.
-The phone keeps at most two `voice_audio` frames (`WINDOW`) unanswered, beside an upload's four still under the eight hided takes from one phone; what a stalled link held goes on joined into full frames.
+A `voice_audio` frame takes one of the four places files and sound share, before a file's ([What a phone has out](routing.md#what-a-phone-has-out)); what a stalled link held goes on joined into full frames.
 Speech is about 32 KB a second, 43 KB as sent, so an hour of it takes about 150 MB of the room's 1 GiB a day.
 
 ## Encrypted frames and messages

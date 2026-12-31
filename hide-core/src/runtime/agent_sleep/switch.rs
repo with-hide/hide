@@ -228,7 +228,7 @@ impl Runtime {
             return Some(crate::model::LimitStopSnapshot {
                 moving: Some(crate::model::AccountMoveSnapshot {
                     agent: switch.other_agent(),
-                    to: switch.named.clone(),
+                    to: self.moves_to(agent, switch.other_agent(), switch.named.clone()),
                 }),
                 ..Default::default()
             });
@@ -239,7 +239,7 @@ impl Runtime {
                 let code = switch.ended.as_ref()?.as_ref().err()?;
                 Some(crate::model::AgentSwitchFailedSnapshot {
                     agent: switch.other_agent(),
-                    to: switch.named.clone(),
+                    to: self.moves_to(agent, switch.other_agent(), switch.named.clone()),
                     code: code.clone(),
                 })
             });
@@ -279,11 +279,30 @@ impl Runtime {
             moving: None,
             spent: false,
         };
-        stop.moving = self
-            .next_account(agent, &stop)
-            .map(|(_, to)| crate::model::AccountMoveSnapshot { agent: None, to });
+        stop.moving =
+            self.next_account(agent, &stop)
+                .map(|(_, to)| crate::model::AccountMoveSnapshot {
+                    agent: None,
+                    to: self.moves_to(agent, None, to),
+                });
         stop.spent = stop.moving.is_none() && self.accounts_spent(agent);
         Some(stop)
+    }
+
+    /// What a move of `agent` calls where it goes: `to`, the name of a profile,
+    /// or whose sign-in the built-in account of its own agent is, where its
+    /// machine can say.
+    fn moves_to(
+        &self,
+        agent: &crate::model::SidebarAgentSnapshot,
+        other_agent: Option<String>,
+        to: Option<String>,
+    ) -> Option<String> {
+        to.or_else(|| {
+            let machine = crate::address::pane_device(&agent.pane_id).unwrap_or(self.node.as_str());
+            self.built_in_who(machine, &agent.agent_kind)
+                .filter(|_| other_agent.is_none())
+        })
     }
 
     /// The profiles of `agent`'s agent on its machine, the built-in default
@@ -297,28 +316,37 @@ impl Runtime {
         hide_agent_adapter::AccountKey,
     ) {
         let machine = crate::address::pane_device(&agent.pane_id).unwrap_or(self.node.as_str());
+        let profiles = self.listed_accounts(machine, &agent.agent_kind);
         let account = self.pane_account(
             &agent.pane_id,
             &agent.agent_kind,
             agent.started_name.as_deref(),
             agent.session_id.as_deref(),
         );
-        let kind = hide_agent_adapter::adapter(&agent.agent_kind).map(|adapter| adapter.id);
+        (profiles, account)
+    }
+
+    /// The profiles of the agent `kind` on `machine`, the built-in default
+    /// first and the rest in the machine's order, each with its account.
+    pub(super) fn listed_accounts(
+        &self,
+        machine: &str,
+        kind: &str,
+    ) -> Vec<(String, Option<hide_agent_adapter::AccountKey>)> {
+        let kind = hide_agent_adapter::adapter(kind).map(|adapter| adapter.id);
         let builtin = (
             ProfileId::default_profile().0,
             Some(hide_agent_adapter::AccountKey::Default),
         );
-        let listed = self.machine_profiles(machine);
-        let profiles = std::iter::once(builtin)
+        std::iter::once(builtin)
             .chain(
-                listed
+                self.machine_profiles(machine)
                     .iter()
                     .flat_map(|listed| &listed.profiles)
                     .filter(|profile| Some(profile.kind.as_str()) == kind)
                     .map(|profile| (profile.id.clone(), profile.account_key.clone())),
             )
-            .collect();
-        (profiles, account)
+            .collect()
     }
 
     /// Moves registration `id` to the profile `name` of its agent for the
@@ -669,6 +697,7 @@ impl Runtime {
         let told_on_row = switch.began.is_some();
         switch.ended = Some(ended.map_err(str::to_owned));
         if told_on_row && ended.is_ok() {
+            self.note_feature_used(crate::product_analytics::Feature::LimitContinue);
             let hand_over = self
                 .agent_switches
                 .remove(pane)

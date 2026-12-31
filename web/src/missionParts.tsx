@@ -9,7 +9,7 @@ import { MissionPrMark } from "./components/mission-pr";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
-import { itemNames, launchSession, missionNumber, nodeSpans, nodeWorkWords, runWords, shortCommit, workerAsleep, type ItemNames, type NodeLook, type NodeResult, type RunProfile } from "./missions";
+import { itemNames, launchSession, missionNumber, nodeSpans, nodeWorkWords, rowProfile, runWords, shortCommit, workerAsleep, type ItemNames, type NodeLook, type NodeResult, type RunProfile } from "./missions";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { machineName, windowDeviceId } from "./screenMachine";
 import type { Mission, MissionNode, MissionWorker } from "./snapshot";
@@ -124,7 +124,7 @@ export function useItemNames(machine: string | null | undefined, agent: string |
   const ai = useShellStore((s) => s.rest?.status?.background_ai);
   const id = profile?.id ?? null;
   const name = profile?.name ?? null;
-  return useMemo(() => itemNames(devices, ai, machine, agent, { id, name }, t("agentProfiles.itemGone")), [devices, ai, machine, agent, id, name, t]);
+  return useMemo(() => itemNames(devices, ai, machine, agent, { id, name }, { gone: t("agentProfiles.itemGone"), builtIn: t("agentProfiles.builtIn") }), [devices, ai, machine, agent, id, name, t]);
 }
 
 /** A planned worker's words as its item reads: its profile's name and its model's shown name. */
@@ -142,7 +142,9 @@ export function useRunWords(mission: Mission, paneId: string | null | undefined,
   const { t } = useInterfaceTranslation();
   const session = useShellStore((s) => launchSession(s.rest, mission, paneId, machine));
   const runs = useShellStore((s) => (paneId ? agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(paneId)?.profile ?? null : null));
-  const ran = useItemNames(machine ?? mission.device_id, agent, runs ? { name: runs } : null);
+  const place = machine ?? mission.device_id;
+  const device = useShellStore((s) => s.rest?.navigator?.devices?.find((row) => row.id === place));
+  const ran = useItemNames(place, agent, rowProfile(device, agent, runs));
   const planned = useItemNames(mission.device_id, plan?.agent, plan?.profile ? { id: plan.profile } : null);
   // Neither value is no proof of a launch, so a profile alone does not make one speak.
   const proven = session && (session.launch_model || session.launch_effort);

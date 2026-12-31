@@ -745,7 +745,7 @@ mod tests {
                 10,
                 json!({
                     "open_asks": {"session": {"device_id": "d", "agent": "claude", "session_id": "s"},
-                        "items": [{"id": "q1", "text": "배포할까요?", "at_unix_ms": 5, "quote": "배포해도 될까요?"},
+                        "items": [{"id": "q1", "text": "배포할까요?", "at_unix_ms": 5, "quote": "배포해도 될까요?", "quoted_at_unix_ms": 8},
                                   {"id": "q2", "text": "키를 바꿀까요?", "at_unix_ms": 6}]},
                     "direct_child_counts": {"error": 0, "approval": 0, "question": 0, "working": 2, "done": 1},
                 }),
@@ -755,7 +755,7 @@ mod tests {
         let asking = serde_json::to_value(top(&projection, "working", "asking")).unwrap();
         assert_eq!(
             asking["open_asks"],
-            json!([{"id": "q1", "text": "배포할까요?", "at_unix_ms": 5, "quote": "배포해도 될까요?"},
+            json!([{"id": "q1", "text": "배포할까요?", "at_unix_ms": 5, "quote": "배포해도 될까요?", "quoted_at_unix_ms": 8},
                    {"id": "q2", "text": "키를 바꿀까요?", "at_unix_ms": 6}])
         );
         assert_eq!(asking["children_working"], json!(2));

@@ -85,13 +85,13 @@ it("draws a mission the store holds with the nodes' own cells, the same words, a
   }
 });
 
-it("edges a chip in the warning colour and says `! Needs you` while the operator's turn waits, keeping the progress", async () => {
+it("edges a chip in the warning colour and says `Needs you` while the operator's turn waits, keeping the progress", async () => {
   const carried: DeskMission = { id: "mission-1", title: "Desk", status: "running", done: 1, total: 2, turn: "decision", delay: null, delay_until_unix_ms: null };
   const drawn = await chip(<DeskMissionChip mission={carried} onOpen={() => {}} />);
-  expect([drawn?.textContent, drawn?.className.includes("border-warning"), drawn?.dataset.missionChipTurn]).toEqual(["M1Desk1/2! Needs you", true, "decision"]);
+  expect([drawn?.textContent, drawn?.className.includes("border-warning"), drawn?.dataset.missionChipTurn]).toEqual(["M1Desk1/2Needs you", true, "decision"]);
 });
 
-it("keeps orange and `!` for the operator's work only: a node raised to the Conductor and an answered decision draw grey (B1, B3)", async () => {
+it("keeps orange for the operator's work only: a node raised to the Conductor and an answered decision draw grey (B1, B3)", async () => {
   const saved = useShellStore.getState();
   const raise = (to: "operator" | "conductor") => node("b", { status: "working", attention: { reason: "worker_ended", pr: null, to, since_unix_ms: 1, choices: ["leave", "drop"], unmet_nodes: 0 } });
   const question = { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: 1 };
@@ -109,7 +109,7 @@ it("keeps orange and `!` for the operator's work only: a node raised to the Cond
       expect(drawn?.querySelector("[data-progress-cells]")?.getAttribute("data-progress-cells"), name).toBe(cells);
       expect(drawn?.dataset.missionChipTurn, name).toBe(turn);
       expect(drawn?.className.includes("border-warning"), name).toBe(turn !== undefined);
-      expect(drawn?.textContent?.includes("!"), name).toBe(turn !== undefined);
+      expect(drawn?.dataset.missionChipTone === "hold", name).toBe(turn !== undefined);
       if (cells.includes("conductor")) expect(drawn?.querySelector("[data-progress-cells]")?.innerHTML, name).toContain("bg-mission-waiting");
     }
   } finally {

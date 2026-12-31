@@ -29,7 +29,7 @@ async function capture(app: ElectronApplication, page: Page, name: string): Prom
 async function addProfile(page: Page, name: string, account: string): Promise<void> {
   await page.locator("[data-open-settings]").click();
   await page.locator('[data-settings-tab="agents"]').click();
-  await page.locator('[data-inline-profiles="claude-code"] [data-profile-add]').click({ timeout: 60_000 });
+  await page.locator('[data-profile-add="claude-code"]').click({ timeout: 60_000 });
   await page.locator("[data-account-add-way='form']").click();
   await page.locator("#profile-add-name").fill(name);
   await page.locator("#profile-add-account").fill(account);

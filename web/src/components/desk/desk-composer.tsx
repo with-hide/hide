@@ -785,16 +785,18 @@ export function DeskAgentBar({ agents, unable: given, selection, choice, usage =
   // A profile the machine no longer lists keeps its place as a missing one, never a guessed name (D-12); before the
   // machine's list is read nothing is named yet.
   const chosenListed = chosenProfile === null ? undefined : agent?.profiles?.find((one) => one.id === chosenProfile);
-  const chosenName = chosenProfile === null ? null : agent?.profiles === undefined ? "…" : (chosenListed?.name ?? t("agentProfiles.itemGone"));
+  const chosenName = chosenProfile === null ? (agent?.who ?? null) : agent?.profiles === undefined ? "…" : (chosenListed?.name ?? t("agentProfiles.itemGone"));
+  // The built-in account wears no letter, as its line in the menu does.
+  const chosenBadge = chosenProfile === null ? null : chosenName;
   // The chosen profile a bot cannot take says why beside the bar, as its line does (mission-132), and so does one
   // whose agent refused it for its sign-in, which stays pickable.
   const chosenRefused = chosenProfile === null || agent?.profiles === undefined ? null : !chosenListed ? "gone" : (chosenListed.refused ?? (chosenListed.login_blocked ? "signed_out" : null));
-  const label = (one: DeskAgent, name: string | null) => <AgentItemLabel kind={one.id} label={one.label} profile={name} className="truncate" />;
+  const label = (one: DeskAgent) => <AgentItemLabel kind={one.id} label={one.label} profile={chosenName} badge={chosenBadge} className="truncate" />;
   const fixedOnly = fixed && agent && lines.length === 1;
   if (size === "phone") {
     return (
       <PhoneAgentBar
-        agent={agent} chosenName={chosenName} chosenKey={agent ? deskLineKey(agent.id, chosenProfile) : null} lines={lines} listed={listed} showLeft={showLeft} unable={fixed ? [] : unable}
+        agent={agent} chosenName={chosenName} chosenBadge={chosenBadge} chosenKey={agent ? deskLineKey(agent.id, chosenProfile) : null} lines={lines} listed={listed} showLeft={showLeft} unable={fixed ? [] : unable}
         pick={pick} model={model} effort={effort} fixedHint={fixedOnly ? (fixedHint ?? t("desk.panel.agentFixed")) : null} still={still} open={open !== null}
         word={chosenRefused ? <span className="min-w-0 truncate text-caption text-warning" data-desk-agent-bar-refused={chosenRefused}>{t(PROFILE_REFUSED[chosenRefused].word)}</span> : chosenWord && chosenWord !== "signed_in" && (chosenProfile === null || agent?.state !== "ready") ? <AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /> : null}
         onAgent={onAgent} onModel={onModel} onEffort={onEffort}
@@ -804,7 +806,7 @@ export function DeskAgentBar({ agents, unable: given, selection, choice, usage =
   if (still !== null) {
     return (
       <div className="flex min-w-0 items-center justify-end gap-xxs" data-desk-agent-bar="still">
-        {agent ? <BarValue name={t("desk.bar.agent")} hint={still} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : null}
+        {agent ? <BarValue name={t("desk.bar.agent")} hint={still} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent)}</BarValue> : null}
         {model?.label ? <BarValue name={t("desk.bar.model")} hint={still} data-desk-bar="model" data-desk-bar-fixed="true">{model.label}</BarValue> : null}
         {effort?.label ? <BarValue name={t("desk.bar.effort")} hint={still} data-desk-bar="effort" data-desk-bar-fixed="true">{effort.label}</BarValue> : null}
       </div>
@@ -817,8 +819,8 @@ export function DeskAgentBar({ agents, unable: given, selection, choice, usage =
           <span className="mr-auto min-w-0 truncate text-micro text-warning" data-desk-agent-bar-refused={chosenRefused}>{t(PROFILE_REFUSED[chosenRefused].word)}</span>
         </Hint>
       ) : chosenWord && chosenWord !== "signed_in" && (chosenProfile === null || agent?.state !== "ready") ? <span className="mr-auto min-w-0 truncate"><AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /></span> : null}
-      {fixedOnly ? <BarValue name={t("desk.bar.agent")} hint={(fixedHint ?? t("desk.panel.agentFixed"))} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : (
-      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${(fixedHint ?? t("desk.panel.agentFixed"))}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent" || pick} picker data-desk-bar="agent" {...(pick ? { "data-desk-bar-pick": "true" } : {})} data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
+      {fixedOnly ? <BarValue name={t("desk.bar.agent")} hint={(fixedHint ?? t("desk.panel.agentFixed"))} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent)}</BarValue> : (
+      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${(fixedHint ?? t("desk.panel.agentFixed"))}` : ""}` : undefined} value={agent ? label(agent) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent" || pick} picker data-desk-bar="agent" {...(pick ? { "data-desk-bar-pick": "true" } : {})} data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
         <DropdownMenuRadioGroup
           value={agent ? deskLineKey(agent.id, chosenProfile) : undefined}
           onValueChange={(value) => {
@@ -833,7 +835,7 @@ export function DeskAgentBar({ agents, unable: given, selection, choice, usage =
             const word = deskAgentWord(one);
             const item = (
               <DropdownMenuRadioItem key={key} value={key} disabled={!pickable} indicator="check" trailing={showLeft ? itemLeftWord(t, line.left) : undefined} data-desk-agent={one.id} data-desk-agent-line={key} data-desk-agent-line-left={showLeft ? String(line.left ?? "") : undefined} data-desk-agent-line-refused={line.refused ?? undefined} data-desk-agent-state={one.state} data-desk-agent-word={word ?? "none"}>
-                <AgentItemLabel kind={one.id} label={PROVIDER_KINDS.includes(one.id as ProviderKind) ? agentItemName(one.id as ProviderKind, showLeft) : one.label} profile={line.name} className="truncate" />
+                <AgentItemLabel kind={one.id} label={PROVIDER_KINDS.includes(one.id as ProviderKind) ? agentItemName(one.id as ProviderKind, showLeft) : one.label} profile={line.name} badge={line.badge} className="truncate" />
               </DropdownMenuRadioItem>
             );
             const hint = line.refused ? PROFILE_REFUSED[line.refused].hint : word ? UNPICKABLE_HINT[word] : undefined;
@@ -875,9 +877,10 @@ const slotHint = (name: string, slot: ShownChoice) => (slot.label === null ? nam
  * efforts, each a finger's height. A press applies at once and the sheet stays, as the start sheet's page does; why a line cannot be
  * picked is said under it, since a finger has no rest to read a hint by. With `still` the chip only says them, with why in its name.
  */
-function PhoneAgentBar({ agent, chosenName, chosenKey, lines, listed, showLeft, unable, pick, model, effort, fixedHint, still, open, word, onAgent, onModel, onEffort }: {
+function PhoneAgentBar({ agent, chosenName, chosenBadge, chosenKey, lines, listed, showLeft, unable, pick, model, effort, fixedHint, still, open, word, onAgent, onModel, onEffort }: {
   agent: DeskAgent | null;
   chosenName: string | null;
+  chosenBadge: string | null;
   chosenKey: string | null;
   lines: ReturnType<typeof deskAgentLines>["lines"];
   listed: readonly DeskAgent[];
@@ -911,14 +914,14 @@ function PhoneAgentBar({ agent, chosenName, chosenKey, lines, listed, showLeft, 
     <span className="flex min-w-0 items-center justify-end gap-xs" data-desk-agent-bar={still !== null ? "still" : "true"}>
       {word}
       <AgentChip
-        kind={agent?.id ?? null} profile={chosenName} model={chipModel} effort={chipEffort} label={spoken} sheet onOpen={still === null ? () => setOpened(true) : undefined}
+        kind={agent?.id ?? null} profile={chosenBadge} model={chipModel} effort={chipEffort} label={spoken} sheet onOpen={still === null ? () => setOpened(true) : undefined}
         data-desk-bar="agent" data-desk-bar-pick={pick ? "true" : undefined} data-desk-bar-fixed={still !== null ? "true" : undefined} data-desk-bar-item={chosenKey ?? ""}
       />
       {still === null ? (
         <Sheet open={opened} onOpenChange={setOpened}>
           <SheetContent side="bottom" className="gap-md" data-desk-agent-sheet="" {...(fixedHint ? {} : { "aria-describedby": undefined })}>
             <SheetHeader>
-              <SheetTitle className="flex min-w-0 items-center gap-sm">{agent ? <AgentItemLabel kind={agent.id} label={agent.label} profile={chosenName} className="truncate" /> : t("desk.bar.agent")}</SheetTitle>
+              <SheetTitle className="flex min-w-0 items-center gap-sm">{agent ? <AgentItemLabel kind={agent.id} label={agent.label} profile={chosenName} badge={chosenBadge} className="truncate" /> : t("desk.bar.agent")}</SheetTitle>
               {fixedHint ? <SheetDescription className="text-muted-foreground">{fixedHint}</SheetDescription> : null}
             </SheetHeader>
             <div className="-mx-xl flex min-h-0 flex-col gap-md overflow-y-auto overscroll-contain px-xl">
@@ -937,7 +940,7 @@ function PhoneAgentBar({ agent, chosenName, chosenKey, lines, listed, showLeft, 
                         after={showLeft ? <span className="text-body text-muted-foreground">{itemLeftWord(t, line.left)}</span> : null} under={why ? t(why) : null}
                         data-desk-agent={one.id} data-desk-agent-line={key} data-desk-agent-line-refused={line.refused ?? undefined} data-desk-agent-state={one.state}
                       >
-                        <span className="flex min-w-0 items-center gap-xs"><AgentItemLabel kind={one.id} label={agentLabel(one)} profile={line.name} className="truncate" /></span>
+                        <span className="flex min-w-0 items-center gap-xs"><AgentItemLabel kind={one.id} label={agentLabel(one)} profile={line.name} badge={line.badge} className="truncate" /></span>
                       </ChoiceRow>
                     );
                   })}

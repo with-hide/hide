@@ -6,7 +6,8 @@ import { attachPicked } from "./pickFiles";
 import { attachedOf } from "../deskComposer";
 import { lineFiles } from "../deskComposer";
 import { phoneLines } from "./messages";
-import { MAX_FRAME_BYTES, type ConversationMessage, type PhoneMessage } from "./protocol";
+import { MAX_FRAME_BYTES, type ConversationMessage, type PhoneMessage, type ServerFrame } from "./protocol";
+import { Outgoing } from "./outgoing";
 import { patch, usePhone } from "./store";
 import {
   BATCH_BYTES,
@@ -17,7 +18,7 @@ import {
   bindUploads,
   boxNotices,
   fileName,
-  onAttachAck,
+  onAttachAck as uploadAnswered,
   filesTaken,
   removeFile,
   replyFiles,
@@ -26,20 +27,28 @@ import {
   retryFile,
   reuploadFiles,
   uploadsConnected,
+  uploadsGoOn,
   uploadsLost,
 } from "./uploads";
 
 let sent: PhoneMessage[] = [];
+/** The places of this phone's socket (`outgoing.ts`), which the uploads fill four of. */
+let places: Outgoing;
+const connect = () => { places = new Outgoing((text) => sent.push(JSON.parse(text) as PhoneMessage), () => undefined, uploadsGoOn); };
+/** The computer's answer to the oldest upload frame out, as `connection.ts` takes it. */
+const onAttachAck = (frame: Parameters<typeof uploadAnswered>[0]) => {
+  uploadAnswered(frame);
+  // A file that is in was answered frame by frame before that.
+  if (frame.done) for (const one of ofType("attach_chunk").filter(({ stage }) => stage === frame.stage)) places.heard({ type: "attach_ack", stage: one.stage, seq: one.seq } as ServerFrame);
+  places.heard({ type: "attach_ack", ...frame } as ServerFrame);
+};
 
 beforeEach(() => {
   sent = [];
   resetUploads();
   patch({ connected: true, files: [], fileNotices: {}, detail: null });
-  bindUploads((message) => {
-    if (!usePhone.getState().connected) return false;
-    sent.push(message);
-    return true;
-  });
+  connect();
+  bindUploads((message) => usePhone.getState().connected && places.bulk(message));
 });
 
 afterEach(() => resetUploads());
@@ -182,7 +191,8 @@ it("fails only the file the computer refused; pressing it uploads it again under
   const failing = attach("a.log", 2);
   const fine = attach("b.log", 2);
   const refused = ofType("attach_begin")[0]!.stage;
-  onAttachAck({ stage: refused, failed: "staging_full" });
+  // The frames of it already on their way are refused after it.
+  for (const failed of ["staging_full", "unknown_stage", "unknown_stage"]) onAttachAck({ stage: refused, failed });
   expect(state(failing)).toMatchObject({ state: "failed", reason: "staging_full" });
   const next = ofType("attach_begin")[1]!;
   onAttachAck({ stage: next.stage, done: true });
@@ -200,12 +210,13 @@ it("uploads every unsent file again under new stages once a lost connection is b
   const done = attach("a.log", 2);
   const first = ofType("attach_begin")[0]!.stage;
   onAttachAck({ stage: first, done: true });
-  attach("b.log", CHUNK * 2);
+  attach("b.log", CHUNK * 4);
   patch({ connected: false });
   uploadsLost(null);
   expect(usePhone.getState().files.map((file) => [file.state, file.sent])).toEqual([["uploading", 0], ["uploading", 0]]);
   sent = [];
   patch({ connected: true });
+  connect();
   uploadsConnected();
   const restarted = ofType("attach_begin")[0]!;
   expect(restarted.name).toBe("a.log");
@@ -217,7 +228,7 @@ it("uploads every unsent file again under new stages once a lost connection is b
   expect(ofType("attach_chunk").every((chunk) => chunk.stage !== first)).toBe(true);
   const half = ofType("attach_begin")[1]!;
   expect(half.name).toBe("b.log");
-  expect(ofType("attach_chunk").map((chunk) => [chunk.stage, chunk.seq])).toEqual([[half.stage, 0], [half.stage, 1]]);
+  expect(ofType("attach_chunk").map((chunk) => [chunk.stage, chunk.seq])).toEqual([[half.stage, 0], [half.stage, 1], [half.stage, 2]]);
 });
 
 it("asks about a file whose last answer was lost before it sends any byte of it again", () => {
@@ -228,6 +239,7 @@ it("asks about a file whose last answer was lost before it sends any byte of it 
   uploadsLost(null);
   sent = [];
   patch({ connected: true });
+  connect();
   uploadsConnected();
   expect(sent).toEqual([{ type: "attach_begin", stage: first, name: "a.log", size: CHUNK }]);
   onAttachAck({ stage: first, done: true });
@@ -268,6 +280,7 @@ function cutLink(): string[] {
   uploadsLost(null);
   sent = [];
   patch({ connected: true });
+  connect();
   uploadsConnected();
   return ofType("attach_begin").map(({ name }) => name);
 }
@@ -286,6 +299,7 @@ it("says how many files are in while the others go up again after a lost link, o
   expect(lines()).toEqual([]);
   sent = [];
   patch({ connected: true });
+  connect();
   uploadsConnected();
   expect(lines()).toEqual([{ kind: "again", in: 1, of: 3 }]);
   answerFront("done");

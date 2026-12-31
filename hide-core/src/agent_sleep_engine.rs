@@ -116,9 +116,9 @@ pub(crate) fn end_agent(
     end_agent_by(engine, node, pane_id, kind, EndFor::Rest)
 }
 
-/// Ends the agent in `pane_id` and returns the state change sequence the engine
-/// reported for it just before, which is how a later listing of the same
-/// agent is told from a new one.
+/// Ends the agent in `pane_id` and returns which run of an agent it ended, as
+/// the engine names it (`AgentState::run`), which is how a later listing of
+/// the same agent is told from a new one.
 ///
 /// It reads the agent again first, because the decision was made on a list
 /// up to a second old and a parent's prompt may have set it working since.
@@ -197,7 +197,7 @@ pub(crate) fn end_agent_by(
     }
     if let Some(quit) = Quit::of(kind) {
         match quit.run(engine, pane_id, shell)? {
-            Quitting::Quit => return Ok(state.state_change_seq),
+            Quitting::Quit => return Ok(state.run),
             Quitting::Unanswered { reason, presses } => {
                 crate::diagnostic!(serde_json::json!({
                     "component": "agent_sleep",
@@ -243,7 +243,7 @@ pub(crate) fn end_agent_by(
         }));
     }
     if shell_takes_terminal_within(engine, pane_id, shell, END_TIMEOUT)? {
-        return Ok(state.state_change_seq);
+        return Ok(state.run);
     }
     Err(EndError::Failed(format!(
         "the agent did not hand the terminal back to its shell within {} s",
@@ -1081,13 +1081,13 @@ mod tests {
     type Fake = Arc<FakeEngine<'static>>;
 
     /// The pane's Claude agent, as the check before its end reads it.
-    fn agent_info(status: &str, seq: u64) -> Reply {
-        agent_of("claude", status, seq)
+    fn agent_info(status: &str, run: u64) -> Reply {
+        agent_of("claude", status, run)
     }
 
-    fn agent_of(kind: &str, status: &str, seq: u64) -> Reply {
+    fn agent_of(kind: &str, status: &str, run: u64) -> Reply {
         reply(crate::engine::fake::agent_state(&json!({
-            "agent": kind, "agent_status": status, "state_change_seq": seq
+            "agent": kind, "agent_status": status, "run": run
         })))
     }
 

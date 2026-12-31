@@ -71,7 +71,7 @@
   Both setup files are removed on success or failure.
   Journey observations (`pane read` and registration `agent list`) use the controller's claimed capability from the host, bounded by the same process owner, without typing an input turn into its pane.
   Repeated reads therefore consume none of the controller's 512 command-file budget; mutations still use that bounded command path, and a read failure retains its cause instead of becoming a registration timeout.
-  Desktop fixture homes use a short `/tmp` root on Unix, so the default state folder below HOME, as well as an explicit state folder, leaves room for the holder socket within the OS path limit.
+  Every web and desktop fixture root comes from `shortFixtureRoot` (`web/e2e/platform-fixture.ts`), directly under `/tmp` on Unix, so the default state folder below HOME, as well as an explicit state folder, leaves room for a pane holder's and a bot room's socket within the OS path limit; under macOS's own temporary folder a bot room's was one byte too long and no bot started (with-hide/hide#4592).
   The panes and `hided` use `fixturePath`: the shim directory followed by system-tool directories, including `/usr/sbin` for `lsof` on Unix and native Windows and Git directories on Windows.
   `fixtureExecutable` supplies native `.exe` names and `fixtureToolPath` uses the native path delimiter while refusing missing or non-absolute Windows system-root or program-files values.
   On disposable Windows CI runners, the web and desktop e2e jobs share `.github/actions/windows-fixture-path`, which prepends `%HIDE_E2E_ROOT%\bin` to the user's registry `Path` as `REG_EXPAND_SZ`, preserving its other entries.

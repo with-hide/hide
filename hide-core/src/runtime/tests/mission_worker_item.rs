@@ -71,6 +71,7 @@ fn work_listed(runtime: &mut Runtime) {
             account_variables: Vec::new(),
         }],
         defaults: Default::default(),
+        who: Default::default(),
     });
     runtime.kit_states.insert(node, kit);
 }
@@ -539,6 +540,110 @@ fn a_nodes_worker_planned_on_the_default_does_not_take_its_conductors_profile() 
         .spawn_mission(node_worker(&mission, None), |_| {})
         .expect("the planned default starts");
     assert_eq!(node_started_profile(&spawner, &mission), None);
+}
+
+/// Codex's default account, or `work`'s, is at its five-hour limit, and Codex
+/// may go on in another by itself.
+fn at_its_limit(runtime: &mut Runtime, account: &str) {
+    use crate::usage::model::*;
+    let on = json!({"op": "enable", "agent": "codex", "enabled": true});
+    assert!(runtime.set_auto_switch(serde_json::from_value(on).unwrap()));
+    let limits = |of: &str| Cell::Reading {
+        value: LimitReading {
+            windows: vec![WindowReading {
+                kind: WindowKind::FiveHour,
+                scope: Scope::All,
+                outcome: WindowOutcome::Open {
+                    used_percent: if of == account { 100.0 } else { 20.0 },
+                    resets_at_s: unix_milliseconds() / 1000 + 3_600,
+                },
+            }],
+        },
+        freshness: Freshness::Fresh,
+        observed_at_ms: 0,
+    };
+    runtime.ingest_usage(vec![AgentUsage {
+        agent: "codex".to_owned(),
+        limits: limits("default"),
+        consumption: Cell::Unsupported,
+        profiles: vec![ProfileUsage {
+            id: "p-work".to_owned(),
+            shared: false,
+            limits: Some(limits("work")),
+        }],
+    }]);
+}
+
+/// Operator decision 2026-12-30: a node's worker whose plan names no account
+/// starts in the next one while the default is all but used up; one whose plan
+/// names it, or that opens a conversation, starts in its own.
+#[test]
+fn a_nodes_worker_starts_in_the_next_account_while_the_default_is_all_but_used_up() {
+    for (plan, spent, args, started) in [
+        (
+            json!({"agent": "codex", "model": CODEX_MODEL}),
+            "default",
+            None,
+            Some("work"),
+        ),
+        (
+            json!({"agent": "codex", "model": CODEX_MODEL}),
+            "default",
+            Some("resume"),
+            None,
+        ),
+        (
+            json!({"agent": "codex", "profile": "work", "model": CODEX_MODEL}),
+            "work",
+            None,
+            Some("work"),
+        ),
+    ] {
+        let spawner = conducting();
+        let mission = mission_id(&spawner);
+        plan_worker(&spawner, plan.clone()).unwrap();
+        at_its_limit(&mut spawner.runtime.lock().unwrap(), spent);
+        let mut command = node_worker(&mission, None);
+        if let Command::Agents {
+            command: crate::coordination::Command::Spawn { args: words, .. },
+        } = &mut command
+        {
+            words.extend(args.map(str::to_owned));
+        }
+        spawner.spawn_mission(command, |_| {}).unwrap();
+        assert_eq!(
+            node_started_profile(&spawner, &mission).as_deref(),
+            started,
+            "{plan} {args:?}"
+        );
+    }
+}
+
+/// Any other spawn gives way the same, but one that names its account, or
+/// whose own words may open a conversation only that account holds.
+#[test]
+fn a_spawn_starts_in_the_next_account_while_its_own_is_all_but_used_up() {
+    for (profile, args, started) in [
+        (None, None, Some("work")),
+        (Some("default"), None, None),
+        (None, Some("resume"), None),
+    ] {
+        let spawner = conducting();
+        at_its_limit(&mut spawner.runtime.lock().unwrap(), "default");
+        let mut command = reviewer(profile);
+        if let Command::Agents {
+            command: crate::coordination::Command::Spawn { args: words, .. },
+        } = &mut command
+        {
+            words.extend(args.map(str::to_owned));
+        }
+        spawner.spawn_mission(command, |_| {}).unwrap();
+        assert_eq!(
+            spawner.started_profile().as_deref(),
+            started,
+            "{profile:?} {args:?}"
+        );
+    }
 }
 
 /// This machine's profile `p-work` now goes by `name`, or is gone for none.

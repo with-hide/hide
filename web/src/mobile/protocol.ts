@@ -574,6 +574,8 @@ export const ASKS = {
 
 /** An agent's limits as the desktop's core reads them, and each of its profiles' under the name the operator gave it. */
 export type PhoneAgentUsage = Pick<AgentUsage, "agent" | "limits"> & {
+  /** Whose sign-in its built-in account is, beside its profiles; absent where the computer cannot say, and from an older one. */
+  who?: string;
   profiles?: { label: string; /** It runs in the account of a row before it. */ shared?: true; /** Absent for a profile in the agent's default account. */ limits?: LimitCell }[];
 };
 

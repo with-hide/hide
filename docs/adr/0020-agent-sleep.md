@@ -64,11 +64,12 @@ A bell typed into the pane proves only that the line reached it, since a screen 
 A relaunch cannot know whether an end or a wake that was in flight landed, so it reads the agent as asleep until an agent appears in the pane (`SleepRecord::end_unknown`); an end whose pane could not be read after its quit key, because Hide was stopping or a device's link dropped, is kept the same way (`EndError::Unread`).
 Until the pane's next session says which it was, a wake asked for waits, since the agent may still run there and a second one would write the same conversation (`SleepRecord::end_unread`); an agent found running on is left alone for an hour, as after an end that failed.
 The engine forgets an agent the moment its shell holds the terminal again, so the record is all that draws the ended agent's row; dropping it lost the row for good (with-hide/hide#3309), while an agent that did not end is listed by the next session and is awake again.
-An in-pane sleep keeps two sequences apart (`SleepRecord`): the one of the turn the row showed when the agent was put to sleep, which the sleeping row carries so that what the operator read of it stays read, and the one the end read from the engine just before ending the agent (`ended_seq`), which names the ended agent while the engine still lists it.
-The end reads the engine itself, so its sequence can be ahead of the turn the operator read; a sleeping row that carried it read as a new turn, and an ask the operator had read rose to the top of 내 차례 with a desktop notice the moment its agent slept (2026-11-14).
-A record an earlier build saved kept only the end's sequence, which still names the ended agent after a launch.
-The record keeps the read axis's engine mark beside the end's sequence: the sequence identifies the ended agent only on that engine, because an engine restart starts its counter again.
-A listed provider whose program has shown wakes the record when either the end's sequence or that mark differs; a pane with no mark uses its read connection's, and an older record with no mark cannot claim that a newly listed agent is still the ended one.
+An in-pane sleep keeps the state sequence of the turn the row showed when the agent was put to sleep apart from which agent it ended (`SleepRecord`).
+The sleeping row carries that sequence so that what the operator read of the turn stays read: an agent can change state after the turn the operator read, and a sleeping row that carried the later sequence read as a new turn, so an ask the operator had read rose to the top of 내 차례 with a desktop notice the moment its agent slept (2026-11-14).
+The ended agent is named by its run (`ended_run`), a number the engine gives each record it makes of an agent and keeps through every state that agent passes.
+A session read before the agent left still lists it, and an agent also changes state while it quits, so its sequence cannot name it: judged by the sequence the end had read, the ended agent was taken for a new one, its record went, and the next session ended its registration with nothing left to wake it (with-hide/hide#4703).
+The record keeps the read axis's engine mark beside the run: run numbers start again with the daemon, so the run names the ended agent only on that engine.
+A listed provider whose program has shown wakes the record when either the run or that mark differs; a pane with no mark uses its read connection's, and an older record with no mark cannot claim that a newly listed agent is still the ended one.
 
 #### Sleep under memory pressure
 

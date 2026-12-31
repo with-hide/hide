@@ -359,10 +359,13 @@ pub enum Feature {
     /// Answers to an agent's questions sent from the pane's own sheet, as
     /// one message, typed or taken into the pane's waiting line.
     PaneAnswer,
+    /// An agent its account's usage limit stopped went on in another account
+    /// or in another agent, by `이어하기` or by itself.
+    LimitContinue,
 }
 
 impl Feature {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::PaneConversation,
         Self::Focus,
         Self::SkillsMcp,
@@ -375,6 +378,7 @@ impl Feature {
         Self::Voice,
         Self::HidePeek,
         Self::PaneAnswer,
+        Self::LimitContinue,
     ];
 
     fn name(self) -> &'static str {
@@ -391,6 +395,7 @@ impl Feature {
             Self::Voice => "voice",
             Self::HidePeek => "hide_peek",
             Self::PaneAnswer => "pane_answer",
+            Self::LimitContinue => "limit_continue",
         }
     }
 }
@@ -478,6 +483,8 @@ pub struct ActiveDays {
     hide_peek: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pane_answer: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limit_continue: Option<u64>,
 }
 
 impl ActiveDays {
@@ -501,6 +508,7 @@ impl ActiveDays {
             Daily::Feature(Feature::Voice) => &mut self.voice,
             Daily::Feature(Feature::HidePeek) => &mut self.hide_peek,
             Daily::Feature(Feature::PaneAnswer) => &mut self.pane_answer,
+            Daily::Feature(Feature::LimitContinue) => &mut self.limit_continue,
         };
         if *recorded == Some(day) {
             return false;

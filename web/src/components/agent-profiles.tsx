@@ -11,6 +11,7 @@ import { useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { AgentProfileLogin } from "../snapshot";
+import { usageTone } from "../usage";
 import { AgentLogo } from "./agent-logo";
 import { DialogPageHead } from "./dialog-page-head";
 import { Group, Note, Row, Status } from "./settings-rows";
@@ -35,6 +36,10 @@ export type ProfileView = {
   /** The built-in profile: no account variable, the agent's own folder; never edited or deleted. */
   builtIn: boolean;
   name: string;
+  /** Whose sign-in its account is, by the email the agent says; null where that is not known. */
+  who: string | null;
+  /** The id of the row above it that is signed in as the same one. */
+  sameAs: string | null;
   /** The agent's default profile, the one a start uses with no project default. */
   isDefault: boolean;
   /** The account folder or omp name as registered; the agent's own folder on the built-in row. */
@@ -77,7 +82,7 @@ export function profileState(profile: ProfileView): StateWord | null {
 
 /** What a list and a sentence call the profile. */
 export function profileName(profile: ProfileView, t: ReturnType<typeof useInterfaceTranslation>["t"]) {
-  return profile.builtIn ? t("agentProfiles.builtIn") : profile.name;
+  return profile.builtIn ? (profile.who ?? t("agentProfiles.builtIn")) : profile.name;
 }
 
 /** The row's right end: its one state with the action that answers it, or the account's usage when all is well. */
@@ -97,6 +102,13 @@ export function ProfileStateCell({ profile, readOnly = false, onAction }: { prof
       </span>
     );
   }
+  if (profile.sameAs !== null) {
+    return (
+      <Hint label={t("agentProfiles.sameAccountNote")}>
+        <span tabIndex={0} className="pointer-events-auto shrink-0 text-body text-muted-foreground" data-profile-same-as={profile.sameAs}>{t("agentProfiles.sameAccount")}</span>
+      </Hint>
+    );
+  }
   return <ProfileUsage left={profile.usageLeft} />;
 }
 
@@ -110,7 +122,16 @@ function ProfileUsage({ left }: { left: ProfileView["usageLeft"] }) {
       </Hint>
     );
   }
-  return <span className="shrink-0 text-body tabular-nums text-subtle-foreground" data-profile-usage={left}>{t("agentProfiles.state.left", { percent: left })}</span>;
+  // As little as the usage lists call nearly spent: the next turns may stop there.
+  const low = usageTone(100 - left) === "danger";
+  return (
+    <span className="flex shrink-0 items-center gap-sm" data-profile-usage={left} data-profile-low={low || undefined}>
+      <span aria-hidden="true" className="h-xs w-[calc(var(--size-control-lg)*2+var(--spacing-sm))] overflow-hidden rounded-full bg-border">
+        <span className={cn("block h-full rounded-full", low ? "bg-warning" : "bg-subtle-foreground")} style={{ width: `${Math.min(Math.max(left, 0), 100)}%` }} />
+      </span>
+      <span className={cn("min-w-[calc(var(--text-body)*4.5)] text-right text-body tabular-nums", low ? "text-warning" : "text-subtle-foreground")}>{t("agentProfiles.state.left", { percent: left })}</span>
+    </span>
+  );
 }
 
 function DefaultBadge() {
@@ -129,11 +150,12 @@ export function ProfileRow({ profile, agentLabel, readOnly = false, skipped = fa
   const { t } = useInterfaceTranslation();
   const name = profileName(profile, t);
   return (
-    <div className="relative min-h-(--size-control) rounded-xs" data-profile-row={profile.id}>
+    <div className="relative" data-profile-row={profile.id}>
       {onOpen && !readOnly ? <RowOverlayButton aria-label={t("agentProfiles.editTitle", { agent: agentLabel, profile: name })} onClick={onOpen} /> : null}
-      <div className="pointer-events-none relative flex min-h-(--size-control) min-w-0 flex-wrap items-center gap-x-md gap-y-xxs px-sm py-xs">
-        <span className="flex min-w-0 flex-1 basis-(--size-settings-control-w) flex-wrap items-center gap-x-sm gap-y-xxs">
+      <div className="pointer-events-none relative flex min-h-[calc(var(--size-control)+var(--spacing-sm))] min-w-0 flex-wrap items-center gap-x-md gap-y-xxs px-md py-xs">
+        <span className="flex min-w-0 flex-1 basis-[calc(var(--size-control-lg)*4)] flex-wrap items-center gap-x-sm gap-y-xxs">
           <span className="min-w-0 max-w-full truncate text-subhead text-foreground">{name}</span>
+          {profile.who !== null && profile.who !== name ? <span className="min-w-0 max-w-full truncate text-body text-muted-foreground" data-profile-who={profile.who}>{profile.who}</span> : null}
           {profile.isDefault ? <DefaultBadge /> : null}
           {skipped ? <Badge variant="outline" data-profile-skipped={profile.id}>{t("agents.autoSwitch.skipped")}</Badge> : null}
         </span>
@@ -146,12 +168,24 @@ export function ProfileRow({ profile, agentLabel, readOnly = false, skipped = fa
   );
 }
 
-function AddProfileButton({ onAdd, disabled }: { onAdd?: () => void; disabled?: boolean }) {
+/**
+ * Where the keyboard goes once an account's dialog closes: the account's row,
+ * or the agent's add where that row is gone or not there yet. The first
+ * account moves the add from the agent's row to the box, and deleting the last
+ * one moves it back, so what held the keyboard before may be gone.
+ */
+function backTo(agent: string, profile?: string) {
+  return () => (profile ? document.querySelector<HTMLElement>(`[data-inline-profiles="${agent}"] [data-profile-row="${profile}"] button`) : null)
+    ?? document.querySelector<HTMLElement>(`[data-profile-add="${agent}"]`);
+}
+
+/** `계정 추가`: at the foot of an agent's accounts, or `short` in the row of an agent with the one account it came with, named with that agent. */
+export function AddProfileButton({ agent, label, short = false, onAdd }: { agent: string; label: string; short?: boolean; onAdd?: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
-    <Button variant="text" size="sm" className="self-start" disabled={disabled} onClick={onAdd} data-profile-add="true">
+    <Button variant="text" size="sm" className={short ? "text-caption text-muted-foreground" : undefined} aria-label={t("agentProfiles.addTitle", { agent: label })} onClick={onAdd} data-profile-add={agent}>
       <PlusIcon aria-hidden="true" />
-      {t("agentProfiles.add")}
+      {t(short ? "agentProfiles.addShort" : "agentProfiles.add")}
     </Button>
   );
 }
@@ -163,37 +197,55 @@ export function ProfilesMachineNote({ machine, device }: { machine: ProfilesMach
   return <Note tone={machine === "offline" ? "warn" : "muted"} data-profiles-machine={machine}>{machine === "offline" ? t("agentProfiles.offline", { device }) : t("agentProfiles.unsupported")}</Note>;
 }
 
+/** Whether the agent has an account of the operator's beside the one it came with. */
+export function hasAccounts(view: AgentProfilesView): boolean {
+  return view.profiles.some((profile) => !profile.builtIn);
+}
+
 /**
- * An agent's profiles unfolded under its row in the installed
- * list, indented to the agent's name. With nothing but the built-in profile
- * only the add button shows (B1). Add and edit open `ProfileFormDialog`.
+ * An agent's accounts under its row in the installed list, in one box that
+ * starts at the agent's name: a line each, then the box's foot with
+ * `계정 추가` and the switch that goes on in the next account. An agent with
+ * nothing but the account it came with draws no box; its row holds the add
+ * (`AddProfileButton short`). An agent that is `off` keeps its accounts there,
+ * dimmed, to open or delete, and has no foot. Add and edit open `ProfileFormDialog`.
  * `signIn` is the agent's own sign-in command, which the caller gives only
  * while the agent's default account reads signed out: it stands in for that
  * account's row while none is drawn.
  */
-export function InlineProfiles({ view, machine = "live", signIn, autoSwitch, onAutoSwitch, onAdd, onOpen, onAction }: { view: AgentProfilesView; machine?: ProfilesMachine; signIn?: ReactNode; /** Given for an agent whose conversation Hide can carry to another account. */ autoSwitch?: AutoSwitchView; onAutoSwitch?: (on: boolean) => void; onAdd?: () => void; onOpen?: (id: string) => void; onAction?: (id: string, action: "reinstall" | "retry" | "open") => void }) {
+export function InlineProfiles({ view, machine = "live", off = false, signIn, autoSwitch, onAutoSwitch, onAdd, onOpen, onAction }: { view: AgentProfilesView; machine?: ProfilesMachine; off?: boolean; signIn?: ReactNode; /** Given for an agent whose conversation Hide can carry to another account. */ autoSwitch?: AutoSwitchView; onAutoSwitch?: (on: boolean) => void; onAdd?: () => void; onOpen?: (id: string) => void; onAction?: (id: string, action: "reinstall" | "retry" | "open") => void }) {
   const { t } = useInterfaceTranslation();
   const readOnly = machine !== "live";
-  const own = view.profiles.filter((profile) => !profile.builtIn);
-  if (machine === "unsupported") return null;
+  const several = hasAccounts(view);
+  if (machine === "unsupported" || (!several && (!signIn || readOnly || off))) return null;
   return (
-    <div className={cn("flex flex-col gap-xxs pb-sm pl-[calc(var(--spacing-md)+var(--size-icon-lg))] pr-sm", readOnly && "opacity-(--opacity-dimmed)")} data-inline-profiles={view.agent}>
-      {own.length > 0 ? view.profiles.map((profile) => (
+    <div className={cn("mb-md ml-[calc(var(--spacing-md)+var(--size-icon-lg)+var(--spacing-sm))] mr-md overflow-hidden rounded-md bg-secondary", (readOnly || off) && "opacity-(--opacity-dimmed)")} data-inline-profiles={view.agent}>
+      {several ? view.profiles.map((profile) => (
         <ProfileRow key={profile.id} profile={profile} agentLabel={view.label} readOnly={readOnly} skipped={autoSwitch?.on && autoSwitch.skipped(profile.id)} onOpen={() => onOpen?.(profile.id)} onAction={(action) => onAction?.(profile.id, action)} />
-      )) : null}
-      {signIn && own.length === 0 && !readOnly ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs px-sm py-xs" data-profile-sign-in={view.agent}>
+      )) : (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs px-md py-sm" data-profile-sign-in={view.agent}>
           <Status tone="warn">{t("agentProfiles.state.signedOut")}</Status>
           {signIn}
         </div>
+      )}
+      {several && !readOnly && !off ? (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-md gap-y-xs border-t border-hairline px-xs py-xs" data-profiles-foot={view.agent}>
+          <AddProfileButton agent={view.agent} label={view.label} onAdd={onAdd} />
+          {autoSwitch ? (
+            <label className="flex min-w-0 items-center gap-sm px-xs text-caption text-muted-foreground" data-auto-switch={view.agent}>
+              <span className="min-w-0 break-keep">{t("agents.autoSwitch.short")}</span>
+              <Hint label={t("agents.autoSwitch.note")}>
+                <Switch checked={autoSwitch.on} onCheckedChange={onAutoSwitch} aria-label={t("agents.autoSwitch.short")} />
+              </Hint>
+            </label>
+          ) : null}
+        </div>
       ) : null}
-      {readOnly ? null : <AddProfileButton onAdd={onAdd} />}
-      {autoSwitch && own.length > 0 && !readOnly ? <div className="px-sm"><AutoSwitchRow note={t("agents.autoSwitch.note")} on={autoSwitch.on} onChange={onAutoSwitch} data-auto-switch={view.agent} /></div> : null}
     </div>
   );
 }
 
-/** `자동 계정 전환` with its switch at the end, for the agent under its accounts and for one account in its dialog. */
+/** `자동 계정 전환` with its switch at the end, for one account in its dialog. */
 function AutoSwitchRow(props: Omit<Parameters<typeof SwitchRow>[0], "title">) {
   const { t } = useInterfaceTranslation();
   return <SwitchRow title={t("agents.autoSwitch.title")} {...props} />;
@@ -350,7 +402,7 @@ export function ProfileFormDialog({ open, onOpenChange, view, mode, profile, dra
   const title = mode === "add" || !profile ? t("agentProfiles.addTitle", { agent: view.label }) : t("agentProfiles.editTitle", { agent: view.label, profile: profileName(profile, t) });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton initialFocus={mode === "edit" ? "container" : "first"} className="w-(--size-add-device-sheet-w)" data-profile-dialog={mode}>
+      <DialogContent showCloseButton initialFocus={mode === "edit" ? "container" : "first"} returnFocusTo={backTo(view.agent, profile?.id)} className="w-(--size-add-device-sheet-w)" data-profile-dialog={mode}>
         {on.onBack ? (
           <DialogPageHead title={t("agentProfiles.signIn.byHand")} onBack={on.onBack} back={{ "data-profile-back": "true" }}>
             <span className="flex shrink-0 items-center gap-xs text-body text-muted-foreground"><AgentLogo agent={view.agent} />{view.label}</span>
@@ -472,7 +524,7 @@ export function AccountSignInDialog({ view, machine, step, name, refusal, error,
     ) : null;
   return (
     <Dialog open onOpenChange={(next) => { if (!next && !busy) onClose?.(); }}>
-      <DialogContent showCloseButton initialFocus={step.step === "named" || step.step === "open" || step.step === "choose" ? "first" : "container"} className="w-(--size-add-device-sheet-w)" data-account-sign-in={step.step}>
+      <DialogContent showCloseButton initialFocus={step.step === "named" || step.step === "open" || step.step === "choose" ? "first" : "container"} returnFocusTo={backTo(view.agent)} className="w-(--size-add-device-sheet-w)" data-account-sign-in={step.step}>
         {step.step === "choose" || step.step === "named" ? (
           <DialogHeader>
             <DialogTitle className="flex items-center gap-sm"><AgentLogo agent={view.agent} />{t("agentProfiles.addTitle", { agent })}{place}</DialogTitle>
@@ -595,12 +647,12 @@ function useWords(use: ProfileUse, t: ReturnType<typeof useInterfaceTranslation>
  * included, each with the way to it; otherwise what the delete takes away and
  * what uses the profile, each with what the delete does to it, before it does.
  */
-export function ProfileDeleteDialog({ open, onOpenChange, profile, location, inUse, uses, busy = false, onConfirm, onShow }: { open: boolean; onOpenChange?: (open: boolean) => void; profile: string; location: string; inUse: readonly InUseAgent[]; uses: readonly ProfileUse[]; busy?: boolean; onConfirm?: () => void; onShow?: (id: string) => void }) {
+export function ProfileDeleteDialog({ open, onOpenChange, of, profile, location, inUse, uses, busy = false, onConfirm, onShow }: { open: boolean; onOpenChange?: (open: boolean) => void; /** The row it was opened over, for the keyboard's way back. */ of?: { agent: string; id: string }; profile: string; location: string; inUse: readonly InUseAgent[]; uses: readonly ProfileUse[]; busy?: boolean; onConfirm?: () => void; onShow?: (id: string) => void }) {
   const { t } = useInterfaceTranslation();
   const refused = inUse.length > 0;
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent data-profile-delete-dialog={refused ? "refused" : "confirm"}>
+      <AlertDialogContent returnFocusTo={of ? backTo(of.agent, of.id) : undefined} data-profile-delete-dialog={refused ? "refused" : "confirm"}>
         <AlertDialogHeader>
           <AlertDialogTitle>{refused ? t("agentProfiles.inUseTitle", { profile }) : t("agentProfiles.deleteTitle", { profile })}</AlertDialogTitle>
           <AlertDialogDescription className="break-keep">{refused ? t("agentProfiles.inUse") : t("agentProfiles.deleteBody", { location })}</AlertDialogDescription>

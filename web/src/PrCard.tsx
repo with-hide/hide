@@ -252,10 +252,10 @@ function Blocked({ pr, entry, card, actions, projectId }: { pr: PullRequest; ent
   if (!conflict && failed.length === 0 && threads.length === 0 && !threadsFailed) return null;
   return (
     <ul className="flex flex-col gap-xxs" aria-label={t("work.card.blocked")} data-pr-card-blocked="true">
-      {conflict ? <li className="text-caption text-pr-failed" data-pr-card-conflict="true">✗ {t("work.card.conflict", { base: pr.base_branch ?? "" })}</li> : null}
+      {conflict ? <li className="text-caption text-pr-failed" data-pr-card-conflict="true">{t("work.card.conflict", { base: pr.base_branch ?? "" })}</li> : null}
       {failed.map((check, index) => (
         <li key={`${check.name ?? ""}:${index}`} className="flex min-w-0 items-center gap-xs text-caption" data-pr-card-failed={check.name ?? ""}>
-          <span className="min-w-0 flex-1 truncate"><span className="text-pr-failed">✗</span> {check.name ? <span className="font-mono">{check.name}</span> : t("githubReason.unnamedCheck")}</span>
+          <span className="min-w-0 flex-1 truncate text-pr-failed">{check.name ? <span className="font-mono">{check.name}</span> : t("githubReason.unnamedCheck")}</span>
           {check.url ? (
             <Button variant="text-link" size="inline" className="shrink-0 gap-xxs text-micro" onClick={() => actions.openPullRequest(check.url!, device, true)}>
               {t("work.card.checkLog")}

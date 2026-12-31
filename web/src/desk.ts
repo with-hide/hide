@@ -1015,7 +1015,7 @@ export function agentPickable(agent: DeskAgent): boolean {
  * `name` the profile's name (null for the built-in one), `left` the weekly percent left of its account (null where it
  * is not known), `refused` why a bot cannot take it now, the core's one judgment.
  */
-export type DeskAgentLine = { agent: DeskAgentId; profile: string; name: string | null; left: number | null; refused: DeskProfileRefusal | null };
+export type DeskAgentLine = { agent: DeskAgentId; profile: string; name: string | null; badge: string | null; left: number | null; refused: DeskProfileRefusal | null };
 
 /**
  * The agent menu's lines (mission-132): each agent with its built-in line first, then the profiles this machine lists
@@ -1026,10 +1026,10 @@ export type DeskAgentLine = { agent: DeskAgentId; profile: string; name: string 
 export function deskAgentLines(agents: readonly DeskAgent[], usage: { nodes: { agents: AgentUsage[] }[] } | null, now = Date.now()): { lines: DeskAgentLine[]; showLeft: boolean } {
   const lines = agents.flatMap((agent): DeskAgentLine[] => {
     const row = ownAgentUsage(usage, agent.id);
-    const builtIn: DeskAgentLine = { agent: agent.id, profile: BUILT_IN_PROFILE, name: null, left: itemLeft(row, BUILT_IN_PROFILE, now), refused: null };
-    return [builtIn, ...(agent.profiles ?? []).map((profile) => ({ agent: agent.id, profile: profile.id, name: profile.name, left: itemLeft(row, profile.id, now), refused: profile.refused }))];
+    const builtIn: DeskAgentLine = { agent: agent.id, profile: BUILT_IN_PROFILE, name: agent.who ?? null, badge: null, left: itemLeft(row, BUILT_IN_PROFILE, now), refused: null };
+    return [builtIn, ...(agent.profiles ?? []).map((profile) => ({ agent: agent.id, profile: profile.id, name: profile.name, badge: profile.name, left: itemLeft(row, profile.id, now), refused: profile.refused }))];
   });
-  return { lines, showLeft: lines.some((line) => line.name !== null) };
+  return { lines, showLeft: lines.some((line) => line.profile !== BUILT_IN_PROFILE) };
 }
 
 /** A picked line's profile as a selection keeps it: null for the built-in one. */
@@ -1081,8 +1081,9 @@ export type AskSentence = { from: number; to: number };
  * press does nothing on.
  *
  * Time decides whether the message is there: the agent's words written no
- * later than the question was found (`_meta.hide.at_ms`), every piece of
- * them, since none is folded away. The agent's own
+ * later than the question was found (`_meta.hide.at_ms`), or than a later
+ * answer asked it again in the sentence it keeps now (`quoted_at_unix_ms`),
+ * every piece of them, since none is folded away. The agent's own
  * sentence only decides what of it to light: the newest of them that holds
  * the sentence, lit at the sentence, since the core checked it against the
  * turn's answer messages together; when none holds it as the core read it (a
@@ -1091,10 +1092,10 @@ export type AskSentence = { from: number; to: number };
  * them with no sentence lit. What is lit is measured in the words as drawn
  * (`unquotedMentions`), so a quoted mention before it moves nothing.
  */
-export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: number; quote?: string }, { olderLeft, settled }: { olderLeft: boolean; settled: boolean }):
+export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: number; quote?: string; quoted_at_unix_ms?: number }, { olderLeft, settled }: { olderLeft: boolean; settled: boolean }):
   | { state: "found"; line: Extract<ThreadLine, { kind: "agent" }>; sentence: AskSentence | null }
   | { state: "unknown" | "gone" } {
-  const answers = answersBy(turns, ask.at_unix_ms);
+  const answers = answersBy(turns, ask.quoted_at_unix_ms ?? ask.at_unix_ms);
   const newest = answers[0];
   if (newest) {
     if (!ask.quote) return { state: "found", line: newest, sentence: null };

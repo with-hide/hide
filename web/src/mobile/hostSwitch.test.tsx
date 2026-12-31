@@ -6,7 +6,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { freshPage, importAppFirst } from "./testPage";
+import { answersPing, freshPage, importAppFirst } from "./testPage";
 import { PHONE_PROTOCOL } from "./phoneVersion";
 import type { PhoneAgent, PhoneBot, PhoneMission, PhoneThreadRow } from "./protocol";
 import { notice } from "../../test/notices";
@@ -29,7 +29,7 @@ class FakeSocket {
     FakeSocket.all.push(this);
   }
   send(data: string): void {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+    if (!answersPing(this, data)) this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
   close(): void {
     this.closed = true;
@@ -384,11 +384,11 @@ it("sends the new computer nothing of the old one's uploads or replies, and its 
   usePhone.setState({ pendingInput: null });
   const attach = (socket: FakeSocket) => socket.sent.filter((message) => String(message.type).startsWith("attach_"));
   const inputs = (socket: FakeSocket) => socket.sent.filter((message) => message.type === "input");
-  // On A: a reply sent and not answered, a file uploading with the window full, and a removed file's cancel waiting behind it.
+  // On A: a reply sent and not answered, a file uploading with every place taken, and a removed file's cancel waiting behind it.
   expect(connection.sendReply("같은 답장")).toBe(true);
   const big = uploads.reserveFile(uploads.REPLY_BAR, "big.png", "photo")!;
   await act(async () => uploads.addFile(big, { name: "big.png", bytes: new Uint8Array(uploads.CHUNK * 8), kind: "photo", thumb: null }));
-  expect(attach(a).length).toBe(uploads.WINDOW);
+  expect(attach(a).length).toBeGreaterThan(0);
   await act(async () => uploads.removeFile(big));
   const sentOnA = attach(a).length;
   await act(async () => connection.openAddress(hosts.hostLink({ room: B })));

@@ -3650,6 +3650,7 @@ export interface SnapshotTypes {
   AddedAgentUntested?: AddedAgentUntested;
   AddedTalkSnapshot?: AddedTalkSnapshot;
   AgentAccountMove?: AgentAccountMove;
+  AgentAccountWho?: AgentAccountWho;
   AgentActionRefusal?: AgentActionRefusal;
   AgentAsk?: AgentAsk;
   AgentAsked?: AgentAsked;
@@ -4785,6 +4786,20 @@ export interface AgentAccountMove {
    * The profile's name; `None` for the agent's built-in default.
    */
   to: string | null;
+}
+/**
+ * Whose an account is, as its agent keeps it beside the sign-in.
+ */
+export interface AgentAccountWho {
+  /**
+   * What the operator knows it by, an email. Never logged.
+   */
+  name: string;
+  /**
+   * The agent's profile listed before it that is signed in as the same
+   * one, so the two spend one limit.
+   */
+  same_as?: string;
 }
 /**
  * A Needs You row's second line: a verb and what to do, nothing else (PRD
@@ -6391,6 +6406,12 @@ export interface OpenAsk {
    * on one recorded before Hide kept it, whose line shows `text`.
    */
   quote?: string;
+  /**
+   * When the later answer that asks it again in `quote` was written, which
+   * is where the thread goes for it; absent while that is the answer it
+   * was first asked in, at `at_unix_ms`.
+   */
+  quoted_at_unix_ms?: number;
   /**
    * Whether only a person can settle it (a sign-in, an approval, a
    * permission, information to type in), so no surface offers to leave it
@@ -8762,7 +8783,7 @@ export interface PullRequestWork {
   asked_of_me: ReviewAsk;
   /**
    * The checks of an open pull request that failed, by name, and how many
-   * are still running: the second line's `✗ <name>` and `CI · N`.
+   * are still running: the second line's failed check and `CI · N`.
    */
   failed_checks: PrFailedCheck[];
   pending_checks: number;
@@ -9807,6 +9828,11 @@ export interface DeskAgent {
    * none.
    */
   profiles?: DeskAgentProfile[];
+  /**
+   * Whose sign-in its built-in account is, which names it beside the
+   * profiles; absent with none, and where the machine cannot say.
+   */
+  who?: string;
 }
 export interface DeskChoice {
   id: string;
@@ -12711,6 +12737,15 @@ export interface MachineAgentProfiles {
    */
   defaults: {
     [k: string]: string;
+  };
+  /**
+   * Whose sign-in each account is, by agent id and then by profile id,
+   * the built-in one's included; one the machine cannot say is left out.
+   */
+  who?: {
+    [k: string]: {
+      [k: string]: AgentAccountWho;
+    };
   };
 }
 /**
