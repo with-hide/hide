@@ -1504,8 +1504,15 @@ fn standing(phase: TurnPhase) -> TurnPhase {
 impl Pane {
     /// Moves the state the agent stands in (`AgentTurnSnapshot::since_unix_ms`)
     /// after a pass that read `phase`; `ran` says a turn ran wholly between
-    /// this pass and the one before.
-    fn stand(&mut self, agent: &SessionAgentPayload, phase: TurnPhase, ran: bool, now: u64) {
+    /// this pass and the one before, and `worked` that the agent worked since,
+    /// which at a pane's first reading is no turn between two rests.
+    fn stand(
+        &mut self,
+        agent: &SessionAgentPayload,
+        phase: TurnPhase,
+        (ran, worked): (bool, bool),
+        now: u64,
+    ) {
         let phase = standing(phase);
         if phase == TurnPhase::Unknown {
             return;
@@ -1530,8 +1537,9 @@ impl Pane {
             asked.record = None;
         }
         // The first reading of a pane listed before its screen was read finds
-        // the agent where it stood: at rest, it did nothing since.
-        let first_read = self.known == TurnPhase::Unknown && phase == TurnPhase::Resting;
+        // the agent where it stood: at rest, unless its hook says it worked
+        // meanwhile, it did nothing since.
+        let first_read = self.known == TurnPhase::Unknown && phase == TurnPhase::Resting && !worked;
         let moved = (self.known != phase && !first_read) || ran;
         if phase == TurnPhase::Asking {
             let now_asked = Asking::of(agent);
@@ -1897,6 +1905,9 @@ impl Turns {
             );
             let mut turn = make(agent, Kept::Unseen);
             let mut first = false;
+            // The label record of a pane outlives its agent, so its date is of
+            // where this one stands only while it says where that is.
+            let stood_since = agent.changed_at_unix_ms.filter(|_| agent.stood.is_some());
             let kept = self.panes.entry(pane.clone()).or_insert_with(|| {
                 first = saved.is_none();
                 let kept = match saved {
@@ -1937,12 +1948,12 @@ impl Turns {
                     since: before
                         .as_ref()
                         .map(|before| before.since)
-                        .or(agent.changed_at_unix_ms)
+                        .or(stood_since)
                         .unwrap_or(now_unix_ms),
                     newest: before
                         .as_ref()
                         .map(|before| before.newest)
-                        .or(agent.changed_at_unix_ms)
+                        .or(stood_since)
                         .unwrap_or(now_unix_ms),
                     asked: None,
                     hook_began: agent.hook.began,
@@ -2040,7 +2051,7 @@ impl Turns {
             if worked || ran {
                 kept.kept_ask = None;
             }
-            kept.stand(agent, turn.shown.phase, ran, now_unix_ms);
+            kept.stand(agent, turn.shown.phase, (ran, worked), now_unix_ms);
             turn.shown.ended = (turn.shown.phase == TurnPhase::Resting)
                 .then(|| ended(agent, &turn.projection))
                 .flatten();
@@ -2372,6 +2383,18 @@ mod tests {
             let read = turn(&mut starts, payload(status, 1, None), 1_070);
             assert_eq!(read.since_unix_ms, dated, "{status}");
         }
+    }
+
+    /// The hook counted a turn between the listing and the first reading, so
+    /// where the agent rests is that turn's end.
+    #[test]
+    fn a_turn_that_ran_before_the_first_reading_rests_at_its_own_time() {
+        let mut starts = Turns::default();
+        turn(&mut starts, payload("unknown", 0, None), 1_000);
+        let mut ended = payload("done", 1, None);
+        ended.agents[0].hook = Hook::reported(Some(HookTurn::Done), false).counted(1, 0);
+        let read = turn(&mut starts, ended, 9_000);
+        assert_eq!(read.since_unix_ms, 9_000);
     }
 
     /// An agent with no hook has its screen alone: a rest the engine counts

@@ -91,6 +91,8 @@ struct Summary {
     asks_again: Vec<String>,
     /// The questions it asked anew (`PaneRecord::asked`).
     asked: Vec<String>,
+    /// The rest it was judged in (`JudgedEnd::since`).
+    end_since: Option<u64>,
     recent_turns: Vec<store::RecentTurn>,
 }
 
@@ -114,6 +116,7 @@ impl LabelOverlay {
                         end: record.end,
                         asks_again: record.asks_again.clone(),
                         asked: record.asked.clone(),
+                        end_since: record.shown_end().map(|judged| judged.since),
                         recent_turns: record.recent_turns.clone(),
                     }),
                     facts: row_facts(&record.facts),
@@ -404,6 +407,7 @@ impl LabelOverlay {
                     blocked,
                 });
                 facts.end = summary.end.map(as_pane);
+                facts.end_since = summary.end_since;
                 facts.line = line;
                 // Said of the question the turn ended on, so only while it does.
                 if asking {
@@ -453,6 +457,7 @@ fn row_facts(facts: &SessionFacts) -> RowFacts {
             .map(|sighting| (sighting.repository.to_ascii_lowercase(), sighting.number))
             .collect(),
         end: None,
+        end_since: None,
         line: None,
         recent_turns: Vec::new(),
         user_turn: None,

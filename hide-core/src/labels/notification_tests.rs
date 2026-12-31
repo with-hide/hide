@@ -2,14 +2,14 @@
 use super::*;
 use crate::agent_state::{phone, push};
 
-fn projection(worker: &LabelWorker, agent: &ObservedAgent) -> phone::Projection {
+pub(super) fn projection(worker: &LabelWorker, agent: &ObservedAgent) -> phone::Projection {
     let mut row = shown_row(worker, agent);
     row.unread = true;
     crate::agent_state::turn::rederive(&mut row);
     phone::project(&json!({"navigator": {"agents": [row]}}), LOCAL_TARGET)
 }
 
-fn working(harness: &Harness) -> (LabelWorker, Receiver<()>, ObservedAgent) {
+pub(super) fn working(harness: &Harness) -> (LabelWorker, Receiver<()>, ObservedAgent) {
     let (mut worker, woken, _) = harness.worker(harness.store());
     let path = harness.session("notice", "native-notice", &[("user", "검증해줘")]);
     harness.backend.begin("알림 검증 작업");
@@ -19,7 +19,7 @@ fn working(harness: &Harness) -> (LabelWorker, Receiver<()>, ObservedAgent) {
     (worker, woken, agent)
 }
 
-fn stop(harness: &Harness, working: &ObservedAgent) -> ObservedAgent {
+pub(super) fn stop(harness: &Harness, working: &ObservedAgent) -> ObservedAgent {
     harness.session(
         "notice",
         "native-notice",
@@ -146,60 +146,6 @@ fn an_end_judged_before_a_new_agents_screen_is_read_is_judged_once() {
     let shown = projection(&worker, &read);
     assert_eq!(shown.agents().next().unwrap().group, "needs_you");
     assert_eq!(harness.backend.calls(), 1);
-}
-
-/// The agent comes to rest again while Hide AI still judges its end, having
-/// worked in between or not, and wrote nothing more: what was judged under the
-/// rest before is not laid on this one, which is judged in its turn and rings
-/// its question once.
-#[test]
-fn a_rest_that_begins_while_the_one_before_is_judged_gets_a_judgment_of_its_own() {
-    for worked in [false, true] {
-        let harness = Harness::new();
-        let (mut worker, woken, working) = working(&harness);
-        let mut notices = push::Rings::default();
-        notices.observe(&projection(&worker, &working));
-        harness.backend.hold();
-        harness.backend.answer("알림 검증 작업", "done", "");
-        harness
-            .backend
-            .answer("알림 검증 작업", "question", "진행 방법을 골라주세요");
-        let first = stop(&harness, &working);
-        observe(&mut worker, &first);
-        drain_until(&mut worker, &woken, |_| harness.backend.calls() == 2);
-        if worked {
-            let again = ObservedAgent {
-                state_change_seq: 3,
-                turn: stands("working", 3),
-                status: "working".into(),
-                ..first.clone()
-            };
-            observe(&mut worker, &again);
-        }
-        let rests = ObservedAgent {
-            state_change_seq: 4,
-            turn: stands("done", 4),
-            ..first
-        };
-        observe(&mut worker, &rests);
-        harness.backend.release();
-        settle_with_ticks(&mut worker, &woken);
-        let shown = projection(&worker, &rests);
-        assert_eq!(
-            shown.agents().next().unwrap().group,
-            "needs_you",
-            "worked {worked}"
-        );
-        let sent = notices.observe(&shown).0;
-        assert_eq!(sent.len(), 1, "worked {worked}");
-        assert_eq!(sent[0].state, push::NoticeState::NeedsYou);
-        assert!(notices.observe(&projection(&worker, &rests)).0.is_empty());
-        assert_eq!(
-            harness.backend.calls(),
-            3,
-            "one judgment for each rest, worked {worked}"
-        );
-    }
 }
 
 #[test]
@@ -533,10 +479,11 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
     let first = laid(&worker, &done).2.unwrap();
     assert_eq!(first.record.ended(), Some(TurnEnded::Completed));
     assert!(!first.record.answered_calls().is_empty());
-    // The turn finished: Done is never a notice.
+    // The rest it was judged in gave way to one that said nothing new, so its
+    // question stands, and it is announced here.
     let shown = projection(&worker, &done);
-    assert_eq!(shown.agents().next().unwrap().group, "done");
-    assert!(notices.observe(&shown).0.is_empty());
+    assert_eq!(shown.agents().next().unwrap().group, "needs_you");
+    assert_eq!(notices.observe(&shown).0.len(), 1);
     drop(worker);
 
     // While the link was down the agent ran another turn, interrupted in a
