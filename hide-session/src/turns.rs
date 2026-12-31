@@ -340,6 +340,7 @@ enum OwnTurn {
 /// a person's: the agent's records after a turn's recorded end, with no
 /// message between. Fed one read's records in order; what it knows goes on in
 /// the tracker between reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct OwnTurns {
     /// The last turn is over, and no message began one since.
     over: bool,
@@ -350,6 +351,9 @@ impl OwnTurns {
     /// Goes on from the tracker the last read left, none for a read that
     /// starts over.
     pub(crate) fn after(last: Option<&TurnTracker>) -> Self {
+        if let Some(reading) = last.and_then(|last| last.reading) {
+            return reading;
+        }
         Self {
             // A turn of the agent's own takes back the end it began after
             // ([`ToolTurnMark::Stands`], a refusal it went on past).
@@ -525,6 +529,11 @@ pub struct TurnTracker {
     /// runs ([`OwnTurns`]): the end above is not this one's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     own_turn: Option<OwnTurn>,
+    /// Where a read with more to come stopped. A reader that starts over reads
+    /// records again that this tracker folded, so until it reached the end it
+    /// says nothing of the turn above, which stands as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reading: Option<OwnTurns>,
     /// The session the conversation last went on in, read only while
     /// `continued_elsewhere` holds. A tracker saved before it was kept has
     /// the fact without the session until the record is read again.
@@ -752,10 +761,15 @@ impl TurnTracker {
         tracker
     }
 
-    /// Keeps the turn the agent began by itself, as far as the read reached.
+    /// Keeps the turn the agent began by itself, as far as the read reached;
+    /// one with `more` to come is only gone on from.
     /// Words a person typed into one make it theirs and begin no other
     /// ([`ToolTurnMark::WentOn`]): it runs on past the end before it.
-    pub(crate) fn set_own_turn(&mut self, turns: &OwnTurns) {
+    pub(crate) fn set_own_turn(&mut self, turns: OwnTurns, more: bool) {
+        self.reading = more.then_some(turns);
+        if more {
+            return;
+        }
         self.own_turn = turns.own;
         if !turns.over
             && let Some(turn) = self.last.as_mut().filter(|turn| !turn.answered)
@@ -1783,7 +1797,7 @@ mod tests {
                 let at = tracker.through;
                 tracker.fold(at, &mark);
             }
-            tracker.set_own_turn(&own);
+            tracker.set_own_turn(own, false);
             (tracker.ended(), line)
         };
         let ended = Some(TurnEnded::Completed);

@@ -582,7 +582,7 @@ pub fn read(
             turns.fold_open(*offset, mark);
         }
         turns.set_plan_hold(parsed.plan_hold.clone());
-        turns.set_own_turn(&own_turns);
+        turns.set_own_turn(own_turns, cursor.has_more());
         turns
     });
     let (tools, failed_tools) = fold_tools(request, &parsed);
