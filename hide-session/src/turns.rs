@@ -216,7 +216,9 @@ pub enum ToolTurnMark {
     /// records no end apart from it (Antigravity): how it ended, or `None`
     /// while the turn goes on, which takes back an end an earlier answer
     /// left, as when a background task wakes the agent again.
-    Stands { ended: Option<TurnEnded> },
+    Stands {
+        ended: Option<TurnEnded>,
+    },
     /// The operator's reply to question number `question` of an async call.
     Replied {
         call: String,

@@ -734,3 +734,55 @@ fn a_conversation_whose_folder_cannot_be_looked_up_stays_the_panes() {
         start.diagnostics
     );
 }
+
+/// agy 1.6.6 runs no `Stop` hook for a subagent its parent ends
+/// (`manage_subagents`) or that dies with the process: its main `Stop` says
+/// whether anything of the conversation still runs (`fullyIdle`), and why the
+/// provider refused a turn that ended on it.
+#[test]
+fn a_main_stop_says_what_still_runs_and_why_the_provider_refused_the_turn() {
+    let machine = Machine::new();
+    let own = |event: &str, more: Value| {
+        let mut payload = json!({ "conversationId": CONVERSATION, "lastUserInput": "Fan out" });
+        for (key, value) in more.as_object().unwrap() {
+            payload[key] = value.clone();
+        }
+        let run = machine.run(event, &payload, Some(PANE));
+        assert!(run.status_ok, "{event}: {}", run.diagnostics);
+    };
+    own("SessionStart", json!({}));
+    own("UserPromptSubmit", json!({ "invocationNum": 0 }));
+    machine.subagent_of(SUBAGENT, CONVERSATION);
+    let subagent = json!({ "conversationId": SUBAGENT, "lastUserInput": "", "invocationNum": 1 });
+    let run = machine.run("UserPromptSubmit", &subagent, Some(PANE));
+    assert!(run.status_ok, "{}", run.diagnostics);
+    let working = || machine.record_of(CONVERSATION).unwrap().counters.working;
+    let finished =
+        |idle: bool| json!({ "terminationReason": "NO_TOOL_CALL", "error": "", "fullyIdle": idle });
+    own("Stop", finished(false));
+    assert_eq!(working(), 1, "it runs on after the turn");
+    own("Stop", finished(true));
+    assert_eq!(working(), 0);
+
+    let error = "generating and executing: Error 500, Message: server had an error\nError ID: 1";
+    own(
+        "Stop",
+        json!({ "terminationReason": "ERROR", "error": error, "fullyIdle": true }),
+    );
+    let reports = std::fs::read_to_string(machine.root.join("hide-reports")).unwrap();
+    let refused: Vec<Value> = reports
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|report| report["turn"] == "done")
+        .map(|report| report["refused"].clone())
+        .collect();
+    let line = "generating and executing: Error 500, Message: server had an error";
+    assert_eq!(
+        refused,
+        [
+            Value::Null,
+            Value::Null,
+            json!({ "kind": "error", "line": line })
+        ]
+    );
+}

@@ -835,10 +835,7 @@ fn report_basic(
                     subagents, others, ..
                 } => {
                     background = Some(others);
-                    (
-                        Change::Settled { running: subagents },
-                        Some(HookTurn::Done),
-                    )
+                    (Change::Settled { running: subagents }, Some(HookTurn::Done))
                 }
             }
         }

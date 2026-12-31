@@ -294,3 +294,30 @@ fn a_codex_menu_reads_as_a_question_while_its_title_spins() {
         Some((State::Working, "osc_title_working".to_owned()))
     );
 }
+
+/// The words of a stop a person has to end, quoted in an answer above the
+/// agent's own prompt, name no stop.
+#[test]
+fn a_quoted_trust_question_or_refused_send_is_none() {
+    let read = |id: &str, text: &str| {
+        let rules = &builtin(id).unwrap().screen.as_ref().unwrap().rules;
+        rules
+            .evaluate(Input::screen(text))
+            .map_or(State::Idle, |read| read.state)
+    };
+    let screens = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/screens");
+    let shown = |name: &str| std::fs::read_to_string(screens.join(name)).unwrap();
+
+    let asked = shown("grok/blocked-trust-folder.txt");
+    let quoted =
+        format!("{asked}\n  ╭──╮\n  │ ❯ │\n  ╰──╯\n  Shift+Tab:mode  │  Ctrl+x:shortcuts\n");
+    assert_eq!(read("grok", &quoted), State::Idle);
+
+    let refused = shown("claude-code/blocked-refused-send-model-2.1.358.txt");
+    let words = "❯ Once fixed, send a message";
+    let box_free = refused.replace(words, "❯ ");
+    assert_eq!(
+        read("claude-code", &format!("{words}\n{box_free}")),
+        State::Idle
+    );
+}

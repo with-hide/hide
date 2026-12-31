@@ -177,8 +177,12 @@ impl Refusal {
             });
         let refused = (named || says(said, &USED_UP)) && !says(said, &PASSING);
         Self {
-            line: Self::named(false, answered.as_deref().unwrap_or(said), kind.unwrap_or("error"))
-                .line,
+            line: Self::named(
+                false,
+                answered.as_deref().unwrap_or(said),
+                kind.unwrap_or("error"),
+            )
+            .line,
             kind: if refused {
                 RefusalKind::Limit
             } else {

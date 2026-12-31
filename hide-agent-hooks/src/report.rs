@@ -653,8 +653,7 @@ mod tests {
 
     #[test]
     fn a_refusal_is_a_limit_only_for_rate_limit_and_keeps_one_cut_line() {
-        let read =
-            |input: serde_json::Value| stop_failure(input.to_string().as_bytes(), false);
+        let read = |input: serde_json::Value| stop_failure(input.to_string().as_bytes(), false);
         assert_eq!(
             read(json!({"error": "server_error",
                         "last_assistant_message": "\nAPI Error: 500 Internal server error.\nmore"})),
