@@ -21808,13 +21808,19 @@ fn a_blocked_childs_cell_the_parent_read_is_not_handed_again_after_a_restart() {
         ]}))
         .unwrap();
         runtime.observe_delivery_laid(crate::node::TEST_NODE, &observed, None, None);
-        runtime.ingest_session(Ok(crate::sidebar::owned_label_fixture(json!({
+        let mut laid: SessionSnapshotPayload = crate::sidebar::owned_label_fixture(json!({
             "agents": [parent, child],
             "panes": [{"pane_id":"w1:p1","cwd":"/fixture"},{"pane_id":"w1:p2","cwd":"/fixture"}],
             "tabs": [{"workspace_id":"w1","tab_id":"t0","label":""},{"workspace_id":"w1","tab_id":"t1","label":""}],
             "layouts": [layout(0, "w1:p1"), layout(1, "w1:p2")],
         }))
-        .unwrap()));
+        .unwrap();
+        // The label record keeps where the child stood beside since when.
+        laid.agents[1].stood = Some(match child_status {
+            "blocked" => crate::model::TurnPhase::Asking,
+            _ => crate::model::TurnPhase::Working,
+        });
+        runtime.ingest_session(Ok(laid));
         let child_digest = crate::engine::tokens::session_digest(CHILD_SESSION).unwrap();
         let observed: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
             {"id":"agent-w1:p1","pane_id":"w1:p1","agent":"claude","agent_status":"idle","state_change_seq":1,"lineage_session":digest},

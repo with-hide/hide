@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { focusPane, focusTab, newTab, withControl } from "../../web/e2e/daemon-actions";
 import type { AgentFixture } from "../../web/e2e/engine-fixture";
-import { labelAgentPane, setAgentAsking, setAgentState } from "../../web/e2e/fixture-agents";
+import { answerAgent, labelAgentPane, setAgentAsking } from "../../web/e2e/fixture-agents";
 import "../../web/src/host";
 import { countSent, enterWorkspace } from "../../web/e2e/wire";
 import { hostLog, launchShell, startStack, test, type Isolated, type Stack } from "./fixture";
@@ -308,9 +308,8 @@ test("⌥⌘n selects a device, ⌥n an agent, ⌃n nothing, and holding ⌥⌘ 
     await page.keyboard.up("Alt");
     await expect(page.locator("[data-keycap]")).toHaveCount(0);
   } finally {
-    // Answered: the agent runs and stops again, which ends the question.
-    await setAgentState(stack.daemon, asking, "working");
-    await setAgentState(stack.daemon, asking, "idle");
+    // Answered: the operator's message and the turn on it end the question.
+    await answerAgent(fixture, stack.daemon, asking, { task: asking === fixture.panes[0] ? "Agent one" : "Agent two" });
   }
 
   // B7: the keycap draws from the Light tokens too.

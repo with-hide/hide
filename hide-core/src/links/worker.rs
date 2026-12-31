@@ -190,11 +190,18 @@ impl LinkClient {
         cache.values.insert(session, context);
     }
     /// A mailbox that takes every update and keeps it for the test to read,
-    /// with the ledger started at the epoch.
+    /// with the ledger started at the epoch. No worker answers a call here, so
+    /// each is refused at once rather than waited for.
     #[cfg(test)]
     pub(crate) fn open_mailbox_for_test() -> Self {
         Self(
-            Arc::default(),
+            Arc::new((
+                Mutex::new(Mailbox {
+                    calls_pending: LEDGER_RPC_LIMIT,
+                    ..Default::default()
+                }),
+                Condvar::new(),
+            )),
             Arc::default(),
             Arc::new(std::sync::atomic::AtomicU64::new(0)),
         )

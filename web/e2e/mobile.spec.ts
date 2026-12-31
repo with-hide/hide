@@ -486,6 +486,8 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(page.locator("[data-mobile-phone-row] [data-device-line]")).toHaveText("Receiving notifications");
 
     // B31, B33 (always): two finishes, then asks; a finish is never pushed (2026-11-11), so the one push is the question.
+    // Its last question is answered first, by a message of its session.
+    continueFixtureTranscript(fixture, await sessionIn(daemon!, two), { task: title(fixture, two) });
     await finish(two); await ask(fixture, daemon!, two, "배포할까요?");
     await expect.poll(() => push.received.length, { timeout: 20_000 }).toBe(1);
     const asked = push.received[0]!;

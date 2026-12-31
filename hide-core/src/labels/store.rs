@@ -103,6 +103,14 @@ pub(crate) struct PaneRecord {
     pub(crate) analysis_turn_start: Option<u64>,
     #[serde(default)]
     pub(crate) analysis_turn_end: Option<u64>,
+    /// The turn whose permission prompt was read for the row: one reading a
+    /// turn is paid for, however often the agent asks in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) permission_read: Option<u64>,
+    /// The end judged last, for a pane's conversation; an older Hide reads
+    /// past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) judged: Option<JudgedEnd>,
     /// The reference whose file `checkpoint` and `anchor` belong to.
     #[serde(default)]
     pub(crate) read_reference: Option<String>,
@@ -221,6 +229,41 @@ pub(crate) struct PaneRecord {
 
 /// Summarized request offsets a record keeps.
 pub(crate) const SUMMARIZED_KEPT: usize = 64;
+
+/// The end Hide AI judged last, by the words it read and the rest it judged
+/// them in. While the agent stands elsewhere what it said is set aside from
+/// the row, until a read under the state the agent stands in now says whether
+/// those are still its last words (`LabelWorker::settle_end`). The session's
+/// record holds the judgment whatever comes of this.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct JudgedEnd {
+    /// The turn it ended (`super::analysis::turn_key`).
+    pub(crate) turn: u64,
+    /// The agent's newest words it read; none for a turn that said nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reply: Option<u64>,
+    /// When the agent came to the rest it was judged in, which names an ask
+    /// the session's record has no line of, on whatever rest it stands.
+    pub(crate) since: u64,
+    /// The first words of the turn, where no record says it began: the agent
+    /// went on after a judged end under the same message, so what it said from
+    /// there is a turn of its own (`LabelEvent::own_turn`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) began: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) set_aside: Option<SaidEnd>,
+}
+
+/// What a judgment says of a turn's end, as [`PaneRecord`] lays it on the row.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SaidEnd {
+    pub(crate) end: LabelEnd,
+    pub(crate) line: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) asks_again: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) asked: Vec<String>,
+}
 
 /// One turn the label analysis summarized, by the offset of the message that
 /// began it.
@@ -397,10 +440,49 @@ impl PaneRecord {
         self.task_input_cursor = None;
         self.analysis_turn_start = None;
         self.analysis_turn_end = None;
+        self.permission_read = None;
+        self.judged = None;
         self.facts.forget_offsets();
         // Offsets of a rewritten conversation name other messages.
         self.recent_turns.clear();
         self.summarized.clear();
+    }
+
+    /// The judged end the row shows: a turn start's line and end are of a turn
+    /// whose end no one judged yet.
+    pub(crate) fn shown_end(&self) -> Option<&JudgedEnd> {
+        let of_its_turn = |judged: &&JudgedEnd| {
+            [self.analysis_turn_start, self.analysis_turn_end] == [Some(judged.turn); 2]
+        };
+        self.judged
+            .as_ref()
+            .filter(|_| self.end.is_some())
+            .filter(of_its_turn)
+    }
+
+    /// The agent left the state the row's line and end are of: they go off the
+    /// row, set aside when a judgment said them.
+    pub(crate) fn set_end_aside(&mut self) {
+        let judged = self.shown_end().is_some();
+        let line = std::mem::take(&mut self.line);
+        if let (Some(end), Some(judged)) =
+            (self.end.take(), self.judged.as_mut().filter(|_| judged))
+        {
+            judged.set_aside = Some(SaidEnd {
+                end,
+                line,
+                asks_again: self.asks_again.clone(),
+                asked: self.asked.clone(),
+            });
+        }
+    }
+
+    /// Lays what a judgment said of the turn's end on the row.
+    pub(crate) fn lay_end(&mut self, said: SaidEnd) {
+        self.end = Some(said.end);
+        self.line = said.line;
+        self.asks_again = said.asks_again;
+        self.asked = said.asked;
     }
 
     /// Notes requests an analysis summarized, keeping the newest.
@@ -593,6 +675,10 @@ struct DeviceMark {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     analysis_turn_end: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    permission_read: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    judged: Option<JudgedEnd>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     end: Option<LabelEnd>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     asks_again: Vec<String>,
@@ -623,6 +709,8 @@ impl DeviceMark {
             proven_reference: record.proven_reference.clone(),
             analysis_turn_start: record.analysis_turn_start,
             analysis_turn_end: record.analysis_turn_end,
+            permission_read: record.permission_read,
+            judged: record.judged.clone(),
             end: record.end,
             asks_again: record.asks_again.clone(),
             asked: record.asked.clone(),
@@ -641,7 +729,7 @@ impl DeviceMark {
             &self.owner,
             &self.proven_reference,
             self.analysis_turn_start,
-            self.analysis_turn_end,
+            (self.analysis_turn_end, self.permission_read, &self.judged),
             self.end,
             (&self.asks_again, &self.asked),
             &self.goal,
@@ -656,6 +744,8 @@ impl DeviceMark {
             proven_reference: self.proven_reference,
             analysis_turn_start: self.analysis_turn_start,
             analysis_turn_end: self.analysis_turn_end,
+            permission_read: self.permission_read,
+            judged: self.judged,
             end: self.end,
             asks_again: self.asks_again,
             asked: self.asked,

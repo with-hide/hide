@@ -115,6 +115,7 @@ impl ThreadState {
             working: self.turn.working,
             since: 0,
             told_first: false,
+            asking: false,
             left_end_due: None,
             generation: self.generation,
             reference: Some(unit_name(&Unit::Thread(number)).into_owned()),
