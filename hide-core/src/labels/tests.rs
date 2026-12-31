@@ -32,6 +32,8 @@ mod record_tests;
 
 #[path = "notification_tests.rs"]
 mod notification_tests;
+#[path = "settled_end_tests.rs"]
+mod settled_end_tests;
 
 #[path = "thread_tests.rs"]
 mod thread_tests;
@@ -86,6 +88,11 @@ impl Scripted {
         self.answers.lock().unwrap().push_back(json!({
             "goal": goal, "goal_update": "replace", "line": format!("{goal} 진행"),
         }));
+    }
+
+    /// The next answer never comes: its call times out when it is let go.
+    fn time_out_in_turn(&self) {
+        self.answers.lock().unwrap().push_back(Value::Null);
     }
 
     fn time_out(&self, times: usize) {
@@ -149,6 +156,9 @@ impl AiBackend for Scripted {
             .unwrap()
             .pop_front()
             .ok_or_else(|| AiError::Transient("no scripted answer".to_owned()))?;
+        if value.is_null() {
+            return Err(AiError::Timeout);
+        }
         // An answer that does not script its request summaries summarizes
         // every request the input owes one, as a provider is asked to.
         let mut value = value;

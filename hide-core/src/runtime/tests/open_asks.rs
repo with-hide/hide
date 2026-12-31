@@ -546,6 +546,10 @@ mod letter_woken {
         // The engine sending the same row again finds it put away still.
         lead.engine(asked());
         assert!(band(&lead.shown().0).is_none());
+        // Nor does it come back with the end laid on a later rest that said
+        // nothing new (`LabelWorker::settle_end`).
+        lead.engine(turn("done", 4, LabelEnd::Question, LINE, &[]));
+        assert!(band(&lead.shown().0).is_none());
 
         lead.runtime
             .ingest_link_summaries(listed(vec![first.clone()], None));
@@ -556,7 +560,7 @@ mod letter_woken {
         // A letter woke the agent and it asked again, before its new question is listed.
         lead.runtime
             .ingest_link_summaries(listed(Vec::new(), Some(ASKED)));
-        let mut later = turn("done", 4, LabelEnd::Question, "색 고르기", &[]);
+        let mut later = turn("done", 6, LabelEnd::Question, "색 고르기", &[]);
         later.row_facts.as_mut().unwrap().other_request =
             operator_request(ASKED + 1).operator_request;
         lead.engine(later);

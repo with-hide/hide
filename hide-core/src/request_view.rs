@@ -70,6 +70,9 @@ pub struct RowFacts {
     /// without one (summaries off, a failed analysis, a turn not judged
     /// yet).
     pub(crate) end: Option<LabelEnd>,
+    /// The rest that end was judged in: the agent can stand in another by now
+    /// with nothing new said (`JudgedEnd`).
+    pub(crate) end_since: Option<u64>,
     pub(crate) line: Option<String>,
     /// The label's summaries of the recent turns' requests, oldest first;
     /// empty while summaries are off.

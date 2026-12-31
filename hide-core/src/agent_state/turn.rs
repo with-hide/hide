@@ -256,6 +256,7 @@ fn raised_key(lead: &super::escalation::RaisedAsk) -> String {
 /// otherwise the agent's own demand by the state its turn stands in, which
 /// the phone's reply is checked against (`with_ask` in hided).
 fn own_key(agent: &SidebarAgentSnapshot, what: &str) -> String {
+    use crate::labels::analysis::LabelEnd::{Blocked, Question};
     if let Some(lead) = agent
         .laid_lead
         .as_ref()
@@ -264,9 +265,19 @@ fn own_key(agent: &SidebarAgentSnapshot, what: &str) -> String {
         return format!("laid:{lead}");
     }
     // Each ask of a turn stands in a state of its own, whatever the screen
-    // does under it, and the label record keeps that through a restart. A row
-    // no core laid a turn on is known by its demand alone.
-    match super::agent_turn::stands_since(agent).or(agent.changed_at_unix_ms) {
+    // does under it, and the label record keeps that through a restart. One
+    // Hide AI read stands in the rest it was judged in, though the agent has
+    // come to another since and said nothing. A row no core laid a turn on is
+    // known by its demand alone.
+    let judged = agent
+        .row_facts
+        .as_ref()
+        .filter(|facts| !agent.blocked && matches!(facts.end, Some(Question | Blocked)))
+        .and_then(|facts| facts.end_since);
+    match judged
+        .or_else(|| super::agent_turn::stands_since(agent))
+        .or(agent.changed_at_unix_ms)
+    {
         Some(at) => format!("own:{what}@{at}"),
         None => format!("own:{what}"),
     }
@@ -1908,6 +1919,31 @@ mod row_tests {
             (agent.group.as_str(), agent.mark),
             ("needs_you", RowMark::Turn)
         );
+    }
+
+    /// An ask Hide AI read is one ask on whatever rest the agent stands, by the
+    /// rest it was judged in. One the agent's own screen shows, and one no
+    /// judgment dates, is named by where its turn stands.
+    #[test]
+    fn an_ask_hide_ai_read_is_named_by_the_rest_it_was_judged_in() {
+        use crate::labels::analysis::LabelEnd;
+        for (end, end_since, blocked, at) in [
+            (LabelEnd::Question, Some(5), false, 5),
+            (LabelEnd::Blocked, Some(5), false, 5),
+            (LabelEnd::Blocked, None, false, 9),
+            (LabelEnd::Done, Some(5), false, 9),
+            (LabelEnd::Question, Some(5), true, 9),
+        ] {
+            let mut agent = row();
+            agent.turn.since_unix_ms = 9;
+            agent.blocked = blocked;
+            agent.row_facts = Some(crate::request_view::RowFacts {
+                end: Some(end),
+                end_since,
+                ..Default::default()
+            });
+            assert_eq!(own_key(&agent, "x"), format!("own:x@{at}"), "{end:?}");
+        }
     }
 
     /// D-03, D-13, B4, B18: the dot to read is green only when the label read
