@@ -1099,7 +1099,7 @@ mod tests {
         push(&mut queues, "이어서 해줘").unwrap();
         let mut file: serde_json::Value =
             serde_json::from_slice(&encode(&queues).unwrap()).unwrap();
-        let saved = file["queues"]["panes"][PANE].as_object_mut().unwrap();
+        let saved = file["panes"][PANE].as_object_mut().unwrap();
         saved.remove("waits_from");
         saved.insert("baseline_seq".to_owned(), 41.into());
         let mut queues = decode(file.to_string().as_bytes()).unwrap();
