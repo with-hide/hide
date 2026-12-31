@@ -1710,11 +1710,12 @@ fn a_window_the_operator_opened_over_a_resting_agent_asks_nothing_and_keeps_lett
                 (demand, demand == "approval"),
                 "{kind} {keyed} {screen}"
             );
-            assert_eq!(
-                row_of(&runtime).completed,
-                demand == "none",
-                "{kind} {keyed} {screen}"
-            );
+            let group = if demand == "none" {
+                "done"
+            } else {
+                "needs_you"
+            };
+            assert_eq!(row_of(&runtime).group, group, "{kind} {keyed} {screen}");
             assert_eq!(seen.waited, Err(Hold::Blocked), "{kind} {keyed} {screen}");
         }
     }

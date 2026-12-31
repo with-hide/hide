@@ -293,17 +293,23 @@ fn run_basic_hook(agent: GuidanceAgent, arguments: &[String], started: Instant) 
     if dialect == HookDialect::Cursor && inside_grok() {
         return;
     }
-    // Stop has one payload shared by its intake and subagent count; a
+    // One payload is shared by what answers the event and what reports it: a
+    // tool call's and a turn end's say whether they are a subagent's, a
     // session start's names the session it starts.
     let payload = matches!(
         event,
-        HookEvent::Stop | HookEvent::UserPromptSubmit | HookEvent::SessionStart
+        HookEvent::PreToolUse
+            | HookEvent::Stop
+            | HookEvent::UserPromptSubmit
+            | HookEvent::SessionStart
     )
     .then(|| read_stdin_within(GUARD_PAYLOAD_BUDGET))
     .flatten();
     let deadline = started + GUARD_BUDGET;
     let (answer, later) = std::panic::catch_unwind(|| match event {
-        HookEvent::PreToolUse => basic_tool_call(dialect, agent.id(), started, deadline),
+        HookEvent::PreToolUse => {
+            basic_tool_call(dialect, agent.id(), payload.as_ref(), started, deadline)
+        }
         HookEvent::Stop | HookEvent::UserPromptSubmit => (
             None,
             basic_turn_event(dialect, event, payload.as_ref(), deadline),
@@ -411,16 +417,17 @@ fn basic_turn_event(
 fn basic_tool_call(
     dialect: HookDialect,
     runtime_id: &str,
+    payload: Option<&(Vec<u8>, bool)>,
     started: Instant,
     deadline: Instant,
 ) -> (Option<String>, Option<(Turn, Later)>) {
-    let Some((payload, truncated)) = read_stdin_within(GUARD_PAYLOAD_BUDGET) else {
+    let Some((payload, truncated)) = payload else {
         if let Some(home) = home_directory() {
             hide_agent_hooks::guardrails::record_failure(&home, runtime_id, "payload_deadline");
         }
         return (None, None);
     };
-    if let Some(reason) = guard_refusal(dialect, runtime_id, started, &payload, truncated) {
+    if let Some(reason) = guard_refusal(dialect, runtime_id, started, payload, *truncated) {
         let answer = match dialect {
             HookDialect::Cursor => basic::cursor_deny(&reason),
             // Grok takes Claude Code's refusal envelope.
@@ -429,7 +436,7 @@ fn basic_tool_call(
         return (Some(answer), None);
     }
     let later = home_directory().and_then(|home| {
-        let session = basic::session(&payload, truncated, dialect).unwrap_or_else(|failure| {
+        let session = basic::session(payload, *truncated, dialect).unwrap_or_else(|failure| {
             hide_agent_hooks::delivery::diagnose_failure(&home, &failure);
             None
         })?;
@@ -866,7 +873,7 @@ fn report_basic(
     // Every event of the main session names the pane's session, as Claude
     // Code's and Codex's hooks do: the session start, so the core knows it
     // before the first turn (PRD engine-bundle-4-herdr-removal, mission c3),
-    // and each prompt and turn end after it. Grok runs the session start
+    // and each prompt, tool call and turn end after it. Grok runs the session start
     // beside a first prompt it was started with, and that hook's input can
     // come past its read on a busy machine; the session then comes with the
     // prompt instead of never (issue 3182). An event inside a subagent names
