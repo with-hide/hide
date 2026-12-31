@@ -73,9 +73,10 @@ const FISH_MARK: &str = "function __hide_cwd --on-variable PWD; string match -q 
 /// Windows PowerShell's `-Command`, run after the user's profile: Herdr
 /// 0.9.3's own prompt wrapper for its PowerShell panes
 /// (`WINDOWS_POWERSHELL_SHELL_INTEGRATION_COMMAND` in its `src/pane.rs`),
-/// which reports the folder as OSC 9;9 at each prompt, then the mark. Like
-/// Herdr's, it holds no double quote, which powershell.exe's own command
-/// line parsing would corrupt.
+/// which reports the folder as OSC 9;9 at each prompt, then the mark. It runs
+/// once the shell stands in the pane's folder
+/// (`programs::POWERSHELL_KEEPS_ITS_FOLDER`). Like Herdr's, it holds no double
+/// quote, which powershell.exe's own command line parsing would corrupt.
 #[cfg(windows)]
 const POWERSHELL_COMMAND: &str = concat!(
     r"if ($null -eq $global:__HerdrOriginalPrompt) { $global:__HerdrOriginalPrompt = $function:prompt; function global:prompt { $out = @(& $global:__HerdrOriginalPrompt) -join ' '; $loc = $ExecutionContext.SessionState.Path.CurrentLocation; if ($loc.Provider.Name -eq 'FileSystem') { try { [Environment]::CurrentDirectory = $loc.ProviderPath } catch {}; $esc = [string][char]27; $out += $esc + ']9;9;' + $loc.ProviderPath + $esc + '\' }; $out } }",
@@ -300,7 +301,10 @@ pub fn install(_home: &Path, _user: &UserShell) -> io::Result<Option<ShellLaunch
             "powershell.exe".into(),
             "-NoExit".into(),
             "-Command".into(),
-            POWERSHELL_COMMAND.into(),
+            format!(
+                "{}{POWERSHELL_COMMAND}",
+                hide_platform::programs::POWERSHELL_KEEPS_ITS_FOLDER
+            ),
         ],
         env: Default::default(),
         readiness: ShellReadiness::Integrated,

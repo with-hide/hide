@@ -4,7 +4,8 @@
 //!
 //! The search is the folders the account's login shell puts on its `PATH`,
 //! then this process's own `PATH`, then the folders installers put a CLI in
-//! that a daemon's `PATH` may not reach. The install kit's "is this agent
+//! that a daemon's `PATH` may not reach, then, on Windows, the account's
+//! `Path` as it is now. The install kit's "is this agent
 //! installed" and Hide AI's "can this agent be asked" both read it, so the two
 //! cannot disagree about a program that only the shell's `PATH`, or only an
 //! install folder, reaches.
@@ -241,7 +242,9 @@ const UNREAD_RETRY: Duration = Duration::from_secs(60);
 
 /// The `PATH` a program is found on and run with: the login shell's folders
 /// when `shell_path` carries them, then this process's own `PATH`, then the
-/// folders installers put a CLI in that such a `PATH` may not reach. A device
+/// folders installers put a CLI in that such a `PATH` may not reach, then
+/// what the account's `Path` gained since this process started
+/// ([`path_of_a_new_windows_terminal`]). A device
 /// helper started over SSH has only the system folders. A CLI installed as a
 /// script starts its interpreter from the same `PATH` (pnpm's `codex` is a
 /// shell script that runs `node`), so a CLI found here is run with this
@@ -257,9 +260,29 @@ pub fn cli_path_with(home: &Path, shell_path: Option<&OsStr>) -> Option<OsString
         shell
             .chain(std::env::split_paths(&inherited))
             .chain(usual_install_folders(home))
+            .chain(std::env::split_paths(&path_of_a_new_windows_terminal()))
             .filter(|folder| folder.is_absolute() && seen.insert(folder.clone())),
     )
     .ok()
+}
+
+/// The `Path` a new terminal of the account gets on Windows, asked of the
+/// system each time ([`account_environment`]): a folder an installer puts
+/// there never reaches a process already running, so an agent installed while
+/// Hide runs would read as not installed until Hide ended. A pane's own
+/// `PATH` gains the same folders, last too (`merge_registry_environment` in
+/// `vendor/portable-pty`). Empty on macOS and Linux, where the login shell is
+/// asked, and where it could not be read, which is logged.
+fn path_of_a_new_windows_terminal() -> OsString {
+    if !cfg!(windows) {
+        return OsString::new();
+    }
+    account_environment()
+        .iter()
+        .flat_map(|variables| variables.iter())
+        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+        .map(|(_, path)| path.clone())
+        .unwrap_or_default()
 }
 
 /// [`cli_path_with`] with the login shell asked ([`login_shell_path`]).
@@ -363,6 +386,16 @@ fn shell_for_line(line: &str) -> std::io::Result<Command> {
     Ok(command)
 }
 
+/// What a Windows PowerShell Hide starts in a project's folder runs first
+/// (a pane's shell, a line of [`line_command`]). Windows PowerShell 5.1 takes
+/// the folder it is started in for a wildcard pattern, so in one whose path
+/// holds a bracket or two backticks it stands somewhere else without a word:
+/// in a folder the pattern matches (`app1` for `app[1]`), else in its own
+/// program folder, or nowhere (`[open`). Everything started from it, an agent
+/// included, works there. The process still has the folder it was given, so
+/// for such a path the shell goes back to it; for any other it runs nothing.
+pub const POWERSHELL_KEEPS_ITS_FOLDER: &str = r"if ([Environment]::CurrentDirectory -match '[\[\]]|``') { Set-Location -LiteralPath ([Environment]::CurrentDirectory) }; ";
+
 #[cfg(windows)]
 fn shell_for_line(line: &str) -> std::io::Result<Command> {
     let system = host::variable("SystemRoot")
@@ -377,7 +410,9 @@ fn shell_for_line(line: &str) -> std::io::Result<Command> {
             .join("v1.0")
             .join("powershell.exe"),
     );
-    command.args(["-NoProfile", "-NonInteractive", "-Command", line]);
+    command
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(format!("{POWERSHELL_KEEPS_ITS_FOLDER}{line}"));
     Ok(command)
 }
 

@@ -140,6 +140,13 @@ fn powershell_script(program: &str, args: &[String]) -> String {
     )
 }
 
+/// The shell's folder, named to `Start-Process` as it reads one: as a
+/// wildcard pattern, so its own characters are escaped. Left to take the
+/// folder by itself, Windows PowerShell 5.1 reads it so without escaping it
+/// and starts nothing in `[2026] shop`.
+const POWERSHELL_FOLDER: &str =
+    r"((Get-Location -PSProvider FileSystem).ProviderPath -replace '[[\]`]','`$&')";
+
 /// The test whether `program` is a PowerShell script, and the process start
 /// of anything else.
 fn powershell_parts(program: &str, args: &[String]) -> (String, String) {
@@ -150,10 +157,12 @@ fn powershell_parts(program: &str, args: &[String]) -> (String, String) {
         .join(" ");
     let program = powershell_quote(program);
     let process = if args.is_empty() {
-        format!("Start-Process -FilePath {program} -NoNewWindow -PassThru")
+        format!(
+            "Start-Process -FilePath {program} -NoNewWindow -PassThru -WorkingDirectory {POWERSHELL_FOLDER}"
+        )
     } else {
         format!(
-            "Start-Process -FilePath {program} -ArgumentList {} -NoNewWindow -PassThru",
+            "Start-Process -FilePath {program} -ArgumentList {} -NoNewWindow -PassThru -WorkingDirectory {POWERSHELL_FOLDER}",
             powershell_quote(&command_line)
         )
     };
@@ -254,7 +263,7 @@ mod tests {
         );
         assert_eq!(
             command(&argv, Syntax::PowerShell).unwrap(),
-            "if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '' 'two words' 'a''b' '$HOME' 'semi;colon' '@options'}else{(Start-Process -FilePath pi -ArgumentList '\"\" \"two words\" a''b $HOME semi;colon @options' -NoNewWindow -PassThru).WaitForExit()}"
+            "if((Get-Command pi -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& pi '' 'two words' 'a''b' '$HOME' 'semi;colon' '@options'}else{(Start-Process -FilePath pi -ArgumentList '\"\" \"two words\" a''b $HOME semi;colon @options' -NoNewWindow -PassThru -WorkingDirectory ((Get-Location -PSProvider FileSystem).ProviderPath -replace '[[\\]`]','`$&')).WaitForExit()}"
         );
         assert_eq!(
             command(&words(&["claude"]), Syntax::PowerShell).unwrap(),
@@ -309,7 +318,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             line,
-            "if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' abc; $hideExit = $LASTEXITCODE}else{$hideAgent = Start-Process -FilePath claude -ArgumentList '--resume abc' -NoNewWindow -PassThru; $null = $hideAgent.Handle; $hideAgent.WaitForExit(); $hideExit = $hideAgent.ExitCode}; if ($hideExit) { Write-Host 'hide: its ended with a failure after its resume; this pane is a shell now.' }"
+            "if((Get-Command claude -ErrorAction SilentlyContinue).CommandType -eq 'ExternalScript'){& claude '--resume' abc; $hideExit = $LASTEXITCODE}else{$hideAgent = Start-Process -FilePath claude -ArgumentList '--resume abc' -NoNewWindow -PassThru -WorkingDirectory ((Get-Location -PSProvider FileSystem).ProviderPath -replace '[[\\]`]','`$&'); $null = $hideAgent.Handle; $hideAgent.WaitForExit(); $hideExit = $hideAgent.ExitCode}; if ($hideExit) { Write-Host 'hide: its ended with a failure after its resume; this pane is a shell now.' }"
         );
     }
 

@@ -311,11 +311,16 @@ mod tests {
     }
 
     /// A line's exit code is the answer, read in its folder: `0` for a file
-    /// that is there, another code for one that is not.
+    /// that is there, another code for one that is not. The folder's name is
+    /// one Windows PowerShell 5.1 reads as a pattern, which the folder beside
+    /// it matches.
     #[test]
     fn a_run_answers_its_exit_code_in_its_folder() {
-        let folder = folder();
-        std::fs::write(folder.path().join("there"), "").unwrap();
+        let root = folder();
+        let folder = root.path().join("app[1]");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir(root.path().join("app1")).unwrap();
+        std::fs::write(folder.join("there"), "").unwrap();
         let (present, absent, three) = if cfg!(windows) {
             (
                 "if (Test-Path there) { exit 0 } else { exit 1 }",
@@ -326,15 +331,15 @@ mod tests {
             ("test -f there", "test -f gone", "exit 3")
         };
         assert_eq!(
-            run_in(folder.path(), present, 10_000).unwrap(),
+            run_in(&folder, present, 10_000).unwrap(),
             RunEnd::Exited { code: Some(0) }
         );
         assert_eq!(
-            run_in(folder.path(), absent, 10_000).unwrap(),
+            run_in(&folder, absent, 10_000).unwrap(),
             RunEnd::Exited { code: Some(1) }
         );
         assert_eq!(
-            run_in(folder.path(), three, 10_000).unwrap(),
+            run_in(&folder, three, 10_000).unwrap(),
             RunEnd::Exited { code: Some(3) }
         );
     }
