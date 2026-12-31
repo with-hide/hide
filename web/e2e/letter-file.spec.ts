@@ -18,12 +18,12 @@ const BODY = `The test "a b" fails: say "no"
 
 둘째 줄: 'x' $HOME \`z\` 100% {"key":"값"} -- --now`;
 
-/** The shell an agent runs its commands in, and the lines the guide gives it for a letter: a file, then the send. */
+/** The shell an agent runs its commands in, and the lines the guide gives it for a letter: a file of its own, then the send. */
 function shellSending(hide: string): { program: string; args: string[] } {
-  const send = "letter send parent --intent whole --kind progress --body-file letter.md";
+  const send = "letter send parent --intent whole --kind progress --body-file";
   return process.platform === "win32"
-    ? { program: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", `@'\n${BODY}\n'@ | Set-Content -Encoding utf8 letter.md\n& '${hide}' ${send}`] }
-    : { program: "/bin/sh", args: ["-c", `cat > letter.md <<'EOF'\n${BODY}\nEOF\n'${hide}' ${send}`] };
+    ? { program: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", `$f = New-TemporaryFile\n@'\n${BODY}\n'@ | Set-Content -Encoding utf8 $f\n& '${hide}' ${send} $f`] }
+    : { program: "/bin/sh", args: ["-c", `f=$(mktemp)\ncat > "$f" <<'EOF'\n${BODY}\nEOF\n'${hide}' ${send} "$f"`] };
 }
 
 // @platform: the shell and the way a process is given its arguments are the system's.

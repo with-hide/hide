@@ -70,7 +70,7 @@ mod tests {
 
     /// The bytes are what the .NET encodings behind Windows PowerShell's
     /// `-Encoding utf8` and `-Encoding unicode` write; the real program
-    /// writes them in `hided/tests/it/letter_body.rs`.
+    /// writes them in `web/e2e/letter-file.spec.ts`.
     #[test]
     fn a_text_reads_the_same_in_each_form_a_shell_writes_it() {
         let crlf = TEXT.replace('\n', "\r\n");
