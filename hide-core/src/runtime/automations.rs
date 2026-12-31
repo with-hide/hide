@@ -2531,7 +2531,7 @@ impl Runtime {
     /// or its program's; a question or an approval the agent itself put up,
     /// which stands in Needs You until it is answered, by the answer; an
     /// ended turn whose session is not read yet, by that read (#902); the
-    /// subagents of an agent at its usage limit, by their end; a row
+    /// subagents of an agent its provider refused, by their end; a row
     /// not shown yet or missing, and a turn not begun yet, by their
     /// deadlines; a row or a ledger that cannot be read now, by its next
     /// read. What the ended turn left is not among them: what Hide AI or a
@@ -2593,14 +2593,23 @@ impl Runtime {
         // Whether the turn goes on is the turn's to say, never the row's
         // demand: that also holds what was read into a turn already over,
         // and a run it held went on for days. A used-up limit ends the run
-        // below, whatever it asks of a person; an agent moving to another
-        // account for it reads at work.
+        // below, and so does any other refusal of the provider's, whatever
+        // it asks of a person; an agent moving to another account reads at
+        // work. A limit the agent shows on its screen alone (Codex CLI)
+        // reports no refusal, and its turn reads as finished.
         let turn = row.turn.phase;
-        let limited = row.at_limit && turn != TurnPhase::Working;
-        let going = if limited {
-            // Its subagents end with its program, so it moves, or ends, only
-            // after them; the agents it started run in terminals of their own.
-            !crate::agent_state::limit_holds(&row)
+        let refusal = if turn == TurnPhase::Working {
+            None
+        } else if row.at_limit {
+            Some(hide_node_link::panes::RefusalKind::Limit)
+        } else {
+            row.refused.as_ref().map(|refused| refused.refusal.kind)
+        };
+        let going = if refusal.is_some() {
+            // Its subagents end with its program, so it moves, tries again or
+            // ends only after them; the agents it started run in terminals of
+            // their own.
+            row.subagents > 0
         } else {
             // The activity of an ended turn still to be read is `working`:
             // what the read finds, an answer, a question or neither, is its
@@ -2611,13 +2620,6 @@ impl Runtime {
         if going {
             return changed;
         }
-        // A limit the agent shows on its screen alone (Codex CLI) reports no
-        // refusal, and its turn reads as finished.
-        let refusal = if limited {
-            Some(hide_node_link::panes::RefusalKind::Limit)
-        } else {
-            row.refused.as_ref().map(|refused| refused.refusal.kind)
-        };
         if let Some(refusal) = refusal {
             return match refusal {
                 // The account's limit: trying again before it resets would
@@ -2860,8 +2862,8 @@ impl Runtime {
     /// operator's words waiting for its rest, or a letter on its way to its
     /// agent.
     fn close_hold(&self, key: &RunKey, row: &SidebarAgentSnapshot) -> Option<&'static str> {
-        // A run a used-up limit ended is told in its record: its terminal
-        // holds nothing for a person.
+        // A run a used-up limit or a refusal of the provider's ended is told
+        // in its record: its terminal holds nothing for a person.
         if !crate::agent_state::stopped_at_limit(row) {
             let turn = row.turn.phase;
             if turn == TurnPhase::Working || row.activity == "working" {
@@ -2873,8 +2875,13 @@ impl Runtime {
             if (turn == TurnPhase::Asking || row.blocked) && !menu {
                 return Some("blocked");
             }
+            // Nor has a refused turn, which tells the operator of itself.
+            let refused = crate::agent_state::rests_refused(row)
+                && row.raised.is_empty()
+                && row.human_turn.is_none();
             if row.group == crate::agent_state::AgentGroup::NeedsYou.name()
                 && !(menu && row.demand == "approval")
+                && !refused
             {
                 return Some("needs_you");
             }

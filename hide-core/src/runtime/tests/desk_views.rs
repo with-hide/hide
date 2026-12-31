@@ -26,7 +26,7 @@ fn live_checkout(name: &str) -> (Runtime, String, PathBuf) {
             .expect("git init runs")
             .success()
     );
-    let (mut runtime, checkout_id) = live_tab_order_runtime(&directory.to_string_lossy());
+    let (mut runtime, checkout_id) = live_tab_order_runtime(&wire_path(&directory));
     runtime.test_dirs.push(folder);
     (runtime, checkout_id, directory)
 }
@@ -64,7 +64,7 @@ fn engine_splits_first_tab_with(runtime: &mut Runtime, directory: &Path, q_agent
 /// The session snapshot `engine_splits_first_tab` ingests, an agent in
 /// every pane.
 fn split_payload(directory: &Path) -> SessionSnapshotPayload {
-    let path = directory.to_string_lossy();
+    let path = wire_path(directory);
     let tabs: Vec<_> = TABS
         .iter()
         .enumerate()
@@ -137,17 +137,14 @@ fn agents_in_every_pane(payload: &mut SessionSnapshotPayload) {
 /// A session snapshot of the three tabs, an agent in each pane, with the
 /// engine focused on `active`.
 fn engine_focuses(runtime: &mut Runtime, directory: &Path, active: &str) {
-    let mut payload = tab_order_payload(&directory.to_string_lossy(), &TABS, &TABS, active);
+    let mut payload = tab_order_payload(&wire_path(directory), &TABS, &TABS, active);
     agents_in_every_pane(&mut payload);
     runtime.ingest_session(Ok(payload));
     runtime.sync_workspace_view();
 }
 
 fn key(directory: &Path) -> (String, String) {
-    (
-        crate::node::TEST_NODE.to_owned(),
-        directory.to_string_lossy().into_owned(),
-    )
+    (crate::node::TEST_NODE.to_owned(), wire_path(directory))
 }
 
 /// `count` views of files still being read back, which nothing may close
@@ -158,13 +155,13 @@ fn fill_unread(runtime: &mut Runtime, directory: &Path, count: usize) {
         .as_mut()
         .unwrap()
         .views
-        .entry(crate::node::TEST_NODE, &directory.to_string_lossy());
+        .entry(crate::node::TEST_NODE, &wire_path(directory));
     let desk = entry.tray_entry(TABS[0]);
     let area = desk.layout.active_area.clone();
     for index in 0..count {
         let path = directory.join(format!("unread-{index}.md"));
         let shown = desk.layout.new_display(
-            &path.to_string_lossy(),
+            &wire_path(&path),
             crate::view_layout::DisplayKind::File,
             None,
             false,
@@ -186,7 +183,7 @@ fn fill_pages_on(runtime: &mut Runtime, directory: &Path, tab: &str, count: usiz
         .as_mut()
         .unwrap()
         .views
-        .entry(crate::node::TEST_NODE, &directory.to_string_lossy());
+        .entry(crate::node::TEST_NODE, &wire_path(directory));
     let desk = entry.tray_entry(tab);
     let area = desk.layout.active_area.clone();
     for index in 0..count {
@@ -306,7 +303,7 @@ fn open(runtime: &mut Runtime, checkout_id: &str, directory: &Path, name: &str) 
     runtime.dispatch_json(&explorer_event(
         "file_open",
         serde_json::json!({
-            "path": directory.join(name).to_string_lossy(),
+            "path": wire_path(&directory.join(name)),
             "workspace_id": "workspace:order",
             "checkout_id": checkout_id,
             "preview": false,
@@ -317,13 +314,15 @@ fn open(runtime: &mut Runtime, checkout_id: &str, directory: &Path, name: &str) 
 
 /// A `view_layout` action as the web sends it, named for the front Workspace.
 fn view_act(runtime: &mut Runtime, directory: &Path, mut payload: serde_json::Value) {
-    payload["workspace"] = serde_json::json!({"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()});
+    payload["workspace"] =
+        serde_json::json!({"device_id": crate::node::TEST_NODE, "path": wire_path(directory)});
     runtime.dispatch_json(&explorer_event("view_layout", payload));
     assert_eq!(runtime.snapshot.status.last_error, None);
 }
 
 fn agent_act(runtime: &mut Runtime, directory: &Path, mut payload: serde_json::Value) {
-    payload["workspace"] = serde_json::json!({"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()});
+    payload["workspace"] =
+        serde_json::json!({"device_id": crate::node::TEST_NODE, "path": wire_path(directory)});
     runtime.dispatch_json(&explorer_event("agent_layout", payload));
 }
 
@@ -372,7 +371,7 @@ fn control(
 /// daemon does off the lock.
 fn control_file(runtime: &mut Runtime, caller: &str, directory: &Path, name: &str, suffix: &str) {
     let action = Action::OpenFile {
-        path: directory.join(name).to_string_lossy().into_owned(),
+        path: wire_path(&directory.join(name)),
         source: false,
     };
     let expected = runtime
@@ -734,7 +733,7 @@ fn only_the_watched_pane_brings_its_open_forward() {
     assert_eq!(shelf(&runtime, &directory), ["b.md"], "B1: on no desk");
     assert_eq!(calls(&runtime), before, "no lane call");
 
-    let shell = checkout_caller_id("fixture", &directory.to_string_lossy());
+    let shell = checkout_caller_id("fixture", &wire_path(&directory));
     control_file(&mut runtime, &shell, &directory, "c.md", "shell-open");
     runtime.sync_workspace_view();
     assert_eq!(strip(&runtime, &directory), ["a.md", "c.md"]);
@@ -745,7 +744,7 @@ fn only_the_watched_pane_brings_its_open_forward() {
     );
     assert_eq!(calls(&runtime), before, "no lane call");
 
-    let gateway = gateway_caller_id("window", &directory.to_string_lossy());
+    let gateway = gateway_caller_id("window", &wire_path(&directory));
     control(
         &mut runtime,
         &gateway,
@@ -868,7 +867,7 @@ fn closing_an_agent_tab_keeps_its_views() {
     runtime.sync_workspace_view();
     assert_eq!(desk(&runtime, &directory, TABS[2]), ["c.md"]);
     runtime.ingest_session(Ok(tab_order_payload(
-        &directory.to_string_lossy(),
+        &wire_path(&directory),
         &TABS[..2],
         &TABS[..2],
         TABS[1],
@@ -900,7 +899,7 @@ fn an_open_past_the_cap_closes_the_view_looked_at_longest_ago() {
         "browser_open",
         serde_json::json!({
             "url": url,
-            "workspace": {"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()},
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)},
         }),
     ));
     assert_eq!(runtime.snapshot.status.last_error, None);
@@ -932,7 +931,7 @@ fn an_agents_view_the_cap_takes_off_a_desk_stays_in_its_panes_list() {
         .as_mut()
         .unwrap()
         .views
-        .entry(crate::node::TEST_NODE, &directory.to_string_lossy())
+        .entry(crate::node::TEST_NODE, &wire_path(&directory))
         .view_mut(&id)
         .unwrap()
         .last_focused_unix_ms = 0;
@@ -945,7 +944,7 @@ fn an_agents_view_the_cap_takes_off_a_desk_stays_in_its_panes_list() {
         "browser_open",
         serde_json::json!({
             "url": url,
-            "workspace": {"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()},
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)},
         }),
     ));
     assert_eq!(runtime.snapshot.status.last_error, None);
@@ -982,7 +981,7 @@ fn an_open_past_the_cap_spares_the_front_of_every_area() {
         "browser_open",
         serde_json::json!({
             "url": url,
-            "workspace": {"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()},
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)},
         }),
     ));
     assert_eq!(runtime.snapshot.status.last_error, None);
@@ -1013,7 +1012,7 @@ fn an_open_with_nothing_to_close_is_refused_and_changes_nothing() {
         "browser_open",
         serde_json::json!({
             "url": "https://example.test/refused",
-            "workspace": {"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()},
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)},
         }),
     ));
     let refused = runtime.snapshot.status.last_error.clone().unwrap();
@@ -1031,7 +1030,7 @@ fn an_open_with_nothing_to_close_is_refused_and_changes_nothing() {
         .unwrap()
         .context;
     let action = Action::OpenFile {
-        path: directory.join("c.md").to_string_lossy().into_owned(),
+        path: wire_path(&directory.join("c.md")),
         source: false,
     };
     let id = format!("{}-refused-file", unix_milliseconds());
@@ -1310,7 +1309,7 @@ fn async_completion_is_bound_to_the_original_tab_and_failure_is_atomic() {
         .unwrap()
         .context;
     let action = Action::OpenFile {
-        path: directory.join("c.md").to_string_lossy().into_owned(),
+        path: wire_path(&directory.join("c.md")),
         source: false,
     };
     let id = format!("{}-async", unix_milliseconds());
@@ -1351,7 +1350,7 @@ fn async_completion_is_bound_to_the_original_tab_and_failure_is_atomic() {
     runtime
         .workspace_control_prepare_action(crate::node::TEST_NODE, caller, &context, &id, &action)
         .unwrap();
-    let mut payload = tab_order_payload(&directory.to_string_lossy(), &TABS, &TABS, TABS[2]);
+    let mut payload = tab_order_payload(&wire_path(&directory), &TABS, &TABS, TABS[2]);
     payload.layouts[0].panes[0].pane_id = "w-order:moved:p".to_owned();
     payload.layouts[0].focused_pane_id = "w-order:moved:p".to_owned();
     payload.layouts[1].panes[0].pane_id = caller.to_owned();
@@ -1388,7 +1387,7 @@ fn a_delegated_tabs_pane_manages_its_views_on_no_desk() {
         .workspaces
         .iter_mut()
         .flat_map(|workspace| &mut workspace.checkouts)
-        .find(|checkout| checkout.path == directory.to_string_lossy())
+        .find(|checkout| checkout.path == wire_path(&directory))
         .unwrap();
     checkout
         .tabs
@@ -1494,7 +1493,7 @@ fn setup_never_front(name: &str) -> (Runtime, PathBuf) {
     runtime.snapshot.navigator.focused_workspace_id = Some("workspace:elsewhere".to_owned());
     runtime.snapshot.navigator.focused_checkout_id = Some("checkout:elsewhere".to_owned());
     runtime.ingest_session(Ok(tab_order_payload(
-        &directory.to_string_lossy(),
+        &wire_path(&directory),
         &TABS,
         &TABS,
         TABS[0],
@@ -1517,7 +1516,7 @@ fn open_file_result(
     suffix: &str,
 ) -> crate::workspace_control::ActionResult {
     let action = Action::OpenFile {
-        path: directory.join(name).to_string_lossy().into_owned(),
+        path: wire_path(&directory.join(name)),
         source: false,
     };
     let expected = runtime
@@ -1562,7 +1561,7 @@ fn listed(runtime: &Runtime, caller: &str) -> Vec<String> {
 /// Codex agent each, in terminal `term-<pane>` with session
 /// `session-<tab>`, and the third is a plain shell in its own terminal.
 fn sessions_focus(runtime: &mut Runtime, directory: &Path, active: &str) {
-    let mut payload = tab_order_payload(&directory.to_string_lossy(), &TABS, &TABS, active);
+    let mut payload = tab_order_payload(&wire_path(directory), &TABS, &TABS, active);
     for pane in &mut payload.panes {
         pane.terminal_id = Some(format!("term-{}", pane.pane_id));
     }
@@ -1836,7 +1835,7 @@ fn a_pane_close_takes_its_sessions_views_once_it_completes() {
 fn a_session_record_lists_the_outputs_its_session_tree_opened() {
     use crate::links::ledger::{SessionIdentity, SessionRecord, SessionRecordSnapshot};
     let (mut runtime, checkout, directory) = setup("record-views");
-    let mut payload = tab_order_payload(&directory.to_string_lossy(), &TABS, &TABS, TABS[0]);
+    let mut payload = tab_order_payload(&wire_path(&directory), &TABS, &TABS, TABS[0]);
     for pane in &mut payload.panes {
         pane.terminal_id = Some(format!("term-{}", pane.pane_id));
     }
@@ -2228,7 +2227,7 @@ fn lane_of(runtime: &Runtime, directory: &Path, tab: &str) -> (bool, bool) {
         .as_ref()
         .unwrap()
         .views
-        .get(crate::node::TEST_NODE, &directory.to_string_lossy())
+        .get(crate::node::TEST_NODE, &wire_path(directory))
         .unwrap();
     (view.open, view.tray(tab).is_some_and(|tray| tray.shown))
 }
@@ -3207,7 +3206,7 @@ fn open_link(runtime: &mut Runtime, checkout_id: &str, directory: &Path, name: &
     runtime.dispatch_json(&explorer_event(
         "file_open",
         serde_json::json!({
-            "path": directory.join(name).to_string_lossy(),
+            "path": wire_path(&directory.join(name)),
             "workspace_id": "workspace:order",
             "checkout_id": checkout_id,
             "preview": false,
@@ -4073,7 +4072,7 @@ fn a_shown_runs_desk_leads_with_a_summary_card_that_stays_fixed_and_is_never_sto
 
     // The tab leaves the engine: its desk goes, the card with it.
     runtime.ingest_session(Ok(tab_order_payload(
-        &directory.to_string_lossy(),
+        &wire_path(&directory),
         &[TABS[0], TABS[2]],
         &[TABS[0], TABS[2]],
         TABS[0],

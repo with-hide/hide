@@ -828,7 +828,7 @@ fn a_linked_node_s_sessions_are_read_through_its_link() {
         ) + "\n",
     )
     .unwrap();
-        let path = project.to_string_lossy().into_owned();
+        let path = wire_path(&project);
 
         let shared = shared_runtime();
         shared.lock().unwrap().own_node = Arc::new(hide_node::Local::new(Some(core_home)));
@@ -941,10 +941,7 @@ fn a_linked_node_s_sessions_are_read_through_its_link() {
 #[test]
 fn a_node_s_checkout_in_front_is_the_node_s_not_this_machine_s() {
     let dir = tempfile::tempdir().unwrap();
-    let path = hide_platform::fs::identity::canonical(dir.path())
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    let path = wire_path(&hide_platform::fs::identity::canonical(dir.path()).unwrap());
     let shared = shared_runtime();
     let (link, _release) = held_link();
     shared

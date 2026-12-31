@@ -175,70 +175,27 @@ impl HookAsked {
     }
 }
 
-/// The longest refusal line a report carries, in bytes: one line of a
-/// letter, never the agent's whole message.
-pub const REFUSAL_LINE_LIMIT: usize = 200;
+/// Why the provider refused a turn, as the agent said it; one reading for the
+/// hook and the session record (`hide_session::turns::refusal`).
+pub use hide_session::turns::refusal::{REFUSAL_LINE_LIMIT, Refusal as HookRefusal, RefusalKind};
 
-/// Why the provider refused a turn, as the agent said it: a usage limit or
-/// another API error, and the first line it showed for it.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct HookRefusal {
-    pub kind: RefusalKind,
-    pub line: String,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RefusalKind {
-    /// The account's usage limit (`rate_limit`).
-    Limit,
-    /// Any other refusal: the provider failed, was overloaded or refused
-    /// the request.
-    Error,
-}
-
-impl HookRefusal {
-    /// The refusal a Claude Code `StopFailure` input names, read whole:
-    /// `error`, one of its kinds (`rate_limit`, `server_error`,
-    /// `overloaded`, ...), and the first line of `last_assistant_message`,
-    /// cut to [`REFUSAL_LINE_LIMIT`]. None for an input cut short or that
-    /// names no `error`.
-    pub fn read(payload: &[u8], truncated: bool) -> Option<Self> {
-        #[derive(Deserialize)]
-        struct Input {
-            error: Option<String>,
-            last_assistant_message: Option<String>,
-        }
-        if truncated {
-            return None;
-        }
-        let input = serde_json::from_slice::<Input>(payload).ok()?;
-        let error = input.error?;
-        let kind = if error == "rate_limit" {
-            RefusalKind::Limit
-        } else {
-            RefusalKind::Error
-        };
-        let shown = input
-            .last_assistant_message
-            .as_deref()
-            .and_then(|message| message.lines().map(str::trim).find(|line| !line.is_empty()))
-            .unwrap_or(error.as_str());
-        Some(Self {
-            kind,
-            line: cut_line(shown),
-        })
+/// The refusal a Claude Code `StopFailure` input names, read whole: `error`,
+/// one of its kinds, and `last_assistant_message`. None for an input cut
+/// short or that names no `error`.
+pub fn stop_failure(payload: &[u8], truncated: bool) -> Option<HookRefusal> {
+    #[derive(Deserialize)]
+    struct Input {
+        error: Option<String>,
+        last_assistant_message: Option<String>,
     }
-}
-
-/// `line`, cut to [`REFUSAL_LINE_LIMIT`].
-fn cut_line(line: &str) -> String {
-    let mut end = line.len().min(REFUSAL_LINE_LIMIT);
-    while !line.is_char_boundary(end) {
-        end -= 1;
+    if truncated {
+        return None;
     }
-    line[..end].to_owned()
+    let input = serde_json::from_slice::<Input>(payload).ok()?;
+    Some(HookRefusal::claude(
+        &input.error?,
+        input.last_assistant_message.as_deref().unwrap_or_default(),
+    ))
 }
 
 /// Why the turn a script saw end failed, as its host said it: `kind`, the
@@ -253,75 +210,9 @@ pub struct TurnFailure {
     pub again: bool,
 }
 
-/// The names a host has for an account that has used up what it may use:
-/// OpenCode's error, Hermes's failure class, and the providers' own types,
-/// which Hermes passes on beside it.
-const USED_UP_KINDS: [&str; 4] = [
-    "provider.quota",
-    "billing",
-    "usage_limit_reached",
-    "insufficient_quota",
-];
-
-/// The words by which the providers behind Pi, omp, Hermes and OpenCode say
-/// the same in a message: a plan's window (OpenAI's, Anthropic's refusals for
-/// a subscription), a quota, or credits that ran out. A bare `quota` or
-/// `billing` is none of them: a limit of the minute names both.
-const USED_UP: [&str; 11] = [
-    "usage limit",
-    "usage_limit",
-    "insufficient_quota",
-    "exceeded your current quota",
-    "quota reached",
-    "account's rate limit",
-    "out of credits",
-    "out of extra usage",
-    "credit balance",
-    "insufficient credits",
-    "insufficient balance",
-];
-
-/// A limit of the minute, which passes by itself, whatever else it says.
-const PASSING: [&str; 7] = [
-    "per minute",
-    "per-minute",
-    "perminute",
-    "per min",
-    "per second",
-    "(rpm)",
-    "(tpm)",
-];
-
 impl From<TurnFailure> for HookRefusal {
     fn from(failed: TurnFailure) -> Self {
-        let said = failed.message.trim();
-        let words = said.to_lowercase();
-        let has = |any: &[&str]| any.iter().any(|word| words.contains(word));
-        let named = failed.kind.as_deref().unwrap_or_default();
-        let named = named
-            .split_whitespace()
-            .any(|kind| USED_UP_KINDS.contains(&kind));
-        let kind = if (named || has(&USED_UP)) && !has(&PASSING) {
-            RefusalKind::Limit
-        } else {
-            RefusalKind::Error
-        };
-        // Pi passes on the provider's answer as it came: its message is the
-        // line a person reads.
-        let answered = said
-            .find('{')
-            .and_then(|at| serde_json::from_str::<serde_json::Value>(&said[at..]).ok())
-            .and_then(|answer| {
-                ["/message", "/error/message"]
-                    .iter()
-                    .find_map(|at| answer.pointer(at)?.as_str().map(str::to_owned))
-            });
-        let line = answered.as_deref().unwrap_or(said);
-        let line = line.lines().map(str::trim).find(|line| !line.is_empty());
-        Self {
-            kind,
-            line: cut_line(line.or(failed.kind.as_deref()).unwrap_or("error")),
-        }
+        Self::told(failed.kind.as_deref(), &failed.message)
     }
 }
 
@@ -762,8 +653,7 @@ mod tests {
 
     #[test]
     fn a_refusal_is_a_limit_only_for_rate_limit_and_keeps_one_cut_line() {
-        let read =
-            |input: serde_json::Value| HookRefusal::read(input.to_string().as_bytes(), false);
+        let read = |input: serde_json::Value| stop_failure(input.to_string().as_bytes(), false);
         assert_eq!(
             read(json!({"error": "server_error",
                         "last_assistant_message": "\nAPI Error: 500 Internal server error.\nmore"})),
@@ -791,7 +681,7 @@ mod tests {
             read(json!({"last_assistant_message": "no error named"})),
             None
         );
-        assert_eq!(HookRefusal::read(br#"{"error":"rate_limit"}"#, true), None);
+        assert_eq!(stop_failure(br#"{"error":"rate_limit"}"#, true), None);
     }
 
     /// A request's command is kept whole up to the limit, cut at a character

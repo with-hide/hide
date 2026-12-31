@@ -15,6 +15,10 @@ pub(crate) enum AgentUse {
 }
 
 impl AgentUse {
+    pub(crate) fn of_row(agent: &SidebarAgentSnapshot) -> Self {
+        Self::of(asked_in_terminal(agent), agent.blocked, &agent.activity)
+    }
+
     /// From the status model's axes (`docs/status-model.md`): a demand or a
     /// blocked prompt is waiting whatever else is reported, and an activity
     /// other than `working` or `stopped` is not claimed to be idle.
@@ -723,6 +727,8 @@ pub(crate) fn has_work_in_progress(agent: &SidebarAgentSnapshot) -> bool {
         || agent.group == "working"
         || agent.children_moving
         || super::axes::subagents_running(agent)
+        // What a refusal still to be read leads its row over (`settle_wait`).
+        || (rests_refused(agent) && agent.own_wait == Some(crate::model::AgentWait::Background))
 }
 
 /// Whether the row's turn rests on nothing of its own: at rest, asking
@@ -797,8 +803,34 @@ pub(crate) fn turn_end(agent: &SidebarAgentSnapshot) -> Option<crate::model::Ses
     }
 }
 
+/// Whether the agent stands on a turn its provider refused, a server that
+/// failed or a login that is gone (`agent_turn::refused_line`), and on nothing
+/// else. A used-up limit is not among them: what may end that agent is
+/// [`limit_holds`]'s to say.
+pub(crate) fn rests_refused(agent: &SidebarAgentSnapshot) -> bool {
+    agent.demand == AgentDemand::Error.name()
+        && !agent.blocked
+        && !agent.at_limit
+        && agent.refused.as_ref().is_some_and(|refused| {
+            refused.refusal.kind == hide_node_link::panes::RefusalKind::Error
+        })
+}
+
+/// What the agent's terminal itself asks of a person. A turn its provider
+/// refused is a block the operator is told of, and its agent rests at an empty
+/// prompt all the same: whatever acts on an agent at rest (its sleep, its
+/// reopening, another account, an automation's next attempt, its pane's
+/// close) takes it as one.
+fn asked_in_terminal(agent: &SidebarAgentSnapshot) -> &str {
+    if rests_refused(agent) {
+        AgentDemand::None.name()
+    } else {
+        &agent.demand
+    }
+}
+
 pub(crate) fn is_waiting_for_operator(agent: &SidebarAgentSnapshot) -> bool {
-    agent.demand != "none" || agent.blocked
+    asked_in_terminal(agent) != AgentDemand::None.name() || agent.blocked
 }
 
 /// Whether an Enter at the pane answers the permission the turn asks for: a
@@ -1315,8 +1347,13 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
         Some(crate::model::AgentWait::Checks) | None => 0,
     };
     agent.wait_subagents = super::axes::subagents_waited_on(agent);
+    let closes_on = if rests_refused(agent) {
+        AgentDemand::None
+    } else {
+        demand
+    };
     agent.requires_close_confirmation =
-        agent_requires_close_confirmation(activity, demand, agent.blocked, agent.start);
+        agent_requires_close_confirmation(activity, closes_on, agent.blocked, agent.start);
     agent.requires_close_status_check =
         agent_requires_close_status_check(activity, demand, agent.blocked, agent.start);
     // A sleeping agent keeps its group, order and read axis; only its mark
@@ -1401,7 +1438,8 @@ pub(crate) fn verb_of(
     if row.blocked || (row.demand == "question" && row.unread) {
         return RequestVerb::Answer;
     }
-    if row.demand == "error" && row.unread {
+    let failed = demand_of(row) == AgentDemand::Error;
+    if failed && row.unread {
         return RequestVerb::Blocked;
     }
     if row.turn.phase == crate::model::TurnPhase::Working {
@@ -1430,7 +1468,7 @@ pub(crate) fn verb_of(
     // Only the label analysis reads a turn as not finished (D-33); a row
     // without one never stops here. A block the operator has read stops here
     // too, keeping its cause.
-    if stopped_unfinished(row) || row.demand == "error" {
+    if stopped_unfinished(row) || failed {
         return RequestVerb::Stopped;
     }
     if open(&[PullRequestChecks::Pending]) {

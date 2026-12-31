@@ -141,9 +141,9 @@ usage = "{CLAUDE_CONFIG_DIR}/.credentials.json"
 mcp = { default = "~/.claude.json", profile = "{CLAUDE_CONFIG_DIR}/.claude.json" }
 mcp_format = "claude"
 [screen]
-version = "2026.12.29.1"
+version = "2026.12.31.1"
 min_engine_version = 2
-updated_at = "2026-12-29T00:00:00Z"
+updated_at = "2026-12-31T00:00:00Z"
 
 [[screen.rules]]
 id = "osc_title_working"
@@ -252,7 +252,8 @@ all = [
 
 # Added by Hide: Claude Code's question whether to trust the folder it starts
 # in (2.1.302, captured in an agent journey's repository whose trust Hide
-# recorded none of), which starts on "No, exit".
+# recorded none of), which starts on "No, exit"; 2.1.356 and later word it
+# anew (2.1.358, captured 2026-12-31). The choice that trusts is the same.
 [[screen.rules]]
 id = "trust_folder"
 state = "blocked"
@@ -260,10 +261,10 @@ asks = "folder_trust"
 priority = 990
 region = "after_last_horizontal_rule"
 visible_blocker = true
-all = [
-  { contains = ["Accessing workspace:"] },
-  { contains = ["Quick safety check"] },
-  { contains = ["Yes, I trust this folder"] },
+contains = ["Yes, I trust this folder"]
+any = [
+  { contains = ["Accessing workspace:", "Quick safety check"] },
+  { line_regex = ['^\s*Trust this folder\?\s*$'] },
 ]
 
 # Added by Hide: two screens on which Claude Code stops until a person acts
@@ -271,14 +272,17 @@ all = [
 # account than the one signed in now (2.1.340, captured in the operator's
 # pane after the signed-in account changed) is read by its title and choices
 # on lines of their own and its key line as the last line of the screen. A
-# send Claude Code refused draws a notice at column zero, where it draws its
-# own notices, and the placeholder `Once fixed, resend your message` in its
-# prompt box, which only a refused send draws: a session of another account
-# (2.1.340), a login past its time limit (2.1.339) and a model it cannot use
-# were seen so, and none goes on until someone fixes it and sends again
-# (operator decision 2026-12-09, one rule for the shape). An answer quoting
-# either screen is indented and has the prompt box below it. The notice
-# outranks `live_prompt_box`, whose prompt box it shares.
+# send Claude Code refused leaves its prompt box saying `Once fixed, resend
+# your message`, `Once fixed, send a message` since 2.1.356, which it draws
+# only for a stop a person has to fix: a session of another account (2.1.340),
+# a login past its time limit (2.1.339) or gone (2.1.358), a model it cannot
+# use, and a conversation it could not compact (2.1.358), and none goes on
+# until someone fixes it and sends again (operator decision 2026-12-09, one
+# rule for the shape). The box alone says it: the notice over it is drawn with
+# `∷` for some of them and with `⎿` for others. An answer quoting the box is
+# not in it. The notice outranks `live_prompt_box`, whose prompt box it
+# shares. Claude Code's hook says each of these too (`StopFailure`), so a next
+# change of the words costs the row its name for the stop and not the stop.
 [[screen.rules]]
 id = "account_mismatch_menu"
 state = "blocked"
@@ -299,12 +303,9 @@ id = "refused_send_notice"
 state = "blocked"
 asks = "refused_send"
 priority = 990
-region = "bottom_non_empty_lines(24)"
+region = "prompt_box_body"
 visible_blocker = true
-all = [
-  { regex = ['(?m)^∷\s'] },
-  { line_regex = ['^❯\s*Once fixed, resend your message\s*$'] },
-]
+line_regex = ['^❯\s*Once fixed, (?:resend your|send a) message\s*$']
 
 [[screen.rules]]
 id = "live_blocked_form"

@@ -1,9 +1,7 @@
 //! The hook process receives a shell's XDG home but no Hide route, as when
 //! the app starts from the Dock before the shell exports XDG_STATE_HOME.
 //! A stand-in daemon serves letters only at the state folder captured in the
-//! installed command, and the sibling CLI confirms them only there.
-
-#![cfg(unix)]
+//! installed command, and the hook confirms them only there.
 
 use std::io::Write;
 use std::path::Path;
@@ -12,30 +10,28 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use hide_platform::process::OwnedChild;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::stand_in_daemon::StandInDaemon;
-use crate::{programs, stand_ins};
+use crate::programs;
+use crate::stand_in_daemon::{Request, StandInDaemon};
 
-const HIDE: &str = r#"#!/bin/sh
-if [ "$HIDE_STATE_DIR" != "$EXPECTED_STATE_DIR" ]; then
-  echo '{"ok":false,"reason":"hide_unavailable"}'
-  exit 2
-fi
-case "$1 $2" in
-  "hook letter_pull") echo '{"ok":true,"result":{"context":"CAPTURED-ROUTE-LETTER","ids":["letter-route"],"remaining":0}}' ;;
-  "hook letter_confirm") echo '{"ok":true,"result":{"confirmed":["letter-route"]}}' ;;
-  "hook memory") echo '{"ok":true,"result":{"context":null,"outcome":"disabled"}}' ;;
-  *) echo '{"ok":true,"result":{}}' ;;
-esac
-"#;
+fn answer(request: &Request) -> Value {
+    let result = match request.kind() {
+        "letter_pull" => {
+            json!({"context": "CAPTURED-ROUTE-LETTER", "ids": ["letter-route"], "remaining": 0})
+        }
+        "letter_confirm" => json!({"confirmed": ["letter-route"]}),
+        "memory" => json!({"context": null, "outcome": "disabled"}),
+        _ => json!({}),
+    };
+    json!({"ok": true, "result": result})
+}
 
 fn invoke(
     helper: &Path,
     home: &Path,
-    state: &Path,
     arguments: &[&str],
-    input: serde_json::Value,
+    input: Value,
     explicit: Option<&str>,
 ) -> (String, String) {
     let mut command = Command::new(helper);
@@ -52,7 +48,6 @@ fn invoke(
         .args(arguments)
         .env(hide_platform::host::HOME_VARIABLE, home)
         .env("XDG_STATE_HOME", home.join("shell-state"))
-        .env("EXPECTED_STATE_DIR", state)
         .env("HIDE_PANE_ID", "w1:p1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -83,16 +78,10 @@ fn all_seven_active_hook_transports_receive_letters_with_only_the_shells_xdg_sta
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     std::fs::create_dir(&home).unwrap();
-    let helper = root.path().join("hide-agent-hooks");
-    stand_ins::place(programs::hook(), &helper);
-    stand_ins::program(&root.path().join("hide"), HIDE);
+    let helper = programs::kit(root.path());
     // Encoding must preserve shell metacharacters and Korean path names.
     let state = home.join("state ' $경로");
-    let _daemon = StandInDaemon::serve_at(
-        Some(&state),
-        &root.path().join("hide"),
-        &[("EXPECTED_STATE_DIR", state.clone().into())],
-    );
+    let _daemon = StandInDaemon::serve_at(Some(&state), answer);
     let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(state.to_str().unwrap());
     let version = hide_agent_hooks::pi_extension::VERSION;
     for (mut arguments, input) in [
@@ -134,7 +123,7 @@ fn all_seven_active_hook_transports_receive_letters_with_only_the_shells_xdg_sta
         ),
     ] {
         arguments.extend(["--state-dir-b64", &encoded]);
-        let (stdout, _) = invoke(&helper, &home, &state, &arguments, input, None);
+        let (stdout, _) = invoke(&helper, &home, &arguments, input, None);
         assert!(
             stdout.contains("CAPTURED-ROUTE-LETTER"),
             "{arguments:?}: {stdout:?}"
@@ -145,16 +134,10 @@ fn all_seven_active_hook_transports_receive_letters_with_only_the_shells_xdg_sta
 #[test]
 fn explicit_routes_win_empty_routes_fall_back_and_malformed_routes_never_fall_back() {
     let root = tempfile::tempdir().unwrap();
-    let helper = root.path().join("hide-agent-hooks");
-    stand_ins::place(programs::hook(), &helper);
-    stand_ins::program(&root.path().join("hide"), HIDE);
+    let helper = programs::kit(root.path());
     let state = root.path().join("daemon");
     let other = root.path().join("other-daemon");
-    let _daemon = StandInDaemon::serve_at(
-        Some(&state),
-        &root.path().join("hide"),
-        &[("EXPECTED_STATE_DIR", state.clone().into())],
-    );
+    let _daemon = StandInDaemon::serve_at(Some(&state), answer);
     let encode = |path: &Path| {
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(path.to_str().unwrap())
     };
@@ -167,7 +150,6 @@ fn explicit_routes_win_empty_routes_fall_back_and_malformed_routes_never_fall_ba
         let (stdout, _) = invoke(
             &helper,
             root.path(),
-            &state,
             &[
                 "hook",
                 "--runtime",
@@ -191,22 +173,20 @@ fn explicit_routes_win_empty_routes_fall_back_and_malformed_routes_never_fall_ba
 #[test]
 fn a_caller_that_speaks_for_a_conversation_asks_the_installation_of_its_entry() {
     let root = tempfile::tempdir().unwrap();
-    let helper = root.path().join("hide-agent-hooks");
-    stand_ins::place(programs::hook(), &helper);
-    let program = root.path().join("hide");
-    stand_ins::program(
-        &program,
-        r#"#!/bin/sh
-[ "$HIDE_INSTALL $HIDE_SESSION" = "root:/entry one" ] || { echo '{"ok":false,"reason":"other_install"}'; exit; }
-case "$2" in
-  letter_pull) echo '{"ok":true,"result":{"context":"THE-ENTRYS-OWN","ids":["l"],"remaining":0}}' ;;
-  bootstrap) echo '{"ok":true,"result":{"pane_id":"w1:p2"}}' ;;
-  *) echo '{"ok":true,"result":{}}' ;;
-esac
-"#,
-    );
+    let helper = programs::kit(root.path());
     let state = root.path().join("entry");
-    let _daemon = StandInDaemon::serve_at(Some(&state), &program, &[]);
+    let _daemon = StandInDaemon::serve_at(Some(&state), |request: &Request| {
+        let asks = (request.install.as_deref(), request.session.as_deref());
+        if asks != (Some("root:/entry"), Some("one")) {
+            return json!({"ok": false, "reason": "other_install"});
+        }
+        let result = match request.kind() {
+            "letter_pull" => json!({"context": "THE-ENTRYS-OWN", "ids": ["l"], "remaining": 0}),
+            "registration" => json!({"pane_id": "w1:p2"}),
+            _ => json!({}),
+        };
+        json!({"ok": true, "result": result})
+    });
     let encode = |text: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text);
     let stale = root.path().join("another-panes-reference");
     std::fs::write(&stale, "{}").unwrap();
@@ -249,10 +229,7 @@ fn a_removed_captured_state_writes_nothing_in_the_accounts_folder() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     std::fs::create_dir(&home).unwrap();
-    let helper = root.path().join("hide-agent-hooks");
-    stand_ins::place(programs::hook(), &helper);
-    stand_ins::program(&root.path().join("hide"), HIDE);
-    let current_state = home.join("current-daemon");
+    let helper = programs::kit(root.path());
     let previous_state = home.join("removed-daemon");
     assert!(!previous_state.exists());
     let encoded =
@@ -260,7 +237,6 @@ fn a_removed_captured_state_writes_nothing_in_the_accounts_folder() {
     let (stdout, stderr) = invoke(
         &helper,
         &home,
-        &current_state,
         &[
             "hook",
             "--runtime",

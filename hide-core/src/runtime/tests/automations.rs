@@ -1059,6 +1059,36 @@ fn says(offset: u64, text: &str) -> impl FnOnce(&mut SidebarAgentSnapshot) + use
     }
 }
 
+/// The provider's own words as it failed a turn, by the agent's hook.
+fn server_failed() -> crate::agent_hooks::facts::TurnRefused {
+    crate::agent_hooks::facts::TurnRefused {
+        refusal: hide_node_link::panes::HookRefusal {
+            kind: hide_node_link::panes::RefusalKind::Error,
+            line: "API Error: 500 Internal server error.".into(),
+        },
+        at_unix_ms: 1,
+    }
+}
+
+/// The provider failed the turn, on the row the projection makes of it: a
+/// block the operator has not read, which Hide AI read as one too.
+fn provider_failed(row: &mut SidebarAgentSnapshot) {
+    let mut payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents": [{
+        "pane_id": row.pane_id, "agent": "claude", "agent_status": "idle", "state_change_seq": 2,
+        "lineage_session": crate::engine::tokens::session_digest(CONVERSATION),
+    }]}))
+    .unwrap();
+    payload.agents[0].hook = Some(HookTurn::Done).into();
+    payload.agents[0].hook_refused = Some(server_failed());
+    payload.agents[0].label = Some(crate::sidebar::AgentLabel {
+        blocked: true,
+        ..Default::default()
+    });
+    *row = crate::sidebar::project_agents(payload).agents.remove(0);
+    row.session_id = Some(CONVERSATION.into());
+    row.group = "needs_you".into();
+}
+
 /// This machine's node, answering that the programs in `missing` are not
 /// on its `PATH` and every other program is (`Call::AgentInstalled`).
 struct Programs {
@@ -1325,6 +1355,9 @@ fn a_run_goes_from_its_start_to_its_answer_and_its_terminal_closes_once_nothing_
         "the screen holds the terminal"
     );
 
+    // Work it left woke the agent, and the provider failed that turn: the
+    // run has its answer, and nothing in the terminal waits for a person.
+    harness.show(&pane, provider_failed);
     harness
         .call(json!({"call": "run_viewing", "id": id, "run": 1, "on": false}))
         .unwrap();
@@ -2748,6 +2781,72 @@ fn a_turn_ended_while_the_operator_looked_at_it_stops_the_run() {
     harness.tick(1);
     assert_eq!(harness.asked().len(), 1);
     assert_eq!(harness.closed(), [pane]);
+}
+
+/// D-17: a turn the provider failed is tried again in its conversation, though
+/// its row stands as a block of the operator's; while its subagents still run
+/// it is not over.
+#[test]
+fn a_turn_the_provider_failed_is_tried_again() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    harness.tick(1);
+    let pane = pane_of(&intent(&id, 1, 1));
+    harness.show(&pane, working);
+    harness.tick(1);
+    harness.show(&pane, |row| {
+        provider_failed(row);
+        row.subagents = 1;
+    });
+    harness.tick(1);
+    assert_eq!(harness.run(&id), (json!("running"), json!(1), Value::Null));
+    harness.show(&pane, provider_failed);
+    harness.tick(1);
+    assert_eq!(
+        harness.run(&id),
+        (json!("starting"), json!(2), json!("provider_error"))
+    );
+    assert_eq!(harness.closed(), [pane]);
+}
+
+/// A turn the provider failed is no answer, though a menu its agent opened
+/// stands over it: once its subagents ended it is tried again, three times in
+/// all, and the failed run holds neither its terminal nor the next time.
+#[test]
+fn a_failed_turn_under_a_menu_is_tried_again_and_lets_the_next_time_run() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    let panes = [1, 2, 3].map(|attempt| pane_of(&intent(&id, 1, attempt)));
+    for (attempt, pane) in (1..).zip(&panes) {
+        harness.tick(1);
+        harness.report(pane, HookTurn::Working, |_| {}, |_| {});
+        harness.tick(1);
+        for subagents in [1, 0] {
+            let (state, tried, _) = harness.run(&id);
+            assert_eq!((state, tried), (json!("running"), json!(attempt)));
+            harness.report(
+                pane,
+                HookTurn::Done,
+                |agent| {
+                    agent.agent_status = "blocked".into();
+                    agent.hook_refused = Some(server_failed());
+                },
+                |row| row.subagents = subagents,
+            );
+            harness.tick(1);
+        }
+    }
+    assert_eq!(
+        harness.run(&id),
+        (json!("failed"), json!(3), json!("provider_error"))
+    );
+    assert_eq!(harness.closed(), panes);
+
+    harness.next_time_in_a_moment(&id);
+    harness.tick(1);
+    assert_eq!(harness.asked().last(), Some(&intent(&id, 2, 1)));
 }
 
 /// PRD Risks, D-17: a turn that stopped after work with no answer and no

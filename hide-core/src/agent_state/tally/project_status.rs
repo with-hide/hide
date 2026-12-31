@@ -331,7 +331,7 @@ pub(crate) fn stray(
         .collect();
     if rows.iter().any(|row| {
         matches!(
-            crate::agent_state::turn::AgentUse::of(&row.demand, row.blocked, &row.activity),
+            crate::agent_state::turn::AgentUse::of_row(row),
             crate::agent_state::turn::AgentUse::Working
                 | crate::agent_state::turn::AgentUse::Waiting
         )

@@ -890,8 +890,13 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     let task = label.and_then(|label| line_text(label.task.as_deref(), MAX_LABEL_TEXT_CHARS));
     let progress =
         label.and_then(|label| line_text(label.progress.as_deref(), MAX_LABEL_TEXT_CHARS));
-    let expected_reply = label
-        .and_then(|label| line_text(label.expected_reply.as_deref(), MAX_EXPECTED_REPLY_CHARS));
+    // A refused turn is said by what its provider said, never by the label's
+    // sentence about the turn before it.
+    let expected_reply = line_text(
+        crate::agent_state::agent_turn::refused_line(&agent)
+            .or(label.and_then(|label| label.expected_reply.as_deref())),
+        MAX_EXPECTED_REPLY_CHARS,
+    );
     let message = label.and_then(agent_message);
 
     let agent_kind = non_empty(agent.agent.as_deref()).unwrap_or("unknown");
@@ -3669,6 +3674,70 @@ mod tests {
             );
             let (sent, taken_back) = notice(&root);
             assert!(sent.is_empty() && taken_back.is_empty(), "{end:?}");
+        }
+    }
+
+    /// A turn the provider failed is news of its own, whatever still runs
+    /// under it, and whether or not Hide AI read the same end as a block. Read,
+    /// the root waits on that work, which wakes it, and only once nothing runs
+    /// does it rest; at no time is it an agent to end while the work goes on.
+    #[test]
+    fn a_refused_turn_leads_until_it_is_read_and_then_waits_on_what_still_runs() {
+        use crate::agent_state::{rest_refusal, rests_on_nothing};
+        use crate::labels::analysis::LabelEnd;
+        use crate::model::{AgentActionRefusal, AgentWait};
+        use hide_node_link::panes::{HookRefusal, HookTurn, RefusalKind};
+        let refused = |children| {
+            let mut payload = root_over_children(LabelEnd::Blocked, 10, children, 1, None);
+            let root = &mut payload.agents[0];
+            root.hook = Some(HookTurn::Done).into();
+            root.hook_refused = Some(crate::agent_hooks::facts::TurnRefused {
+                refusal: HookRefusal {
+                    kind: RefusalKind::Error,
+                    line: "API Error: 500 Internal server error.".into(),
+                },
+                at_unix_ms: 1,
+            });
+            let number = root.turn.as_ref().unwrap().shown.number;
+            let mut turn = crate::agent_state::agent_turn::AgentTurn::unkept(root);
+            turn.shown.number = number;
+            root.turn = Some(turn);
+            payload
+        };
+        let working = [("c1", "working", 3), ("c2", "working", 3)];
+        let ended = [("c1", "done", 4), ("c2", "done", 4)];
+        for (under, subagents, wait) in [
+            (working, 0, AgentWait::Children),
+            (ended, 2, AgentWait::Subagents),
+        ] {
+            let mut connection = connection();
+            let mut saved = Saved::default();
+            let mut look = |children, subagents: u32, focused: Option<&str>| {
+                let mut agents = project_agents(refused(children)).agents;
+                let root = agents.iter_mut().find(|row| row.pane_id == "root");
+                root.unwrap().subagents = subagents;
+                apply_completions(&mut agents, &mut saved.completions, &connection);
+                apply_lineage(&mut agents, &[], &[]);
+                apply_read_state(
+                    &mut agents,
+                    Default::default(),
+                    &mut saved.records,
+                    &mut connection,
+                    focused.as_slice(),
+                );
+                let root = root_of(agents);
+                let runs = subagents > 0 || children == working;
+                let busy = runs.then_some(AgentActionRefusal::Working);
+                assert_eq!(rest_refusal(&root), busy, "{wait:?} {focused:?}");
+                assert_eq!(rests_on_nothing(&root), !runs, "{wait:?} {focused:?}");
+                (root.group, root.status_code, root.wait)
+            };
+            let news = ("needs_you".to_owned(), AgentStatusCode::Error, None);
+            assert_eq!(look(under, subagents, None), news, "{wait:?}");
+            let waits = ("working".to_owned(), AgentStatusCode::Waiting, Some(wait));
+            assert_eq!(look(under, subagents, Some("root")), waits);
+            let rests = ("seen".to_owned(), AgentStatusCode::Error, None);
+            assert_eq!(look(ended, 0, Some("root")), rests, "{wait:?}");
         }
     }
 

@@ -493,6 +493,7 @@ fn diff_notice(diff: &hide_node_link::git::Diff) -> Option<hide_node_link::git::
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixture::wire_path;
 
     fn git(directory: &std::path::Path, arguments: &[&str]) {
         let output = std::process::Command::new("git")
@@ -512,12 +513,12 @@ mod tests {
         ChangesRequest {
             root: DocumentRoot {
                 device_id: crate::node::TEST_NODE.to_owned(),
-                path: checkout.to_string_lossy().into_owned(),
+                path: wire_path(checkout),
                 identity: None,
             },
             channel: Ok(ChannelRef(Arc::new(hide_node::Local::of_process()))),
-            root_path: folder.to_string_lossy().into_owned(),
-            selected_path: selected.map(|path| path.to_string_lossy().into_owned()),
+            root_path: wire_path(folder),
+            selected_path: selected.map(wire_path),
             selected_committed: false,
             base_branch: None,
             diffs: Vec::new(),
@@ -525,10 +526,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-    )]
     fn a_registered_folder_projects_absolute_paths_under_itself() {
         let temporary = tempfile::tempdir().unwrap();
         let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
@@ -548,11 +545,11 @@ mod tests {
         assert_eq!(listed.entries[0].relative_path, "inside.txt");
         assert_eq!(
             listed.entries[0].path,
-            folder.join("inside.txt").to_string_lossy()
+            wire_path(&folder.join("inside.txt"))
         );
         assert_eq!(listed.entries[0].status, ChangedFileStatus::Untracked);
         let diff = listed.diff.unwrap();
-        assert_eq!(diff.path, folder.join("inside.txt").to_string_lossy());
+        assert_eq!(diff.path, wire_path(&folder.join("inside.txt")));
         assert!(diff.text.contains("INSIDE"));
         assert_eq!(listed.selected_path.as_deref(), Some(diff.path.as_str()));
         assert!(listed.committed.is_empty());
@@ -563,10 +560,6 @@ mod tests {
     /// absolute path, in a list whose paths are relative to the folder read:
     /// a registered folder's as a checkout's.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-    )]
     fn the_file_a_view_was_opened_on_is_found_below_a_registered_folder() {
         let temporary = tempfile::tempdir().unwrap();
         let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
@@ -581,7 +574,7 @@ mod tests {
                 request: request(&checkout, root, None),
                 committed: false,
             };
-            let path = hide_platform::path::to_wire(&folder.join(file)).unwrap();
+            let path = wire_path(&folder.join(file));
             let changes = prepared.read(&path).unwrap();
             changes.opened.map(|at| changes.files[at].path.clone())
         };
@@ -602,10 +595,6 @@ mod tests {
     /// outside that folder is not taken, and its display says why and names
     /// the folder, so the empty diff never reads as a file without changes.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-    )]
     fn view_diffs_come_back_under_their_paths_and_one_outside_names_the_folder() {
         let temporary = tempfile::tempdir().unwrap();
         let checkout = hide_platform::fs::identity::canonical(temporary.path()).unwrap();
@@ -614,8 +603,8 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("inside.txt"), "INSIDE\n").unwrap();
         std::fs::write(checkout.join("outside.txt"), "OUTSIDE\n").unwrap();
-        let inside = folder.join("inside.txt").to_string_lossy().into_owned();
-        let outside = checkout.join("outside.txt").to_string_lossy().into_owned();
+        let inside = wire_path(&folder.join("inside.txt"));
+        let outside = wire_path(&checkout.join("outside.txt"));
         let mut asked = request(&checkout, &folder, None);
         asked.diffs = [&inside, &outside]
             .into_iter()
@@ -639,7 +628,7 @@ mod tests {
         assert_eq!(
             left.notice,
             Some(hide_node_link::git::DiffNotice::Outside {
-                root: folder.to_string_lossy().into_owned()
+                root: wire_path(&folder)
             }),
             "the notice names the folder History reads"
         );
@@ -664,7 +653,7 @@ mod tests {
         std::fs::write(folder.join(".git"), "gitdir: /nonexistent\n").unwrap();
         let (projected, _) = read(&request(&folder, &folder, None));
         assert!(projected.unavailable_reason.is_some());
-        assert_eq!(projected.root_path.as_deref(), folder.to_str());
+        assert_eq!(projected.root_path, Some(wire_path(&folder)));
     }
 
     #[test]

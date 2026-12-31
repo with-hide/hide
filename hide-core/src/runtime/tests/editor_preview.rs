@@ -8,7 +8,7 @@ fn open(runtime: &mut Runtime, checkout_id: &str, path: &Path, preview: bool) ->
     runtime.dispatch_json(&explorer_event(
         "file_open",
         serde_json::json!({
-            "path": path.to_string_lossy(),
+            "path": wire_path(path),
             "workspace_id": "workspace:order",
             "checkout_id": checkout_id,
             "preview": preview
@@ -57,7 +57,7 @@ fn a_single_click_opens_one_preview_tab_and_the_next_replaces_it_in_place() {
     let (mut runtime, checkout_id, directory) = strip_checkout("preview-replace");
     let tabs_ids = ["w-order:t1", "w-order:t2"];
     assert!(runtime.ingest_session(Ok(tab_order_payload(
-        &directory.to_string_lossy(),
+        &wire_path(&directory),
         &tabs_ids,
         &tabs_ids,
         "w-order:t1"
@@ -105,8 +105,8 @@ fn a_single_click_opens_one_preview_tab_and_the_next_replaces_it_in_place() {
             ("second.md".to_owned(), false)
         ]
     );
-    let third_id = Runtime::file_tab_id("workspace:order", &checkout_id, &third.to_string_lossy());
-    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &notes.to_string_lossy());
+    let third_id = Runtime::file_tab_id("workspace:order", &checkout_id, &wire_path(&third));
+    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &wire_path(&notes));
     assert_eq!(
         snapshot.editor.active_tab_id.as_deref(),
         Some(third_id.as_str())
@@ -117,11 +117,11 @@ fn a_single_click_opens_one_preview_tab_and_the_next_replaces_it_in_place() {
             .document
             .as_ref()
             .map(|document| document.path.as_str()),
-        Some(third.to_string_lossy().as_ref())
+        Some(wire_path(&third).as_str())
     );
     assert_eq!(
         snapshot.ui_state.selected_path.as_deref(),
-        Some(third.to_string_lossy().as_ref())
+        Some(wire_path(&third).as_str())
     );
     assert!(!runtime.editor_documents.contains_key(&notes_id));
     assert!(!runtime.editor_tab_history.contains(&notes_id));
@@ -141,7 +141,7 @@ fn an_ordinary_open_of_the_preview_file_promotes_it_in_place() {
     let (mut runtime, checkout_id, directory) = strip_checkout("preview-promote-open");
     let notes = directory.join("notes.md");
     assert!(open(&mut runtime, &checkout_id, &notes, true));
-    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &notes.to_string_lossy());
+    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &wire_path(&notes));
     let before = runtime
         .editor_documents
         .get(&notes_id)
@@ -169,9 +169,8 @@ fn a_single_click_on_an_open_file_focuses_without_touching_the_preview_slot() {
     std::fs::write(&second, "second\n").expect("fixture");
     assert!(open(&mut runtime, &checkout_id, &notes, false));
     assert!(open(&mut runtime, &checkout_id, &second, true));
-    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &notes.to_string_lossy());
-    let second_id =
-        Runtime::file_tab_id("workspace:order", &checkout_id, &second.to_string_lossy());
+    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &wire_path(&notes));
+    let second_id = Runtime::file_tab_id("workspace:order", &checkout_id, &wire_path(&second));
 
     assert!(open(&mut runtime, &checkout_id, &notes, true));
     assert_eq!(
@@ -246,7 +245,7 @@ fn a_dirty_preview_tab_is_never_replaced() {
     // edit having promoted the tab: a dirty preview is refused replacement
     // on its own.
     runtime.snapshot.editor.tabs[0].preview = true;
-    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &notes.to_string_lossy());
+    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &wire_path(&notes));
 
     assert!(open(&mut runtime, &checkout_id, &second, true));
     assert_eq!(
@@ -275,7 +274,7 @@ fn keep_open_promotes_a_preview_tab_once() {
     let (mut runtime, checkout_id, directory) = strip_checkout("preview-keep-open");
     let notes = directory.join("notes.md");
     assert!(open(&mut runtime, &checkout_id, &notes, true));
-    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &notes.to_string_lossy());
+    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &wire_path(&notes));
     let keep = |runtime: &mut Runtime, tab_id: &str| {
         runtime.dispatch_json(&explorer_event(
             "file_keep_open",
@@ -317,7 +316,7 @@ fn dragging_a_preview_tab_promotes_it() {
     let (mut runtime, checkout_id, directory) = strip_checkout("preview-drag");
     let tabs_ids = ["w-order:t1", "w-order:t2"];
     assert!(runtime.ingest_session(Ok(tab_order_payload(
-        &directory.to_string_lossy(),
+        &wire_path(&directory),
         &tabs_ids,
         &tabs_ids,
         "w-order:t1"
@@ -350,9 +349,9 @@ fn file_and_diff_previews_share_one_slot() {
     let second = directory.join("second.md");
     std::fs::write(&second, "second\n").expect("fixture");
     assert!(open(&mut runtime, &checkout_id, &notes, true));
-    runtime.snapshot.changes.edit().root_path = Some(directory.to_string_lossy().into_owned());
+    runtime.snapshot.changes.edit().root_path = Some(wire_path(&directory));
     runtime.snapshot.changes.edit().entries = vec![crate::model::ChangedFileSnapshot {
-        path: second.to_string_lossy().into_owned(),
+        path: wire_path(&second),
         relative_path: "second.md".to_owned(),
         previous_relative_path: None,
         status: crate::model::ChangedFileStatus::Untracked,
@@ -362,7 +361,7 @@ fn file_and_diff_previews_share_one_slot() {
 
     assert!(runtime.dispatch_json(&explorer_event(
         "changes_select",
-        serde_json::json!({"path": second, "committed": false, "preview": true}),
+        serde_json::json!({"path": wire_path(&second), "committed": false, "preview": true}),
     )));
     let snapshot = runtime.snapshot();
     assert_eq!(snapshot.editor.tabs.len(), 1);
@@ -370,7 +369,7 @@ fn file_and_diff_previews_share_one_slot() {
     assert!(snapshot.editor.tabs[0].preview);
     assert_eq!(
         snapshot.changes.selected_path.as_deref(),
-        Some(second.to_string_lossy().as_ref())
+        Some(wire_path(&second).as_str())
     );
     assert!(strip_previews(&runtime, &checkout_id)[0].1);
 
@@ -388,9 +387,9 @@ fn file_and_diff_previews_share_one_slot() {
 fn double_clicking_the_active_diff_keeps_it_open_in_the_same_slot() {
     let (mut runtime, checkout_id, directory) = strip_checkout("preview-diff-promote");
     let changed = directory.join("second.md");
-    runtime.snapshot.changes.edit().root_path = Some(directory.to_string_lossy().into_owned());
+    runtime.snapshot.changes.edit().root_path = Some(wire_path(&directory));
     runtime.snapshot.changes.edit().entries = vec![crate::model::ChangedFileSnapshot {
-        path: changed.to_string_lossy().into_owned(),
+        path: wire_path(&changed),
         relative_path: "second.md".to_owned(),
         previous_relative_path: None,
         status: crate::model::ChangedFileStatus::Deleted,
@@ -400,7 +399,7 @@ fn double_clicking_the_active_diff_keeps_it_open_in_the_same_slot() {
     let select = |preview| {
         explorer_event(
             "changes_select",
-            serde_json::json!({"path": changed, "committed": false, "preview": preview}),
+            serde_json::json!({"path": wire_path(&changed), "committed": false, "preview": preview}),
         )
     };
     assert!(runtime.dispatch_json(&select(true)));
@@ -420,18 +419,8 @@ fn preview_tabs_are_per_checkout() {
     let (mut runtime, first, first_id, second, second_id) = reveal_runtime();
     let first_file = first.join("deep/nested/leaf/target.txt");
     let second_file = second.join("deep/nested/leaf/target.txt");
-    runtime.open_file_tab(
-        "workspace:0",
-        &first_id,
-        &first_file.to_string_lossy(),
-        true,
-    );
-    runtime.open_file_tab(
-        "workspace:1",
-        &second_id,
-        &second_file.to_string_lossy(),
-        true,
-    );
+    runtime.open_file_tab("workspace:0", &first_id, &wire_path(&first_file), true);
+    runtime.open_file_tab("workspace:1", &second_id, &wire_path(&second_file), true);
 
     let previews = runtime
         .snapshot()
@@ -457,7 +446,7 @@ fn a_preview_tab_closes_normally_and_survives_a_failed_open() {
     let (mut runtime, checkout_id, directory) = strip_checkout("preview-close-fail");
     let notes = directory.join("notes.md");
     assert!(open(&mut runtime, &checkout_id, &notes, true));
-    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &notes.to_string_lossy());
+    let notes_id = Runtime::file_tab_id("workspace:order", &checkout_id, &wire_path(&notes));
 
     assert!(open(
         &mut runtime,
@@ -512,7 +501,7 @@ fn reveal_and_reopen_open_ordinary_tabs() {
         vec![false]
     );
 
-    let tab_id = Runtime::file_tab_id("workspace:0", &checkout_id, &target.to_string_lossy());
+    let tab_id = Runtime::file_tab_id("workspace:0", &checkout_id, &wire_path(&target));
     assert!(runtime.dispatch_json(&explorer_event(
         "file_close",
         serde_json::json!({"tab_id": tab_id}),

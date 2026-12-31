@@ -559,13 +559,9 @@ fn views_of(runtime: &Runtime, key: (&str, &str)) -> bool {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-)]
 fn file_open_reads_outside_the_runtime_then_places_once_in_the_callers_workspace() {
     let (mut runtime, dir) = caller_fixture();
-    let root = dir.path().to_string_lossy().into_owned();
+    let root = wire_path(dir.path());
     runtime.snapshot.navigator.workspaces[1].path = root.clone();
     runtime.snapshot.navigator.workspaces[1].checkouts[0].path = root.clone();
     runtime.sync_agent_lineage_layouts();
@@ -577,7 +573,7 @@ fn file_open_reads_outside_the_runtime_then_places_once_in_the_callers_workspace
         .context;
     let before = runtime.snapshot.navigator.focused_workspace_id.clone();
     let action = Action::OpenFile {
-        path: path.to_string_lossy().into_owned(),
+        path: wire_path(&path),
         source: false,
     };
     let id = action_id("file-open");
@@ -608,7 +604,7 @@ fn file_open_reads_outside_the_runtime_then_places_once_in_the_callers_workspace
         .unwrap();
     assert_eq!(views.len(), 1);
     assert_eq!(views[0].view_id, first.view_id);
-    assert_eq!(views[0].target, path.to_string_lossy());
+    assert_eq!(views[0].target, wire_path(&path));
     std::fs::remove_file(&path).unwrap();
     let ActionPreparation::Cached(Ok(retried)) = runtime
         .workspace_control_prepare_action(crate::node::TEST_NODE, "pane-b", &expected, &id, &action)
@@ -1020,7 +1016,7 @@ fn browser_unknown_area_refuses_without_mutating_empty_or_existing_views() {
 #[test]
 fn browser_area_removed_during_file_read_refuses_without_mutation() {
     let (mut runtime, dir) = caller_fixture();
-    let root = dir.path().to_string_lossy().into_owned();
+    let root = wire_path(dir.path());
     runtime.snapshot.navigator.workspaces[1].path = root.clone();
     runtime.snapshot.navigator.workspaces[1].checkouts[0].path = root;
     let expected = runtime
@@ -1590,13 +1586,9 @@ fn an_open_of_another_checkouts_file_reads_there_and_lands_with_the_caller() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-)]
 fn diff_open_requires_a_real_working_tree_change() {
     let (mut runtime, dir) = caller_fixture();
-    let root = dir.path().to_string_lossy().into_owned();
+    let root = wire_path(dir.path());
     runtime.snapshot.navigator.workspaces[1].path = root.clone();
     runtime.snapshot.navigator.workspaces[1].checkouts[0].path = root;
     let path = dir.path().join("memo.md");
@@ -1630,7 +1622,7 @@ fn diff_open_requires_a_real_working_tree_change() {
         .unwrap()
         .context;
     let action = Action::OpenDiff {
-        path: path.to_string_lossy().into_owned(),
+        path: wire_path(&path),
     };
     let clean_id = action_id("clean");
     let ActionPreparation::Read(source) = runtime
@@ -2068,13 +2060,9 @@ fn hide_memory_reads_a_person_only_in_a_pane_no_agent_runs_in() {
 /// source with unsaved work in Hide refuses the page and nothing moves
 /// (operator decision 2026-12-04, `html_views.rs`).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-)]
 fn an_agents_open_of_an_html_file_turns_its_one_view_between_page_and_source() {
     let (mut runtime, dir) = caller_fixture();
-    let root = dir.path().to_string_lossy().into_owned();
+    let root = wire_path(dir.path());
     runtime.snapshot.navigator.workspaces[1].path = root.clone();
     runtime.snapshot.navigator.workspaces[1].checkouts[0].path = root;
     runtime.sync_agent_lineage_layouts();
@@ -2086,7 +2074,7 @@ fn an_agents_open_of_an_html_file_turns_its_one_view_between_page_and_source() {
         .context;
     let open = |runtime: &mut Runtime, id: &str, source: bool| {
         let action = Action::OpenFile {
-            path: path.to_string_lossy().into_owned(),
+            path: wire_path(&path),
             source,
         };
         let id = action_id(id);
@@ -2154,7 +2142,7 @@ fn an_agents_open_of_an_html_file_turns_its_one_view_between_page_and_source() {
         .editor
         .tabs
         .iter()
-        .find(|tab| tab.path == path.to_string_lossy())
+        .find(|tab| tab.path == wire_path(&path))
         .map(|tab| tab.id.clone())
         .expect("its document");
     runtime.dispatch_json(&explorer_event(

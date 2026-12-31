@@ -5,46 +5,27 @@
 //! without it. No `hide` is beside the helper: every request is the hook's
 //! own, and starts no program.
 
-#![cfg(unix)]
-
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use hide_platform::process::OwnedChild;
+use serde_json::json;
 
 use crate::stand_in_daemon::StandInDaemon;
 use crate::{programs, stand_ins};
 
-/// The stand-in daemon's answers, by the `hide` command that sends each
-/// request. Memory answers only once the probe has been asked; the wait is
-/// bounded so a stand-in never outlives its test, and the helper's Memory
-/// deadline ends it sooner.
-const FAKE_HIDE: &str = r#"#!/bin/sh
-dir="${HOME%/*}"
-echo "$@" >> "$dir/hide-calls"
-case "$1 $2" in
-  "hook memory")
-    i=0
-    while [ ! -e "$dir/workspace-asked" ]; do
-      i=$((i+1)); [ "$i" -gt 500 ] && exit 1
-      sleep 0.01
-    done
-    printf '%s\n' '{"type":"workspace_result","ok":true,"result":{"context":"MEMORY-FOR-THIS-SESSION\n","outcome":"provided","count":1,"global":"GLOBAL-FOR-EVERY-SESSION\n"}}' ;;
-  "hook workspace_info")
-    : > "$dir/workspace-asked"
-    printf '{"ok":true,"reference":"%s/reference.json","result":{"context":{"device_id":"local","workspace_id":"w1","checkout_path":"/srv/fixture-checkout"},"capabilities":["workspace.info"]}}\n' "$dir" ;;
-  *) exit 1 ;;
-esac
-"#;
-
+/// The helper and a daemon whose Memory answers only once the Workspace probe
+/// has been asked.
 struct Machine {
     daemon: StandInDaemon,
     _dir: tempfile::TempDir,
     home: PathBuf,
     hook: PathBuf,
-    calls: PathBuf,
+    /// Says the probe was asked ([`Machine::new`]).
+    probed: mpsc::Sender<()>,
 }
 
 impl Machine {
@@ -55,17 +36,42 @@ impl Machine {
         let bin = root.join("bin");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
-        let hook = bin.join("hide-agent-hooks");
+        // The helper alone: no `hide` is beside it.
+        let hook = bin.join(hide_agent_hooks::HELPER_BINARY_NAME);
         stand_ins::place(programs::hook(), &hook);
-        let answers = root.join("answers");
-        stand_ins::program(&answers, FAKE_HIDE);
-        let daemon = StandInDaemon::serve(&answers, &[("HOME", home.clone().into())]);
+        let (probed, asked) = mpsc::channel();
+        let (says, asked) = (Mutex::new(probed.clone()), Mutex::new(asked));
+        let daemon = StandInDaemon::serve_table(move |command| match command["kind"].as_str()? {
+            "memory" => {
+                // The bound only keeps a stand-in from outliving its test:
+                // the helper's Memory deadline ends the wait sooner.
+                asked
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .ok()?;
+                Some(
+                    json!({"ok": true, "result": {"context": "MEMORY-FOR-THIS-SESSION\n",
+                    "outcome": "provided", "count": 1, "global": "GLOBAL-FOR-EVERY-SESSION\n"}}),
+                )
+            }
+            "workspace_info" => {
+                says.lock().unwrap().send(()).ok()?;
+                Some(
+                    json!({"ok": true, "reference": "/x/reference.json", "result": {
+                    "context": {"device_id": "local", "workspace_id": "w1",
+                        "checkout_path": "/srv/fixture-checkout"},
+                    "capabilities": ["workspace.info"]}}),
+                )
+            }
+            _ => None,
+        });
         Self {
             daemon,
             _dir: dir,
-            calls: root.join("hide-calls"),
             home,
             hook,
+            probed,
         }
     }
 
@@ -119,7 +125,7 @@ impl Machine {
 fn session_start_asks_memory_and_the_workspace_probe_at_once() {
     let machine = Machine::new();
     // Nothing the hook could start as `hide` is there to start.
-    assert!(!machine.hook.with_file_name("hide").exists());
+    assert!(!programs::hide_beside(&machine.hook).exists());
     let answer = machine.session_start(Some("w1:p1"));
     let context = answer["hookSpecificOutput"]["additionalContext"]
         .as_str()
@@ -144,11 +150,7 @@ fn session_start_asks_memory_and_the_workspace_probe_at_once() {
             < context.find("MEMORY-FOR-THIS-SESSION").unwrap(),
         "{answer}"
     );
-    let mut calls: Vec<String> = std::fs::read_to_string(&machine.calls)
-        .unwrap()
-        .lines()
-        .map(str::to_owned)
-        .collect();
+    let mut calls = machine.daemon.words();
     calls.sort();
     assert_eq!(
         calls,
@@ -165,13 +167,16 @@ fn session_start_asks_memory_and_the_workspace_probe_at_once() {
 fn a_session_outside_a_hide_pane_is_not_probed_and_gets_no_guidance() {
     let machine = Machine::new();
     // Memory's stand-in waits for the probe; nothing will ask it here.
-    std::fs::write(machine.calls.with_file_name("workspace-asked"), "").unwrap();
+    machine.probed.send(()).unwrap();
     let answer = machine.session_start(None);
     let context = answer["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap_or_default();
     assert!(!context.contains("Hide Workspace:"), "{answer}");
     assert!(!context.contains("/srv/fixture-checkout"), "{answer}");
-    let calls = std::fs::read_to_string(&machine.calls).unwrap();
-    assert!(!calls.contains("hook workspace_info"), "{calls}");
+    let calls = machine.daemon.words();
+    assert!(
+        !calls.iter().any(|call| call == "hook workspace_info"),
+        "{calls:?}"
+    );
 }

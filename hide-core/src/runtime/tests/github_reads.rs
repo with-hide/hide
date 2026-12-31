@@ -905,7 +905,7 @@ fn runtime_before_the_catalog(path: &std::path::Path) -> Runtime {
         primary_checkout_id: None,
         id: "workspace:restart".to_owned(),
         label: "restart".to_owned(),
-        path: path.to_string_lossy().into_owned(),
+        path: wire_path(path),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
         temporary: None,
@@ -921,7 +921,7 @@ fn saved_merged(file: &std::path::Path, root: &std::path::Path, branch: &str, he
     merged.head_oid = Some(head.to_owned());
     let store = GithubStore::new(file.to_path_buf());
     store.save(GithubSnapshot {
-        projects: vec![read_ok(&root.to_string_lossy(), vec![merged], 1_000)],
+        projects: vec![read_ok(&wire_path(root), vec![merged], 1_000)],
     });
 }
 
@@ -1428,7 +1428,7 @@ fn a_repository_without_a_remote_asks_gh_nothing_until_a_remote_is_added() {
         .unwrap()
         .join("app");
     std::fs::create_dir(&root).unwrap();
-    let root = root.to_string_lossy().into_owned();
+    let root = wire_path(&root);
     super::device_worktrees::git(&root, &["init", "-q", "-b", "main"]);
     let node = Arc::new(Machine {
         gh: Mutex::new(Vec::new()),
@@ -1529,7 +1529,7 @@ fn a_checkouts_host_is_chosen_from_its_remote_address_with_no_sign_in_reaching_t
         .unwrap()
         .join("app");
     std::fs::create_dir(&root).unwrap();
-    let root = root.to_string_lossy().into_owned();
+    let root = wire_path(&root);
     super::device_worktrees::git(&root, &["init", "-q", "-b", "main"]);
     super::device_worktrees::git(
         &root,

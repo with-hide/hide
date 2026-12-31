@@ -27,7 +27,7 @@ Runs are followed at most once a second.
 The clock stands still, no time taken and no attempt started, while the machine is up for a moment of its own in the middle of a sleep, awake for nobody and less than three minutes from its last sleep (`hide_platform::power::awake`, asked on each tick, and `UNATTENDED_UP`): macOS wakes a sleeping Mac for seconds at a time, and an agent started then was cut by the next sleep, stood at work for hours and failed.
 The times that came are then the ones missed asleep, and run once when the machine wakes for its user or has stayed up that long; a machine that cannot say which it is runs them, and each change is logged (`automation.clock`, with `machine` one of `awake`, `unattended`, `asleep` or `unread`).
 Running with nobody there is what an automation is for, so a machine that stays up for nobody, a Mac kept from sleep with its lid closed or a PC that a timer or the network woke, runs them: the system marks it as it marks a wake of seconds, and only how long it has been up tells the two apart, so a time that came as it woke starts up to three minutes late and every later one on time.
-Three minutes is past any such wake measured: of 172 a Mac made in five days and slept again after (`pmset -g log`, 2026-12-25 to 29), half lasted 4 s and the longest 99 s.
+Three minutes is past any such wake measured: of 172 a Mac made in five days and slept again after (`pmset -g log`, 2026-12-25 to 29), half lasted 4 s or less and the longest 99 s.
 A Mac with sleep turned off (`pmset disablesleep 1`) stays awake for its user with the lid closed: the kernel holds the whole system at a full wake then (XNU's `checkSystemSleepAllowed`), and that Mac's log shows its lid closed and opened again since with no sleep and no dark wake between.
 A run a person starts by hand in such a moment, from the phone, waits the same way: it is written as starting and starts once the machine stays up.
 
@@ -66,7 +66,7 @@ A run follows its agent's row, and lasts as long as the agent's turn ([ADR 0064]
 | The agent's turn at work | The turn's end, or its program's |
 | A question or an approval the agent itself put up inside its turn, a plan its session holds for approval included, which stands in 내 차례 read or not | The operator's answer |
 | An ended turn whose session is not read yet, for an agent whose hook reports no turn (#902) | That read, landed or failed |
-| The subagents of an agent its usage limit stopped, which end with its program, and its move to another account, which waits for them ([ADR 0019](0019-agent-profiles-and-accounts.md)) | Their end, then the move's |
+| The subagents of an agent whose turn the provider refused, a used-up limit or a failed server, which end with its program, and its move to another account, which waits for them ([ADR 0019](0019-agent-profiles-and-accounts.md)) | Their end, then the move's or the next attempt |
 | A row not shown yet, or a turn not begun | Three minutes |
 | A row missing after it was shown | 30 seconds |
 | A row or the ledger that cannot be read now | Its next read, or the program's end |

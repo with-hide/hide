@@ -764,14 +764,15 @@ impl HookFacts {
             } else {
                 0
             };
-            agent.hook = Hook::reported(turn, question)
-                .over_rest(
-                    own_end && fact.under_wait != Some(HookTurn::Working),
-                    fact.under_wait == Some(HookTurn::Done),
-                )
+            let hook = Hook::reported(turn, question)
                 .background(left)
                 .tells_cover(fact.tells_cover)
                 .question_settled(fact.question == Dialog::Answered);
+            agent.hook = if own_end {
+                hook.over(fact.under_wait)
+            } else {
+                hook
+            };
             agent.hook_refused = fact
                 .refused
                 .clone()
@@ -909,7 +910,15 @@ fn end_by_session_read(fact: &mut SessionFact, agent: &SessionAgentPayload) {
         return;
     };
     fact.turn = match agent_turn::read_ends_hook_turn(agent, |read| since.before(read)) {
-        Some(ReadEnd::Finished) => Some(HookTurn::Done),
+        Some(ReadEnd::Finished(refused)) => {
+            // The record says why no hook event did (Codex's refused turn,
+            // Grok's, one Claude Code's own compaction failed).
+            fact.refused = refused.map(|refusal| TurnRefused {
+                refusal,
+                at_unix_ms: crate::runtime::unix_milliseconds(),
+            });
+            Some(HookTurn::Done)
+        }
         // A stop closes every dialog of the turn, a subagent's too.
         Some(ReadEnd::Stopped) => {
             fact.waiting.clear();

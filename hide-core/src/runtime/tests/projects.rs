@@ -119,21 +119,21 @@ fn registered_subfolder_history_stays_scoped_through_runtime_selection() {
     runtime.snapshot.ui_state.workspace_registrations = vec![registration];
     runtime.rebuild_catalog();
     let checkout = &mut runtime.snapshot.navigator.workspaces[0].checkouts[0];
-    assert_eq!(checkout.path, repository.to_string_lossy());
+    assert_eq!(checkout.path, wire_path(&repository));
     checkout.base_branch = Some("main".to_owned());
     // An occupied engine workspace is keyed by its Git root while the
     // registration retains the narrower folder as its actual scope.
-    runtime.snapshot.navigator.workspaces[0].path = repository.to_string_lossy().into_owned();
+    runtime.snapshot.navigator.workspaces[0].path = wire_path(&repository);
     runtime.sync_changes_root_path();
     runtime.snapshot.ui_state.right_panel_visible = true;
     runtime.snapshot.ui_state.right_panel_section = RightPanelSection::Changes;
     assert_eq!(
         runtime.snapshot.navigator.changes_root_path.as_deref(),
-        registered.to_str()
+        Some(wire_path(&registered).as_str())
     );
     let request = runtime.changes_request().expect("local History request");
     assert_eq!(request.root_path, registered);
-    assert_eq!(request.root.path, repository.to_string_lossy());
+    assert_eq!(request.root.path, wire_path(&repository));
     let key = request.key();
     let listed = crate::changes::read(&request).0;
     assert_eq!(
@@ -157,7 +157,7 @@ fn registered_subfolder_history_stays_scoped_through_runtime_selection() {
             .entries
             .iter()
             .chain(&listed.committed)
-            .all(|entry| entry.path.starts_with(registered.to_str().unwrap()))
+            .all(|entry| entry.path.starts_with(&wire_path(&registered)))
     );
     assert!(
         listed
@@ -203,10 +203,7 @@ fn registered_subfolder_history_stays_scoped_through_runtime_selection() {
     }));
     assert_eq!(runtime.snapshot.changes.stale_reason, None);
 
-    let selected = registered
-        .join("incoming.txt")
-        .to_string_lossy()
-        .into_owned();
+    let selected = wire_path(&registered.join("incoming.txt"));
     let event = serde_json::to_vec(&serde_json::json!({"schema_version":2,"kind":"changes_select","payload":{"path":selected,"committed":true,"preview":true}})).unwrap();
     assert!(runtime.dispatch_json(&event));
     let selected = crate::changes::read(&runtime.changes_request().unwrap()).0;
@@ -215,10 +212,7 @@ fn registered_subfolder_history_stays_scoped_through_runtime_selection() {
     assert!(!diff.text.contains("outside-source.txt"));
     assert!(!diff.text.contains("outside.txt"));
 
-    let deleted = registered
-        .join("deleted.txt")
-        .to_string_lossy()
-        .into_owned();
+    let deleted = wire_path(&registered.join("deleted.txt"));
     let mut request = runtime.changes_request().unwrap();
     request.selected_path = Some(deleted);
     request.selected_committed = false;
@@ -240,7 +234,7 @@ fn registered_subfolder_history_stays_scoped_through_runtime_selection() {
     remote.checkouts[0].workspace_id = remote.id.clone();
     let mut sibling = local;
     sibling.id = "sibling-local".to_owned();
-    sibling.path = repository.to_string_lossy().into_owned();
+    sibling.path = wire_path(&repository);
     sibling.registered = false;
     sibling.checkouts[0].id = "sibling-checkout".to_owned();
     sibling.checkouts[0].workspace_id = sibling.id.clone();
@@ -256,7 +250,7 @@ fn registered_subfolder_history_stays_scoped_through_runtime_selection() {
     focus(&mut runtime, "remote-collision", "remote-checkout");
     assert_eq!(
         runtime.snapshot.navigator.changes_root_path.as_deref(),
-        repository.to_str()
+        Some(wire_path(&repository).as_str())
     );
     let device = runtime.changes_request().unwrap();
     assert_eq!(device.root.device_id, "remote-device");
@@ -272,13 +266,13 @@ fn registered_subfolder_history_stays_scoped_through_runtime_selection() {
     focus(&mut runtime, "sibling-local", "sibling-checkout");
     assert_eq!(
         runtime.snapshot.navigator.changes_root_path.as_deref(),
-        repository.to_str()
+        Some(wire_path(&repository).as_str())
     );
     assert_eq!(runtime.changes_request().unwrap().root_path, repository);
     focus(&mut runtime, &local_id, &local_checkout_id);
     assert_eq!(
         runtime.snapshot.navigator.changes_root_path.as_deref(),
-        registered.to_str()
+        Some(wire_path(&registered).as_str())
     );
 
     // A delayed whole-state write can carry an older focus anchor. The
@@ -371,10 +365,7 @@ fn reconciling_with_a_precomputed_catalog_runs_no_git() {
     for root in &roots {
         std::fs::create_dir_all(root).expect("fixture directory");
     }
-    let cwds: Vec<String> = roots
-        .iter()
-        .map(|root| root.to_string_lossy().into_owned())
-        .collect();
+    let cwds: Vec<String> = roots.iter().map(|root| wire_path(root)).collect();
     let tabs: Vec<serde_json::Value> = (0..3)
         .map(|index| serde_json::json!({"workspace_id": "w1", "tab_id": format!("w1:t{index}"), "label": ""}))
         .collect();
@@ -482,7 +473,7 @@ fn a_stale_precomputed_catalog_keeps_the_last_accepted_one() {
         .as_nanos();
     let root = base.join(format!("hide-stale-catalog-{stamp}"));
     std::fs::create_dir_all(&root).expect("fixture directory");
-    let cwd = root.to_string_lossy().into_owned();
+    let cwd = wire_path(&root);
     let payload = || -> SessionSnapshotPayload {
         crate::sidebar::owned_label_fixture(serde_json::json!({
             "agents": [],
@@ -3532,15 +3523,9 @@ fn checkout_path_matching_uses_component_boundaries() {
         hide_platform::fs::identity::canonical(&checkout_path).expect("the checkout's real path");
     let sibling_path =
         hide_platform::fs::identity::canonical(&sibling_path).expect("the sibling's real path");
-    let checkout = checkout_path.to_string_lossy();
-    let child = checkout_path
-        .join("src/main.rs")
-        .to_string_lossy()
-        .into_owned();
-    let sibling_child = sibling_path
-        .join("src/main.rs")
-        .to_string_lossy()
-        .into_owned();
+    let checkout = wire_path(&checkout_path);
+    let child = wire_path(&checkout_path.join("src/main.rs"));
+    let sibling_child = wire_path(&sibling_path.join("src/main.rs"));
 
     let paths = workspace::paths_here([child.clone(), sibling_child.clone()]);
     assert!(path_is_within_checkout(&paths, &child, &checkout));
@@ -3611,7 +3596,7 @@ fn owner_fixture(name: &str, git: bool) -> String {
                 .success()
         );
     }
-    directory.to_string_lossy().into_owned()
+    wire_path(&directory)
 }
 
 /// One tab in `w8P` (unbound, its label a neighbor's) holding a pane in
@@ -3770,10 +3755,7 @@ fn a_plain_folder_tab_goes_to_its_marked_workspace_and_marks_a_new_one_when_the_
 #[test]
 fn a_tab_of_a_plain_folders_owner_stays_in_that_folder_while_its_pane_is_in_a_subfolder() {
     let path = owner_fixture("subfolder", false);
-    let sub = std::path::Path::new(&path)
-        .join("복구할-작업-폴더")
-        .to_string_lossy()
-        .into_owned();
+    let sub = wire_path(&std::path::Path::new(&path).join("복구할-작업-폴더"));
     std::fs::create_dir(&sub).expect("subfolder");
     let registration =
         workspace::registration(&path, "fixture", crate::node::TEST_NODE).expect("registration");
@@ -4774,15 +4756,15 @@ fn primary_checkout_switch_survives_restart_and_catalog_refresh() {
     let linked_id = workspace::checkout_id_for_path(&registration.id, &linked);
     let worktrees = crate::model::WorktreeCatalogSnapshot {
         projects: vec![crate::model::ProjectWorktreesSnapshot {
-            root_path: repo.to_string_lossy().into_owned(),
+            root_path: wire_path(&repo),
             worktrees: vec![
                 crate::model::WorktreeSnapshot {
-                    path: repo.to_string_lossy().into_owned(),
+                    path: wire_path(&repo),
                     is_main: true,
                     ..Default::default()
                 },
                 crate::model::WorktreeSnapshot {
-                    path: linked.to_string_lossy().into_owned(),
+                    path: wire_path(&linked),
                     is_main: false,
                     merged: Some(true),
                     ..Default::default()

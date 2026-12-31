@@ -35,8 +35,18 @@ enum Read {
     AsyncQuestion,
     /// A turn that ran and was interrupted.
     Interrupted,
+    /// A turn that ran until its provider refused it.
+    Refused,
     /// A turn that began and has written nothing of the agent's yet.
     Begun,
+}
+
+/// What a provider that failed said, in the hook's report and in the record.
+fn refusal() -> hide_session::turns::refusal::Refusal {
+    hide_session::turns::refusal::Refusal::claude(
+        "server_error",
+        "API Error: 500 Internal server error.",
+    )
 }
 
 fn marks(reads: &[Read]) -> Vec<TurnMark> {
@@ -66,6 +76,17 @@ fn marks(reads: &[Read]) -> Vec<TurnMark> {
                 },
                 TurnMark::Reply,
                 TurnMark::Aborted { turn: turn.clone() },
+            ],
+            Read::Refused => vec![
+                TurnMark::Started {
+                    turn: turn.clone(),
+                    mode: TurnMode::Other,
+                },
+                TurnMark::Reply,
+                TurnMark::Refused {
+                    turn: turn.clone(),
+                    refusal: refusal(),
+                },
             ],
             Read::Begun => vec![TurnMark::Started {
                 turn: turn.clone(),
@@ -181,6 +202,7 @@ fn hook_reports_leaving(runtime: &mut Runtime, kind: &str, turn: HookTurn, left:
     let report = HookReport {
         turn: Some(turn),
         background: left,
+        refused: None,
         tells_cover,
     };
     hook_says(runtime, kind, report);
@@ -189,6 +211,7 @@ fn hook_reports_leaving(runtime: &mut Runtime, kind: &str, turn: HookTurn, left:
 struct HookReport {
     turn: Option<HookTurn>,
     background: Option<u32>,
+    refused: Option<hide_node_link::panes::HookRefusal>,
     tells_cover: Option<bool>,
 }
 
@@ -206,7 +229,7 @@ fn hook_says(runtime: &mut Runtime, kind: &str, said: HookReport) {
         session_start: false,
         waiting: None,
         account: None,
-        refused: None,
+        refused: said.refused,
         asked: None,
         background: said.background,
         tells_cover: said.tells_cover,
@@ -757,6 +780,7 @@ fn an_agent_whose_prompt_can_be_covered_unseen_is_rung_only_where_its_hook_tells
         let mut said = |turn, tells_cover| {
             let report = HookReport {
                 turn,
+                refused: None,
                 background: None,
                 tells_cover,
             };
@@ -1644,6 +1668,119 @@ fn only_a_turn_that_ended_done_is_finished_and_it_is_keyed_by_its_number() {
                 completed.then_some(key).into_iter().collect::<Vec<_>>(),
                 "{kind}"
             );
+        }
+    }
+}
+
+/// The pane's row as the last pass published it.
+fn row_of(runtime: &Runtime) -> &crate::model::SidebarAgentSnapshot {
+    let agents = &runtime.snapshot.navigator.agents;
+    let row = agents.iter().find(|row| row.pane_id == PANE);
+    row.expect("the agent is a row")
+}
+
+/// A turn that ended because the provider failed did not finish what it was
+/// asked: the row is blocked and says what the provider said, whether the
+/// agent's hook told it (Claude Code's `StopFailure`) or only its session
+/// record did, as a turn Codex or Grok is refused and one Claude Code's own
+/// compaction failed. It stood as a finished turn to read, or worked for good.
+#[test]
+fn a_turn_its_provider_refused_is_a_block_that_says_why_and_the_next_turn_ends_it() {
+    for (kind, told) in [
+        ("claude", true),
+        ("claude", false),
+        ("codex", false),
+        ("grok", false),
+    ] {
+        let at = |engine_status, hook, session| Witnesses {
+            kind,
+            engine_status,
+            hook,
+            session,
+        };
+        let working = at("working", Some(HookTurn::Working), &[Read::Begun]);
+        let (mut runtime, actor) = synced(&working);
+        if told {
+            let report = HookReport {
+                turn: Some(HookTurn::Done),
+                background: None,
+                refused: Some(refusal()),
+                tells_cover: None,
+            };
+            hook_says(&mut runtime, kind, report);
+        }
+        let session: &[Read] = if told { &[] } else { &[Read::Refused] };
+        let seen = next_pass(&mut runtime, &actor, &at("done", None, session), 5);
+        let shown = (seen.activity.as_str(), seen.demand.as_str(), seen.blocked);
+        assert_eq!(shown, ("stopped", "error", false), "{kind} {told}");
+        let stopped = row_of(&runtime);
+        assert_eq!(stopped.group, "needs_you", "{kind} {told}");
+        let line = Some("API Error: 500 Internal server error.");
+        assert_eq!(stopped.detail.as_deref(), line, "{kind} {told}");
+        // Its terminal asks nothing: the agent may sleep, be opened again or
+        // move to another account, and its pane may close, unless something
+        // it started still runs in it or it asks as well.
+        use crate::model::AgentActionRefusal::{WaitingForYou, Working};
+        let resting = |change: &dyn Fn(&mut crate::model::SidebarAgentSnapshot)| {
+            let mut row = stopped.clone();
+            change(&mut row);
+            crate::agent_state::rest_refusal(&row)
+        };
+        assert_eq!(resting(&|_| {}), None, "{kind} {told}");
+        assert!(!stopped.requires_close_confirmation, "{kind} {told}");
+        assert_eq!(resting(&|row| row.subagents = 1), Some(Working), "{kind}");
+        let asks = resting(&|row| row.demand = "question".into());
+        assert_eq!(asks, Some(WaitingForYou), "{kind}");
+
+        let again = next_pass(&mut runtime, &actor, &working, 6);
+        let shown = (again.activity.as_str(), again.demand.as_str());
+        assert_eq!(shown, ("working", "none"), "{kind} {told}");
+    }
+}
+
+/// A window the operator opened with their own keys over an agent at rest
+/// (OpenCode's list of models, a panel of Pi's an extension opens), which its
+/// plugin tells as a wait so that no letter is typed into it, asks nothing,
+/// as `/model` in Claude Code does (operator decision 2026-12-02): the row
+/// stays the finished turn it was. One the agent opened, and one the engine
+/// reads as a dialog, ask.
+#[test]
+fn a_window_the_operator_opened_over_a_resting_agent_asks_nothing_and_keeps_letters_out() {
+    for kind in ["opencode", "pi"] {
+        for (keyed, screen, demand) in [
+            (true, "idle", "none"),
+            (false, "idle", "approval"),
+            (true, "blocked", "approval"),
+        ] {
+            let at_rest = Witnesses {
+                kind,
+                engine_status: "idle",
+                hook: Some(HookTurn::Done),
+                session: &[Read::Finished],
+            };
+            let (mut runtime, actor) = synced(&at_rest);
+            if keyed {
+                runtime.note_delivery_key_at(PANE, unix_milliseconds());
+            }
+            let covered = Witnesses {
+                engine_status: screen,
+                hook: Some(HookTurn::Waiting),
+                ..at_rest
+            };
+            let seen = next_pass(&mut runtime, &actor, &covered, 4);
+            let shown = (seen.demand.as_str(), seen.blocked);
+            assert_eq!(
+                shown,
+                (demand, demand == "approval"),
+                "{kind} {keyed} {screen}"
+            );
+            let group = if demand == "none" {
+                "done"
+            } else {
+                "needs_you"
+            };
+            assert_eq!(row_of(&runtime).group, group, "{kind} {keyed} {screen}");
+            assert_eq!(seen.waited, Err(Hold::Blocked), "{kind} {keyed} {screen}");
         }
     }
 }

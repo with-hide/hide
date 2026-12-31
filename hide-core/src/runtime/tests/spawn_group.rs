@@ -49,13 +49,6 @@ fn here() -> Spawner {
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         runtime.catalog_from_coordinator = true;
-        // No kit worker runs here: the read each start asks of it is answered
-        // already, so none waits out its bound.
-        runtime
-            .start_passes
-            .entry(HERE.to_owned())
-            .or_default()
-            .answered = u64::MAX;
         for path in [LOCAL_CHECKOUT, REPO] {
             let row = crate::workspace::registration(path, "", HERE).unwrap();
             runtime.snapshot.ui_state.workspace_registrations.push(row);
