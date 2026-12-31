@@ -140,6 +140,33 @@ test("a Nerd Font icon stays in its cell", async ({ page }) => {
   }
 });
 
+// @platform: which installed font a page is drawn in is the system's answer. Windows answers `monospace` by the page's
+// language, GulimChe for Korean, letters included (`:root[data-system="windows"]`, `src/index.css`).
+test("a terminal on Windows is drawn in Consolas and Malgun Gothic with the shell in Korean", { tag: "@platform" }, async ({ page }) => {
+  test.skip(process.platform !== "win32", "these fonts are Windows' own");
+  const { paneId, view, stop } = await start(page);
+  try {
+    await page.evaluate(() => { document.documentElement.lang = "ko"; });
+    await page.keyboard.type("한글 letters |HANGUL");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => page.evaluate((id) => window.__hideProbe!.paneText(id), paneId), { timeout: 15_000 }).toContain("|HANGUL");
+    await painted(page);
+    await screenshot(page, "terminal-fonts-windows-ko");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("DOM.enable");
+    await cdp.send("CSS.enable");
+    const { root } = await cdp.send("DOM.getDocument");
+    const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: `[data-pane-view="${paneId}"] .xterm-rows` });
+    expect(nodeId, await view.innerText()).toBeGreaterThan(0);
+    const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
+    const names = fonts.map((font) => font.familyName);
+    expect(names).toEqual(expect.arrayContaining(["Consolas", "Malgun Gothic"]));
+    expect(names).not.toContain("GulimChe");
+  } finally {
+    stop();
+  }
+});
+
 test("a Terminal font this machine does not have is said so and keeps the default cell", async ({ page }) => {
   const { paneId, stop } = await start(page);
   try {

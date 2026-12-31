@@ -97,6 +97,31 @@
 }
 
 /*
+ * Windows has none of the fonts --font-mono names, and what `monospace` is there follows the language: Consolas in
+ * English, GulimChe, letters and all, in Korean. So Windows names its own (`main.tsx` marks the page): Consolas in
+ * every language, with Hangul, which it lacks, from Malgun Gothic, the font English draws Hangul in. The Hangul face
+ * takes no other script, since Malgun Gothic also holds Chinese characters, which a Japanese or Chinese page draws in
+ * its own `monospace`.
+ */
+@font-face {
+  font-family: "Windows Hangul";
+  font-weight: 400;
+  src: local("Malgun Gothic");
+  /* Unicode 17 Script=Hangul */
+  unicode-range: U+1100-11FF, U+302E-302F, U+3131-318E, U+3200-321E, U+3260-327E, U+A960-A97C, U+AC00-D7A3, U+D7B0-D7C6, U+D7CB-D7FB, U+FFA0-FFBE, U+FFC2-FFC7, U+FFCA-FFCF, U+FFD2-FFD7, U+FFDA-FFDC;
+}
+@font-face {
+  font-family: "Windows Hangul";
+  font-weight: 700;
+  src: local("Malgun Gothic Bold");
+  /* Unicode 17 Script=Hangul */
+  unicode-range: U+1100-11FF, U+302E-302F, U+3131-318E, U+3200-321E, U+3260-327E, U+A960-A97C, U+AC00-D7A3, U+D7B0-D7C6, U+D7CB-D7FB, U+FFA0-FFBE, U+FFC2-FFC7, U+FFCA-FFCF, U+FFD2-FFD7, U+FFDA-FFDC;
+}
+:root[data-system="windows"] {
+  --font-mono: Consolas, "Windows Hangul", monospace;
+}
+
+/*
  * The selected fill of the row that stands for the focus (sidebar and
  * Sessions): the chosen accent at the selected-fill share, so it reads apart
  * from a hovered row's neutral accent. Inline, so it follows Settings >
