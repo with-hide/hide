@@ -180,6 +180,11 @@ pub(crate) struct PaneRecord {
     /// stood ([`Self::stood`]).
     #[serde(skip)]
     pub(crate) restoring: bool,
+    /// This worker's first read of the pane's session was asked for and has
+    /// not ended, in a read or a failure. A pane with no session to read, or
+    /// whose last read still stands, owes none.
+    #[serde(skip)]
+    pub(crate) first_read_owed: bool,
     /// Since when the agent stands where it stands, as its turn says
     /// (`AgentTurnSnapshot::since_unix_ms`), and where that is: the pane's
     /// elapsed time and recency whichever session it runs, and what a turn
@@ -342,21 +347,30 @@ impl PaneRecord {
         self.turns_seq.take().is_some()
     }
 
+    /// Whether what the session says now is still to be learned: this worker
+    /// has not seen the pane yet, or reads its session for the first time.
+    pub(crate) fn unread(&self) -> bool {
+        self.restoring || self.first_read_owed
+    }
+
     /// Where the agent stood at `changed_unix_ms`, for a pane its engine has
-    /// not been seen to settle; a record written before it was kept says what
-    /// the screen read.
+    /// not been seen to settle; a record written before it was kept says so by
+    /// the question its last read left open, and by what the screen read.
     pub(crate) fn stood(&self) -> Option<crate::model::TurnPhase> {
         use crate::agent_state::agent_turn::ScreenRead;
         use crate::model::TurnPhase;
         if !self.restoring {
             return None;
         }
-        self.turn_phase.or(match self.agent_status? {
-            ScreenRead::Working => Some(TurnPhase::Working),
-            ScreenRead::Asking => Some(TurnPhase::Asking),
-            ScreenRead::AtRest => Some(TurnPhase::Resting),
-            ScreenRead::Unknown => None,
-        })
+        let asked = self.turns.as_ref().and_then(TurnTracker::user_turn);
+        self.turn_phase
+            .or(asked.map(|_| TurnPhase::Asking))
+            .or(match self.agent_status? {
+                ScreenRead::Working => Some(TurnPhase::Working),
+                ScreenRead::Asking => Some(TurnPhase::Asking),
+                ScreenRead::AtRest => Some(TurnPhase::Resting),
+                ScreenRead::Unknown => None,
+            })
     }
 
     /// A new session in the pane: nothing the old one said or decided stays.

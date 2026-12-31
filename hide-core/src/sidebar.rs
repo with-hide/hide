@@ -284,6 +284,11 @@ pub struct SessionAgentPayload {
     /// has it from before this engine: what a pane first seen goes on from.
     #[serde(skip)]
     pub(crate) stood: Option<crate::model::TurnPhase>,
+    /// The core's first read of the agent's session since it started is still
+    /// to come (`PaneRecord::unread`): what only the session says, a question
+    /// the screen does not show, is not known yet.
+    #[serde(skip)]
+    pub(crate) session_unread: bool,
     /// The agent's turn, made where the hook facts are laid
     /// (`agent_state::agent_turn`), never read from the engine.
     #[serde(skip)]

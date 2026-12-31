@@ -38,14 +38,18 @@ enum Newest {
     Cut(Cut),
 }
 
+/// The reads a cut stands through, a minute at the record's interval, before
+/// it ends a turn whose adapter tells no end of it. Claude Code went on by
+/// itself 6 and 31 seconds after two of five such refusals.
+const UNTOLD_READS: u8 = 20;
+
 /// The record's reading of [`OwnTurn`].
 #[derive(Debug)]
 pub(super) struct Reading {
     turn: OwnTurn,
     newest: Option<Newest>,
-    /// The last read left it to one more: the record writes behind what the
-    /// adapter tells, or holds an end the adapter has yet to tell.
-    settling: bool,
+    /// The reads what is newest stood through.
+    stood: u8,
 }
 
 impl Reading {
@@ -53,7 +57,7 @@ impl Reading {
         Self {
             turn,
             newest: None,
-            settling: false,
+            stood: 0,
         }
     }
 
@@ -90,25 +94,31 @@ impl Reading {
             ) => Newest::Work,
             _ => return,
         };
-        self.newest = Some(newest);
+        if self.newest.replace(newest) != Some(newest) {
+            self.stood = 0;
+        }
     }
 
     /// Once a read was taken: how the turn ended, when that is known. A
     /// turn's last record is its words or its cut, so anything else is a
     /// record still being written, read once more; one more read later it
     /// ended as its adapter told. A cut the adapter told no end of ends the
-    /// turn by the next read, past what the adapter may still be telling.
+    /// turn once it stood through [`UNTOLD_READS`].
     pub(super) fn over(&mut self) -> Option<Option<Cut>> {
         let cut = match self.newest {
             Some(Newest::Cut(cut)) => Some(cut),
             _ => None,
         };
-        let waited = std::mem::replace(&mut self.settling, self.turn.ended || cut.is_some());
         let known = cut.is_some() || self.newest == Some(Newest::Words);
-        match self.turn.ended {
-            true => (known || waited).then_some(cut),
-            false => (cut.is_some() && waited).then_some(cut),
-        }
+        let over = match self.turn.ended {
+            true => known || self.stood > 0,
+            false => cut.is_some() && self.stood >= UNTOLD_READS,
+        };
+        self.stood = match self.turn.ended || cut.is_some() {
+            true => self.stood.saturating_add(1),
+            false => 0,
+        };
+        over.then_some(cut)
     }
 }
 
@@ -172,15 +182,21 @@ mod tests {
         assert_eq!(reading.over(), Some(None), "it ended as its adapter told");
     }
 
-    /// The adapter tells no end of it: the record's cut ends it, a read
-    /// later, and a turn at work goes on however often it is read.
+    /// The adapter tells no end of it: the record's cut ends it once it stood
+    /// a minute, a turn at work goes on however often it is read, and so does
+    /// one that writes again after its cut.
     #[test]
     fn a_cut_ends_a_turn_its_adapter_tells_no_end_of() {
         let mut reading = Reading::new(turn(false));
         reading.take(&words(110), true);
         assert_eq!((reading.over(), reading.over()), (None, None));
+        let stands = |reading: &mut Reading| (0..UNTOLD_READS).all(|_| reading.over().is_none());
         reading.take(&cut("error", 120), true);
-        assert_eq!(reading.over(), None);
+        assert!(stands(&mut reading));
+        reading.take(&words(130), true);
+        assert_eq!(reading.over(), None, "it went on by itself");
+        reading.take(&cut("error", 140), true);
+        assert!(stands(&mut reading));
         assert_eq!(reading.over(), Some(Some(Cut::Error)));
     }
 }

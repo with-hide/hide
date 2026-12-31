@@ -37,6 +37,8 @@ struct OverlayPane {
     changed_unix_ms: u64,
     /// Where the agent stood then, before this engine saw it.
     stood: Option<crate::model::TurnPhase>,
+    /// Its session's first read by this core is still to come.
+    unread: bool,
     notice_owed: Option<u64>,
     notice_finalized: Option<u64>,
     /// `None` while this daemon does not generate labels (another daemon on
@@ -128,6 +130,7 @@ impl LabelOverlay {
                     OverlayPane {
                         changed_unix_ms: record.changed_unix_ms,
                         stood: record.stood(),
+                        unread: labels_shown && record.unread(),
                         notice_owed: record.notice_owed.filter(|_| labels_shown && summaries),
                         notice_finalized: record.notice_finalized,
                         label,
@@ -282,6 +285,7 @@ impl LabelOverlay {
             };
             agent.changed_at_unix_ms = Some(pane.changed_unix_ms);
             agent.stood = pane.stood;
+            agent.session_unread = pane.unread;
             agent.notification_pending = pane.notice_owed == Some(pane.changed_unix_ms);
             agent.notification_finalized = pane.notice_finalized == Some(pane.changed_unix_ms);
             let Some(label) = pane.label.as_ref() else {

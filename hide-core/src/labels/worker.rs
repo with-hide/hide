@@ -93,6 +93,12 @@ pub(crate) use threads::{THREAD_GONE, ThreadLabel};
 /// used for the single follow-up when a starting turn has no prompt yet and
 /// for the first read again of a stop whose answer was not written yet.
 pub(crate) const FOLLOW_UP_READ: Duration = Duration::from_secs(3);
+/// How long the end of a turn the agent began by itself stands unjudged while
+/// work it left runs on and its last words hold no question mark: such work
+/// brings another end soon as a rule, and an end that stands may ask in words
+/// alone. Measured over 14 days of one Mac's sessions (2026-12-31): of 160
+/// such ends a day 26 stand this long, 52 stand ten minutes.
+const LEFT_END_STANDS: Duration = Duration::from_secs(20 * 60);
 /// How long a turn must have been working before its start is asked. About
 /// a quarter of turns end within 15 s (2,384 turns measured 2026-10-16: 23%
 /// within 15 s, 38% within 30 s), and the end call names the goal too, so a
@@ -530,6 +536,8 @@ struct PaneState {
     agent: Agent,
     status: ScreenRead,
     turn: TurnStands,
+    /// When the state `turn` stands in has lasted [`LEFT_END_STANDS`].
+    left_end_due: Instant,
     /// The engine's own word for the screen, which the link ledger keeps
     /// as the session's native state.
     native_state: Option<String>,
@@ -588,6 +596,9 @@ struct Schedule {
     /// The turn whose end is judged once its session file holds it, and until
     /// when that is waited for.
     end_held: Option<(u64, Instant)>,
+    /// When the end of a turn the agent began by itself is judged though work
+    /// it left runs on ([`LEFT_END_STANDS`]).
+    end_left: Option<Instant>,
     follow_up_at: Option<Instant>,
     /// The turn whose end waits for its ledger context, and since when; see
     /// [`CONTEXT_WAIT_LIMIT`]. It counts only time spent waiting: the turn
@@ -645,6 +656,9 @@ struct Turns<'a> {
     since: u64,
     /// The turn rests by its hook's word, ahead of its screen.
     told_first: bool,
+    /// When the state it stands in has lasted [`LEFT_END_STANDS`]; none for a
+    /// thread, whose turns are all the operator's.
+    left_end_due: Option<Instant>,
     generation: u64,
     reference: Option<String>,
     tools: Option<&'a hide_session::tools::ToolTracker>,
@@ -662,6 +676,7 @@ impl PaneState {
             working: self.turn.working(),
             since: self.turn.since,
             told_first: self.turn.rests() && self.status != ScreenRead::AtRest,
+            left_end_due: Some(self.left_end_due),
             generation: self.generation,
             reference: self.reference_token.clone(),
             tools: self.tools.as_ref(),
@@ -866,7 +881,7 @@ impl LabelWorker {
             // every wait anew).
             let turn = observed.turn;
             let known = turn.phase != TurnPhase::Unknown;
-            let stood = record.turn_phase;
+            let stood = record.turn_phase.or_else(|| record.stood());
             let turn_moved = known && record.changed_unix_ms != turn.since;
             if turn_moved {
                 record.changed_unix_ms = turn.since;
@@ -875,7 +890,11 @@ impl LabelWorker {
             }
             if known {
                 record.restoring = false;
-                if record.turn_phase != Some(turn.phase) {
+                // Another state under the time of a question is what the pane
+                // shows while its session is unread (`Turns::lay`): it stands
+                // on the question until it is dated anew.
+                let held = stood == Some(TurnPhase::Asking) && !turn_moved;
+                if record.turn_phase != Some(turn.phase) && !held {
                     record.turn_phase = Some(turn.phase);
                     self.dirty = true;
                 }
@@ -950,6 +969,8 @@ impl LabelWorker {
             if record.provider_waiting {
                 changed |= settle_recovery_notice(record, &self.target, &observed.pane_id);
             }
+            let stood_for = Duration::from_millis(now_unix_ms.saturating_sub(turn.since));
+            let left_end_due = now + LEFT_END_STANDS.saturating_sub(stood_for);
             match self.panes.get_mut(&observed.pane_id) {
                 None => {
                     // Import a resumable legacy record even if no lifecycle
@@ -969,6 +990,8 @@ impl LabelWorker {
                         && record.checkpoint.is_some()
                         && (!agent.reports_turns()
                             || record.turns_seq == Some(record.state_change_seq));
+                    let needs_read = !resumable || has_ledger;
+                    record.first_read_owed = needs_read && reference_token.is_some();
                     self.next_generation += 1;
                     self.panes.insert(
                         observed.pane_id.clone(),
@@ -976,6 +999,7 @@ impl LabelWorker {
                             agent,
                             status,
                             turn,
+                            left_end_due,
                             native_state: agent_turn::screen_word_for_ledger(
                                 RecordReader(()),
                                 &observed.status,
@@ -1003,7 +1027,7 @@ impl LabelWorker {
                             account: observed.account.clone(),
                             generation: self.next_generation,
                             schedule: Schedule {
-                                needs_read: !resumable || has_ledger,
+                                needs_read,
                                 // Native-file titles and waits can change
                                 // without an engine lifecycle transition,
                                 // including at EOF.
@@ -1085,6 +1109,9 @@ impl LabelWorker {
                     }
                     pane.agent = agent;
                     pane.status = status;
+                    if pane.turn.since != turn.since {
+                        pane.left_end_due = left_end_due;
+                    }
                     pane.turn = turn;
                     pane.native_state =
                         agent_turn::screen_word_for_ledger(RecordReader(()), &observed.status);
@@ -2273,6 +2300,7 @@ impl LabelWorker {
         record.turns = transcript.turns.clone();
         record.turns_seq = asked_seq.filter(|_| !transcript.has_more);
         record.read_since = (!transcript.has_more).then_some(asked_since);
+        changed |= !transcript.has_more && std::mem::take(&mut record.first_read_owed);
         record.turns_at_rest = record.at_rest_under(asked_seq);
         changed |= record.unrecorded.take().is_some();
         changed |= (
@@ -2843,7 +2871,16 @@ impl LabelWorker {
 
     fn invalidate_turn_read(&mut self, pane_id: &str) -> bool {
         let released = self.release_turn_end(pane_id);
-        self.revoke_turn_read(pane_id) || released
+        let first = self.first_read_ended(pane_id);
+        self.revoke_turn_read(pane_id) || released || first
+    }
+
+    /// The pane's session was read, or could not be. Whether that was this
+    /// worker's first read of it.
+    fn first_read_ended(&mut self, pane_id: &str) -> bool {
+        self.records
+            .get_mut(pane_id)
+            .is_some_and(|record| std::mem::take(&mut record.first_read_owed))
     }
 
     /// A read that failed cannot say whether a task will wake the agent, and
@@ -2962,9 +2999,10 @@ impl LabelWorker {
             return record.notice_owed.take().is_some();
         };
         // A pane's agent that went on by itself has no new request to name,
-        // and its end is judged once nothing is left to wake it again, or as
-        // soon as its last words can ask something: work it left running
-        // brings another end soon, and each reading is paid for.
+        // and its end is judged once nothing is left to wake it again, as
+        // soon as its last words can ask something, or once it stood a while
+        // (`LEFT_END_STANDS`): work it left running brings another end soon,
+        // and each reading is paid for.
         let own_turn = pane.agent.is_some() && in_own_turn(events);
         let goes_on = own_turn
             && !working
@@ -2972,14 +3010,23 @@ impl LabelWorker {
                 .wake_read()
                 .is_some_and(|(_, wake)| !wake.expiries.is_empty())
             && !super::analysis::may_ask(&super::analysis::turn_answer(events));
+        let left_until = pane.left_end_due.filter(|due| goes_on && now < *due);
+        // Whatever moved since it was laid, the wait is laid anew below or
+        // over.
+        if let Some(due) = pane.schedule.end_left.take()
+            && pane.schedule.next_analysis_at == Some(due)
+        {
+            pane.schedule.next_analysis_at = None;
+        }
         let initial_context = record.needs_initial_context();
         let Some(phase) = analysis_phase(
             newest_user_is_last(events),
             working,
             own_turn || record.analysis_turn_start == Some(turn),
-            goes_on || record.analysis_turn_end == Some(turn),
+            left_until.is_some() || record.analysis_turn_end == Some(turn),
         ) else {
-            pane.schedule.next_analysis_at = None;
+            pane.schedule.next_analysis_at = left_until;
+            pane.schedule.end_left = left_until;
             return record.notice_owed.take().is_some();
         };
         // The turn ended while its start was held: the end is due now.

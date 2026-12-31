@@ -1429,6 +1429,17 @@ impl Pane {
         if phase == TurnPhase::Unknown {
             return;
         }
+        // A question the screen does not show (Grok's, omp's) stands in the
+        // session alone, which is read after the first passes: what they show
+        // in its place says nothing of it. The read landing or failing, no
+        // session to read, or the agent seen to go on ends that.
+        if let Some(ask) = &mut self.kept_ask {
+            let unread = phase != TurnPhase::Asking && agent.session_unread;
+            if unread && *ask.shows.get_or_insert(phase) == phase {
+                return;
+            }
+            self.kept_ask = None;
+        }
         // A question the record no longer holds was answered: the same words
         // asked again are another.
         if phase != TurnPhase::Asking
@@ -1533,6 +1544,17 @@ struct Pane {
     /// What the engine read of the screen as of the last pass, and its count
     /// of the screen's states then.
     last_screen: (Screen, Option<u64>),
+    /// An ask kept from before a start of the core or of the pane's engine,
+    /// while nothing proves it over (`Pane::stand`).
+    kept_ask: Option<KeptAsk>,
+}
+
+/// An ask the label record kept, while its session is still to be read
+/// (`SessionAgentPayload::session_unread`) and the agent is not seen to go on.
+#[derive(Clone, Copy, Debug, Default)]
+struct KeptAsk {
+    /// What the pane shows in its place meanwhile.
+    shows: Option<TurnPhase>,
 }
 
 /// A turn number after `last` for a turn that began at `now_unix_ms`: the
@@ -1754,8 +1776,8 @@ impl Turns {
             };
             let pane = key(pane);
             let who = Who::of(agent);
-            // Another agent or session in the pane is a pane seen anew.
-            // where the one before it stood is not where it stands.
+            // Another agent or session in the pane is a pane seen anew: where
+            // the one before it stood is not where it stands.
             let mut before = None;
             if self
                 .panes
@@ -1841,6 +1863,8 @@ impl Turns {
                     asked: None,
                     hook_began: agent.hook.began,
                     last_screen: (screen(agent).clone(), agent.state_change_seq),
+                    kept_ask: (before.is_none() && agent.stood == Some(TurnPhase::Asking))
+                        .then(KeptAsk::default),
                 }
             });
             if !first {
@@ -1921,9 +1945,16 @@ impl Turns {
                 kept.restoring &= !began;
                 // The agent set to work after an answer, a wait or a rest:
                 // what was typed before it was taken.
-                if turn.shown.phase == TurnPhase::Working && kept.known != TurnPhase::Working {
+                let known = kept
+                    .kept_ask
+                    .and_then(|ask| ask.shows)
+                    .unwrap_or(kept.known);
+                if turn.shown.phase == TurnPhase::Working && known != TurnPhase::Working {
                     kept.took_input_at = Some(now_unix_ms);
                 }
+            }
+            if worked || ran {
+                kept.kept_ask = None;
             }
             kept.stand(agent, turn.shown.phase, ran, now_unix_ms);
             turn.shown.ended = (turn.shown.phase == TurnPhase::Resting)
@@ -2163,6 +2194,78 @@ mod tests {
             restored.agents[0].changed_at_unix_ms = Some(1_000);
             let shown = turn(&mut Turns::default(), restored, 9_000);
             assert_eq!(shown.since_unix_ms, since, "{status}");
+        }
+    }
+
+    /// A question of the agent's own that its screen does not show stands over
+    /// a start of Hide as the ask it was: the first passes have no read of the
+    /// session yet, whatever they show, and the read finds it still open. One
+    /// the read finds answered, or an agent that goes on before it, is dated
+    /// anew.
+    #[test]
+    fn a_question_the_screen_does_not_show_is_one_ask_over_a_restart() {
+        // Grok's screen reads work while it waits, omp's reads rest.
+        let pass = |starts: &mut Turns, status: &str, read: Option<bool>, now: u64| {
+            let kind = if status == "working" { "grok" } else { "omp" };
+            let mut payload = payload_of(kind, "s", status, 3, None);
+            let agent = &mut payload.agents[0];
+            agent.stood = Some(TurnPhase::Asking);
+            agent.changed_at_unix_ms = Some(1_000);
+            agent.session_unread = read.is_none();
+            agent.facts = Some(crate::request_view::RowFacts {
+                user_turn: (read == Some(true)).then_some(hide_session::turns::UserTurnFact {
+                    kind: hide_session::turns::UserTurnKind::Question,
+                    content: None,
+                }),
+                record: Record::read(read.map(|_| 3), None, Vec::new()),
+                ..Default::default()
+            });
+            let shown = turn(starts, payload, now);
+            (shown.phase, shown.since_unix_ms)
+        };
+        for status in ["idle", "working"] {
+            let mut starts = Turns::default();
+            for now in [9_000, 9_100] {
+                assert_eq!(pass(&mut starts, status, None, now).1, 1_000, "{status}");
+            }
+            assert_eq!(
+                pass(&mut starts, status, Some(true), 9_500),
+                (TurnPhase::Asking, 1_000),
+                "{status}"
+            );
+        }
+        let mut starts = Turns::default();
+        pass(&mut starts, "idle", None, 9_000);
+        assert_eq!(
+            pass(&mut starts, "idle", Some(false), 9_500),
+            (TurnPhase::Resting, 9_500),
+            "answered while Hide was away"
+        );
+        let mut starts = Turns::default();
+        // While the read is still to come, `seen` says what shows the agent
+        // went on: its screen, its hook, or a rest the engine counts anew.
+        for seen in ["screen", "hook", "rest"] {
+            let mut starts = Turns::default();
+            let unread = |status: &str, seq: u64, began: u64| {
+                let mut payload = payload_of("omp", "s", status, seq, None);
+                let agent = &mut payload.agents[0];
+                agent.stood = Some(TurnPhase::Asking);
+                agent.changed_at_unix_ms = Some(1_000);
+                agent.session_unread = true;
+                if seen == "hook" {
+                    agent.hook = Hook::reported(Some(HookTurn::Working), false).counted(began, 0);
+                }
+                payload
+            };
+            let first = if seen == "hook" { "working" } else { "idle" };
+            let shown = turn(&mut starts, unread(first, 3, 0), 9_000);
+            assert_eq!(shown.since_unix_ms, 1_000, "{seen}");
+            let (status, seq) = match seen {
+                "rest" => ("idle", 5),
+                _ => ("working", 3),
+            };
+            let shown = turn(&mut starts, unread(status, seq, 1), 9_500);
+            assert_eq!(shown.since_unix_ms, 9_500, "{seen}");
         }
     }
 

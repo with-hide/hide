@@ -1547,6 +1547,73 @@ fn a_restart_hands_the_turn_where_the_agent_stood_and_since_when() {
     assert_eq!(handed(&worker, &working), (None, Some(working.turn.since)));
 }
 
+/// A question only the session tells is still the one it was after a restart:
+/// the pane stands on it, whatever it shows, until the session's first read
+/// ends, in a read or a failure, or there is no session to read. A record
+/// from before the state was kept says it by the question its read left open.
+#[test]
+fn a_restart_says_a_question_stands_until_its_session_is_read() {
+    let harness = Harness::new();
+    let (path, done) = codex_plan_session(&harness, "done", 5);
+    let asking = ObservedAgent {
+        turn: TurnStands {
+            phase: TurnPhase::Asking,
+            since: done.turn.since,
+        },
+        ..done.clone()
+    };
+    let handed = |worker: &LabelWorker, agent: &ObservedAgent| {
+        let row = record_tests::projection(worker, agent);
+        (row.stood, row.session_unread)
+    };
+    let unread = (Some(TurnPhase::Asking), true);
+    let store = harness.store();
+    {
+        let (mut worker, woken, _) = harness.worker(Arc::clone(&store));
+        worker.set_summaries(false, Instant::now());
+        observe(&mut worker, &asking);
+        settle(&mut worker, &woken);
+        assert_eq!(handed(&worker, &asking), (None, false));
+        store.flush();
+    }
+    for ends in ["read", "older record", "no session", "failure"] {
+        let store = harness.store();
+        if ends == "older record" {
+            let mut records = store.target(LOCAL_TARGET);
+            records.get_mut(&done.pane_id).unwrap().turn_phase = None;
+            store.save_target(LOCAL_TARGET, &records);
+        }
+        if ends == "failure" {
+            std::fs::remove_file(&path).unwrap();
+        }
+        let (mut worker, woken, _) = harness.worker(Arc::clone(&store));
+        worker.set_summaries(false, Instant::now());
+        assert_eq!(handed(&worker, &done), unread, "{ends}");
+        let restored = ObservedAgent {
+            reference: done.reference.clone().filter(|_| ends != "no session"),
+            ..done.clone()
+        };
+        observe(&mut worker, &restored);
+        assert_eq!(
+            handed(&worker, &done),
+            (None, ends != "no session"),
+            "{ends}"
+        );
+        settle(&mut worker, &woken);
+        assert_eq!(handed(&worker, &done), (None, false), "{ends}");
+        drop(worker);
+        store.flush();
+        // Until the turn is dated anew the pane stands on its question, for
+        // another start too.
+        let mut records = store.target(LOCAL_TARGET);
+        let kept = &mut records.get_mut(&done.pane_id).unwrap().turn_phase;
+        assert_ne!(*kept, Some(TurnPhase::Resting), "{ends}");
+        *kept = Some(TurnPhase::Asking);
+        store.save_target(LOCAL_TARGET, &records);
+        store.flush();
+    }
+}
+
 /// A device's conversation and labels stay in memory, so a restart used to
 /// forget which of its turns were analyzed and asked the model about the same
 /// turns again (75 of 375 label requests in one log window). What reaches
@@ -8129,10 +8196,11 @@ fn a_compaction_at_rest_keeps_the_question_and_the_block_the_turn_ended_on() {
 }
 
 /// A woken turn that leaves work running and asks nothing brings another end
-/// soon, so it is not judged; the one that leaves nothing is. Each judgment
-/// is a request of the operator's AI account.
+/// soon, so it is judged only once it stood a while; the one that leaves
+/// nothing is judged at once. Each judgment is a request of the operator's AI
+/// account.
 #[test]
-fn a_woken_end_with_work_still_running_that_asks_nothing_costs_no_judgment() {
+fn a_woken_end_with_work_still_running_that_asks_nothing_is_judged_once_it_stands() {
     for (left_running, calls) in [(true, 1), (false, 2)] {
         let harness = Harness::new();
         let (mut worker, woken, _) = harness.worker(harness.store());
@@ -8191,12 +8259,27 @@ fn a_woken_end_with_work_still_running_that_asks_nothing_costs_no_judgment() {
         append_line(&path, &ended("2026-10-01T00:05:10Z"));
         harness.backend.answer("빌드 두 개 돌리는 작업", "done", "");
         let done = agent(&path, "done", 5);
-        observe(&mut worker, &done);
+        let began = Instant::now();
+        worker.observe(
+            std::slice::from_ref(&done),
+            Some(&HashSet::from([done.pane_id.clone()])),
+            began,
+            done.turn.since + 60_000,
+        );
         settle(&mut worker, &woken);
         assert_eq!(
             harness.backend.calls(),
             calls,
             "work left running: {left_running}"
         );
+        // One that stands may ask in words alone. The rest began a minute
+        // before `began`, where the wait counts from.
+        let at = |seconds: u64| began + Duration::from_secs(seconds);
+        worker.tick(at(18 * 60));
+        settle_with_clock(&mut worker, &woken, || at(18 * 60));
+        assert_eq!(harness.backend.calls(), calls, "it stood nineteen minutes");
+        worker.tick(at(19 * 60));
+        settle_with_clock(&mut worker, &woken, || at(19 * 60));
+        assert_eq!(harness.backend.calls(), 2, "it stood twenty minutes");
     }
 }

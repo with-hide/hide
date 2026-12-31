@@ -347,32 +347,75 @@ impl OwnTurns {
 
     /// A record's mark, after the words of the same record.
     pub(crate) fn mark(&mut self, mark: &TurnMark) {
-        match mark {
-            TurnMark::Completed { .. } | TurnMark::Aborted { .. } | TurnMark::Interrupted => {
-                (self.over, self.own) = (true, None);
-            }
-            mark if self.over && by_agent(mark) => {
-                self.own.get_or_insert(OwnTurn::Begun);
-            }
-            _ => {}
+        if mark.ends_turn() {
+            (self.over, self.own) = (true, None);
+        } else if self.over && mark.by_agent() {
+            self.own.get_or_insert(OwnTurn::Begun);
         }
     }
 }
 
-/// Whether the agent itself wrote the record of `mark`, words or a call; a
-/// call's result is its program's.
-fn by_agent(mark: &TurnMark) -> bool {
-    match mark {
-        TurnMark::Reply => true,
-        TurnMark::Tools(marks) => marks.iter().any(|mark| {
-            matches!(
-                mark,
-                ToolTurnMark::Asked { .. }
-                    | ToolTurnMark::AskedAsync { .. }
-                    | ToolTurnMark::Called { .. }
-            )
-        }),
-        _ => false,
+// What a mark says of the turn it stands in, for everything that tells one
+// turn from the next. Every mark is named, so a new one is answered for here
+// before it compiles.
+impl TurnMark {
+    /// Whether the record ends the turn, whoever ended it.
+    fn ends_turn(&self) -> bool {
+        match self {
+            Self::Completed { .. } | Self::Aborted { .. } | Self::Interrupted => true,
+            Self::Tools(marks) => marks.iter().any(ToolTurnMark::ends_turn),
+            Self::Started { .. }
+            | Self::Plan { .. }
+            | Self::PlanContent { .. }
+            | Self::Human
+            | Self::HumanTurn
+            | Self::Prompt
+            | Self::Reply
+            | Self::ContinuedElsewhere { .. }
+            | Self::Unreadable
+            | Self::Wake(_) => false,
+        }
+    }
+
+    /// Whether the agent itself wrote the record, words or a call; a call's
+    /// result is its program's.
+    fn by_agent(&self) -> bool {
+        match self {
+            Self::Reply => true,
+            Self::Tools(marks) => marks.iter().any(ToolTurnMark::by_agent),
+            Self::Started { .. }
+            | Self::Plan { .. }
+            | Self::PlanContent { .. }
+            | Self::Completed { .. }
+            | Self::Aborted { .. }
+            | Self::Interrupted
+            | Self::Human
+            | Self::HumanTurn
+            | Self::Prompt
+            | Self::ContinuedElsewhere { .. }
+            | Self::Unreadable
+            | Self::Wake(_) => false,
+        }
+    }
+}
+
+impl ToolTurnMark {
+    fn ends_turn(&self) -> bool {
+        match self {
+            Self::Asked { .. }
+            | Self::AskedAsync { .. }
+            | Self::Answered { .. }
+            | Self::WentOn
+            | Self::Replied { .. }
+            | Self::Called { .. } => false,
+        }
+    }
+
+    fn by_agent(&self) -> bool {
+        match self {
+            Self::Asked { .. } | Self::AskedAsync { .. } | Self::Called { .. } => true,
+            Self::Answered { .. } | Self::WentOn | Self::Replied { .. } => false,
+        }
     }
 }
 
@@ -854,7 +897,7 @@ impl TurnTracker {
             self.continued_elsewhere = false;
             self.own_turn = None;
         }
-        if by_agent(mark)
+        if mark.by_agent()
             && self
                 .last
                 .as_ref()
@@ -862,6 +905,9 @@ impl TurnTracker {
         {
             self.own_turn.get_or_insert(OwnTurn::Begun);
         }
+        // The end of a turn the agent began by itself is that one's, whatever
+        // ended the turn before it.
+        let own_ends = mark.ends_turn() && self.own_turn.take().is_some();
         match mark {
             TurnMark::Started { turn, mode } => {
                 self.wake_vanished = false;
@@ -991,11 +1037,8 @@ impl TurnTracker {
             // last: Claude Code can write its turn's end after the
             // interruption of a tool call.
             TurnMark::Completed { turn } => {
-                // The end of a turn the agent began by itself is that one's,
-                // whatever ended the turn before it.
-                let own = self.own_turn.take().is_some();
                 let current = self.current(turn);
-                if current.end.is_none() || own {
+                if current.end.is_none() || own_ends {
                     current.end = Some(End::Completed);
                     current.answered = false;
                 }
@@ -1008,7 +1051,6 @@ impl TurnTracker {
                 {
                     self.clear_questions();
                 }
-                self.own_turn = None;
                 self.current(turn).end = Some(End::Aborted);
             }
             TurnMark::Human => {
@@ -1047,7 +1089,6 @@ impl TurnTracker {
             }
             TurnMark::Interrupted => {
                 self.clear_questions();
-                self.own_turn = None;
                 if let Some(turn) = &mut self.last {
                     turn.end = Some(End::Aborted);
                 }

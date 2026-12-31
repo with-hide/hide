@@ -576,6 +576,7 @@ impl SleepRecord {
         SessionAgentPayload {
             record: None,
             stood: None,
+            session_unread: false,
             hide_name: None,
             hook: Default::default(),
             hook_refused: None,
