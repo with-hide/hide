@@ -2557,6 +2557,10 @@ pub enum ConnectError {
     /// The daemon stopped because a stored file could not be made this
     /// machine's (PRD core-host-node B2); the host names the file.
     StateRefused { file: String, detail: String },
+    /// A Hide that ran as administrator made this account's state folder, and
+    /// this one does not run as administrator (Windows): the host shows the
+    /// commands, one a line, that give back the folders that one made.
+    MadeAsAdministrator { commands: String, detail: String },
     /// The core runs a newer build than this app's (PRD core-host-node-move
     /// B11): the core is left as it is, and the host shows both builds and
     /// asks for this app to be updated.
@@ -2586,6 +2590,7 @@ impl ConnectError {
             ConnectError::NoResponse(_) => "no_response",
             ConnectError::OtherBuild(_) => "other_build",
             ConnectError::StateRefused { .. } => "state_refused",
+            ConnectError::MadeAsAdministrator { .. } => "made_as_administrator",
             ConnectError::CoreNewer(_) => "core_newer",
             ConnectError::UpdateFailed(_) => "update_failed",
         }
@@ -2597,6 +2602,9 @@ impl ConnectError {
             | ConnectError::NoResponse(detail)
             | ConnectError::OtherBuild(detail)
             | ConnectError::StateRefused { detail, .. } => detail.clone(),
+            ConnectError::MadeAsAdministrator { commands, detail } => format!(
+                "{detail}. Run this in a terminal opened as administrator, then open Hide again as usual:\n{commands}"
+            ),
             ConnectError::CoreNewer(newer) => format!(
                 "the core on {} runs {}, newer than this app's {}",
                 newer.machine, newer.core, newer.app
@@ -2766,8 +2774,8 @@ fn find_or_start(env: &Env) -> Result<Healthy, ConnectError> {
         .map_err(ConnectError::StartFailed)?;
     #[cfg(unix)]
     move_legacy_state(env).map_err(ConnectError::StartFailed)?;
-    let _serialized = state_file::lock_connect(&env.state_dir)
-        .map_err(|error| ConnectError::StartFailed(format!("the connect lock: {error}")))?;
+    let _serialized =
+        state_file::lock_connect(&env.state_dir).map_err(|error| lock_refused(env, &error))?;
     let package = std::env::current_exe().ok().as_deref().and_then(package_of);
     // The app says it opens this folder's core, before anything below can
     // end the connect: from now on the app updates that core, and a paired
@@ -2870,6 +2878,36 @@ fn find_or_start(env: &Env) -> Result<Healthy, ConnectError> {
     // The daemon outlives this command; nothing waits for it.
     std::mem::forget(daemon);
     started
+}
+
+/// Why the connect lock was refused. For a state folder a Hide running as
+/// administrator made, what gives this account its folders back: `~/.hide`
+/// with all in it, else the state folder alone, and the folder beside the
+/// system's own state that keeps the folder locks
+/// (`hide_platform::fs::lock`), which a save made that Hide make too.
+fn lock_refused(env: &Env, error: &io::Error) -> ConnectError {
+    use hide_platform::fs::private;
+    let detail = format!("the connect lock: {error}");
+    let given_back = |folder: std::path::PathBuf| {
+        private::made_as_administrator(&folder)
+            .unwrap_or(false)
+            .then(|| private::give_back_command(&folder))
+    };
+    let Some(own) = given_back(hide_kit::layout::hide_home(&env.home))
+        .or_else(|| given_back(env.state_dir.clone()))
+    else {
+        return ConnectError::StartFailed(detail);
+    };
+    let locks = hide_platform::host::state_dir()
+        .ok()
+        .and_then(|state| given_back(state.join("hide")));
+    ConnectError::MadeAsAdministrator {
+        commands: std::iter::once(own)
+            .chain(locks)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        detail,
+    }
 }
 
 /// How long the core a login item started has to answer `/health`.
@@ -3278,6 +3316,12 @@ fn connect_json(env: &Env) -> Result<(), String> {
                         "reason": error.reason(),
                         "detail": error.detail(),
                         "file": file,
+                    }),
+                    ConnectError::MadeAsAdministrator { commands, .. } => serde_json::json!({
+                        "ok": false,
+                        "reason": error.reason(),
+                        "detail": error.detail(),
+                        "command": commands,
                     }),
                     ConnectError::CoreNewer(builds) | ConnectError::UpdateFailed(builds) => {
                         serde_json::json!({
