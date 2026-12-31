@@ -682,9 +682,10 @@ const QUESTION_TOOL: &str = "ask_question";
 /// `Stop` hook calls it (`NO_TOOL_CALL`), and a step the operator cut is
 /// `CANCELED` (agy 1.6.6, whose `Stop` hook does not run then). A tool's
 /// result says nothing else, since a second tool's may be written after the
-/// one that was cut. In the 490 conversations of one Mac (872 turns,
-/// 2026-12-31) no answer without a tool call was followed by another step of
-/// its turn, 27 prompts had no answer at all and 7 turns ended on a cut step.
+/// one that was cut. In the 872 turns of one Mac's conversations (2026-12-31)
+/// the model wrote nothing after an answer without a tool call until a prompt
+/// or a message handed it more work, 27 prompts had no answer at all and 8
+/// turns ended on a cut step.
 ///
 /// Only a step counts: every record agy writes is an object with its
 /// `step_index` and its `type` ([`step_index`]). A value that is not one says

@@ -16,11 +16,11 @@ The session reader turns each record of a cut into one `tool_call_update` of its
 
 | Agent | Stop (`interrupted`) | Refusal (`error`; `limit` where the record names it) |
 | --- | --- | --- |
-| Claude Code | a `user` record `[Request interrupted by user]` or `… for tool use]` | a synthetic reply marked `isApiErrorMessage`, `limit` when its `error` is `rate_limit` |
+| Claude Code | a `user` record `[Request interrupted by user]` or `… for tool use]` | a synthetic reply marked `isApiErrorMessage`, `limit` when its `error` is `rate_limit` and its words do not say the limit passes by itself (`not your usage limit`) |
 | Codex | `event_msg` `turn_aborted` with `reason` `interrupted` | `event_msg` `task_complete` carrying an `error`, `limit` when its `codex_error_info` is `usage_limit_exceeded` |
 | Pi | a reply with `stopReason` `aborted`; Pi 1.0.4 writes an Esc during a tool call as `error`, drawn as recorded | a reply with `stopReason` `error`; no limit kind |
 | omp | a reply whose `errorId` has the UserInterrupt flag; its own silent abort (SilentAbort) and any other abort draw no line | a reply with `stopReason` `error`, `limit` when its `errorId` has the UsageLimit flag |
-| Grok | `turn_completed` with `stop_reason` `cancelled`, at its `_meta.agentTimestampMs` | `turn_completed` with `stop_reason` `rate_limit` (`limit`) or carrying an `error`, the error never caused here |
+| Grok | `turn_completed` with `stop_reason` `cancelled`, at its `_meta.agentTimestampMs` | `turn_completed` with `stop_reason` `rate_limit` (`limit`, but for one of the minute) or carrying an `error` |
 | Antigravity | a response step with `status` `CANCELED`, with no time | a response step with `status` `ERROR`, with no time; no limit kind; seen only retried, so a failure it gave up on may draw no line |
 | Hermes | a reply whose `finish_reason` is `interrupted` | a reply whose `display_kind` is `failed_turn`, `limit` when its `error_surface` has the `billing` layer or the code `rate_limit` or `free_plan_limit` |
 | OpenCode | a turn whose end says `interrupted` | a turn whose end says `failed`, `limit` when its error is `provider.quota` or `provider.rate-limit`; a rate it is still trying again draws nothing |

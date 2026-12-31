@@ -40,6 +40,8 @@ Each handler calls `hide-agent-hooks <pi|omp> <start|prompt|confirm|tool|subagen
   A panel drawn over the screen takes the keys while the empty prompt stays on show under it, so no read of the screen can tell a letter's bell to stay out; this report does.
   Pi sends the panel's end itself, so neither the session file's end of the turn under it nor the screen ends the wait (`Hooks::ends_waits`); a report Hide did not take is made up to three times, since no later event would say it.
   A run that starts under an open panel is reported working, and waiting again once it ends, so an extension that keeps a panel open for good holds the pane at waiting whenever it rests.
+- `tool_approval_requested` and `tool_approval_resolved`, which omp sends around its own question whether a call may run (18.7.0 and 19.4.11, allowed and refused alike), and `plan_review_requested` and `plan_review_resolved` around its review of a plan (19.4.11), report the turn as waiting in the same way until the last of them is answered; the end of the run ends a call's question whose answer was lost.
+  omp 18.9.0 and later also say on the terminal how they stand (OSC 7501), which the engine reads, so the row there needs neither; an omp from 18.7.0 to 18.8.9 tells its approvals here alone and its plan's review nowhere ([systems.md](../install/systems.md)).
 - In omp, `before_subagent_spawn` counts a subagent as working from its dispatch (its spawn key is the subagent's id), and that subagent's own `agent_start` and `agent_end` move it between working and done; the counts go to the core as the other hooks report theirs, zero when the session starts and again at each turn's end.
 
 ### The tools the guards judge
