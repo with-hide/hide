@@ -102,6 +102,20 @@ fn an_abort_from_another_thread_ends_a_write_a_silent_peer_holds() {
     }
 }
 
+/// A stream connected within a time takes no more bytes once it was ended
+/// through the handle it was connected with, however soon after.
+#[test]
+fn an_abort_ends_a_stream_connected_within_a_time() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    for round in 0..200 {
+        let near = TcpStream::connect_timeout(&address, Duration::from_secs(5)).unwrap();
+        let (_far, _) = listener.accept().unwrap();
+        hide_platform::sockets::abort(&near);
+        assert!((&near).write_all(&[0_u8; 1]).is_err(), "round {round}");
+    }
+}
+
 /// An abort before the call gives the answer a blocked call gets, and a
 /// second abort changes nothing.
 #[test]
