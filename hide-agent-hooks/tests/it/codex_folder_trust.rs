@@ -3,15 +3,12 @@
 //! user layer's `projects` table in `fake-projects.json` and versions it, so
 //! what a test reads back is what Codex would hold. `codex_binary` runs the
 //! real Codex against the same calls.
-//!
-//! The stand-in is a shebang script, so these tests run where one runs.
-#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use hide_agent_hooks::folder_trust::{self, Agent, Tools};
-use hide_platform::programs::{self, Program};
+use hide_platform::programs::Program;
 use serde_json::{Value, json};
 
 struct Fixture {
@@ -26,11 +23,7 @@ impl Fixture {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(home.path().join(".codex")).unwrap();
-        let codex = Program::named(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-codex.py"),
-            programs::cli_path_with(home.path(), None).unwrap(),
-        );
-        crate::stand_ins::ready(codex.path());
+        let codex = crate::programs::fake_codex(home.path());
         let (main, tree) = linked_worktree(home.path());
         Self {
             home,
@@ -83,12 +76,16 @@ impl Fixture {
     }
 }
 
+/// The key Codex keeps `path` under: its resolved spelling, on Windows in
+/// lower case (`project_trust_key`, codex-rs 0.163.0).
 fn resolved(path: &Path) -> String {
-    hide_platform::fs::identity::canonical(path)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_owned()
+    let path = hide_platform::fs::identity::canonical(path).unwrap();
+    let key = path.to_str().unwrap();
+    if cfg!(windows) {
+        key.to_lowercase()
+    } else {
+        key.to_owned()
+    }
 }
 
 /// A repository's main checkout and one linked worktree of it, in the files

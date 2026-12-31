@@ -293,11 +293,8 @@ fn a_record_an_earlier_helper_kept_under_its_mark_is_read_after_the_upgrade() {
 /// A missing folder, a folder that is a file, a folder this process may not
 /// enter and a record file this process may not read are four different
 /// answers, and each names what it could not read.
-#[cfg(unix)]
 #[test]
 fn each_way_a_state_route_fails_is_the_diagnosiss_own_error_and_never_the_accounts_folder() {
-    use std::os::unix::fs::PermissionsExt;
-
     let search = hide_platform::programs::account_path_now().unwrap_or_default();
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
@@ -346,6 +343,18 @@ fn each_way_a_state_route_fails_is_the_diagnosiss_own_error_and_never_the_accoun
         "{error}"
     );
 
+    // Windows has no mode that keeps an owner out of its own folder.
+    #[cfg(unix)]
+    a_permission_refuses_the_state_or_its_record(root.path(), diagnose);
+}
+
+#[cfg(unix)]
+fn a_permission_refuses_the_state_or_its_record(
+    root: &Path,
+    diagnose: impl Fn(&Path) -> Diagnosis,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
     // A state folder this process may not enter. An account that passes the
     // permission check anyway (root) cannot meet this failure at all, and is
     // told so rather than counted as proof.
@@ -356,7 +365,7 @@ fn each_way_a_state_route_fails_is_the_diagnosiss_own_error_and_never_the_accoun
              refusal is unproven in this run (route::records_folder_of keeps it as PermissionDenied)"
         );
     } else {
-        let locked = state_of(root.path(), "locked-state");
+        let locked = state_of(root, "locked-state");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
         let diagnosis = diagnose(&locked);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -377,7 +386,7 @@ fn each_way_a_state_route_fails_is_the_diagnosiss_own_error_and_never_the_accoun
              refusal is unproven in this run (report::last_failure_at keeps it as an error)"
         );
     } else {
-        let state = state_of(root.path(), "state");
+        let state = state_of(root, "state");
         let records = route::records_in(&state);
         std::fs::create_dir_all(&records).unwrap();
         let record = records.join("last-report-failure.json");

@@ -10,8 +10,6 @@
 //! failure: the session still reaches the core, and the refusal is the pane's
 //! last report failure, where `doctor` and Settings read it.
 
-#![cfg(unix)]
-
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -193,12 +191,7 @@ fn a_plugins_refused_record_still_reports_its_session_start() {
     );
     // The identity was reported; the record alone failed.
     assert_eq!(answer["reported"], json!(false), "{answer}");
-    let reports: Vec<_> = std::fs::read_to_string(machine.home.parent().unwrap().join("status"))
-        .unwrap_or_default()
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-        .collect();
+    let reports = machine.reports();
     assert_eq!(reports.len(), 1, "{reports:?}");
     assert_eq!(reports[0]["session"], "ses_root");
     assert_eq!(reports[0]["session_start"], true);
@@ -273,14 +266,7 @@ fn a_state_route_that_does_not_read_writes_nothing_in_the_accounts_folder() {
     let bin = root.path().join("bin");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&bin).unwrap();
-    let helper = bin.join("hide-agent-hooks");
-    super::stand_ins::place(programs::hook(), &helper);
-    // A stand-in `hide` nothing asks: a route that does not read ends before
-    // any request, and one that reached here would mark the file.
-    super::stand_ins::program(
-        &bin.join("hide"),
-        "#!/bin/sh\n/bin/cat > /dev/null\necho '{\"ok\":true,\"result\":{}}'\n",
-    );
+    let helper = programs::kit(&bin);
     let policy = home.join(".hide/agent-hooks/guardrails.json");
     std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
     std::fs::write(&policy, r#"{"version":1,"projects":[]}"#).unwrap();

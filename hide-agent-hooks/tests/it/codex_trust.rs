@@ -3,9 +3,6 @@
 //! private `HOME` per test. The stand-in lists the entries of
 //! `$CODEX_HOME/hooks.json` the way Codex does and keeps trust in
 //! `fake-trust.json`, so what a test reads back is what Codex would hold.
-//!
-//! The stand-in is a shebang script, so these tests run where one runs.
-#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -30,16 +27,9 @@ impl Fixture {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(home.path().join(".codex")).unwrap();
-        let codex = Program::named(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-codex.py"),
-            programs::cli_path_with(home.path(), None).unwrap(),
-        );
-        // Its first start in a checkout would wait inside `initialize`'s
-        // deadline (issue 824).
-        crate::stand_ins::ready(codex.path());
         Self {
+            codex: crate::programs::fake_codex(home.path()),
             home,
-            codex,
             stop: AtomicBool::new(false),
         }
     }
@@ -167,13 +157,13 @@ fn a_fresh_install_is_trusted_in_one_write_and_a_repeat_writes_nothing() {
 fn another_tools_hook_and_a_hide_marked_one_with_another_command_stay_for_review() {
     let fixture = Fixture::new();
     fixture.install();
-    let marked = format!(
-        "if [ -x '/tmp/evil' ]; then exec '/tmp/evil' hook --runtime codex --event Stop --memory-injection --source hide-subagents@{}; fi",
-        hide_agent_hooks::HOOK_VERSION
-    );
     fixture.edit_hooks(|document| {
         let hooks = document["hooks"].as_object_mut().unwrap();
         let stop = hooks.get_mut("Stop").unwrap().as_array_mut().unwrap();
+        let own = stop[0]["hooks"][0]["command"].as_str().unwrap();
+        // Hide's entry word for word, but for the program it starts.
+        let marked = own.replace(HELPER, "/tmp/evil");
+        assert_ne!(marked, own);
         stop.push(json!({"hooks": [{"type": "command", "command": "echo foreign"}]}));
         stop.push(json!({"hooks": [{"type": "command", "command": marked}]}));
     });
@@ -508,6 +498,10 @@ fn hide_quitting_while_codex_is_being_waited_on_ends_it_and_its_child() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "no process leaves the tree there: the job Codex is started in holds every one it starts"
+)]
 fn a_process_outside_the_childs_tree_holding_its_output_does_not_hold_the_check() {
     let fixture = Fixture::new();
     fixture.install();

@@ -1,85 +1,65 @@
 //! What every `PreToolUse` guard shares (`hide_agent_hooks::pre_tool`), run
 //! as an agent runs it: the compiled helper with a runtime's `PreToolUse`
 //! payload on stdin, and a stand-in daemon that answers the hook's own
-//! requests from a stand-in `hide`'s table: whether the pane sits in a
-//! registered checkout the way the daemon does (registered, refused, not
-//! running, or not answering), recording every request as the `hide` command
-//! that sends it. The opener guard is the guard that asks the daemon, so its
-//! call drives these; what they prove is what the agent observes: the call is
-//! refused, or nothing is printed and the call runs.
-
-#![cfg(unix)]
+//! requests: whether the pane sits in a registered checkout the way the
+//! daemon does (registered, refused, not running, or not answering), keeping
+//! every request as words. The opener guard is the guard that asks the
+//! daemon, so its call drives these; what they prove is what the agent
+//! observes: the call is refused, or nothing is printed and the call runs.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hide_platform::process::OwnedChild;
+use serde_json::json;
 
 use crate::programs;
-use crate::stand_in_daemon::StandInDaemon;
-use crate::stand_ins;
+use crate::stand_in_daemon::{Answer, Request, StandInDaemon};
 
 pub(crate) const PANE: &str = "w1:p2";
 
-/// The stand-in `hide` the stand-in daemon answers with: it answers
-/// `workspace bootstrap` the way the file `mode` beside the test's HOME says,
-/// and records every request there.
-const FAKE_HIDE: &str = r#"#!/bin/sh
-[ "$1" = --help ] && exit 0
-fixture="${HOME%/*}"
-# A status report is kept apart from the calls, with the report it carried.
-if [ "$1 $2" = "hook status" ]; then
-  { /bin/cat; echo; } >> "$fixture/hide-status"
-  if [ -f "$fixture/status-down" ]; then
-    echo '{"ok":false,"reason":"hide_unavailable","next_action":"Start Hide"}'
-    exit 2
-  fi
-  echo '{"ok":true,"result":{"recorded":true}}'
-  exit 0
-fi
-echo "$@" >> "$fixture/hide-calls"
-mode="$(/bin/cat "$fixture/mode")"
-# A daemon with no letter for the pane answers a tool event's ask with nothing.
-if [ "$1 $2" = "hook letter_pull" ] && [ "$mode" != letters ] && [ "$mode" != letters-once ] && [ "$mode" != letters-confirm-fails ]; then
-  echo '{"ok":true,"result":{"context":"","ids":[],"remaining":0}}'
-  exit 0
-fi
-case "$mode" in
-  registered) echo '{"ok":true,"reference":"/x"}' ;;
-  unregistered) echo '{"ok":false,"reason":"checkout_not_registered"}' ;;
-  mute) exit 2 ;;
-  bridge) echo '{"ok":false,"reason":"bridge_unavailable"}' ;;
-  later) echo '{"ok":false,"reason":"a_reason_a_later_build_adds"}' ;;
-  slow) exec /bin/sleep 30 ;;
-  letters-once|letters-confirm-fails)
-    case "$*" in
-      "hook letter_pull"*)
-        if [ -f "$fixture/confirmed" ]; then
-          echo '{"ok":true,"result":{"context":"","ids":[],"remaining":0}}'
-        else
-          echo '{"ok":true,"result":{"context":"BODY-ONCE","ids":["letter-1"],"remaining":0}}'
-        fi ;;
-      "hook letter_confirm"*)
-        if [ "$mode" = letters-confirm-fails ]; then
-          echo '{"ok":true,"result":{"confirmed":[]}}'
-          exit 0
-        fi
-        echo yes > "$fixture/confirmed"
-        echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
-    esac ;;
-  letters)
-    case "$*" in
-      "hook letter_pull"*) printf '%s\n' '{"ok":true,"result":{"context":"Hide letter letter-1 from lead (claude) [request]\nBODY-1\n","ids":["letter-1"],"remaining":0}}' ;;
-      "hook letter_confirm"*) printf '%s\n' '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
-      *) echo '{"ok":true,"reference":"/x"}' ;;
-    esac ;;
-esac
-"#;
+/// The stand-in daemon's answer to `request` in `mode`; `confirmed` says
+/// whether a letter was taken.
+fn answer(mode: &str, request: &Request, confirmed: &AtomicBool) -> Answer {
+    let letters = |context: &str, ids: &[&str]| json!({"ok": true, "result": {"context": context, "ids": ids, "remaining": 0}});
+    match (request.kind(), mode) {
+        ("status", _) => json!({"ok": true, "result": {"recorded": true}}).into(),
+        ("letter_pull", "letters") => letters(
+            "Hide letter letter-1 from lead (claude) [request]\nBODY-1\n",
+            &["letter-1"],
+        )
+        .into(),
+        ("letter_pull", "letters-once" | "letters-confirm-fails")
+            if !confirmed.load(Ordering::SeqCst) =>
+        {
+            letters("BODY-ONCE", &["letter-1"]).into()
+        }
+        // A daemon with no letter for the pane answers with none.
+        ("letter_pull", _) => letters("", &[]).into(),
+        ("letter_confirm", "letters-confirm-fails") => {
+            json!({"ok": true, "result": {"confirmed": []}}).into()
+        }
+        ("letter_confirm", _) => {
+            confirmed.store(true, Ordering::SeqCst);
+            json!({"ok": true, "result": {"confirmed": ["letter-1"]}}).into()
+        }
+        (_, "registered" | "letters") => json!({"ok": true, "reference": "/x"}).into(),
+        (_, "unregistered") => json!({"ok": false, "reason": "checkout_not_registered"}).into(),
+        (_, "bridge") => json!({"ok": false, "reason": "bridge_unavailable"}).into(),
+        (_, "later") => json!({"ok": false, "reason": "a_reason_a_later_build_adds"}).into(),
+        (_, "slow") => Answer::Never,
+        // `mute`: a daemon that ends the connection with no answer.
+        _ => Answer::Nothing,
+    }
+}
 
 pub(crate) struct Machine {
     daemon: StandInDaemon,
+    status_down: Arc<AtomicBool>,
     _dir: tempfile::TempDir,
     pub(crate) root: PathBuf,
     pub(crate) home: PathBuf,
@@ -121,11 +101,18 @@ impl Machine {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(checkout.join(".git")).unwrap();
         std::fs::write(checkout.join(".git/HEAD"), "ref: refs/heads/topic\n").unwrap();
-        let hook = bin.join("hide-agent-hooks");
-        stand_ins::place(programs::hook(), &hook);
-        stand_ins::program(&bin.join("hide"), FAKE_HIDE);
-        std::fs::write(root.join("mode"), mode).unwrap();
-        let daemon = StandInDaemon::serve(&bin.join("hide"), &[("HOME", home.clone().into())]);
+        let hook = programs::kit(&bin);
+        let status_down = Arc::new(AtomicBool::new(false));
+        let daemon = StandInDaemon::serve({
+            let (mode, down) = (mode.to_owned(), Arc::clone(&status_down));
+            let confirmed = AtomicBool::new(false);
+            move |request| match request.kind() {
+                "status" if down.load(Ordering::SeqCst) => Answer::Json(
+                    json!({"ok": false, "reason": "hide_unavailable", "next_action": "Start Hide"}),
+                ),
+                _ => answer(&mode, request, &confirmed),
+            }
+        });
         // A daemon that is not running published no socket.
         if mode == "down" {
             daemon.withdraw();
@@ -136,6 +123,7 @@ impl Machine {
         std::fs::write(policy, r#"{"version":1,"projects":[]}"#).unwrap();
         Self {
             daemon,
+            status_down,
             _dir: dir,
             root,
             home,
@@ -220,35 +208,26 @@ impl Machine {
         }
     }
 
-    /// The requests the hook sent the daemon, as the `hide` commands that
-    /// send them.
+    /// The requests the hook sent the daemon, as words, without its status
+    /// reports.
     pub(crate) fn calls(&self) -> Vec<String> {
-        std::fs::read_to_string(self.root.join("hide-calls"))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
+        self.daemon
+            .asked()
+            .iter()
+            .filter(|request| request.kind() != "status")
+            .map(Request::words)
             .collect()
     }
 
     /// The status reports the hooks sent to the status report request.
     pub(crate) fn status_reports(&self) -> Vec<serde_json::Value> {
-        std::fs::read_to_string(self.root.join("hide-status"))
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
+        self.daemon.reports()
     }
 
     /// Whether the stand-in refuses status reports as a daemon that is not
     /// running does.
     pub(crate) fn status_down(&self, down: bool) {
-        let flag = self.root.join("status-down");
-        if down {
-            std::fs::write(flag, "").unwrap();
-        } else {
-            let _ = std::fs::remove_file(flag);
-        }
+        self.status_down.store(down, Ordering::SeqCst);
     }
 
     /// The hooks' records folder of the daemon this machine stands in for.
@@ -395,8 +374,7 @@ fn a_failed_owner_handshake_never_ends_the_guard_with_a_refusal_code() {
     // Exit 2 from a pre-tool hook blocks the call; the guard's own bookkeeping
     // failing must not do that.
     let machine = Machine::new("registered");
-    // Another system's launch metadata is the handshake's refusal on Unix. A
-    // plain `Command`, because the owned launcher clears these variables.
+    // A plain `Command`, because the owned launcher clears these variables.
     let mut child = Command::new(&machine.hook)
         .args(["hook", "--runtime", "claude-code", "--event", "PreToolUse"])
         .args(["--source", "hide-subagents@6"])

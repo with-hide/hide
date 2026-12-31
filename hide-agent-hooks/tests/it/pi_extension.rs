@@ -31,7 +31,6 @@ fn each_extension_keeps_its_pinned_bytes() {
     );
 }
 
-#[cfg(unix)]
 pub(super) fn behaves_as_the_host_runs_it(file: &PluginFile, agent: &str) {
     let dir = tempfile::tempdir().unwrap();
     let helper = dir.path().join("hide-agent-hooks");

@@ -167,13 +167,8 @@ impl Machine {
         let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         let home = root.join("home");
         std::fs::create_dir_all(&home).unwrap();
-        let hook = programs::hook().to_path_buf();
-        #[cfg(unix)]
-        let hook = {
-            let at = root.join("bin/hide-agent-hooks");
-            crate::stand_ins::place(&hook, &at);
-            at
-        };
+        let hook = root.join("bin").join(hide_agent_hooks::HELPER_BINARY_NAME);
+        crate::stand_ins::place(programs::hook(), &hook);
         let core = Arc::new(Mutex::new(Core::default()));
         let served = Arc::clone(&core);
         let bell = hide_agent_hooks::delivery::prompt_digest(LINE);
