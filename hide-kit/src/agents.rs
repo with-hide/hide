@@ -527,9 +527,8 @@ pub(crate) fn too_old(adapter: &AgentAdapter, program: &Program, piece: &str) ->
     })
 }
 
-/// Where the agents' programs are looked for: the folders the account's
-/// login shell puts on its `PATH`, then the daemon's own `PATH` and the
-/// usual install folders (`hide_platform::programs`). Every program the kit
+/// Where the agents' programs are looked for, as every program the account
+/// installed is (`hide_platform::programs::search_path`). Every program the kit
 /// checks or runs for an agent (whether it is installed, whether its version
 /// takes Hide's hook, the Codex it asks about trust and its daemon) is found
 /// here and run with it, so they are the one program the operator's shell
@@ -569,8 +568,8 @@ fn search(home: &Path, login_shell: Option<&Path>, stop: &AtomicBool) -> OsStrin
 }
 
 /// The account's login shell: `$SHELL` on macOS and Linux, which launchd
-/// gives an app and sshd gives an exec channel. Windows has none to ask; a
-/// process there is given the account's own `Path`. A Unix process started
+/// gives an app and sshd gives an exec channel. Windows has none to ask: the
+/// search reads the account's `Path` there itself. A Unix process started
 /// without `SHELL` asks none, and the log says so.
 pub(crate) fn login_shell() -> Option<PathBuf> {
     if cfg!(windows) {
