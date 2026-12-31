@@ -11,7 +11,7 @@ publish = false
 # workspace.
 
 [dependencies]
-interprocess = "=2.4.4"
+interprocess = "=2.4.11"
 # Decodes and encodes the path of a `file:` URL (`path::from_file_url`).
 percent-encoding = "=2.3.2"
 # Reads the `bin` of the package an npm launcher runs (`programs::Start`).
@@ -20,8 +20,8 @@ serde_json = "=1.0.157"
 [target.'cfg(unix)'.dependencies]
 # Runs a tied child's supervisor before `main` when this program is started
 # as one (`process::spawn_tied`).
-ctor = { version = "=1.0.13", default-features = false, features = ["std", "proc_macro"] }
-libc = "=0.2.190"
+ctor = { version = "=1.0.15", default-features = false, features = ["std", "proc_macro"] }
+libc = "=0.2.192"
 notify = "=8.2.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -79,7 +79,7 @@ windows-sys = { version = "=0.61.2", features = [
 [dev-dependencies]
 tempfile = "=3.27.0"
 # Reads the Trash from outside this crate, as a file manager does.
-trash = { version = "=5.2.9", default-features = false }
+trash = { version = "=5.4.2", default-features = false }
 
 # trash refuses to compile on Windows unless one COM apartment mode is chosen
 # (it is deliberately a compile error). Apartment-threaded is its own default.
