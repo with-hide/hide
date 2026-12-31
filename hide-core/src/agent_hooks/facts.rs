@@ -765,7 +765,10 @@ impl HookFacts {
                 0
             };
             agent.hook = Hook::reported(turn, question)
-                .over_rest(own_end && fact.under_wait != Some(HookTurn::Working))
+                .over_rest(
+                    own_end && fact.under_wait != Some(HookTurn::Working),
+                    fact.under_wait == Some(HookTurn::Done),
+                )
                 .background(left)
                 .tells_cover(fact.tells_cover)
                 .question_settled(fact.question == Dialog::Answered);

@@ -2519,12 +2519,15 @@ impl Runtime {
     /// The run lasts as long as its agent's turn (ADR 0064) and no longer.
     /// What keeps it going, and what ends each: the turn at work, by its end
     /// or its program's; a question or an approval the agent itself put up,
-    /// which stands in Needs You until it is answered, by the answer; a row
+    /// which stands in Needs You until it is answered, by the answer; an
+    /// ended turn whose session is not read yet, by that read (#902); the
+    /// subagents of an agent at its usage limit, by their end; a row
     /// not shown yet or missing, and a turn not begun yet, by their
     /// deadlines; a row or a ledger that cannot be read now, by its next
     /// read. What the ended turn left is not among them: what Hide AI or a
-    /// question of Hide's makes of its end, and the work it left running,
-    /// which only its terminal waits for (`close_hold`).
+    /// question of Hide's makes of its end, a menu the agent opened after it,
+    /// and the work it left running, which only its terminal waits for
+    /// (`close_hold`).
     fn follow_run(&mut self, key: &RunKey, now: u64) -> bool {
         let Some(agent_id) = self.run_of(key).and_then(|run| run.agent_id.clone()) else {
             return self.attempt_failed(key, Failure::Transient("agent_unknown".into()), now);
@@ -2580,10 +2583,22 @@ impl Runtime {
         // Whether the turn goes on is the turn's to say, never the row's
         // demand: that also holds what was read into a turn already over,
         // and a run it held went on for days. A used-up limit ends the run
-        // below, whatever it asks of a person.
+        // below, whatever it asks of a person; an agent moving to another
+        // account for it reads at work.
         let turn = row.turn.phase;
-        let limited = crate::agent_state::stopped_at_limit(&row);
-        if matches!(turn, TurnPhase::Working | TurnPhase::Asking) && !limited {
+        let limited = row.at_limit && turn != TurnPhase::Working;
+        let going = if limited {
+            // Its subagents end with its program, so it moves, or ends, only
+            // after them; the agents it started run in terminals of their own.
+            !crate::agent_state::limit_holds(&row)
+        } else {
+            // The activity of an ended turn still to be read is `working`:
+            // what the read finds, an answer, a question or neither, is its
+            // end.
+            let asking = turn == TurnPhase::Asking && !row.menu_after_turn;
+            turn == TurnPhase::Working || asking || row.activity == "working"
+        };
+        if going {
             return changed;
         }
         // A limit the agent shows on its screen alone (Codex CLI) reports no
@@ -2617,7 +2632,7 @@ impl Runtime {
                 }
             };
         }
-        if row.completed {
+        if row.completed || row.menu_after_turn {
             return self.run_succeeded(key, &row, now) | changed;
         }
         // The turn ended after work with no answer and no refusal. A person
@@ -2795,7 +2810,7 @@ impl Runtime {
                 }
                 RowLook::Shown(row) => {
                     self.automations.absent_since.remove(key);
-                    let answered = row.completed
+                    let answered = (row.completed || row.menu_after_turn)
                         && self.run_of(key).map(|run| run.state) == Some(RunState::Succeeded)
                         && self.keep_run_answer(key, &row);
                     let hold = self.close_hold(key, &row);
@@ -2829,37 +2844,31 @@ impl Runtime {
 
     /// What keeps a finished run's terminal open now, if anything (B15): its
     /// agent at work again, a question or an approval it put up, Needs You,
-    /// what its turn left while no run came after it, the automation screen
-    /// showing it, a window drawing its tab (with no window attached nothing
-    /// is on screen, whatever pane the core has selected), the operator's
-    /// words waiting for its rest, or a letter on its way to its agent.
+    /// what its turn left while that has an end (`left_hold`), the automation
+    /// screen showing it, a window drawing its tab (with no window attached
+    /// nothing is on screen, whatever pane the core has selected), the
+    /// operator's words waiting for its rest, or a letter on its way to its
+    /// agent.
     fn close_hold(&self, key: &RunKey, row: &SidebarAgentSnapshot) -> Option<&'static str> {
         // A run a used-up limit ended is told in its record: its terminal
         // holds nothing for a person.
         if !crate::agent_state::stopped_at_limit(row) {
             let turn = row.turn.phase;
-            if turn == TurnPhase::Working {
+            if turn == TurnPhase::Working || row.activity == "working" {
                 return Some("working");
             }
-            if turn == TurnPhase::Asking || row.blocked {
+            // A menu opened after the turn stands in Needs You for the
+            // approval it reads as, and nobody has to answer it.
+            let menu = row.menu_after_turn;
+            if (turn == TurnPhase::Asking || row.blocked) && !menu {
                 return Some("blocked");
             }
-            if row.group == crate::agent_state::AgentGroup::NeedsYou.name() {
+            if row.group == crate::agent_state::AgentGroup::NeedsYou.name()
+                && !(menu && row.demand == "approval")
+            {
                 return Some("needs_you");
             }
-            // The work its turn left running wakes the agent for the rest of
-            // its answer, and what Hide AI read as a question may still be
-            // answered there though the operator read it. The automation's
-            // next run takes its place: a server left up or a question
-            // nobody answers has no end of its own.
-            let left =
-                turn == TurnPhase::Waiting || crate::agent_state::rest_refusal(row).is_some();
-            let newest = self
-                .automations
-                .book
-                .find(&key.0)
-                .and_then(|automation| automation.runs().map(|run| run.number).max());
-            if left && newest == Some(key.1) {
+            if self.left_hold(key, row) {
                 return Some("left");
             }
         }
@@ -2881,6 +2890,26 @@ impl Runtime {
             })
             .unwrap_or_default();
         letters.holds(row).then_some("letter")
+    }
+
+    /// Whether what a finished run's turn left keeps its terminal: work still
+    /// running, which wakes the agent for the rest of its answer, a question
+    /// Hide AI read, which may still be answered there though the operator
+    /// read it, or a menu opened since. The automation's next run takes the
+    /// place of any of them. With no time to come none does, so only work
+    /// that ends by itself keeps it: a server left up, a question or a menu
+    /// nobody answers would hold an agent no list shows for ever.
+    fn left_hold(&self, key: &RunKey, row: &SidebarAgentSnapshot) -> bool {
+        let Some(automation) = self.automations.book.find(&key.0) else {
+            return false;
+        };
+        let newest = automation.runs().map(|run| run.number).max() == Some(key.1);
+        let ends = row.turn.left.children > 0
+            || row.turn.left.subagents > 0
+            || row.turn.waits_on == Some(crate::model::TurnWait::Reply);
+        let left =
+            row.turn.phase == TurnPhase::Waiting || crate::agent_state::rest_refusal(row).is_some();
+        newest && left && (ends || automation.next_due_unix_ms.is_some())
     }
 
     /// Runs this machine's closes that are due on workers: a run's own close

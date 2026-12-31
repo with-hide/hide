@@ -365,6 +365,8 @@ pub struct Hook {
     /// The wait stands over an agent at rest: a panel opened after its turn
     /// ended, or before any ran, which begins no turn of its own.
     over_rest: bool,
+    /// Of those, one opened after a turn that finished.
+    over_finished: bool,
     /// The hook tells when something covers the agent's prompt
     /// (`HookStatusReport::tells_cover`).
     tells_cover: bool,
@@ -380,6 +382,7 @@ impl Hook {
             background: 0,
             question_settled: false,
             over_rest: false,
+            over_finished: false,
             tells_cover: false,
         }
     }
@@ -393,10 +396,13 @@ impl Hook {
         }
     }
 
-    /// The same report, with whether its wait stands over an agent at rest.
-    pub(crate) fn over_rest(self, over_rest: bool) -> Self {
+    /// The same report, with whether its wait stands over an agent at rest,
+    /// and whether the turn it rests from finished.
+    pub(crate) fn over_rest(self, over_rest: bool, finished: bool) -> Self {
+        let over_rest = over_rest && self.turn == Some(HookTurn::Waiting);
         Self {
-            over_rest: over_rest && self.turn == Some(HookTurn::Waiting),
+            over_rest,
+            over_finished: over_rest && finished,
             ..self
         }
     }
@@ -758,6 +764,32 @@ fn approval_prompt(agent: &SessionAgentPayload) -> bool {
         }
         _ => screen_prompt(),
     }
+}
+
+/// Whether what holds the pane is a menu or a panel that opened after the
+/// agent's turn finished, such as Codex's offer of another model near its
+/// usage limit or agy's survey: it asks the operator as any prompt does
+/// ([`approval_prompt`]) and is no part of that turn, whose answer is
+/// already given. The hook says the turn finished; where it reported none, as
+/// after a restart, the session read made under the screen's own state does.
+/// The agent's own question or plan approval is its turn's, whatever reported
+/// the end.
+pub(crate) fn menu_after_turn(agent: &SessionAgentPayload) -> bool {
+    let finished = match hook_turn(agent) {
+        Some(HookTurn::Done) => true,
+        Some(HookTurn::Waiting) => agent.hook.over_finished,
+        Some(HookTurn::Working | HookTurn::Idle) => false,
+        None => record(agent).is_some_and(|record| {
+            record.seq.is_some()
+                && record.seq == agent.state_change_seq
+                && record.ended == Some(hide_session::turns::TurnEnded::Completed)
+        }),
+    };
+    finished
+        && approval_prompt(agent)
+        && !limit_reached(agent)
+        && !native_question(agent)
+        && !session_wait(agent)
 }
 
 /// Whether the agent's hook reports a turn that waits on the operator, as

@@ -989,6 +989,21 @@ fn answered(row: &mut SidebarAgentSnapshot) {
     row.group = "done".into();
 }
 
+/// What the read of the agent's session under its screen's state found: a
+/// turn that finished, as `more` changes it.
+fn session_read(
+    more: impl FnOnce(crate::agent_state::agent_turn::Record) -> crate::agent_state::agent_turn::Record,
+) -> crate::request_view::RowFacts {
+    crate::request_view::RowFacts {
+        record: more(crate::agent_state::agent_turn::Record::read(
+            Some(1),
+            Some(hide_session::turns::TurnEnded::Completed),
+            Vec::new(),
+        )),
+        ..Default::default()
+    }
+}
+
 /// The agent's last message, `text`, after the request at `offset`.
 fn says(offset: u64, text: &str) -> impl FnOnce(&mut SidebarAgentSnapshot) + use<> {
     let answer = crate::request_view::TurnAnswerSnapshot {
@@ -1351,9 +1366,111 @@ fn a_finished_turn_ends_the_run_whatever_hide_ai_reads_in_it_and_the_next_time_r
 }
 
 /// A question or an approval the agent itself put up is inside its turn: it
-/// holds the run, and the time after it, until the operator answers.
+/// holds the run, and the time after it, until the operator answers. A plan
+/// its session holds for approval is one too, though its hook says the turn
+/// is over.
 #[test]
 fn a_question_the_agent_put_up_holds_the_run_until_it_is_answered() {
+    for (asks, turn) in [
+        ("an approval", HookTurn::Waiting),
+        ("a plan", HookTurn::Done),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        let mut harness = Harness::new(&state);
+        let id = harness.run_now();
+        let pane = pane_of(&intent(&id, 1, 1));
+        harness.tick(1);
+        harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
+        harness.tick(1);
+        harness.report(
+            &pane,
+            turn,
+            |agent| {
+                agent.agent_status = "blocked".into();
+                agent.facts = Some(session_read(|read| {
+                    read.awaiting_operator(asks == "a plan")
+                }));
+            },
+            |row| row.unread = false,
+        );
+        harness.next_time_in_a_moment(&id);
+        harness.tick(1);
+        let records = harness.records(&id);
+        assert_eq!(
+            (&records[0]["reason"]["kind"], &records[1]["state"]),
+            (&json!("previous_running"), &json!("running")),
+            "{asks}"
+        );
+
+        harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
+        harness.tick(1);
+        harness.report(&pane, HookTurn::Done, |_| {}, |_| {});
+        harness.tick(1);
+        assert_eq!(harness.records(&id)[1]["state"], "succeeded", "{asks}");
+    }
+}
+
+/// A menu the agent opens by itself once its turn finished, such as Codex's
+/// offer of another model, is no part of the run: the run ends with the
+/// answer already given and the next time runs. The menu stands in Needs You
+/// with its terminal until that run begins, since nobody has to answer it.
+/// With no hook's turn known, as after a restart, the session's read says the
+/// turn finished.
+#[test]
+fn a_menu_opened_after_the_turn_holds_neither_the_run_nor_the_next_time() {
+    use crate::agent_state::agent_turn::Hook;
+    for (says_so, hook) in [
+        ("the hook", Hook::reported(Some(HookTurn::Done), false)),
+        ("the session", Hook::default()),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        let mut harness = Harness::new(&state);
+        let id = harness.run_now();
+        let pane = pane_of(&intent(&id, 1, 1));
+        harness.tick(1);
+        harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
+        harness.tick(1);
+        harness.report(
+            &pane,
+            HookTurn::Done,
+            |agent| {
+                agent.hook = hook;
+                agent.agent_status = "blocked".into();
+                agent.facts = Some(session_read(|read| read));
+            },
+            says(7, "The list is sorted."),
+        );
+        harness.tick(1);
+        assert_eq!(
+            harness.run(&id),
+            (json!("succeeded"), json!(1), Value::Null),
+            "{says_so}"
+        );
+        assert_eq!(
+            harness.kept_answer(&id, 1).as_deref(),
+            Some("The list is sorted."),
+            "{says_so}"
+        );
+        harness.tick(1);
+        assert!(harness.open().contains(&pane), "{says_so}: it stands");
+
+        harness.next_time_in_a_moment(&id);
+        harness.tick(1);
+        harness.tick(1);
+        assert_eq!(
+            harness.asked(),
+            [intent(&id, 1, 1), intent(&id, 2, 1)],
+            "{says_so}"
+        );
+        assert_eq!(harness.closed(), [pane], "{says_so}");
+    }
+}
+
+/// #902: an ended turn whose session is not read yet says nothing of how it
+/// ended: the run waits for the read rather than call it a stop with no
+/// answer and start again.
+#[test]
+fn an_ended_turn_is_judged_once_its_session_is_read() {
     let state = tempfile::tempdir().unwrap();
     let mut harness = Harness::new(&state);
     let id = harness.run_now();
@@ -1361,20 +1478,20 @@ fn a_question_the_agent_put_up_holds_the_run_until_it_is_answered() {
     harness.tick(1);
     harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
     harness.tick(1);
-    harness.report(&pane, HookTurn::Waiting, |_| {}, |row| row.unread = false);
-    harness.next_time_in_a_moment(&id);
-    harness.tick(1);
-    let records = harness.records(&id);
-    assert_eq!(
-        (&records[0]["reason"]["kind"], &records[1]["state"]),
-        (&json!("previous_running"), &json!("running"))
-    );
-
-    harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
-    harness.tick(1);
-    harness.report(&pane, HookTurn::Done, |_| {}, |_| {});
-    harness.tick(1);
-    assert_eq!(harness.records(&id)[1]["state"], "succeeded");
+    for (owed, state) in [(true, "running"), (false, "succeeded")] {
+        harness.report(
+            &pane,
+            HookTurn::Done,
+            |agent| {
+                agent.hook = crate::agent_state::agent_turn::Hook::default();
+                agent.agent_status = if owed { "idle" } else { "done" }.into();
+                agent.facts = Some(session_read(|read| read.end_unread(owed)));
+            },
+            |_| {},
+        );
+        harness.tick(1);
+        assert_eq!(harness.run(&id), (json!(state), json!(1), Value::Null));
+    }
 }
 
 /// A Mac asleep is up for seconds at a time on its own: a time that comes
@@ -1576,6 +1693,62 @@ fn a_server_a_run_left_up_closes_with_the_next_run() {
     harness.tick(1);
     assert_eq!(harness.asked(), [intent(&id, 1, 1), intent(&id, 2, 1)]);
     assert_eq!(harness.closed(), [pane]);
+}
+
+/// With no time to come no run takes the place of what the last one left: a
+/// server goes with its turn, or when the automation is turned off, while
+/// work that ends by itself is still waited for.
+#[test]
+fn what_a_run_left_goes_with_it_once_no_time_is_to_come() {
+    for (left, off_first, held) in [
+        ("a server", true, false),
+        ("a server", false, false),
+        ("a subagent", true, true),
+    ] {
+        let case = format!("{left}, off first: {off_first}");
+        let state = tempfile::tempdir().unwrap();
+        let mut harness = Harness::new(&state);
+        let id = harness.run_now();
+        let off = |harness: &Harness| {
+            harness.call(json!({"call": "pause", "id": id})).unwrap();
+        };
+        if off_first {
+            off(&harness);
+        }
+        let pane = pane_of(&intent(&id, 1, 1));
+        harness.tick(1);
+        harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
+        harness.tick(1);
+        harness.report(
+            &pane,
+            HookTurn::Done,
+            |agent| {
+                agent.hook =
+                    crate::agent_state::agent_turn::Hook::reported(Some(HookTurn::Done), false)
+                        .background(u32::from(left == "a server"));
+            },
+            |row| {
+                row.subagents = u32::from(left == "a subagent");
+                says(7, "Started.")(row);
+            },
+        );
+        harness.tick(1);
+        assert_eq!(harness.run(&id).0, "succeeded", "{case}");
+        harness.tick(1);
+        if !off_first {
+            assert!(harness.open().contains(&pane), "{case}: a run comes");
+            off(&harness);
+            harness.tick(1);
+        }
+        assert_eq!(harness.open().contains(&pane), held, "{case}");
+        if held {
+            harness.report(&pane, HookTurn::Done, |_| {}, says(7, "All done."));
+            harness.tick(1);
+            assert_eq!(harness.kept_answer(&id, 1).as_deref(), Some("All done."));
+            harness.tick(1);
+            assert_eq!(harness.closed(), [pane], "{case}");
+        }
+    }
 }
 
 /// A run an earlier build left going on a finished turn, its end read as a
@@ -2602,27 +2775,62 @@ fn a_turn_refused_for_the_usage_limit_skips_the_run_without_a_retry() {
 
 /// An agent that shows its used-up limit on its screen alone (Codex CLI)
 /// reports no refusal and its turn reads finished: the run is skipped for the
-/// limit all the same, never told as a success.
+/// limit all the same, never told as a success, whatever the agents it
+/// started still do in terminals of their own. Its own subagents end with
+/// its program, and it may move to another account once they ended, so the
+/// run waits for both.
 #[test]
 fn a_run_whose_agent_only_shows_the_usage_limit_is_skipped_too() {
-    let state = tempfile::tempdir().unwrap();
-    let mut harness = Harness::new(&state);
-    let id = harness.run_now();
-    harness.tick(1);
-    let pane = pane_of(&intent(&id, 1, 1));
-    harness.show(&pane, working);
-    harness.tick(1);
-    harness.show(&pane, |row| {
-        row.set_activity("stopped");
-        row.demand = "error".into();
-        row.at_limit = true;
-        row.completed = true;
-    });
-    harness.tick(1);
-    let records = harness.records(&id);
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0]["reason"]["kind"], "usage_limit");
-    assert_eq!(harness.closed(), [pane]);
+    for (first, goes_on) in [
+        ("nothing", false),
+        ("an agent it started", false),
+        ("a subagent", true),
+        ("a move to another account", true),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        let mut harness = Harness::new(&state);
+        let id = harness.run_now();
+        harness.tick(1);
+        let pane = pane_of(&intent(&id, 1, 1));
+        harness.show(&pane, working);
+        harness.tick(1);
+        let limited = |row: &mut SidebarAgentSnapshot| {
+            row.set_activity("stopped");
+            row.demand = "error".into();
+            row.at_limit = true;
+            row.completed = true;
+        };
+        harness.show(&pane, |row| {
+            limited(row);
+            match first {
+                "an agent it started" => {
+                    row.children_moving = true;
+                    row.turn.phase = crate::model::TurnPhase::Waiting;
+                }
+                "a subagent" => {
+                    row.subagents = 1;
+                    row.turn.phase = crate::model::TurnPhase::Waiting;
+                }
+                // As `auto_switch::read_as_moving` draws it.
+                "a move to another account" => {
+                    row.set_activity("working");
+                    row.demand = "none".into();
+                }
+                _ => {}
+            }
+        });
+        harness.tick(1);
+        if goes_on {
+            assert_eq!(harness.run(&id).0, "running", "{first}");
+            assert!(harness.open().contains(&pane), "{first}");
+            harness.show(&pane, limited);
+            harness.tick(1);
+        }
+        let records = harness.records(&id);
+        assert_eq!(records.len(), 1, "{first}");
+        assert_eq!(records[0]["reason"]["kind"], "usage_limit", "{first}");
+        assert_eq!(harness.closed(), [pane], "{first}");
+    }
 }
 
 /// B31, docs/TESTING.md (Upgrading a released state folder): the old Home a
