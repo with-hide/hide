@@ -109,6 +109,7 @@ pub fn trash(root: &Root, relative: &Path, expected_inode: Option<u64>) -> HostR
     match hide_platform::host::trash(&parent, &name, checked) {
         Ok(Trashed::Moved) => Ok(Changed {}),
         Ok(Trashed::Replaced) => Err(changed()),
+        Ok(Trashed::Unsettled(why)) => Err(HostError::new(ErrorCode::Io, format!("{item}: {why}"))),
         Err(error) => Err(HostError::new(
             ErrorCode::Unsupported,
             format!("{item} could not be moved to the Trash: {error}"),

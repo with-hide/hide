@@ -19,14 +19,18 @@ use crate::fs::Handle;
 use crate::fs::atomic;
 use crate::fs::identity::{self, FileId};
 
-/// What became of an item handed to the Trash.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// What became of an item handed to the Trash. An error instead of one of
+/// these is the system's refusal, and nothing moved.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Trashed {
     /// The Trash holds it, and Restore brings it back to its place.
     Moved,
     /// Another item had taken its name. That one is at its place again, and
     /// nothing is in the Trash.
     Replaced,
+    /// The Trash holds an item that could not be told to be the checked one,
+    /// or put back at its place: where it is, and why.
+    Unsettled(String),
 }
 
 /// An item as the Trash keeps it.
@@ -79,22 +83,32 @@ impl Item {
 
 fn hand_over(place: &Path, checked: &Item) -> io::Result<Trashed> {
     let kept = sys::trash(place)?;
-    if identity::file_id_nofollow(&kept.item)? == checked.id()? {
-        return Ok(Trashed::Moved);
-    }
-    atomic::rename_no_replace_path(&kept.item, place).map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!(
-                "another item had taken its name and could not be put back ({error}); it is in the Trash as {}",
-                kept.item.display()
-            ),
-        )
-    })?;
-    if let Some(note) = kept.note {
-        fs::remove_file(note)?;
-    }
-    Ok(Trashed::Replaced)
+    let settled = identity::file_id_nofollow(&kept.item)
+        .and_then(|held| Ok(held == checked.id()?))
+        .and_then(|same| {
+            if !same {
+                atomic::rename_no_replace_path(&kept.item, place)?;
+            }
+            Ok(same)
+        });
+    Ok(match settled {
+        Ok(true) => Trashed::Moved,
+        Ok(false) => {
+            if let Some(Err(error)) = kept.note.map(fs::remove_file) {
+                // The item is back; the Trash shows a name that holds nothing.
+                crate::diagnostic!(serde_json::json!({
+                    "component": "platform",
+                    "kind": "platform.trash_note_left",
+                    "message": error.to_string(),
+                }));
+            }
+            Trashed::Replaced
+        }
+        Err(error) => Trashed::Unsettled(format!(
+            "the Trash holds an item as {}, which could not be checked or put back: {error}",
+            kept.item.display()
+        )),
+    })
 }
 
 #[cfg(target_os = "macos")]
