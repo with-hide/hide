@@ -17,4 +17,5 @@ mod register;
 mod save;
 mod stamps;
 mod usage;
+mod volumes;
 mod worktrees;

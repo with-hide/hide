@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use cap_std::fs::Dir;
+use hide_platform::fs::identity::FileId;
 use hide_platform::path::{PathError, RelPath};
+use sha2::{Digest, Sha256};
 
 use crate::error::{ErrorCode, HostError, HostResult};
 
@@ -72,18 +74,27 @@ impl Root {
 }
 
 pub fn identity_of(dir: &Dir) -> std::io::Result<RootIdentity> {
-    let id = hide_platform::fs::identity::file_id_of(dir)?;
-    // The wire carries a 64-bit inode. NTFS and every Unix filesystem fit; a
-    // 128-bit file id (ReFS) is refused rather than cut short.
-    let inode = u64::try_from(id.index()).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "this volume's directory identity does not fit the wire",
-        )
-    })?;
-    Ok(RootIdentity {
+    hide_platform::fs::identity::file_id_of(dir).map(wire_identity)
+}
+
+/// `id` as the wire carries a folder's identity.
+pub fn wire_identity(id: FileId) -> RootIdentity {
+    RootIdentity {
         device: id.volume(),
-        inode,
+        inode: wire_number(id),
+    }
+}
+
+/// A file's number on its volume as the wire carries it, in 64 bits: the
+/// number itself on every Unix filesystem and on NTFS, and a digest of
+/// ReFS's 128-bit one. Cut short instead, two files of one volume would share
+/// a number: ReFS counts from the start in every folder and keeps the folder
+/// in the upper half. A partner of any build sends the number back as it got
+/// it, so the machine that holds the file is the only one that makes it.
+pub fn wire_number(id: FileId) -> u64 {
+    u64::try_from(id.index()).unwrap_or_else(|_| {
+        let digest = Sha256::digest(id.index().to_le_bytes());
+        u64::from_le_bytes(std::array::from_fn(|at| digest[at]))
     })
 }
 

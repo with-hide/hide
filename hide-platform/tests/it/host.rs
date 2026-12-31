@@ -411,13 +411,76 @@ fn a_trashed_file_leaves_its_folder_for_the_trash() {
         contents.as_bytes(),
     )
     .unwrap();
-    host::trash(&file).unwrap();
+    let parent = hide_platform::fs::open_dir(folder.path()).unwrap();
+    let checked = hide_platform::fs::identity::file_id(&file).unwrap();
+    assert_eq!(
+        host::trash(&parent, name.as_ref(), checked).unwrap(),
+        host::Trashed::Moved
+    );
     assert!(file.symlink_metadata().is_err(), "the file is still there");
     #[cfg(target_os = "macos")]
     let found = cleanup.take_back().unwrap();
     #[cfg(not(target_os = "macos"))]
     let found = take_back_from_the_trash(&name);
     assert!(found, "{name} is not in the system's Trash");
+}
+
+/// Restore puts an item back where the Trash says it was.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_trashed_folder_is_restored_to_its_own_place() {
+    let folder = tempfile::Builder::new()
+        .prefix("hide-platform-restore-")
+        .tempdir()
+        .unwrap();
+    let name = folder.path().file_name().unwrap();
+    let item = folder.path().join(name);
+    fs::create_dir(&item).unwrap();
+    fs::write(item.join("a.txt"), "inside").unwrap();
+    let parent = hide_platform::fs::open_dir(folder.path()).unwrap();
+    let checked = hide_platform::fs::identity::file_id(&item).unwrap();
+    host::trash(&parent, name, checked).unwrap();
+    assert!(!item.exists());
+    let kept: Vec<_> = trash::os_limited::list()
+        .unwrap()
+        .into_iter()
+        .filter(|kept| kept.name == name)
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    trash::os_limited::restore_all(kept).unwrap();
+    assert_eq!(fs::read_to_string(item.join("a.txt")).unwrap(), "inside");
+}
+
+/// An item that took the checked one's name before the ask is not taken.
+#[test]
+fn an_item_other_than_the_checked_one_is_not_trashed() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("checked"), "checked").unwrap();
+    fs::write(folder.path().join("a.txt"), "swapped in").unwrap();
+    let parent = hide_platform::fs::open_dir(folder.path()).unwrap();
+    let checked = hide_platform::fs::identity::file_id(&folder.path().join("checked")).unwrap();
+    assert_eq!(
+        host::trash(&parent, "a.txt".as_ref(), checked).unwrap(),
+        host::Trashed::Replaced
+    );
+    assert_eq!(
+        fs::read_to_string(folder.path().join("a.txt")).unwrap(),
+        "swapped in"
+    );
+}
+
+/// A share keeps no Recycle Bin, and the shell deletes there for good.
+#[cfg(windows)]
+#[test]
+fn an_item_the_recycle_bin_cannot_keep_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let real = hide_platform::fs::identity::canonical(folder.path()).unwrap();
+    let share = PathBuf::from(real.to_str().unwrap().replacen("C:", r"\\localhost\C$", 1));
+    fs::write(share.join("a.txt"), "kept").unwrap();
+    let parent = hide_platform::fs::open_dir(&share).unwrap();
+    let checked = hide_platform::fs::identity::file_id(&share.join("a.txt")).unwrap();
+    assert!(host::trash(&parent, "a.txt".as_ref(), checked).is_err());
+    assert_eq!(fs::read_to_string(share.join("a.txt")).unwrap(), "kept");
 }
 
 #[cfg(target_os = "macos")]
@@ -632,7 +695,9 @@ mod macos_trash {
 #[test]
 fn trashing_a_missing_file_fails() {
     let folder = tempfile::tempdir().unwrap();
-    assert!(host::trash(&folder.path().join("missing")).is_err());
+    let parent = hide_platform::fs::open_dir(folder.path()).unwrap();
+    let checked = hide_platform::fs::identity::file_id(folder.path()).unwrap();
+    assert!(host::trash(&parent, "missing".as_ref(), checked).is_err());
 }
 
 /// A record of the environment holding only `pairs`.

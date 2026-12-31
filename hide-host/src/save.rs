@@ -5,9 +5,10 @@
 //! replaces a file in one step. It is exchange-and-verify:
 //!
 //! 1. the file is checked (a regular file, not a symlink, one link apart
-//!    from a save's own side name, owned by this user, writable) and its
-//!    bytes are hashed against the revision the caller read; a different
-//!    hash is a conflict and nothing is written;
+//!    from a save's own side name, writable, this user's own or on Windows
+//!    one its access list lets this user write) and its bytes are hashed
+//!    against the revision the caller read; a different hash is a conflict
+//!    and nothing is written;
 //! 2. the new bytes go to a temporary file in the same opened folder, with the
 //!    original's permissions, and are synced;
 //! 3. the temporary file and the original are exchanged by the platform layer
@@ -71,8 +72,8 @@ use std::path::Path;
 
 use cap_std::fs::{Dir, OpenOptions};
 use hide_platform::fs::lock::{self, Mode, Waited};
-use hide_platform::fs::permissions::Permissions;
-use hide_platform::fs::{atomic, identity, private};
+use hide_platform::fs::permissions::{Permissions, account_can_replace};
+use hide_platform::fs::{atomic, identity};
 
 use crate::document::{MAX_EDITABLE_BYTES, read_bounded, revision_of};
 use crate::error::{ErrorCode, HostError, HostResult};
@@ -436,17 +437,17 @@ fn inspect_target(parent: &Dir, name: &OsStr) -> HostResult<Target> {
             "The file has other hard links, which a save would separate from it; the draft was preserved",
         ));
     }
-    if !private::handle_owned_by_current_user(&file).map_err(inspect)? {
-        return Err(HostError::new(
-            ErrorCode::PermissionDenied,
-            "The file belongs to another user, and saving would change its owner; the draft was preserved",
-        ));
-    }
     let permissions = Permissions::of(&file).map_err(inspect)?;
     if !permissions.owner_can_write() {
         return Err(HostError::new(
             ErrorCode::PermissionDenied,
             "The file is read-only on disk; the draft was preserved",
+        ));
+    }
+    if !account_can_replace(&file).map_err(inspect)? {
+        return Err(HostError::new(
+            ErrorCode::PermissionDenied,
+            "The file belongs to another user, and this account may not save over it; the draft was preserved",
         ));
     }
     Ok(Target { permissions })
