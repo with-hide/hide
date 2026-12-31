@@ -936,6 +936,32 @@ fn answered(row: &mut SidebarAgentSnapshot) {
     row.group = "done".into();
 }
 
+/// The provider failed the turn, on the row the projection makes of it: a
+/// block the operator has not read, which Hide AI read as one too.
+fn provider_failed(row: &mut SidebarAgentSnapshot) {
+    use hide_node_link::panes::{HookRefusal, HookTurn, RefusalKind};
+    let mut payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents": [{
+        "pane_id": row.pane_id, "agent": "claude", "agent_status": "idle", "state_change_seq": 2,
+        "lineage_session": crate::engine::tokens::session_digest(CONVERSATION),
+    }]}))
+    .unwrap();
+    payload.agents[0].hook = Some(HookTurn::Done).into();
+    payload.agents[0].hook_refused = Some(crate::agent_hooks::facts::TurnRefused {
+        refusal: HookRefusal {
+            kind: RefusalKind::Error,
+            line: "API Error: 500 Internal server error.".into(),
+        },
+        at_unix_ms: 1,
+    });
+    payload.agents[0].label = Some(crate::sidebar::AgentLabel {
+        blocked: true,
+        ..Default::default()
+    });
+    *row = crate::sidebar::project_agents(payload).agents.remove(0);
+    row.session_id = Some(CONVERSATION.into());
+    row.group = "needs_you".into();
+}
+
 /// This machine's node, answering that the programs in `missing` are not
 /// on its `PATH` and every other program is (`Call::AgentInstalled`).
 struct Programs {
@@ -1202,6 +1228,9 @@ fn a_run_goes_from_its_start_to_its_answer_and_its_terminal_closes_once_nothing_
         "the screen holds the terminal"
     );
 
+    // Work it left woke the agent, and the provider failed that turn: the
+    // run has its answer, and nothing in the terminal waits for a person.
+    harness.show(&pane, provider_failed);
     harness
         .call(json!({"call": "run_viewing", "id": id, "run": 1, "on": false}))
         .unwrap();
@@ -2186,6 +2215,33 @@ fn a_turn_ended_while_the_operator_looked_at_it_stops_the_run() {
         .unwrap();
     harness.tick(1);
     assert_eq!(harness.asked().len(), 1);
+    assert_eq!(harness.closed(), [pane]);
+}
+
+/// D-17: a turn the provider failed is tried again in its conversation, though
+/// its row stands as a block of the operator's; while its subagents still run
+/// it is not over.
+#[test]
+fn a_turn_the_provider_failed_is_tried_again() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    harness.tick(1);
+    let pane = pane_of(&intent(&id, 1, 1));
+    harness.show(&pane, working);
+    harness.tick(1);
+    harness.show(&pane, |row| {
+        provider_failed(row);
+        row.subagents = 1;
+    });
+    harness.tick(1);
+    assert_eq!(harness.run(&id), (json!("running"), json!(1), Value::Null));
+    harness.show(&pane, provider_failed);
+    harness.tick(1);
+    assert_eq!(
+        harness.run(&id),
+        (json!("starting"), json!(2), json!("provider_error"))
+    );
     assert_eq!(harness.closed(), [pane]);
 }
 

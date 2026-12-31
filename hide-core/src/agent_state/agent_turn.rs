@@ -737,8 +737,9 @@ pub(crate) fn limit_reached(agent: &SessionAgentPayload) -> bool {
 
 /// What the agent said of the provider's refusal its turn ended on, for one
 /// that is not its account's limit: a server that failed past the retries, a
-/// login that is gone. The turn did nothing it was asked for past that point
-/// and nothing goes on by itself, so the row is blocked and says this line.
+/// login that is gone. The turn did nothing it was asked for past that point,
+/// so the row is blocked and says this line, and once that was read it waits
+/// on whatever still runs under it (`axes::settle_wait`).
 /// None while the screen names the stop itself (a send it refused), which
 /// says better what the operator has to do, and once the turn is any other.
 pub(crate) fn refused_line(agent: &SessionAgentPayload) -> Option<&str> {

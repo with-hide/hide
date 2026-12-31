@@ -1667,6 +1667,20 @@ fn a_turn_its_provider_refused_is_a_block_that_says_why_and_the_next_turn_ends_i
         assert_eq!(stopped.group, "needs_you", "{kind} {told}");
         let line = Some("API Error: 500 Internal server error.");
         assert_eq!(stopped.detail.as_deref(), line, "{kind} {told}");
+        // Its terminal asks nothing: the agent may sleep, be opened again or
+        // move to another account, and its pane may close, unless something
+        // it started still runs in it or it asks as well.
+        use crate::model::AgentActionRefusal::{WaitingForYou, Working};
+        let resting = |change: &dyn Fn(&mut crate::model::SidebarAgentSnapshot)| {
+            let mut row = stopped.clone();
+            change(&mut row);
+            crate::agent_state::rest_refusal(&row)
+        };
+        assert_eq!(resting(&|_| {}), None, "{kind} {told}");
+        assert!(!stopped.requires_close_confirmation, "{kind} {told}");
+        assert_eq!(resting(&|row| row.subagents = 1), Some(Working), "{kind}");
+        let asks = resting(&|row| row.demand = "question".into());
+        assert_eq!(asks, Some(WaitingForYou), "{kind}");
 
         let again = next_pass(&mut runtime, &actor, &working, 6);
         let shown = (again.activity.as_str(), again.demand.as_str());

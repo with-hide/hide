@@ -679,6 +679,7 @@ test("an open dialog is reported as waiting for the person, and its close brings
 test("a call the host asks about and a plan it has reviewed are reported as waiting until the last is answered", async () => {
   const emit = (name, event) => (host) => host.emit(name, { type: name, ...event }, context("agent_end"));
   const [ask, answered] = ["tool_approval_requested", "tool_approval_resolved"].map((name) => (call) => emit(name, { toolCallId: call, toolName: "bash" }));
+  const [review, reviewed] = ["plan_review_requested", "plan_review_resolved"].map((name) => (reviewId) => emit(name, { reviewId }));
   const start = (host) => host.emit("agent_start", sample("agent_start").event, context("agent_start"));
   const ends = (stopReason) => async (host) => {
     await emit("agent_end", { messages: [{ role: "assistant", stopReason, content: [] }] })(host);
@@ -688,7 +689,8 @@ test("a call the host asks about and a plan it has reviewed are reported as wait
     ["allowed or refused", [[start, "working"], [ask("a"), "waiting"], [answered("a"), "working"]]],
     ["two calls at once", [[start, "working"], [ask("a"), "waiting"], [ask("b")], [answered("a")], [answered("b"), "working"]]],
     ["an answer that was lost", [[start, "working"], [ask("a"), "waiting"], [ends("stop"), "done"]]],
-    ["a plan", [[start, "working"], [ends("aborted"), "idle"], [emit("plan_review_requested"), "waiting"], [emit("plan_review_resolved"), "idle"]]],
+    ["a plan", [[start, "working"], [ends("aborted"), "idle"], [review("a"), "waiting"], [reviewed("a"), "idle"]]],
+    ["a plan in place of another", [[start, "working"], [ends("aborted"), "idle"], [review("a"), "waiting"], [review("b")], [reviewed("a")], [reviewed("b"), "idle"]]],
   ]) {
     const host = await extension();
     answer({ turn: { reported: true } });

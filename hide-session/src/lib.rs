@@ -1516,14 +1516,18 @@ fn parse_claude_line(item: &Value, reply: &dyn Fn() -> CommandReply) -> LineResu
 
 /// The words a person typed while Claude Code worked, from the attachment that
 /// is their only record ([`claude_attachment::Attachment::QueuedWords`]).
-/// `None` for any other record, and for words Hide or the agent put there.
+/// `None` for any other record, for words the agent put there, and for a
+/// letter's bell, which Hide types and Claude Code keeps as a person's (572 of
+/// one Mac's 611 in 14 days, 2026-12-31): it begins no turn, so as a request
+/// it would take the answer of the one the turn runs for.
 pub(crate) fn claude_queued_words(item: &Value) -> Option<String> {
     let Some(claude_attachment::Attachment::QueuedWords { words }) =
         claude_attachment::Attachment::of(item)
     else {
         return None;
     };
-    session_text(Some(words)).filter(|text| !text.trim().is_empty() && !has_injected_prefix(text))
+    session_text(Some(words))
+        .filter(|text| !text.trim().is_empty() && !has_injected_prefix(text) && !is_letter(text))
 }
 
 /// The context a hook returned, which Claude Code writes as an `attachment`

@@ -1178,6 +1178,11 @@ fn words_typed_into_a_running_claude_turn_are_the_persons_and_start_no_turn() {
     let told = session.read();
     assert_eq!(told.events, []);
     assert!(fact(&told).is_some(), "no person answered");
+    // A letter's bell, which Hide types into the running turn.
+    session.append(&queued("human", json!("🦉 리뷰어 보고: 통과했어요")));
+    let rung = session.read();
+    assert_eq!(rung.events, [], "no request of anyone's");
+    assert!(fact(&rung).is_some(), "no person answered");
     session.append(&queued(
         "human",
         json!([{"type": "text", "text": "A로 해줘"}, {"type": "image", "source": {}}]),

@@ -183,6 +183,8 @@ Demand has these sources:
   Like a question it exists only while the label is proven for the pane's current session, and it ends when the agent starts working again.
   The engine's own `blocked` lifecycle is the approval above, not this.
   An agent its account's usage limit stopped is a block no label has to read ([questions.md](questions.md#a-stop-on-a-screen-only-a-person-ends-says-why)), and so is one whose turn any other refusal of the provider's ended, a server that failed past the retries or a login that is gone: its line is what the agent said of it (`agent_turn::refused_line`), and the next turn ends it.
+  Nothing in that agent's terminal waits for an answer, so what acts on an agent at rest (its sleep, its reopening, another account, an automation's next attempt, its pane's close) takes it as one (`turn::rests_refused`).
+  While its children, subagents or background tasks still run, the refusal leads its row until the operator reads it, and the row then waits on that work (`axes::settle_wait`, `a_refused_turn_leads_until_it_is_read_and_then_waits_on_what_still_runs`).
   A mission's worker so stopped is sent on its way as before, and a stop its screen names (a send it refused) keeps that name.
   Hide AI runs on the same provider and login that just failed, so it could not say it (`a_turn_its_provider_refused_is_a_block_that_says_why_and_the_next_turn_ends_it`).
 

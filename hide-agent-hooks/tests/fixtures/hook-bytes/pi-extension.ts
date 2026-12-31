@@ -1,4 +1,4 @@
-// hide-extension@23 sha256=20cab304765f335c2f9208f9d87bacc2e02402651affb2cc375c184b6b15b40f
+// hide-extension@23 sha256=1c2262c6163885c2b80147884272045e3fea8022d94ffcdeaf5429b0f7913167
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -846,18 +846,19 @@ export default function hide(pi) {
     if (root(ctx)) onDialog(state, ctx, "ui_prompt", false);
   });
   // omp asks the person itself before a call its approval mode does not let run (18.7.0 and 19.4.11), and to review a
-  // plan (19.4.11), each with its answer told whichever it was.
+  // plan (19.4.11), each with its answer told whichever it was. A review that takes another's place is told before the
+  // other's end, so each goes by its own id.
   on("tool_approval_requested", (event, ctx) => {
     if (root(ctx)) onDialog(state, ctx, `call ${event?.toolCallId}`, true);
   });
   on("tool_approval_resolved", (event, ctx) => {
     if (root(ctx)) onDialog(state, ctx, `call ${event?.toolCallId}`, false);
   });
-  on("plan_review_requested", (_event, ctx) => {
-    if (root(ctx)) onDialog(state, ctx, "plan", true);
+  on("plan_review_requested", (event, ctx) => {
+    if (root(ctx)) onDialog(state, ctx, `plan ${event?.reviewId}`, true);
   });
-  on("plan_review_resolved", (_event, ctx) => {
-    if (root(ctx)) onDialog(state, ctx, "plan", false);
+  on("plan_review_resolved", (event, ctx) => {
+    if (root(ctx)) onDialog(state, ctx, `plan ${event?.reviewId}`, false);
   });
   on("before_subagent_spawn", (event, ctx) => {
     if (!root(ctx)) return undefined;
