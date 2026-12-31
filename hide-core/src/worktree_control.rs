@@ -3964,16 +3964,7 @@ mod tests {
         // The shell is also the foreground process, and is listed once. It
         // is a child of its own: the test process's pid would also have
         // every other running test's children under it (issue 746).
-        let mut command = if cfg!(windows) {
-            let mut command = Command::new("ping");
-            command.args(["-n", "30", "127.0.0.1"]);
-            command
-        } else {
-            let mut command = Command::new("sleep");
-            command.arg("30");
-            command
-        };
-        let mut shell = command.stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut shell = crate::fixture::waiting_program().spawn().unwrap();
         let pid = shell.id();
         let server = server(vec![process_info("w1:p1", pid)]);
         let held = pane_processes(&*server, &hide_node::Local::of_process(), "w1:p1");

@@ -118,6 +118,9 @@ A first start that misses its deadline says what it was doing: its pid, the proc
 11. **Write it for Windows too, or say on it why it cannot hold there.**
     `windows check` runs a new test unless the [list of what it leaves out](runners-and-shards.md#where-the-windows-runners-went) holds its crate or module.
     Spell a path the core is given or answers with `hide_platform::path::to_wire`, never `to_string_lossy` (which gives `\` there), and set a file's time through a handle opened to write.
+    hide-core's tests have a helper for each: `wire_path` (`hide-core/src/fixture.rs`) spells a fixture's path and `waiting_program` beside it starts a program to end; of the state tests, `opened_root` (`runtime/tests/workspace_view.rs`) opens a checkout folder, which `std::fs::File::open` does not on Windows, and `helper_fact` (`runtime/tests/device_catalog.rs`) is what a device answers about a folder.
+    An assertion that a path is not in some text needs the same spelling, or it holds on Windows whatever happens.
+    An agent's session file is the exception: it is listed and stored in its own system's spelling (`links::Candidate`), so its fixture joins the path name by name and takes `to_string_lossy`.
     A test whose fixture only a Unix has (a stand-in its `#!` line starts, a recorded POSIX folder) takes `#[cfg_attr(windows, ignore = "<why>")]`, the reason naming what of the fixture does not hold; a behaviour that fails on Windows is a bug, fixed or named by its issue in the reason.
 
 11. **A rule that must hold in any order is run in many orders, from fixed seeds.**

@@ -2503,17 +2503,13 @@ mod catalog_path_tests {
     use crate::node::test_node;
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "the fixture spells paths with the system's separator, and Hide takes and answers `/`"
-    )]
     fn a_pending_answer_builds_from_the_paths_that_place_every_registration() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("fixture");
         let registered = repo.join("registered");
         std::fs::create_dir_all(&registered).unwrap();
-        let repo = repo.to_string_lossy().into_owned();
-        let registered = registered.to_string_lossy().into_owned();
+        let repo = crate::fixture::wire_path(&repo);
+        let registered = crate::fixture::wire_path(&registered);
         let node = test_node();
         let registrations =
             vec![workspace::registration(&registered, "registered", node.as_str()).unwrap()];

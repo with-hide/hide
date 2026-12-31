@@ -131,8 +131,8 @@ struct Repo {
 fn repo(origin: Option<&str>, branch: &str) -> Repo {
     let dir = tempfile::tempdir().unwrap();
     let base = hide_platform::fs::identity::canonical(dir.path()).unwrap();
-    let root = base.join("app").to_string_lossy().into_owned();
-    let linked = base.join("linked").to_string_lossy().into_owned();
+    let root = wire_path(&base.join("app"));
+    let linked = wire_path(&base.join("linked"));
     std::fs::create_dir(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(

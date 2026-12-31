@@ -14,7 +14,7 @@ fn open(runtime: &mut Runtime, checkout_id: &str, path: &Path, preview: bool, be
     runtime.dispatch_json(&explorer_event(
         "file_open",
         serde_json::json!({
-            "path": path.to_string_lossy(),
+            "path": wire_path(path),
             "workspace_id": "workspace:order",
             "checkout_id": checkout_id,
             "preview": preview,
@@ -384,7 +384,7 @@ fn open_to_the_side_uses_the_neighbour_or_a_new_area_to_the_right() {
 fn a_split_or_an_open_past_the_caps_is_refused_and_changes_nothing() {
     use crate::view_layout::{DisplayKind, Edge, Layout, MAX_VIEW_DISPLAYS};
     let (mut runtime, checkout_id, directory) = views_runtime("view-caps");
-    let root = directory.to_string_lossy().into_owned();
+    let root = wire_path(&directory);
     // Six areas, three splits deep, holding the display cap between them.
     let mut full = Layout::default();
     for index in 0..MAX_VIEW_DISPLAYS - 5 {
@@ -433,7 +433,7 @@ fn a_split_or_an_open_past_the_caps_is_refused_and_changes_nothing() {
     runtime.dispatch_json(&explorer_event(
         "file_open",
         serde_json::json!({
-            "path": directory.join("notes.md"), "workspace_id": "workspace:order",
+            "path": wire_path(&directory.join("notes.md")), "workspace_id": "workspace:order",
             "checkout_id": checkout_id, "preview": false,
         }),
     ));
@@ -454,7 +454,7 @@ fn fill(runtime: &mut Runtime, directory: &Path, count: usize) {
     let mut layout = Layout::default();
     for index in 0..count {
         let path = directory.join(format!("f{index}.md"));
-        let shown = layout.new_display(&path.to_string_lossy(), DisplayKind::File, None, false);
+        let shown = layout.new_display(&wire_path(&path), DisplayKind::File, None, false);
         layout.insert("a1", shown, 1).unwrap();
     }
     runtime
@@ -462,7 +462,7 @@ fn fill(runtime: &mut Runtime, directory: &Path, count: usize) {
         .as_mut()
         .unwrap()
         .views
-        .entry(crate::node::TEST_NODE, &directory.to_string_lossy())
+        .entry(crate::node::TEST_NODE, &wire_path(directory))
         .tray_entry(crate::workspace_views::PENDING_TRAY)
         .layout = layout;
 }
@@ -500,7 +500,7 @@ fn a_pasted_image_and_a_file_under_home_are_named_as_the_operator_knows_them() {
         .as_mut()
         .unwrap()
         .views
-        .entry(crate::node::TEST_NODE, &directory.to_string_lossy())
+        .entry(crate::node::TEST_NODE, &wire_path(&directory))
         .tray_entry(crate::workspace_views::PENDING_TRAY)
         .layout = layout;
 
@@ -570,7 +570,7 @@ fn at_the_display_cap_a_reopen_a_created_file_or_a_reveal_is_refused() {
         (
             "reveal_path",
             serde_json::json!({
-                "path": directory.join("notes.md"), "workspace_id": "workspace:order",
+                "path": wire_path(&directory.join("notes.md")), "workspace_id": "workspace:order",
                 "checkout_id": checkout_id, "is_directory": false,
             }),
         ),
@@ -632,11 +632,11 @@ fn a_reopen_that_lands_after_the_views_filled_is_refused_and_stays_reopenable() 
             .as_mut()
             .unwrap()
             .views
-            .entry(crate::node::TEST_NODE, &directory.to_string_lossy())
+            .entry(crate::node::TEST_NODE, &wire_path(&directory))
             .tray_entry(crate::workspace_views::PENDING_TRAY)
             .layout;
         let last = layout.new_display(
-            &directory.join("last.md").to_string_lossy(),
+            &wire_path(&directory.join("last.md")),
             DisplayKind::File,
             None,
             false,
@@ -671,7 +671,7 @@ fn a_document_the_full_views_cannot_hold_shows_once_a_view_is_closed() {
     use crate::view_layout::MAX_VIEW_DISPLAYS;
     let (mut runtime, checkout_id, directory) = views_runtime("view-cap-reconcile");
     fill(&mut runtime, &directory, MAX_VIEW_DISPLAYS);
-    let path = directory.join("notes.md").to_string_lossy().into_owned();
+    let path = wire_path(&directory.join("notes.md"));
     runtime.insert_diff_tab("workspace:order", &checkout_id, &path, false, false);
     let shown = |runtime: &mut Runtime| {
         labels(runtime)
@@ -898,7 +898,7 @@ fn an_action_for_a_workspace_no_longer_in_front_changes_nothing() {
         runtime.dispatch_json(&explorer_event(
             "file_open",
             serde_json::json!({
-                "path": other.join(name).to_string_lossy(),
+                "path": wire_path(&other.join(name)),
                 "workspace_id": "workspace:other",
                 "checkout_id": other_checkout,
                 "preview": false,
@@ -933,12 +933,8 @@ fn an_action_for_a_workspace_no_longer_in_front_changes_nothing() {
         let logged = runtime.snapshot.status.diagnostics.last().unwrap();
         assert_eq!(logged.kind, "view_layout.stale_workspace");
         assert!(
-            logged
-                .message
-                .contains(&directory.to_string_lossy().into_owned())
-                && logged
-                    .message
-                    .contains(&other.to_string_lossy().into_owned()),
+            logged.message.contains(&wire_path(&directory))
+                && logged.message.contains(&wire_path(&other)),
             "{}",
             logged.message
         );
@@ -1046,7 +1042,7 @@ fn pane_close_preserves_a_dirty_last_view_after_closing_its_twin() {
     checkout.tabs.push(tab(
         "workspace:order",
         &checkout_id,
-        Some(pane(pane_id, &directory.to_string_lossy())),
+        Some(pane(pane_id, &wire_path(&directory))),
     ));
     checkout.active_tab_id = checkout.tabs[0].id.clone();
     let first = display(&mut runtime, 0, "notes.md");
@@ -1136,7 +1132,7 @@ fn a_close_that_reaches_the_last_view_of_unsaved_text_without_a_save_is_refused(
         &mut runtime,
         serde_json::json!({
             "action": "close", "display_id": first,
-            "pending_save": {"tab_id": tab_id, "path": path, "contents_utf8": "draft\n"},
+            "pending_save": {"tab_id": tab_id, "path": wire_path(&path), "contents_utf8": "draft\n"},
         }),
     ));
     assert_eq!(labels(&mut runtime), vec![vec!["notes.md"]]);
@@ -1192,7 +1188,7 @@ fn closing_the_last_display_of_a_dirty_document_saves_it_first() {
             runtime,
             serde_json::json!({
                 "action": "close", "display_id": shown,
-                "pending_save": {"tab_id": tab_id, "path": path, "contents_utf8": "draft\n"},
+                "pending_save": {"tab_id": tab_id, "path": wire_path(&path), "contents_utf8": "draft\n"},
             }),
         )
     };
@@ -1300,7 +1296,7 @@ fn a_save_without_a_draft_keeps_every_display_of_its_document_open() {
         let tab_id = tab_of(&runtime, "notes.md");
         runtime.dispatch_json(&explorer_event(
             "file_save",
-            serde_json::json!({"tab_id": tab_id, "path": path, "contents_utf8": "notes\n"}),
+            serde_json::json!({"tab_id": tab_id, "path": wire_path(&path), "contents_utf8": "notes\n"}),
         ));
         assert_eq!(runtime.snapshot.status.last_error, None);
         assert_eq!(
@@ -1422,8 +1418,8 @@ fn a_renamed_file_keeps_its_display() {
     assert!(runtime.dispatch_json(&explorer_event(
         "path_rename",
         serde_json::json!({
-            "root": directory.to_string_lossy(),
-            "path": directory.join("notes.md").to_string_lossy(),
+            "root": wire_path(&directory),
+            "path": wire_path(&directory.join("notes.md")),
             "name": "renamed.md",
         }),
     )));
@@ -1438,7 +1434,7 @@ fn a_renamed_file_keeps_its_display() {
             ViewDisplayState::Open
         )
     );
-    assert_eq!(after.path, directory.join("renamed.md").to_string_lossy());
+    assert_eq!(after.path, wire_path(&directory.join("renamed.md")));
 }
 
 /// B14-B17, contract 5: a restart brings back the tree, its ratio, each
@@ -1495,7 +1491,7 @@ fn a_restart_restores_the_view_tree_and_marks_a_missing_file_unavailable() {
     drop(runtime);
     std::fs::remove_file(directory.join("gone.md")).expect("remove fixture");
 
-    let (restarted, _) = tab_order_runtime(&directory.to_string_lossy());
+    let (restarted, _) = tab_order_runtime(&wire_path(&directory));
     let mut restarted = with_views(restarted, &state);
     let after = tree(&mut restarted);
 
@@ -1568,11 +1564,11 @@ fn open_to_the_side_of_a_restored_file_that_came_back_opens_it_beside() {
     let gone = directory.join("gone.md");
     let mut views = crate::workspace_views::WorkspaceViews::default();
     let layout = &mut views
-        .entry(crate::node::TEST_NODE, &directory.to_string_lossy())
+        .entry(crate::node::TEST_NODE, &wire_path(&directory))
         .tray_entry(crate::workspace_views::PENDING_TRAY)
         .layout;
     let restored = layout.new_display(
-        &gone.to_string_lossy(),
+        &wire_path(&gone),
         crate::view_layout::DisplayKind::File,
         None,
         false,
@@ -1612,11 +1608,11 @@ fn restored_diff(name: &str, committed: Option<bool>) -> (Runtime, PathBuf) {
     let (_views, state) = views_path(name);
     let mut views = crate::workspace_views::WorkspaceViews::default();
     let layout = &mut views
-        .entry(crate::node::TEST_NODE, &directory.to_string_lossy())
+        .entry(crate::node::TEST_NODE, &wire_path(&directory))
         .tray_entry(crate::workspace_views::PENDING_TRAY)
         .layout;
     let mut diff = layout.new_display(
-        &directory.join("x.md").to_string_lossy(),
+        &wire_path(&directory.join("x.md")),
         crate::view_layout::DisplayKind::Diff,
         Some(false),
         false,
@@ -1662,7 +1658,7 @@ fn retry_on_a_diff_view_without_its_tab_opens_the_diff_again() {
     let store = runtime.workspace_views.as_mut().unwrap();
     for display in store
         .views
-        .entry(crate::node::TEST_NODE, &directory.to_string_lossy())
+        .entry(crate::node::TEST_NODE, &wire_path(&directory))
         .tray_entry(crate::workspace_views::PENDING_TRAY)
         .layout
         .displays_mut()
@@ -1702,9 +1698,9 @@ fn a_schema_1_views_file_migrates_into_one_area() {
     let (runtime, _checkout_id, directory) = strip_checkout("view-v1");
     let (_views, state) = views_path("view-v1");
     std::fs::write(directory.join("b.md"), "b\n").expect("fixture");
-    let file = |name: &str, preview: bool| serde_json::json!({"path": directory.join(name), "kind": "file", "preview": preview});
+    let file = |name: &str, preview: bool| serde_json::json!({"path": wire_path(&directory.join(name)), "kind": "file", "preview": preview});
     let v1 = serde_json::json!({"schema_version": 1, "workspaces": [{
-        "device_id": crate::node::TEST_NODE, "path": directory, "mode": "together",
+        "device_id": crate::node::TEST_NODE, "path": wire_path(&directory), "mode": "together",
         "tabs": [file("b.md", false), file("notes.md", true)],
         "active": file("b.md", false),
     }]});
@@ -1797,11 +1793,11 @@ fn the_changes_read_takes_every_diff_on_screen() {
         .iter()
         .map(|name| directory.join(name))
         .collect();
-    runtime.snapshot.changes.edit().root_path = Some(directory.to_string_lossy().into_owned());
+    runtime.snapshot.changes.edit().root_path = Some(wire_path(&directory));
     runtime.snapshot.changes.edit().entries = changed
         .iter()
         .map(|path| crate::model::ChangedFileSnapshot {
-            path: path.to_string_lossy().into_owned(),
+            path: wire_path(path),
             relative_path: path.file_name().unwrap().to_string_lossy().into_owned(),
             previous_relative_path: None,
             status: crate::model::ChangedFileStatus::Untracked,
@@ -1812,7 +1808,7 @@ fn the_changes_read_takes_every_diff_on_screen() {
     for (path, beside) in changed.iter().zip([false, true]) {
         assert!(runtime.dispatch_json(&explorer_event(
             "changes_select",
-            serde_json::json!({"path": path, "committed": false, "preview": false, "beside": beside}),
+            serde_json::json!({"path": wire_path(path), "committed": false, "preview": false, "beside": beside}),
         )));
     }
     assert_eq!(
@@ -1835,7 +1831,7 @@ fn the_changes_read_takes_every_diff_on_screen() {
         diffs(&mut runtime),
         changed
             .iter()
-            .map(|path| (path.to_string_lossy().into_owned(), false))
+            .map(|path| (wire_path(path), false))
             .collect::<Vec<_>>()
     );
 
@@ -2004,11 +2000,11 @@ fn a_late_history_answer_does_not_bring_back_the_row_the_operator_left() {
     let select = |runtime: &mut Runtime, name: &str| {
         assert!(runtime.dispatch_json(&explorer_event(
             "changes_select",
-            serde_json::json!({"path": directory.join(name), "committed": false, "preview": false}),
+            serde_json::json!({"path": wire_path(&directory.join(name)), "committed": false, "preview": false}),
         )));
         assert_eq!(runtime.snapshot.status.last_error, None);
     };
-    let row = |name: &str| Some(directory.join(name).to_string_lossy().into_owned());
+    let row = |name: &str| Some(wire_path(&directory.join(name)));
     let mut pump = HistoryPump::default();
     // The first read lists the two changed files.
     pump.wake(&mut runtime);
@@ -2068,7 +2064,7 @@ fn receipt(runtime: &Runtime, request_id: &str) -> crate::model::BrowserOpenRece
 fn with_pane(runtime: &mut Runtime, directory: &Path) -> String {
     let tabs = ["w-order:t1"];
     assert!(runtime.ingest_session(Ok(tab_order_payload(
-        &directory.to_string_lossy(),
+        &wire_path(directory),
         &tabs,
         &tabs,
         "w-order:t1"
@@ -2219,7 +2215,7 @@ fn a_lane_call_records_the_column_it_brought_forward() {
     );
     layout(
         &mut runtime,
-        serde_json::json!({"reveal": directory.join("notes.md").to_string_lossy()}),
+        serde_json::json!({"reveal": wire_path(&directory.join("notes.md"))}),
     );
     let (third, reveal_side) = side(&runtime);
     assert!(third > second, "a reveal is a call");
@@ -2349,7 +2345,7 @@ fn a_page_opens_in_the_workspace_of_the_pane_that_asked_and_once_per_address() {
     assert_eq!(runtime.snapshot.status.last_error, None);
     let opened = receipt(&runtime, "r1");
     let [page] = browser_displays(&mut runtime).try_into().expect("one page");
-    let checkout = directory.to_string_lossy().into_owned();
+    let checkout = wire_path(&directory);
     assert_eq!(
         (
             opened.ok,
@@ -2455,7 +2451,7 @@ fn a_browser_open_reveals_its_checkout_only_when_asked() {
     let (other, other_id) = second_checkout(&mut runtime, &directory);
     let url = "https://example.test/terminal-report";
     let workspace =
-        serde_json::json!({"device_id": crate::node::TEST_NODE, "path": other.to_string_lossy()});
+        serde_json::json!({"device_id": crate::node::TEST_NODE, "path": wire_path(&other)});
     let before = runtime.snapshot.navigator.focused_checkout_id.clone();
     assert!(browser_open(
         &mut runtime,
@@ -2503,7 +2499,8 @@ fn a_page_records_where_it_went_and_the_toolbar_loads_what_was_typed() {
     );
     browser_open(&mut runtime, serde_json::json!({"url": "https://a.test/"}));
     let [page] = browser_displays(&mut runtime).try_into().expect("one page");
-    let workspace = serde_json::json!({"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()});
+    let workspace =
+        serde_json::json!({"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)});
 
     assert!(runtime.dispatch_json(&explorer_event(
         "browser_state",
@@ -2570,7 +2567,7 @@ fn a_page_survives_a_restart_and_closes_like_any_view() {
     let (_views, state) = views_path("browser-restart");
     let mut runtime = with_views(runtime, &state);
     files(&directory, &["a.md", "report.html"]);
-    let report = format!("file://{}", directory.join("report.html").to_string_lossy());
+    let report = hide_platform::path::to_file_url(&wire_path(&directory.join("report.html")), "");
     browser_open(&mut runtime, serde_json::json!({"url": report}));
     open(
         &mut runtime,
@@ -2581,14 +2578,15 @@ fn a_page_survives_a_restart_and_closes_like_any_view() {
     );
     let [page] = browser_displays(&mut runtime).try_into().expect("one page");
     assert_eq!(page.label, "report.html");
-    let workspace = serde_json::json!({"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()});
+    let workspace =
+        serde_json::json!({"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)});
     runtime.dispatch_json(&explorer_event(
         "browser_state",
         serde_json::json!({"workspace": workspace, "display_id": page.id, "url": report, "title": "Report"}),
     ));
     drop(runtime);
 
-    let (restarted, _) = tab_order_runtime(&directory.to_string_lossy());
+    let (restarted, _) = tab_order_runtime(&wire_path(&directory));
     let mut restarted = with_views(restarted, &state);
     assert_eq!(labels(&mut restarted), vec![vec!["Report", "a.md"]]);
     let [back] = browser_displays(&mut restarted)
@@ -2688,7 +2686,7 @@ fn a_checkout_focus_naming_a_display_brings_it_forward_on_that_display() {
         .workspace_view
         .clone()
         .expect("a front Workspace");
-    assert_eq!(view.path, directory.to_string_lossy());
+    assert_eq!(view.path, wire_path(&directory));
     assert!(view.open && view.tray.shown, "the documents open again");
     let (_, active, _) = areas(&view.layout).remove(0);
     assert_eq!(active.as_deref(), Some(a.as_str()));
@@ -2787,14 +2785,14 @@ fn a_reveal_calls_the_lane_of_its_own_checkout() {
     runtime.dispatch_json(&explorer_event(
         "reveal_path",
         serde_json::json!({
-            "path": other.join("b.md"), "workspace_id": "workspace:other",
+            "path": wire_path(&other.join("b.md")), "workspace_id": "workspace:other",
             "checkout_id": other_checkout, "is_directory": false,
         }),
     ));
     assert!(runtime.snapshot.status.last_error.is_none());
     runtime.sync_workspace_view();
     let view = runtime.snapshot.workspace_view.as_ref().unwrap();
-    assert_eq!(view.path, other.to_string_lossy());
+    assert_eq!(view.path, wire_path(&other));
     assert_eq!(
         (view.open, view.tray.shown, view.tool),
         (true, true, None),
@@ -2808,12 +2806,12 @@ fn a_reveal_calls_the_lane_of_its_own_checkout() {
     let (_, numbered) = calls(&runtime);
     let front_before: Vec<_> = numbered
         .iter()
-        .filter(|(path, _)| *path == directory.to_string_lossy())
+        .filter(|(path, _)| *path == wire_path(&directory))
         .cloned()
         .collect();
     let expected: Vec<_> = first_call
         .iter()
-        .filter(|(path, _)| *path == directory.to_string_lossy())
+        .filter(|(path, _)| *path == wire_path(&directory))
         .cloned()
         .collect();
     assert_eq!(
@@ -2839,7 +2837,7 @@ fn open_linked(runtime: &mut Runtime, path: &Path, other_checkout: &str, view: s
     runtime.dispatch_json(&explorer_event(
         "file_open",
         serde_json::json!({
-            "path": path.to_string_lossy(),
+            "path": wire_path(path),
             "workspace_id": "workspace:other",
             "checkout_id": other_checkout,
             "view": view,
@@ -2917,7 +2915,7 @@ fn a_file_of_another_checkout_opens_in_the_views_in_front_and_moves_no_checkout(
     runtime.dispatch_json(&explorer_event(
         "file_open",
         serde_json::json!({
-            "path": shot.to_string_lossy(),
+            "path": wire_path(&shot),
             "workspace_id": "workspace:other",
             "checkout_id": other_checkout,
         }),
@@ -2982,7 +2980,7 @@ fn a_linked_file_of_another_checkout_comes_back_after_a_restart() {
     assert_eq!(runtime.snapshot.status.last_error, None);
     drop(runtime);
 
-    let (mut restarted, _) = tab_order_runtime(&directory.to_string_lossy());
+    let (mut restarted, _) = tab_order_runtime(&wire_path(&directory));
     assert_eq!(
         second_checkout(&mut restarted, &directory).1,
         other_checkout
@@ -3051,7 +3049,8 @@ fn an_outside_file_opens_once_per_grant_and_its_log_names_no_file() {
         false,
         false,
     );
-    let workspace = serde_json::json!({"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()});
+    let workspace =
+        serde_json::json!({"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)});
     let (opened, records) = crate::diagnostics::capture(|| {
         external_open(
             &mut runtime,
@@ -3153,7 +3152,8 @@ fn an_outside_file_opens_once_per_grant_and_its_log_names_no_file() {
 #[test]
 fn an_outside_file_needs_a_host_grant_and_a_plain_name() {
     let (mut runtime, _, directory) = views_runtime("external-refused");
-    let workspace = serde_json::json!({"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()});
+    let workspace =
+        serde_json::json!({"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)});
     for (grant, name) in [
         ("not-a-grant", "a.txt"),
         (GRANT_A, "/tmp/a.txt"),
@@ -3185,7 +3185,8 @@ fn an_outside_file_is_never_stored_and_a_close_ends_its_grant() {
     let (runtime, _, directory) = strip_checkout("external-restart");
     let (_views, state) = views_path("external-restart");
     let mut runtime = with_views(runtime, &state);
-    let workspace = serde_json::json!({"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()});
+    let workspace =
+        serde_json::json!({"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)});
     for (grant, name, kind) in [
         (GRANT_A, "preview.html", "html"),
         (GRANT_B, "notes.txt", "text"),
@@ -3215,7 +3216,7 @@ fn an_outside_file_is_never_stored_and_a_close_ends_its_grant() {
     assert_eq!(runtime.snapshot.external_grants, vec![GRANT_A.to_owned()]);
     drop(runtime);
 
-    let (restarted, _) = tab_order_runtime(&directory.to_string_lossy());
+    let (restarted, _) = tab_order_runtime(&wire_path(&directory));
     let mut restarted = with_views(restarted, &state);
     assert!(external_displays(&mut restarted).is_empty());
     assert!(restarted.snapshot.external_grants.is_empty());
@@ -3226,7 +3227,8 @@ fn an_outside_file_is_never_stored_and_a_close_ends_its_grant() {
 #[test]
 fn a_tab_whose_grant_the_host_lost_goes_when_the_host_says_so() {
     let (mut runtime, _, directory) = views_runtime("external-grants");
-    let workspace = serde_json::json!({"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()});
+    let workspace =
+        serde_json::json!({"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)});
     for (grant, name) in [(GRANT_A, "a.png"), (GRANT_B, "b.png")] {
         assert!(external_open(
             &mut runtime,
@@ -3264,7 +3266,8 @@ fn a_tab_whose_grant_the_host_lost_goes_when_the_host_says_so() {
 #[test]
 fn only_the_forgotten_grants_tabs_go() {
     let (mut runtime, _, directory) = views_runtime("external-forgotten");
-    let workspace = serde_json::json!({"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()});
+    let workspace =
+        serde_json::json!({"device_id": crate::node::TEST_NODE, "path": wire_path(&directory)});
     for (grant, name) in [(GRANT_A, "a.png"), (GRANT_B, "b.png")] {
         assert!(external_open(
             &mut runtime,
