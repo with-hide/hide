@@ -403,6 +403,121 @@ fn connect_closes_a_state_folder_an_earlier_build_left_open() {
     assert!(hide_platform::fs::private::is_private(&state).unwrap());
 }
 
+/// Runs `hide connect` as a person starts Hide who does not run it as
+/// administrator, which the Windows runner's account does: `runas` gives the
+/// program the token of an ordinary user, and a console of its own, so the
+/// answer goes through a file.
+#[cfg(windows)]
+fn connect_as_an_ordinary_user(home: &Path, state: &Path, folder: &Path) -> (bool, Value) {
+    let (script, answer, done) = (
+        folder.join("connect.cmd"),
+        folder.join("answer.json"),
+        folder.join("exit"),
+    );
+    for old in [&answer, &done] {
+        let _ = std::fs::remove_file(old);
+    }
+    let hide = isolated(home, state);
+    let mut lines = "@echo off\r\n".to_owned();
+    for (key, value) in hide.get_envs() {
+        let (key, value) = (key.to_string_lossy(), value.unwrap_or_default());
+        lines += &format!("set \"{key}={}\"\r\n", value.to_string_lossy());
+    }
+    // The exit code is renamed into its place once it is written whole.
+    lines += &format!(
+        "\"{}\" connect > \"{}\" 2> nul\r\n> \"{done}.part\" echo %ERRORLEVEL%\r\nmove /y \"{done}.part\" \"{done}\" > nul\r\n",
+        hide.get_program().to_string_lossy(),
+        answer.display(),
+        done = done.display(),
+    );
+    std::fs::write(&script, lines).unwrap();
+    let started = Command::new("runas")
+        .arg("/trustlevel:0x20000")
+        .arg(format!("cmd.exe /c {}", script.display()))
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(started.success(), "runas: {started}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let code = loop {
+        if let Ok(code) = std::fs::read_to_string(&done) {
+            break code;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "hide connect did not end as an ordinary user"
+        );
+        std::thread::sleep(Duration::from_millis(50)); // wait-ok: the next look at whether the command runas started has ended
+    };
+    let said = std::fs::read_to_string(&answer).unwrap();
+    let line = said.lines().next_back().unwrap_or_default();
+    (
+        code.trim() == "0",
+        serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {said}")),
+    )
+}
+
+/// An account whose first Hide, of 1.5.6 or earlier, ran as administrator:
+/// `~/.hide` belongs to the administrators, and an ordinary start is refused.
+/// `hide connect` says why, with the command that gives the folder back, and
+/// once a person ran it in a terminal opened as administrator the next start
+/// opens. A folder a link in it leads to keeps its owner.
+#[cfg(windows)]
+#[test]
+#[allow(clippy::disallowed_methods)] // a polling helper: it sleeps between observations of a state, bounded by a deadline
+fn connect_names_the_command_that_gives_back_a_folder_an_elevated_hide_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let made = home.join(".hide");
+    let state = made.join("state");
+    let linked = dir.path().join("linked");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir(&linked).unwrap();
+    hide_platform::fs::private::restrict_to_owner(&made).unwrap();
+    hide_platform::fs::link::create_link(&linked, &made.join("link")).unwrap();
+    let administrators = |path: &Path| {
+        let set = Command::new("icacls")
+            .arg(path)
+            .args(["/setowner", "*S-1-5-32-544"])
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(set.success(), "{}: {set}", path.display());
+    };
+    for path in [&made, &state, &linked] {
+        administrators(path);
+    }
+    let _stop = StopOnDrop {
+        home: &home,
+        state: &state,
+    };
+
+    let (ok, refused) = connect_as_an_ordinary_user(&home, &state, dir.path());
+    assert!(!ok, "an ordinary start took the folder: {refused}");
+    assert_eq!(refused["reason"], "made_as_administrator", "{refused}");
+    let command = refused["command"].as_str().expect("a command to run");
+    let given = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", command])
+        .output()
+        .unwrap();
+    assert!(given.status.success(), "{command}: {given:?}");
+
+    let (ok, connected) = connect_as_an_ordinary_user(&home, &state, dir.path());
+    assert!(ok, "the folder given back is still refused: {connected}");
+    let owner = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(format!(
+            "(Get-Acl -LiteralPath '{}').GetOwner([Security.Principal.SecurityIdentifier]).Value",
+            linked.display()
+        ))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&owner.stdout).trim(),
+        "S-1-5-32-544"
+    );
+}
+
 /// A state folder that is a link is refused before anything is written
 /// through it, its log included, so no daemon starts on it, and `hide
 /// connect` names it.

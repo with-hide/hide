@@ -668,10 +668,10 @@ pub fn made_as_administrator(path: &Path) -> io::Result<bool> {
 }
 
 /// What gives the account a folder [`made_as_administrator`] answers for,
-/// with all in it: one line for a terminal opened as administrator, read
-/// alike by PowerShell and cmd.
+/// with all in it but what a link in it leads to: one line for a terminal
+/// opened as administrator, read alike by PowerShell and cmd.
 pub fn give_back_command(folder: &Path) -> String {
-    format!("takeown /F \"{}\" /R", folder.display())
+    format!("takeown /F \"{}\" /R /SKIPSL", folder.display())
 }
 
 /// One authenticated directory entry. The caller still validates every
