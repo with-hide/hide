@@ -35,9 +35,19 @@ const lineEnds = StateField.define<LineEnds>({
     // Edits joined into one undo step carry one each, the oldest last.
     for (const effect of tr.effects) if (effect.is(wholeEnds)) whole = effect.value;
     if (whole) return whole;
-    return tr.docChanged ? { ends: edited(before, tr), spare: before.spare } : before;
+    return movesEnds(tr) ? { ends: edited(before, tr), spare: before.spare } : before;
   },
 });
+
+/** Whether a transaction adds or removes a line end. One that types inside a line leaves the ends as they are, so every undo step of it holds the same ones. */
+function movesEnds(tr: Transaction): boolean {
+  const { doc } = tr.startState;
+  let moves = false;
+  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    moves ||= inserted.lines > 1 || doc.lineAt(fromA).number !== doc.lineAt(toA).number;
+  });
+  return moves;
+}
 
 /** Each untouched line keeps its end, and a new line takes the end of the line it was made at, else of the one above. */
 function edited({ ends, spare }: LineEnds, tr: Transaction): string[] {
@@ -92,6 +102,7 @@ export function textOf(state: EditorState): string {
 export function fileText(body: EditorState, properties: EditorState | null): string {
   const above = properties ? textOf(properties) : "";
   const below = textOf(body);
-  // A file that stops at its properties' closing line has no end there until a body follows.
+  // The properties and the body are lines of their own, so properties left without a last end, as in a file that stops
+  // at them, take one when a body follows.
   return above + (above && below && !/[\r\n]$/.test(above) ? body.field(lineEnds).spare : "") + below;
 }

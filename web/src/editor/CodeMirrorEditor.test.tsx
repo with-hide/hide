@@ -92,6 +92,39 @@ describe.each(FILES)("a file whose lines end in %s", (_name, file) => {
   });
 });
 
+it("gives a display the line ends the other one's undo brought back", () => {
+  const file = "a\r\nb\nc\rd";
+  show(file, { displays: 2 });
+  const [left, right] = views();
+  act(() => left!.dispatch({ changes: { from: 1, to: 3 }, userEvent: "delete.line" }));
+  expect(drafts.at(-1)).toBe("a\r\nc\rd");
+  act(() => void undo(left!));
+  type(right!, 0, "X");
+  expect(drafts.at(-1)).toBe(`X${file}`);
+});
+
+it("gives a display the line ends the other one had before it was reloaded, once that is undone", () => {
+  show("one\r\ntwo\r\n", { displays: 2 });
+  show("one\ntwo\n", { displays: 2 });
+  const [left, right] = views();
+  act(() => void undo(left!));
+  type(right!, 0, "X");
+  expect(drafts.at(-1)).toBe("Xone\r\ntwo\r\n");
+});
+
+it("ends a one-line body's new line as the file does, after a reload and after an edit in another display", () => {
+  const front = "---\r\ntitle: a\r\n---\r\n";
+  show("---\ntitle: a\n---\nhello", { live: true, displays: 2 });
+  show(`${front}hello`, { live: true, displays: 2 });
+  const [, left, , right] = views();
+  type(right!, 5, "\n");
+  expect(drafts.at(-1)).toBe(`${front}hello\r\n`);
+  act(() => void undo(right!));
+  type(left!, 0, "X");
+  type(right!, 6, "\n");
+  expect(drafts.at(-1)).toBe(`${front}Xhello\r\n`);
+});
+
 it("takes the file's new line ends from the disk, and an undo of that gives the old ones back", () => {
   show("one\r\ntwo\r\n");
   show("one\ntwo\n");
