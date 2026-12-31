@@ -4,11 +4,11 @@
 //! An item goes there from its own place, because what a system's Restore
 //! gives back is the path the item was taken from. Each system is handed a
 //! path, so another item could come to stand at it between the caller's look
-//! and the system's move. Windows holds the item until the shell takes it;
-//! macOS and Linux have no such hold. On every system what the Trash holds
-//! afterwards is looked at again, and an item other than the one the caller
-//! checked goes back to its place. Nothing is ever deleted: a volume with no
-//! Trash refuses, and the item stays.
+//! and the system's move, and none can be told to wait: macOS and Linux have
+//! no such hold, and the Windows shell refuses an item anyone holds. So what
+//! the Trash holds afterwards is looked at again, and an item other than the
+//! one the caller checked goes back to its place. Nothing is ever deleted: a
+//! volume with no Trash refuses, and the item stays.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -41,16 +41,45 @@ struct Kept {
 /// when it is still the entry `checked` names, a link's own.
 pub fn trash(parent: &impl Handle, name: &OsStr, checked: FileId) -> io::Result<Trashed> {
     let place = identity::path_of(parent)?.join(name);
-    let hold = sys::hold(&place)?;
-    if identity::file_id_nofollow(&place)? != checked {
+    let item = Item::at(&place)?;
+    if item.id()? != checked {
         return Ok(Trashed::Replaced);
     }
-    hand_over(&place, hold, checked)
+    hand_over(&place, &item)
 }
 
-fn hand_over(place: &Path, hold: sys::Hold, checked: FileId) -> io::Result<Trashed> {
-    let kept = sys::trash(place, hold)?;
-    if identity::file_id_nofollow(&kept.item)? == checked {
+/// One item, wherever it is moved to. Its number names it on macOS and Linux;
+/// on Windows it is kept open, for exFAT numbers a file by the place of its
+/// entry, which a move changes. The handle asks no access, so it refuses
+/// nobody the item.
+struct Item {
+    #[cfg(unix)]
+    id: FileId,
+    #[cfg(windows)]
+    open: fs::File,
+}
+
+impl Item {
+    fn at(place: &Path) -> io::Result<Self> {
+        Ok(Self {
+            #[cfg(unix)]
+            id: identity::file_id_nofollow(place)?,
+            #[cfg(windows)]
+            open: crate::fs::open_for_query(place, false)?,
+        })
+    }
+
+    fn id(&self) -> io::Result<FileId> {
+        #[cfg(unix)]
+        return Ok(self.id);
+        #[cfg(windows)]
+        return identity::file_id_of(&self.open);
+    }
+}
+
+fn hand_over(place: &Path, checked: &Item) -> io::Result<Trashed> {
+    let kept = sys::trash(place)?;
+    if identity::file_id_nofollow(&kept.item)? == checked.id()? {
         return Ok(Trashed::Moved);
     }
     atomic::rename_no_replace_path(&kept.item, place).map_err(|error| {
@@ -68,16 +97,6 @@ fn hand_over(place: &Path, hold: sys::Hold, checked: FileId) -> io::Result<Trash
     Ok(Trashed::Replaced)
 }
 
-/// Nothing on macOS and Linux keeps another program from renaming an item.
-#[cfg(unix)]
-mod no_hold {
-    pub(super) struct Hold;
-
-    pub(super) fn hold(_: &std::path::Path) -> std::io::Result<Hold> {
-        Ok(Hold)
-    }
-}
-
 #[cfg(target_os = "macos")]
 mod sys {
     use std::io;
@@ -86,12 +105,11 @@ mod sys {
     use objc2_foundation::{NSFileManager, NSString, NSURL};
 
     use super::Kept;
-    pub(super) use super::no_hold::{Hold, hold};
 
     /// `NSFileManager`, not Finder: Finder's route runs `osascript` and asks
     /// for Automation permission on first use, which an SSH session cannot
     /// answer. It records the item's place for Finder's Put Back all the same.
-    pub(super) fn trash(place: &Path, _: Hold) -> io::Result<Kept> {
+    pub(super) fn trash(place: &Path) -> io::Result<Kept> {
         let path = place
             .to_str()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "its name is not text"))?;
@@ -120,7 +138,6 @@ mod sys {
     use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
 
     use super::Kept;
-    pub(super) use super::no_hold::{Hold, hold};
     use crate::fs::{atomic, identity, private};
 
     /// What a path keeps as it is written in a note.
@@ -133,7 +150,7 @@ mod sys {
 
     /// The freedesktop trash (its specification 1.0): the item goes into
     /// `files` by a rename, under a free name its note in `info` reserves.
-    pub(super) fn trash(place: &Path, _: Hold) -> io::Result<Kept> {
+    pub(super) fn trash(place: &Path) -> io::Result<Kept> {
         let name = place
             .file_name()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "it has no name"))?;
@@ -227,9 +244,7 @@ mod sys {
 #[cfg(windows)]
 mod sys {
     use std::cell::RefCell;
-    use std::fs;
     use std::io;
-    use std::os::windows::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
 
@@ -244,10 +259,6 @@ mod sys {
         SHCreateItemFromParsingName, SIGDN_FILESYSPATH, TSF_DELETE_RECYCLE_IF_POSSIBLE,
     };
     use windows_core::{HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
-    use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-        FILE_SHARE_WRITE,
-    };
 
     use super::Kept;
     use crate::fs::identity::short_verbatim;
@@ -271,30 +282,9 @@ mod sys {
         }
     }
 
-    /// An item open without delete sharing: no other program can rename,
-    /// replace or delete it. `DELETE` is the right the move itself needs, and
-    /// Windows counts no open that asks for less.
-    pub(super) struct Hold(#[allow(dead_code)] fs::File);
-
-    pub(super) fn hold(place: &Path) -> io::Result<Hold> {
-        fs::OpenOptions::new()
-            .access_mode(DELETE)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(place)
-            .map(Hold)
-    }
-
-    /// The shell's own report of one deletion.
+    /// The shell's own report of one deletion: where the item is kept.
     #[implement(IFileOperationProgressSink)]
-    struct Watch {
-        /// Let go as the shell takes the item, whose move it would refuse.
-        hold: RefCell<Option<Hold>>,
-        kept: Rc<RefCell<Option<PathBuf>>>,
-    }
-
-    #[cfg(test)]
-    pub(super) static HOLD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    struct Watch(Rc<RefCell<Option<PathBuf>>>);
 
     #[allow(non_snake_case)]
     impl IFileOperationProgressSink_Impl for Watch_Impl {
@@ -306,11 +296,6 @@ mod sys {
             if flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
                 return Err(E_ABORT.into());
             }
-            #[cfg(test)]
-            if HOLD.load(std::sync::atomic::Ordering::Relaxed) == 1 {
-                return Ok(());
-            }
-            self.hold.take();
             Ok(())
         }
 
@@ -334,7 +319,7 @@ mod sys {
                     CoTaskMemFree(Some(text.as_ptr().cast_const().cast()));
                     path
                 };
-                *self.kept.borrow_mut() = Some(PathBuf::from(path.to_os_string()));
+                *self.0.borrow_mut() = Some(PathBuf::from(path.to_os_string()));
             }
             Ok(())
         }
@@ -427,11 +412,20 @@ mod sys {
         }
     }
 
-    pub(super) fn trash(place: &Path, hold: Hold) -> io::Result<Kept> {
-        #[cfg(test)]
-        let hold = (HOLD.load(std::sync::atomic::Ordering::Relaxed) != 2).then_some(hold);
-        #[cfg(not(test))]
-        let hold = Some(hold);
+    /// # Safety
+    ///
+    /// COM is initialized on this thread.
+    unsafe fn recycle(name: &HSTRING, watch: IFileOperationProgressSink) -> Result<()> {
+        unsafe {
+            let item: IShellItem = SHCreateItemFromParsingName(name, None)?;
+            let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            operation.SetOperationFlags(FOF_NO_UI | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE)?;
+            operation.DeleteItem(&item, &watch)?;
+            operation.PerformOperations()
+        }
+    }
+
+    pub(super) fn trash(place: &Path) -> io::Result<Kept> {
         // The shell reads no `\\?\` path.
         let name = place
             .to_str()
@@ -441,23 +435,16 @@ mod sys {
         let _com = Com::new()?;
         // SAFETY: calls on interfaces this thread made in its own apartment,
         // with arguments that outlive them.
-        let aborted = unsafe {
-            let item: IShellItem = SHCreateItemFromParsingName(&name, None)?;
-            let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-            operation.SetOperationFlags(FOF_NO_UI | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE)?;
-            let watch: IFileOperationProgressSink = Watch {
-                hold: RefCell::new(hold),
-                kept: kept.clone(),
-            }
-            .into();
-            operation.DeleteItem(&item, &watch)?;
-            operation.PerformOperations()?;
-            operation.GetAnyOperationsAborted()?.as_bool()
-        };
-        eprintln!("M193 aborted {aborted} kept {kept:?}");
+        unsafe { recycle(&name, Watch(kept.clone()).into()) }.map_err(|error| {
+            io::Error::other(if error.code() == E_ABORT {
+                "no Recycle Bin of its drive can keep it".to_owned()
+            } else {
+                format!("the shell answered {:#010x}", error.code().0)
+            })
+        })?;
         let item: PathBuf = kept
             .take()
-            .ok_or_else(|| io::Error::other("the Recycle Bin did not take it"))?;
+            .ok_or_else(|| io::Error::other("the shell did not say where it is kept"))?;
         // `$RNAME` is the item and `$INAME` its note.
         let note = item
             .file_name()
@@ -486,12 +473,7 @@ mod tests {
         fs::write(&checked, "checked").unwrap();
         fs::write(&place, "swapped in").unwrap();
         assert_eq!(
-            hand_over(
-                &place,
-                sys::hold(&place).unwrap(),
-                identity::file_id(&checked).unwrap()
-            )
-            .unwrap(),
+            hand_over(&place, &Item::at(&checked).unwrap()).unwrap(),
             Trashed::Replaced
         );
         assert_eq!(fs::read_to_string(&place).unwrap(), "swapped in");
@@ -664,61 +646,13 @@ mod m193 {
                 identity::file_id_of(&held)
             );
         }
-        // Each way of holding the item, with the parent held or not.
-        for parent_held in [false, true] {
-            for (mode, way) in [
-                (2u8, "no hold"),
-                (0, "let go as the shell takes it"),
-                (1, "held through"),
-            ] {
-                for folder in [false, true] {
-                    let name = format!("m193{way}{parent_held}{folder}").replace(' ', "");
-                    let item = project.join("in").join(&name);
-                    fs::create_dir_all(project.join("in")).unwrap();
-                    if folder {
-                        fs::create_dir(&item).unwrap();
-                        fs::write(item.join("x"), "x").unwrap();
-                    } else {
-                        fs::write(&item, "held").unwrap();
-                    }
-                    let held = {
-                        use std::os::windows::fs::OpenOptionsExt;
-                        parent_held.then(|| {
-                            fs::OpenOptions::new()
-                                .read(true)
-                                .share_mode(1 | 2)
-                                .custom_flags(0x0200_0000)
-                                .open(project.join("in"))
-                                .unwrap()
-                        })
-                    };
-                    let parent = crate::fs::open_dir(&project.join("in")).unwrap();
-                    let checked = identity::entry_id(&parent, OsStr::new(&name)).unwrap();
-                    let hold = sys::hold(&item).unwrap();
-                    println!(
-                        "M193 {what} another's rename of a held item: {:?}",
-                        fs::rename(&item, project.join("elsewhere")).map_err(|e| e.to_string())
-                    );
-                    drop(hold);
-                    sys::HOLD.store(mode, std::sync::atomic::Ordering::Relaxed);
-                    println!(
-                        "M193 {what} WAY {way}, parent held {parent_held}, folder {folder}: {:?}, left {}",
-                        trash(&parent, OsStr::new(&name), checked).map_err(|e| e.to_string()),
-                        item.exists()
-                    );
-                    sys::HOLD.store(0, std::sync::atomic::Ordering::Relaxed);
-                    drop(held);
-                }
-            }
-        }
         // A swapped item.
         fs::write(project.join("m193swap.txt"), "swapped in").unwrap();
         fs::write(project.join("m193was.txt"), "checked").unwrap();
-        let checked = identity::entry_id(&dir, OsStr::new("m193was.txt")).unwrap();
         let swap = project.join("m193swap.txt");
         println!(
             "M193 {what} swapped {:?}, there again {:?}",
-            hand_over(&swap, sys::hold(&swap).unwrap(), checked)
+            hand_over(&swap, &Item::at(&project.join("m193was.txt")).unwrap())
                 .map_err(|e| (e.kind(), e.to_string())),
             fs::read_to_string(project.join("m193swap.txt"))
         );

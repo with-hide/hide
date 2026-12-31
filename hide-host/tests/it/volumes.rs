@@ -79,10 +79,11 @@ fn inode_of(root: &Root, folder: &str, name: &str) -> u64 {
 }
 
 /// Restore, as the Recycle Bin's own menu does it, of the one item with this
-/// name.
+/// name. The shell may finish it after the call, so its caller stays until
+/// the bin holds the item no more.
 fn restore(name: &str) {
     powershell(&format!(
-        "$bin = (New-Object -ComObject Shell.Application).NameSpace(10); $found = @($bin.Items() | Where-Object {{ $_.Name -like '{name}*' }}); if ($found.Count -ne 1) {{ throw \"$($found.Count) items named {name}\" }}; $found[0].InvokeVerb('undelete')"
+        "function Held {{ @((New-Object -ComObject Shell.Application).NameSpace(10).Items() | Where-Object {{ $_.Name -eq '{name}' }}) }}; $found = Held; if ($found.Count -ne 1) {{ throw \"$($found.Count) items named {name}\" }}; $found[0].InvokeVerb('undelete'); for ($i = 0; (Held).Count -and $i -lt 100; $i++) {{ Start-Sleep -Milliseconds 100 }}"
     ));
 }
 
