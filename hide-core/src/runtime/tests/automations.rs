@@ -17,6 +17,8 @@ use crate::coordination::{AgentRecord, Mutation};
 use crate::delivery::Actor;
 use crate::engine::fake::FakeEngine;
 use crate::runtime::automations::{AUTOMATION_ROLE, Start};
+use crate::sidebar::SessionAgentPayload;
+use hide_node_link::panes::HookTurn;
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 
@@ -846,6 +848,57 @@ impl Harness {
         runtime.snapshot.navigator.agents.push(row);
     }
 
+    /// The agent in `pane` as the core reads it from what it reported: its
+    /// hook's turn, what `payload` adds to it, and what `row` lays beside
+    /// it before the row's place is decided.
+    fn report(
+        &self,
+        pane: &str,
+        turn: HookTurn,
+        payload: impl FnOnce(&mut SessionAgentPayload),
+        row: impl FnOnce(&mut SidebarAgentSnapshot),
+    ) {
+        let mut session: SessionSnapshotPayload = serde_json::from_value(json!({"agents": [{
+            "pane_id": pane, "agent": "claude", "agent_status": "idle", "state_change_seq": 1,
+        }]}))
+        .unwrap();
+        session.agents[0].hook = Some(turn).into();
+        payload(&mut session.agents[0]);
+        let mut rows = crate::sidebar::project_agents(session).agents;
+        rows[0].hide_ai = Some(crate::model::HideAiSnapshot {
+            task: None,
+            home: Some(crate::coordination::TaskHome::Automations),
+            workspace_id: None,
+            turn: None,
+            once: false,
+        });
+        row(&mut rows[0]);
+        crate::agent_state::apply_lineage(&mut rows, &[], &[]);
+        self.show(pane, |shown| {
+            let (session, id) = (shown.lineage_session.clone(), shown.session_id.clone());
+            *shown = rows.remove(0);
+            (shown.lineage_session, shown.session_id) = (session, id);
+        });
+    }
+
+    /// Brings the automation's next time a moment from now.
+    fn next_time_in_a_moment(&self, id: &str) {
+        let due = self.clock.max(unix_milliseconds()) + 500;
+        self.runtime
+            .lock()
+            .unwrap()
+            .test_automation_mut(id)
+            .next_due_unix_ms = Some(due);
+    }
+
+    /// The answer run `number` keeps.
+    fn kept_answer(&self, id: &str, number: u64) -> Option<String> {
+        let book = self.runtime.lock().unwrap().automation_book();
+        let automation = book.iter().find(|automation| automation.id == id)?;
+        let run = automation.runs().find(|run| run.number == number)?;
+        run.answer.clone()
+    }
+
     /// Whether the operator's resolution of the row in `pane` is held or on
     /// its way to the saved state.
     fn resolved(&self, pane: &str) -> bool {
@@ -934,6 +987,33 @@ fn answered(row: &mut SidebarAgentSnapshot) {
     row.set_activity("stopped");
     row.completed = true;
     row.group = "done".into();
+}
+
+/// The agent's last message, `text`, after the request at `offset`.
+fn says(offset: u64, text: &str) -> impl FnOnce(&mut SidebarAgentSnapshot) + use<> {
+    let answer = crate::request_view::TurnAnswerSnapshot {
+        offset,
+        end: None,
+        line: None,
+        head: Some(text.to_owned()),
+        whole: false,
+        at_unix_ms: 1,
+    };
+    move |row| {
+        row.request = Some(crate::request_view::AgentRequestSnapshot {
+            verb: crate::agent_state::RequestVerb::Idle,
+            verb_since_unix_ms: 0,
+            line: None,
+            end: None,
+            request: None,
+            request_summary: None,
+            recent_turns: Vec::new(),
+            later_by: None,
+            pull_requests: Vec::new(),
+            answer: Some(answer),
+            letters: None,
+        });
+    }
 }
 
 /// This machine's node, answering that the programs in `missing` are not
@@ -1215,50 +1295,215 @@ fn a_run_goes_from_its_start_to_its_answer_and_its_terminal_closes_once_nothing_
     assert_eq!(harness.records(&id)[0].get("pane_id"), None);
 }
 
-/// with-hide/hide#3854: a finished turn whose letter still waits for its
-/// recipient to take it in is the run's answer, so the run ends and the
-/// times after it are not skipped as `previous_running`; a turn that waits
-/// on the reply without an answer is still going. The terminal waits for
-/// the reply, then closes.
+/// A finished turn ends the run whatever Hide AI reads in its end, a
+/// question or a block, and whether or not the operator read it, so the next
+/// time runs. The question stands in Needs You with its terminal open past
+/// that next run; one the operator read keeps its terminal until it.
 #[test]
-fn a_finished_turn_waiting_for_a_letters_reply_ends_the_run_and_its_terminal_waits() {
+fn a_finished_turn_ends_the_run_whatever_hide_ai_reads_in_it_and_the_next_time_runs() {
+    for (end, read) in [("question", false), ("question", true), ("blocked", true)] {
+        let case = format!("{end}, read: {read}");
+        let state = tempfile::tempdir().unwrap();
+        let mut harness = Harness::new(&state);
+        let id = harness.run_now();
+        let pane = pane_of(&intent(&id, 1, 1));
+        harness.tick(1);
+        harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
+        harness.tick(1);
+        assert_eq!(harness.run(&id).0, "running", "{case}");
+
+        harness.report(
+            &pane,
+            HookTurn::Done,
+            |agent| {
+                agent.label = serde_json::from_value(json!({end: true})).unwrap();
+            },
+            |row| {
+                row.unread = !read;
+                says(7, "The list is sorted. Merge it?")(row);
+            },
+        );
+        harness.tick(1);
+        assert_eq!(
+            harness.run(&id),
+            (json!("succeeded"), json!(1), Value::Null),
+            "{case}"
+        );
+        assert_eq!(
+            harness.kept_answer(&id, 1).as_deref(),
+            Some("The list is sorted. Merge it?"),
+            "{case}"
+        );
+        harness.tick(1);
+        assert!(harness.open().contains(&pane), "{case}: it can be answered");
+
+        harness.next_time_in_a_moment(&id);
+        harness.tick(1);
+        assert_eq!(
+            harness.asked(),
+            [intent(&id, 1, 1), intent(&id, 2, 1)],
+            "{case}"
+        );
+        assert_eq!(harness.records(&id).len(), 2, "{case}: nothing is skipped");
+        harness.tick(1);
+        assert_eq!(harness.open().contains(&pane), !read, "{case}");
+    }
+}
+
+/// A question or an approval the agent itself put up is inside its turn: it
+/// holds the run, and the time after it, until the operator answers.
+#[test]
+fn a_question_the_agent_put_up_holds_the_run_until_it_is_answered() {
     let state = tempfile::tempdir().unwrap();
     let mut harness = Harness::new(&state);
     let id = harness.run_now();
     let pane = pane_of(&intent(&id, 1, 1));
-    let awaiting = |row: &mut SidebarAgentSnapshot| {
-        row.wait = Some(crate::model::AgentWait::Reply);
-        row.group = "working".into();
-    };
-
     harness.tick(1);
-    harness.show(&pane, working);
+    harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
     harness.tick(1);
-    harness.show(&pane, |row| {
-        stopped(row);
-        awaiting(row);
-    });
+    harness.report(&pane, HookTurn::Waiting, |_| {}, |row| row.unread = false);
+    harness.next_time_in_a_moment(&id);
     harness.tick(1);
-    assert_eq!(harness.run(&id).0, "running", "no answer yet");
-
-    harness.show(&pane, |row| {
-        answered(row);
-        awaiting(row);
-    });
-    harness.tick(1);
+    let records = harness.records(&id);
     assert_eq!(
-        harness.run(&id),
-        (json!("succeeded"), json!(1), Value::Null)
-    );
-    harness.tick(1);
-    assert!(
-        harness.open().contains(&pane),
-        "the reply holds the terminal"
+        (&records[0]["reason"]["kind"], &records[1]["state"]),
+        (&json!("previous_running"), &json!("running"))
     );
 
-    harness.show(&pane, answered);
+    harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
     harness.tick(1);
+    harness.report(&pane, HookTurn::Done, |_| {}, |_| {});
+    harness.tick(1);
+    assert_eq!(harness.records(&id)[1]["state"], "succeeded");
+}
+
+/// with-hide/hide#3854: what a finished turn left running, a command, a
+/// subagent or a letter's reply, never holds the run. Its terminal waits for
+/// it, and what the agent says once it is done is the run's answer.
+#[test]
+fn work_a_finished_turn_left_holds_the_terminal_and_not_the_run() {
+    let background = |agent: &mut SessionAgentPayload| {
+        agent.hook = crate::agent_state::agent_turn::Hook::reported(Some(HookTurn::Done), false)
+            .background(1);
+    };
+    for left in ["a command", "a subagent", "a reply"] {
+        let state = tempfile::tempdir().unwrap();
+        let mut harness = Harness::new(&state);
+        let id = harness.run_now();
+        let pane = pane_of(&intent(&id, 1, 1));
+        harness.tick(1);
+        harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
+        harness.tick(1);
+        match left {
+            "a command" => {
+                harness.report(&pane, HookTurn::Done, background, says(7, "Tests started."));
+            }
+            "a subagent" => harness.report(
+                &pane,
+                HookTurn::Done,
+                |_| {},
+                |row| {
+                    row.subagents = 1;
+                    says(7, "Tests started.")(row);
+                },
+            ),
+            _ => harness.show(&pane, |row| {
+                answered(row);
+                row.turn.phase = crate::model::TurnPhase::Waiting;
+                row.wait = Some(crate::model::AgentWait::Reply);
+                says(7, "Tests started.")(row);
+            }),
+        }
+        harness.tick(1);
+        assert_eq!(
+            harness.run(&id),
+            (json!("succeeded"), json!(1), Value::Null),
+            "{left}"
+        );
+        harness.tick(1);
+        assert!(harness.open().contains(&pane), "{left}");
+        assert_eq!(
+            harness.kept_answer(&id, 1).as_deref(),
+            Some("Tests started."),
+            "{left}"
+        );
+
+        harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
+        harness.tick(1);
+        assert!(harness.open().contains(&pane), "{left}: at work again");
+        harness.report(&pane, HookTurn::Done, |_| {}, says(7, "All tests passed."));
+        harness.tick(1);
+        assert_eq!(
+            harness.kept_answer(&id, 1).as_deref(),
+            Some("All tests passed."),
+            "{left}"
+        );
+        harness.tick(1);
+        assert_eq!(harness.closed(), [pane], "{left}");
+    }
+}
+
+/// A server a run left up has no end of its own: the next run takes its
+/// place, and what the agent answers the operator in that terminal is not
+/// the run's answer.
+#[test]
+fn a_server_a_run_left_up_closes_with_the_next_run() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    let pane = pane_of(&intent(&id, 1, 1));
+    harness.tick(1);
+    harness.report(&pane, HookTurn::Working, |_| {}, |_| {});
+    harness.tick(1);
+    for (offset, text) in [(7, "The page is up."), (9, "It listens on 3000.")] {
+        harness.report(
+            &pane,
+            HookTurn::Done,
+            |agent| {
+                agent.hook =
+                    crate::agent_state::agent_turn::Hook::reported(Some(HookTurn::Done), false)
+                        .background(1);
+            },
+            says(offset, text),
+        );
+        harness.tick(1);
+        harness.tick(1);
+    }
+    assert!(harness.open().contains(&pane));
+    assert_eq!(
+        harness.kept_answer(&id, 1).as_deref(),
+        Some("The page is up.")
+    );
+
+    harness.next_time_in_a_moment(&id);
+    harness.tick(1);
+    harness.tick(1);
+    assert_eq!(harness.asked(), [intent(&id, 1, 1), intent(&id, 2, 1)]);
     assert_eq!(harness.closed(), [pane]);
+}
+
+/// A run an earlier build left going on a finished turn, its end read as a
+/// block and that read, ends by itself once this build starts.
+#[test]
+fn a_run_left_going_on_a_finished_turn_ends_after_a_restart() {
+    let state = tempfile::tempdir().unwrap();
+    let machine: Arc<Mutex<Machine>> = Arc::default();
+    let mut before = Harness::on(&state, Arc::clone(&machine));
+    let id = before.run_now();
+    let pane = pane_of(&intent(&id, 1, 1));
+    before.tick(1);
+    assert_eq!(before.run(&id).0, "running");
+    before.stop();
+
+    let mut after = Harness::on(&state, machine);
+    after.report(
+        &pane,
+        HookTurn::Done,
+        |agent| agent.label = serde_json::from_value(json!({"blocked": true})).unwrap(),
+        |row| row.unread = false,
+    );
+    after.tick(1);
+    assert_eq!(after.run(&id), (json!("succeeded"), json!(1), Value::Null));
 }
 
 /// mission-123 phone-looks: the cleanup of a finished run closes its pane
