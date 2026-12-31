@@ -408,3 +408,61 @@ mod real_shell_tests {
         resume_line_runs_in("HIDE_TEST_FISH_BIN");
     }
 }
+
+/// The lines run by Windows PowerShell 5.1, every Windows pane's shell, in a
+/// folder it could read as a pattern or as syntax, with the program under
+/// that name too: a line it reads otherwise starts nothing there
+/// (`Start-Process` took the shell's folder for a wildcard pattern, so no
+/// agent started in `[2026] shop`).
+#[cfg(all(test, windows))]
+mod windows_powershell_tests {
+    use super::*;
+    use crate::engine::contract::NAME_A_SHELL_READS;
+
+    /// What `line` writes to the shell, once it ran in `folder`.
+    fn run_in(folder: &std::path::Path, line: &str) -> String {
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", line])
+            .current_dir(folder)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            output.stderr.is_empty(),
+            "PowerShell refused {line}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    #[test]
+    fn a_start_and_a_resume_run_in_a_folder_whose_name_powershell_reads_as_more() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(NAME_A_SHELL_READS);
+        std::fs::create_dir(&folder).unwrap();
+        let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let program = folder.join("agent.exe");
+        std::fs::copy(system.join("System32").join("cmd.exe"), &program).unwrap();
+        // The program makes a folder where it runs, then ends as told.
+        let argv = |made: &str, code: u8| {
+            vec![
+                program.to_str().unwrap().to_owned(),
+                "/d".to_owned(),
+                "/c".to_owned(),
+                format!("md {made} & exit {code}"),
+            ]
+        };
+
+        let start = command(&argv("started", 0), Syntax::PowerShell).unwrap();
+        run_in(&folder, &start);
+        assert!(folder.join("started").is_dir(), "{start}");
+
+        let resume = resume_command(&argv("resumed", 3), "Codex", Syntax::PowerShell).unwrap();
+        let said = run_in(&folder, &resume);
+        assert!(folder.join("resumed").is_dir(), "{resume}");
+        assert!(
+            said.contains("Codex ended with a failure after its resume"),
+            "the program's own code reaches the line: {said:?}"
+        );
+    }
+}

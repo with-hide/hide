@@ -24,3 +24,5 @@ mod time;
 mod user_agents;
 mod watch;
 mod widen;
+#[cfg(windows)]
+mod windows_programs;

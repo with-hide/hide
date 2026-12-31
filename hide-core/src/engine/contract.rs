@@ -1320,6 +1320,12 @@ fn an_own_engine_pane_names_itself_and_proves_its_recorded_shell() {
     built.stop();
 }
 
+/// A folder name of characters Windows allows and PowerShell, a wildcard or
+/// `cmd.exe` reads as something else.
+#[cfg(windows)]
+pub(crate) const NAME_A_SHELL_READS: &str =
+    "[2026] a`b``c (d) & 100% %PATH% it's \u{2019} ; , ^ $HOME # ! + = @ ~ {x} 한글 \u{1f642}";
+
 /// A first input launched as a start's argument reaches the program npm's
 /// Windows launcher runs exactly as the start decision gave it
 /// (with-hide/hide-private#573): each start types its line into a real
@@ -1328,7 +1334,9 @@ fn an_own_engine_pane_names_itself_and_proves_its_recorded_shell() {
 /// differs. One input holds what `cmd.exe` would read (`%`, `%PATH%`, `&`,
 /// `^`, `"`), backslashes before a quote and a line break; the other is
 /// 16 KiB starting with `-`, the agent journey's `start` cell. The stand-in
-/// Codex is a script under npm's own launcher, run by the runner's Node.
+/// Codex is a script under npm's own launcher, run by the runner's Node. The
+/// pane's folder and the install have a name PowerShell would read as a
+/// pattern or as syntax ([`NAME_A_SHELL_READS`]).
 #[cfg(windows)]
 #[test]
 #[ignore = "needs the built pane holder: HIDE_TEST_HOLDER_BIN"]
@@ -1358,13 +1366,19 @@ fn launched_input_reaches_npms_program(shell: &str) {
         hide_agent_adapter::definition::Catalog::read(Vec::new()),
     ));
 
-    // A local npm install of Codex whose script writes the words it was
-    // given to the file its pane names, and leaves a program of its own
-    // running after it, as Hermes leaves its account's gateway.
-    let install = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join(NAME_A_SHELL_READS);
+    std::fs::create_dir(&folder).unwrap();
+    let cwd = hide_platform::path::to_wire(&folder).unwrap();
+
+    // A local npm install of Codex whose script writes the folder it runs in
+    // and the words it was given to the file its pane names, and leaves a
+    // program of its own running after it, as Hermes leaves its account's
+    // gateway.
+    let install = folder.as_path();
     let form = npm_install(
-        install.path(),
-        "require('fs').writeFileSync(process.env.HIDE_TEST_ARGV, JSON.stringify(process.argv.slice(2)));\n\
+        install,
+        "require('fs').writeFileSync(process.env.HIDE_TEST_ARGV, JSON.stringify([process.cwd(), ...process.argv.slice(2)]));\n\
          require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 90000)'], {detached: true, stdio: 'ignore'}).unref();",
     );
 
@@ -1375,13 +1389,13 @@ fn launched_input_reaches_npms_program(shell: &str) {
         .collect();
     let korean = "한글 첫 지시입니다\n둘째 줄";
     for (index, input) in [short, long.as_str(), korean].into_iter().enumerate() {
-        let written = install.path().join(format!("argv-{index}.json"));
+        let written = install.join(format!("argv-{index}.json"));
         let env = BTreeMap::from([(
             "HIDE_TEST_ARGV".to_owned(),
             written.to_str().unwrap().to_owned(),
         )]);
         let (_, _, pane) = engine
-            .create_workspace(WAIT, &built.folder, &format!("launch-{index}"), false, env)
+            .create_workspace(WAIT, &cwd, &format!("launch-{index}"), false, env)
             .expect("a workspace is made");
         prompted(engine, &pane);
         until("the shell alone holds its terminal", || {
@@ -1415,7 +1429,12 @@ fn launched_input_reaches_npms_program(shell: &str) {
         until_within("the program records its arguments", START_WITHIN, || {
             given().is_some()
         });
-        let given = given().unwrap();
+        let mut given = given().unwrap();
+        assert_eq!(
+            std::path::Path::new(&given.remove(0)),
+            folder,
+            "{shell} started the program in another folder than its own"
+        );
         assert_eq!(given, words, "{shell} changed a word on its way");
         assert_eq!(
             given.last().map(String::as_str),
