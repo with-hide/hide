@@ -215,6 +215,31 @@ fn serve_runs_the_daemon_beside_the_cli_and_ends_with_it() {
     assert!(ended.success(), "hide serve ended with {ended}");
 }
 
+/// A state folder named from the folder the command is typed in, as
+/// `HIDE_STATE_DIR=state hide connect` does: the daemon, which works in its
+/// state folder and not in that one, keeps its state where the command looks
+/// for it.
+#[test]
+fn connect_finds_the_daemon_of_a_state_folder_named_from_where_it_is_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    let _stop = StopOnDrop {
+        home: &home,
+        state: &state,
+    };
+    let (ok, connected) = json(
+        isolated(&home, Path::new("state"))
+            .current_dir(dir.path())
+            .arg("connect"),
+    );
+    assert!(ok, "hide connect failed: {connected}");
+    assert!(!state.join("state").exists(), "a state folder in its own");
+    let (_, running) = json(isolated(&home, &state).args(["status", "--json"]));
+    assert_eq!(running["pid"], connected["pid"], "{running}");
+}
+
 /// Runs `hide` to the end and returns its exit status and what it printed on
 /// each stream.
 fn finished(command: &mut Command) -> (Option<i32>, String, String) {
