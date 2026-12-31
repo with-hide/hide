@@ -230,9 +230,13 @@ describe("the hide CLI's answers", () => {
     expect(parseConnect(result('{"ok":false,"reason":"state_refused","detail":"x"}', { code: 2 }))).toMatchObject({ reason: "start_failed" });
   });
 
-  it("carries the commands that give back the folders a Hide run as administrator made", () => {
-    const command = 'takeown /F "C:\\Users\\me\\.hide" /R';
-    expect(parseConnect(result(JSON.stringify({ ok: false, reason: "made_as_administrator", detail: "d", command }), { code: 2 }))).toEqual({ kind: "failed", reason: "made_as_administrator", detail: "d", file: command });
+  it("carries the commands to run for a Hide run as administrator that made the folders or still runs", () => {
+    for (const [reason, command] of [
+      ["made_as_administrator", 'takeown /F "C:\\Users\\me\\.hide" /R'],
+      ["running_as_administrator", "hide stop"],
+    ]) {
+      expect(parseConnect(result(JSON.stringify({ ok: false, reason, detail: "d", command }), { code: 2 }))).toEqual({ kind: "failed", reason, detail: "d", file: command });
+    }
     expect(parseConnect(result('{"ok":false,"reason":"made_as_administrator","detail":"d"}', { code: 2 }))).toMatchObject({ reason: "start_failed" });
   });
 

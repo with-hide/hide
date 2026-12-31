@@ -758,19 +758,23 @@ fn what_an_elevated_process_makes_private_is_the_accounts_own_when_it_is_not_ele
     let lock = state.join("connect.lock");
     let kept = state.join("hided.json");
     let acting = ActingOwner::act(Owner::Administrators);
+    let elevated = private::runs_as_administrator();
     let made = private::own_dir(&state);
     let locked = private::open_own_file(&lock, true).map(drop);
     let written = atomic::write_file(&kept, b"{}", Access::Private);
     drop(acting);
+    assert!(elevated.unwrap());
     assert_eq!(made.unwrap(), private::OwnDir::Made);
     locked.unwrap();
     written.unwrap();
 
     let acting = ActingUnelevated::act();
+    let elevated = private::runs_as_administrator();
     let again = private::own_dir(&state);
     let locked = private::open_own_file(&lock, true).map(drop);
     let read = private::open_own_file(&kept, false).map(drop);
     drop(acting);
+    assert!(!elevated.unwrap());
     assert_eq!(again.unwrap(), private::OwnDir::Private);
     locked.unwrap();
     read.unwrap();

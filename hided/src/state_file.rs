@@ -21,9 +21,20 @@ pub struct DaemonState {
     /// build has none, and its pid is judged by liveness alone.
     #[serde(default)]
     pub pid_started: Option<u64>,
+    /// Whether the daemon runs as administrator (Windows), as it says of
+    /// itself: a process that does not may be refused even its start.
+    #[serde(default)]
+    pub administrator: bool,
 }
 
 impl DaemonState {
+    /// Whether the state is of a daemon that runs as administrator while
+    /// this process does not (Windows): this one neither opens, replaces nor
+    /// ends that one.
+    pub fn is_an_administrators(&self) -> bool {
+        self.administrator && private::runs_as_administrator().is_ok_and(|ours| !ours)
+    }
+
     /// Whether the pid is still the daemon that recorded it, by the start
     /// the kernel reports for that pid now. A state that recorded no start
     /// proves nothing: the instance lock, which a live daemon holds, is the
@@ -257,6 +268,7 @@ mod tests {
                 token: "aa".into(),
                 started_at: "now".into(),
                 pid_started: None,
+                administrator: false,
             },
         )
         .unwrap();

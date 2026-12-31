@@ -667,6 +667,14 @@ pub fn made_as_administrator(path: &Path) -> io::Result<bool> {
     sys::made_as_administrator(path)
 }
 
+/// Whether this process runs as administrator (Windows): its token may give
+/// what it makes to the Administrators group, which a token not elevated
+/// holds for denying alone. Never so on Unix, where root is an account of
+/// its own.
+pub fn runs_as_administrator() -> io::Result<bool> {
+    sys::runs_as_administrator()
+}
+
 /// What gives the account a folder [`made_as_administrator`] answers for,
 /// with all in it but what a link in it leads to: one line for a terminal
 /// opened as administrator, read alike by PowerShell and cmd.
@@ -815,6 +823,10 @@ mod sys {
     }
 
     pub(super) fn handle_made_as_administrator(_: &impl Handle) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    pub(super) fn runs_as_administrator() -> io::Result<bool> {
         Ok(false)
     }
 
@@ -1632,6 +1644,14 @@ mod sys {
 
     pub(super) fn handle_made_as_administrator(handle: &impl Handle) -> io::Result<bool> {
         administrators_alone(&security_of_handle(handle)?)
+    }
+
+    pub(super) fn runs_as_administrator() -> io::Result<bool> {
+        let administrators = Sid::well_known(WinBuiltinAdministratorsSid)?;
+        Ok(account()?
+            .owner_groups
+            .iter()
+            .any(|group| administrators.same_as(group.as_psid())))
     }
 
     /// Whether the Administrators group owns it and this process, whose token

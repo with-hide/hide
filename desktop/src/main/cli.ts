@@ -196,7 +196,7 @@ export function rememberedCliValue(file: string): unknown {
   return { schema: REMEMBERED_SCHEMA, path: file };
 }
 
-export type FailureReason = "cli_missing" | "start_failed" | "no_response" | "other_build" | "state_refused" | "made_as_administrator" | "core_newer" | "update_failed";
+export type FailureReason = "cli_missing" | "start_failed" | "no_response" | "other_build" | "state_refused" | "made_as_administrator" | "running_as_administrator" | "core_newer" | "update_failed";
 
 /**
  * The core's machine and the two builds, as `hide connect` and a node's `/health` name them: for a core newer
@@ -224,7 +224,7 @@ export function healthFailure(health: unknown): { reason: "core_newer" | "update
 
 export type Attached = { url: string; origin: string; port: number; pid: number };
 
-/** `file` is the line the screen draws under the reason: the file a refused start names, or the commands that give Hide's folders back (`made_as_administrator`). */
+/** `file` is the line the screen draws under the reason: the file a refused start names, or the commands to run as administrator (`made_as_administrator`, `running_as_administrator`). */
 export type ConnectAnswer =
   | ({ kind: "attached" } & Attached)
   | { kind: "failed"; reason: Exclude<FailureReason, "cli_missing">; detail: string; file?: string; builds?: CoreBuilds };
@@ -305,9 +305,9 @@ export function parseConnect(result: ChildResult): ConnectAnswer {
   if (value?.ok === false && value.reason === "state_refused" && typeof value.file === "string") {
     return { kind: "failed", reason: "state_refused", detail: typeof value.detail === "string" ? value.detail : "", file: value.file };
   }
-  // A Hide that ran as administrator made the state folder (Windows): the screen says what to run to have it back.
-  if (value?.ok === false && value.reason === "made_as_administrator" && typeof value.command === "string") {
-    return { kind: "failed", reason: "made_as_administrator", detail: typeof value.detail === "string" ? value.detail : "", file: value.command };
+  // A Hide run as administrator made the state folder, or still runs (Windows): the screen says what to run.
+  if (value?.ok === false && (value.reason === "made_as_administrator" || value.reason === "running_as_administrator") && typeof value.command === "string") {
+    return { kind: "failed", reason: value.reason, detail: typeof value.detail === "string" ? value.detail : "", file: value.command };
   }
   // The core runs a newer build than this app, or this connection's update of it failed: the screen names its
   // machine and both builds.

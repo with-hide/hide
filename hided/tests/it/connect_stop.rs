@@ -403,18 +403,24 @@ fn connect_closes_a_state_folder_an_earlier_build_left_open() {
     assert!(hide_platform::fs::private::is_private(&state).unwrap());
 }
 
-/// Runs `hide connect` as a person starts Hide who does not run it as
-/// administrator, which the Windows runner's account does: `runas` gives the
-/// program the token of an ordinary user, and a console of its own, so the
-/// answer goes through a file.
+/// Runs `hide <word>` as a person does who does not run it as administrator,
+/// which the Windows runner's account does: `runas` gives the program the
+/// token of an ordinary user, and a console of its own, so what it printed,
+/// its output and then its errors, goes through files.
 #[cfg(windows)]
-fn connect_as_an_ordinary_user(home: &Path, state: &Path, folder: &Path) -> (bool, Value) {
-    let (script, answer, done) = (
-        folder.join("connect.cmd"),
-        folder.join("answer.json"),
+fn as_an_ordinary_user(
+    home: &Path,
+    state: &Path,
+    folder: &Path,
+    word: &str,
+) -> (bool, [String; 2]) {
+    let (script, output, errors, done) = (
+        folder.join("ordinary.cmd"),
+        folder.join("output"),
+        folder.join("errors"),
         folder.join("exit"),
     );
-    for old in [&answer, &done] {
+    for old in [&output, &errors, &done] {
         let _ = std::fs::remove_file(old);
     }
     let hide = isolated(home, state);
@@ -425,9 +431,10 @@ fn connect_as_an_ordinary_user(home: &Path, state: &Path, folder: &Path) -> (boo
     }
     // The exit code is renamed into its place once it is written whole.
     lines += &format!(
-        "\"{}\" connect > \"{}\" 2> nul\r\n> \"{done}.part\" echo %ERRORLEVEL%\r\nmove /y \"{done}.part\" \"{done}\" > nul\r\n",
+        "\"{}\" {word} > \"{}\" 2> \"{}\"\r\n> \"{done}.part\" echo %ERRORLEVEL%\r\nmove /y \"{done}.part\" \"{done}\" > nul\r\n",
         hide.get_program().to_string_lossy(),
-        answer.display(),
+        output.display(),
+        errors.display(),
         done = done.display(),
     );
     std::fs::write(&script, lines).unwrap();
@@ -445,26 +452,148 @@ fn connect_as_an_ordinary_user(home: &Path, state: &Path, folder: &Path) -> (boo
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "hide connect did not end as an ordinary user"
+            "hide {word} did not end as an ordinary user"
         );
         std::thread::sleep(Duration::from_millis(50)); // wait-ok: the next look at whether the command runas started has ended
     };
-    let said = std::fs::read_to_string(&answer).unwrap();
-    let line = said.lines().next_back().unwrap_or_default();
     (
         code.trim() == "0",
-        serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {said}")),
+        [output, errors].map(|file| std::fs::read_to_string(file).unwrap()),
     )
 }
 
-/// The first Hide of an account runs as administrator, which this test's own
-/// processes do on the Windows runner, and Hide is then opened as usual: while
-/// the first one's daemon still runs, as it does for ten minutes after its
-/// window closed, the start attaches to it, and once it ended the start has a
-/// daemon of its own on the same folder.
+/// The answer of [`as_an_ordinary_user`]'s `hide connect`.
+#[cfg(windows)]
+fn connect_as_an_ordinary_user(home: &Path, state: &Path, folder: &Path) -> (bool, Value) {
+    let (ok, [answer, errors]) = as_an_ordinary_user(home, state, folder, "connect");
+    let line = answer.lines().next_back().unwrap_or_default();
+    (
+        ok,
+        serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {answer}\n{errors}")),
+    )
+}
+
+/// Runs `work` with this process making things as one a person ran as
+/// administrator does, and so do the programs it starts: what it makes with
+/// no owner named is the Administrators group's, and what it makes with no
+/// access list named, its processes among them, is open to that group and the
+/// system alone. The Windows runner's own process is elevated and makes
+/// everything its account's.
+#[cfg(windows)]
+fn as_an_elevated_desktop_process<T>(work: impl FnOnce() -> T) -> T {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation,
+        SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL, TOKEN_OWNER, TOKEN_QUERY,
+        TokenDefaultDacl, TokenOwner,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let failed = || std::io::Error::last_os_error();
+    let set = |token: HANDLE, class: i32, value: *const c_void, size: usize| {
+        // SAFETY: `value` points at the structure `class` names, of `size`
+        // bytes, and what it points at outlives the call.
+        let done = unsafe { SetTokenInformation(token, class, value, size as u32) };
+        assert_ne!(done, 0, "{}", failed());
+    };
+    let read = |token: HANDLE, class: i32| {
+        let mut size = 0_u32;
+        // SAFETY: a size query with no buffer.
+        unsafe { GetTokenInformation(token, class, std::ptr::null_mut(), 0, &mut size) };
+        let mut buffer = vec![0_u64; (size as usize).div_ceil(8)];
+        // SAFETY: `buffer` holds at least `size` writable bytes.
+        let done = unsafe {
+            GetTokenInformation(token, class, buffer.as_mut_ptr().cast(), size, &mut size)
+        };
+        assert_ne!(done, 0, "{}", failed());
+        buffer
+    };
+
+    let mut token = std::ptr::null_mut();
+    // SAFETY: the current-process pseudo handle is always valid.
+    let opened = unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_DEFAULT | TOKEN_QUERY,
+            &mut token,
+        )
+    };
+    assert_ne!(opened, 0, "{}", failed());
+    let (owner, dacl) = (read(token, TokenOwner), read(token, TokenDefaultDacl));
+    let text: Vec<u16> = "O:BAD:(A;;GA;;;BA)(A;;GA;;;SY)\0".encode_utf16().collect();
+    let mut descriptor = std::ptr::null_mut();
+    let mut elevated = TOKEN_OWNER {
+        Owner: std::ptr::null_mut(),
+    };
+    let mut open = TOKEN_DEFAULT_DACL {
+        DefaultDacl: std::ptr::null_mut(),
+    };
+    let (mut present, mut defaulted) = (0, 0);
+    // SAFETY: `text` is NUL-terminated, `descriptor` receives a LocalAlloc
+    // buffer freed below, and the owner and the list lie inside it.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            text.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            std::ptr::null_mut(),
+        ) != 0
+            && GetSecurityDescriptorOwner(descriptor, &mut elevated.Owner, &mut defaulted) != 0
+            && GetSecurityDescriptorDacl(
+                descriptor,
+                &mut present,
+                &mut open.DefaultDacl,
+                &mut defaulted,
+            ) != 0
+    };
+    assert!(made, "{}", failed());
+    set(
+        token,
+        TokenOwner,
+        (&raw const elevated).cast(),
+        size_of_val(&elevated),
+    );
+    set(
+        token,
+        TokenDefaultDacl,
+        (&raw const open).cast(),
+        size_of_val(&open),
+    );
+    let done = work();
+    set(
+        token,
+        TokenOwner,
+        owner.as_ptr().cast(),
+        size_of::<TOKEN_OWNER>(),
+    );
+    set(
+        token,
+        TokenDefaultDacl,
+        dacl.as_ptr().cast(),
+        size_of::<TOKEN_DEFAULT_DACL>(),
+    );
+    // SAFETY: the buffer came from the conversion above, the handle is open
+    // and owned here, and neither is used after this.
+    unsafe {
+        LocalFree(descriptor);
+        CloseHandle(token);
+    }
+    done
+}
+
+/// An account's first Hide is run as administrator, and Hide is then opened
+/// as usual: while the first one's daemon still runs, as it does for ten
+/// minutes after its window closed, the start neither opens it nor starts a
+/// second and names the command that ends it, which an ordinary terminal is
+/// told to run elsewhere. Once it ended, the start has a daemon of its own on
+/// the folder the first one made.
 #[cfg(windows)]
 #[test]
-fn an_ordinary_start_opens_beside_an_administrators_daemon_and_after_it() {
+fn an_ordinary_start_leaves_an_administrators_daemon_alone_and_opens_after_it() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let state = home.join(".hide").join("state");
@@ -473,15 +602,27 @@ fn an_ordinary_start_opens_beside_an_administrators_daemon_and_after_it() {
         home: &home,
         state: &state,
     };
-    let (ok, first) = json(isolated(&home, &state).arg("connect"));
+    let (ok, first) =
+        as_an_elevated_desktop_process(|| json(isolated(&home, &state).arg("connect")));
     assert!(ok, "hide connect failed as administrator: {first}");
 
     let (ok, beside) = connect_as_an_ordinary_user(&home, &state, dir.path());
-    assert!(ok, "beside the administrator's daemon: {beside}");
-    assert_eq!(beside["pid"], first["pid"], "a second daemon: {beside}");
+    assert!(!ok, "beside the administrator's daemon: {beside}");
+    assert_eq!(beside["reason"], "running_as_administrator", "{beside}");
+    assert_eq!(beside["command"], "hide stop", "{beside}");
+    for (word, answers) in [("stop", false), ("status", true)] {
+        let (ok, said) = as_an_ordinary_user(&home, &state, dir.path(), word);
+        assert_eq!(ok, answers, "hide {word}: {said:?}");
+        assert!(
+            said.concat().contains("running as administrator"),
+            "hide {word}: {said:?}"
+        );
+    }
+    let (_, running) = json(isolated(&home, &state).args(["status", "--json"]));
+    assert_eq!(running["pid"], first["pid"], "{running}");
 
     let (stopped, _) = run(isolated(&home, &state).arg("stop"));
-    assert!(stopped, "hide stop failed");
+    assert!(stopped, "hide stop failed as administrator");
     let (ok, after) = connect_as_an_ordinary_user(&home, &state, dir.path());
     assert!(ok, "after the administrator's daemon: {after}");
     assert_ne!(after["pid"], first["pid"], "{after}");

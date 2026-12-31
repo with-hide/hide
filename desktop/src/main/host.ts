@@ -1792,6 +1792,7 @@ export class DesktopHost {
       other_build: t("native.status.otherBuild"),
       state_refused: t("native.status.stateRefused"),
       made_as_administrator: t("native.status.madeAsAdministrator"),
+      running_as_administrator: t("native.status.runningAsAdministrator"),
       core_newer_title: t("native.status.coreNewerTitle"),
       update_failed_title: t("native.status.updateFailedTitle"),
       // macOS draws its window buttons over the page's top, so the page keeps a drag strip there.

@@ -2569,6 +2569,10 @@ pub enum ConnectError {
     /// this one does not run as administrator (Windows): the host shows the
     /// commands, one a line, that give back the folders that one made.
     MadeAsAdministrator { commands: String, detail: String },
+    /// The daemon of this state folder runs as administrator and this
+    /// process does not (Windows): it neither opens that one nor starts a
+    /// second beside it, and the host shows the command that ends it.
+    RunningAsAdministrator { pid: u32 },
     /// The core runs a newer build than this app's (PRD core-host-node-move
     /// B11): the core is left as it is, and the host shows both builds and
     /// asks for this app to be updated.
@@ -2599,6 +2603,7 @@ impl ConnectError {
             ConnectError::OtherBuild(_) => "other_build",
             ConnectError::StateRefused { .. } => "state_refused",
             ConnectError::MadeAsAdministrator { .. } => "made_as_administrator",
+            ConnectError::RunningAsAdministrator { .. } => "running_as_administrator",
             ConnectError::CoreNewer(_) => "core_newer",
             ConnectError::UpdateFailed(_) => "update_failed",
         }
@@ -2612,6 +2617,10 @@ impl ConnectError {
             | ConnectError::StateRefused { detail, .. } => detail.clone(),
             ConnectError::MadeAsAdministrator { commands, detail } => format!(
                 "{detail}. Run this in a terminal opened as administrator, then open Hide again as usual:\n{commands}"
+            ),
+            ConnectError::RunningAsAdministrator { pid } => format!(
+                "{}, then open Hide again as usual",
+                administrators_daemon(*pid)
             ),
             ConnectError::CoreNewer(newer) => format!(
                 "the core on {} runs {}, newer than this app's {}",
@@ -2798,6 +2807,9 @@ fn find_or_start(env: &Env) -> Result<Healthy, ConnectError> {
                 "component": "hide", "kind": "app.not_noted", "message": message,
             })
         );
+    }
+    if let Some(state) = live_administrators_daemon(&env.state_dir) {
+        return Err(ConnectError::RunningAsAdministrator { pid: state.pid });
     }
     if let Some((state, health)) = healthy_daemon(env) {
         let running = health.get("build").and_then(serde_json::Value::as_str);
@@ -3333,6 +3345,12 @@ fn connect_json(env: &Env) -> Result<(), String> {
                         "detail": error.detail(),
                         "command": commands,
                     }),
+                    ConnectError::RunningAsAdministrator { .. } => serde_json::json!({
+                        "ok": false,
+                        "reason": error.reason(),
+                        "detail": error.detail(),
+                        "command": END_ADMINISTRATORS_DAEMON,
+                    }),
                     ConnectError::CoreNewer(builds) | ConnectError::UpdateFailed(builds) => {
                         serde_json::json!({
                             "ok": false,
@@ -3535,7 +3553,10 @@ fn import_herdr_lines(result: &serde_json::Value, yes: bool) -> Vec<String> {
 fn status(state_dir: &Path, idle_secs: u64) -> Result<(), String> {
     match healthy_daemon_in(state_dir) {
         Some((state, health)) => println!("{}", status_text(&state, &health, idle_secs)),
-        None => println!("Hide is not running"),
+        None => match live_administrators_daemon(state_dir) {
+            Some(state) => println!("{}", administrators_daemon(state.pid)),
+            None => println!("Hide is not running"),
+        },
     }
     Ok(())
 }
@@ -3728,6 +3749,29 @@ fn stop(home: &Path, state_dir: &Path, bots: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// What ends a daemon that runs as administrator, in a terminal opened as
+/// administrator.
+const END_ADMINISTRATORS_DAEMON: &str = "hide stop";
+
+/// What a `hide` that does not run as administrator says of a daemon that
+/// does, and how that one ends.
+fn administrators_daemon(pid: u32) -> String {
+    format!(
+        "Hide is still running as administrator (pid {pid}): run `{END_ADMINISTRATORS_DAEMON}` in a terminal opened as administrator, or wait for it to end by itself"
+    )
+}
+
+/// The daemon of `state_dir`, when it runs as administrator while this
+/// process does not and still answers as the one the state names. Windows
+/// may refuse this process that daemon's start, so its `/health` tells it
+/// from one that ended without clearing its state.
+fn live_administrators_daemon(state_dir: &Path) -> Option<DaemonState> {
+    state_file::read_state(state_dir)
+        .ok()
+        .flatten()
+        .filter(|state| state.is_an_administrators() && health_of(state, HEALTH_REQUEST).is_ok())
+}
+
 /// Whether `state`'s pid is still the daemon that recorded it. A pid another
 /// process has reused (another account's, or a later daemon's) is not: it
 /// reads as gone and is never signalled. A state with no recorded start comes
@@ -3743,10 +3787,14 @@ fn still_the_daemon(state: &DaemonState) -> bool {
 
 /// Ends the daemon `state` names: asks it to stop and gives its graceful stop,
 /// which ends its AI requests and provider processes and writes what its core
-/// has not saved yet, five seconds, then ends it. An error only when it is
-/// still alive after that.
+/// has not saved yet, five seconds, then ends it. An error when it is still
+/// alive after that, and at once for one that runs as administrator while
+/// this process does not.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 pub(crate) fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
+    if let Some(running) = live_administrators_daemon(state_dir) {
+        return Err(administrators_daemon(running.pid));
+    }
     // A pid that is gone, or is another process now, has nothing to stop:
     // only the state is cleared.
     if !still_the_daemon(state) {
@@ -4073,7 +4121,8 @@ pub(crate) fn healthy_daemon_in(state_dir: &Path) -> Option<(DaemonState, serde_
 }
 
 /// The daemon `state_dir` names and its `/health`, asked within `timeout`,
-/// or what stands in the way: no state yet, a pid that is not that daemon,
+/// or what stands in the way: no state yet, a daemon that runs as
+/// administrator while this process does not, a pid that is not that daemon,
 /// or a `/health` that failed or came from another process.
 fn probe_daemon(
     state_dir: &Path,
@@ -4082,6 +4131,9 @@ fn probe_daemon(
     let state = state_file::read_state(state_dir)
         .map_err(|error| format!("the daemon state, which could not be read: {error}"))?
         .ok_or_else(|| "the daemon to write its state".to_owned())?;
+    if state.is_an_administrators() {
+        return Err(administrators_daemon(state.pid));
+    }
     if !still_the_daemon(&state) {
         return Err(format!(
             "pid {} the state names, which is not that daemon",
@@ -4271,6 +4323,7 @@ mod tests {
             token: "t".to_owned(),
             started_at: String::new(),
             pid_started: None,
+            administrator: false,
         };
         let core = serde_json::json!({"role": "core"});
         assert_eq!(
@@ -4312,6 +4365,7 @@ mod tests {
             token: "abc".into(),
             started_at: "now".into(),
             pid_started,
+            administrator: false,
         }
     }
 
@@ -5182,6 +5236,7 @@ mod tests {
             token: "abc".into(),
             started_at: "now".into(),
             pid_started: None,
+            administrator: false,
         };
         let health = |pane: &str| {
             serde_json::json!({
@@ -5219,6 +5274,7 @@ mod tests {
             token: "abc".into(),
             started_at: "now".into(),
             pid_started: None,
+            administrator: false,
         };
         assert_eq!(
             attached_json(&state, &serde_json::json!({"role": "core"}), "ok").unwrap(),

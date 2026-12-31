@@ -26,7 +26,7 @@ export function staticFile(dirname: string, name: string): string {
 
 /** The reasons that name their own title (the app or the core is the one to update); `static/status.js` keeps the same list. */
 const TITLES: Partial<Record<FailureReason, string>> = { core_newer: "core_newer_title", update_failed: "update_failed_title" };
-const REASONS = new Set<string>(["cli_missing", "start_failed", "no_response", "other_build", "state_refused", "made_as_administrator", "core_newer", "update_failed"]);
+const REASONS = new Set<string>(["cli_missing", "start_failed", "no_response", "other_build", "state_refused", "made_as_administrator", "running_as_administrator", "core_newer", "update_failed"]);
 
 export type FallbackScreen = {
   lang: string;

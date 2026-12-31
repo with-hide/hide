@@ -10,6 +10,7 @@ const WORDS = {
   start_failed: "hided could not start.",
   state_refused: "hided could not start because of this file.",
   made_as_administrator: "Run this, then retry.",
+  running_as_administrator: "End it, then retry.",
   core_newer_title: "Update this app",
 };
 
@@ -39,6 +40,7 @@ describe("the plain status screen", () => {
     expect(fallbackScreen(WORDS, { kind: "connecting" })).toMatchObject({ heading: null, reason: "Starting Hide…", reasonCode: null });
     expect(fallbackScreen(WORDS, { kind: "failed", reason: "cli_missing" })).toMatchObject({ heading: "Can't connect to hided", reason: "The hide command was not found.", reasonCode: "cli_missing", retry: "Retry" });
     expect(fallbackScreen(WORDS, { kind: "failed", reason: "made_as_administrator", file: "takeown /F x /R" })).toMatchObject({ reason: "Run this, then retry.", lines: ["takeown /F x /R"] });
+    expect(fallbackScreen(WORDS, { kind: "failed", reason: "running_as_administrator", file: "hide stop" })).toMatchObject({ reason: "End it, then retry.", lines: ["hide stop"] });
     // An unknown reason reads as a failed start, as the page does.
     expect(fallbackScreen(WORDS, { kind: "failed", reason: "from_the_future" }).reason).toBe("hided could not start.");
     expect(fallbackScreen(WORDS, { kind: "failed", reason: "core_newer", said: "The core is newer.", builds: "core 2 · this app 1" })).toMatchObject({

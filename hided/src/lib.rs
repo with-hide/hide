@@ -381,6 +381,8 @@ pub(crate) fn record_daemon(
         token: seat.token.clone(),
         started_at,
         pid_started: hide_platform::process::start_time(pid).ok(),
+        administrator: hide_platform::fs::private::runs_as_administrator()
+            .map_err(|error| format!("whether Hide runs as administrator: {error}"))?,
     };
     write_state(state_dir, &state)
         .map(|_| ())
