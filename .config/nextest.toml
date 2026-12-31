@@ -13,7 +13,6 @@ nextest-version = { recommended = "0.9.145" }
 
 [profile.ci]
 retries = 1
-success-output = "immediate"
 # Run every test, so one run reports every flaky test and every failure.
 fail-fast = false
 # A test still running after two periods is ended and fails with its name, so
