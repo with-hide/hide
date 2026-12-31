@@ -169,7 +169,7 @@ export function useAgentNotifications(actions: Actions) {
   const badge = useShellStore((s) => (s.connection !== "live" ? null : notificationBadgeCount(s.rest)));
   useEffect(() => {
     if (!live) return;
-    return bridge?.onComputerUse?.((inUse) => actions.reportComputerUse(inUse));
+    return bridge?.onComputerUse?.((inUse, idleSeconds) => actions.reportComputerUse(inUse, idleSeconds));
   }, [bridge, live, actions]);
   useEffect(() => {
     if (bridge && badge !== null) bridge.reportBadge(badge);

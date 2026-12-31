@@ -56,8 +56,15 @@ impl Runtime {
             if self.desk.bots.leaving(line.bot.as_deref()) {
                 continue;
             }
+            let guest = line
+                .guest
+                .as_ref()
+                .and_then(|guest| self.desk.threads.line(guest.line));
             // What puts up no 내 차례 line asks nothing (`Facts::asks`).
-            if !fact(line.number).asks && line.stop_since().is_none() {
+            if !fact(line.number).asks
+                && line.stop_since().is_none()
+                && guest.is_none_or(|seat| seat.stop_since().is_none())
+            {
                 continue;
             }
             let list = checks
@@ -65,13 +72,9 @@ impl Runtime {
                 .or_default();
             let shown = self.desk_line_checks(line, fact(line.number));
             list.extend(shown.into_iter().filter(|check| !guess_read(line, check)));
-            // A guest's card stands on its own seat's line, under the thread
-            // it takes part in (PRD bot-to-bot-talk 5).
-            if let Some(seat) = line
-                .guest
-                .as_ref()
-                .and_then(|guest| self.desk.threads.line(guest.line))
-            {
+            // A guest's card and its stop stand on its own seat's line, under
+            // the thread it takes part in (PRD bot-to-bot-talk 5).
+            if let Some(seat) = guest {
                 let title = shown_title(line, self.agent_summary());
                 list.extend(
                     self.desk_line_checks(seat, fact(seat.number))
@@ -144,6 +147,16 @@ impl Runtime {
             && !checks.iter().any(|check| check.id == held.id)
         {
             checks.push(of(held, true));
+        }
+        // Each of its replies' other questions that still waits, as each of a
+        // session's does.
+        if !own && !conducts {
+            for question in line.open_questions() {
+                let (ask, _) = self.desk_prose_ask(line, facts, question);
+                if !checks.iter().any(|check| check.id == ask.id) {
+                    checks.push(of(ask, true));
+                }
+            }
         }
         if let Some(since) = line.stop_since()
             && !line.folds(since)
@@ -497,8 +510,9 @@ impl Runtime {
     /// bot's or a connection's is handed again where it stands, never as
     /// words the operator said. One a process ended under goes ahead of what
     /// waits, and one it had answered before does not go again: only what
-    /// waits goes on. The thread. A press that names a stop
-    /// (`since`) sent again after it went changes nothing.
+    /// waits goes on. In a thread whose guest stopped and whose own bot did
+    /// not, it is the guest's message that goes. The thread. A press that names
+    /// a stop (`since`) sent again after it went changes nothing.
     pub(super) fn desk_thread_retry(
         &mut self,
         thread: u64,
@@ -508,6 +522,17 @@ impl Runtime {
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         if self.desk.bots.leaving(line.bot.as_deref()) {
             return Err("thread_not_found".into());
+        }
+        let guest = line
+            .guest
+            .as_ref()
+            .filter(|_| since.is_none() && !line.unfinished())
+            .and_then(|guest| self.desk.threads.line(guest.line))
+            .filter(|seat| seat.stop_since().is_some());
+        if let Some(seat) = guest {
+            let seat = seat.number;
+            self.desk_thread_retry(seat, None, surface)?;
+            return Ok(thread);
         }
         let runs = self.desk.seats.of(thread).is_some_and(|seat| {
             let seat = self.desk.seats.get(seat);
@@ -579,8 +604,11 @@ impl Runtime {
             )
         });
         // Answered, the message is not what the stop cut: what waits goes on,
-        // and the results that turn was telling are told again.
-        if answered && (stopped || line.stopped == Some(ThreadStopped::Failed)) {
+        // and the results that turn was telling are told again. An automation's
+        // run runs again all the same.
+        let runs_again = matches!(author, DeskThreadOpener::Automation { .. });
+        let cut = stopped || line.stopped == Some(ThreadStopped::Failed);
+        if answered && (cut || !runs_again) {
             self.desk_restart(Some(thread));
             if let Some(body) = self.desk.threads.body_mut(thread) {
                 for receipt in &mut body.conversation.results {

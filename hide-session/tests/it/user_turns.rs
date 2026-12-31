@@ -913,6 +913,195 @@ fn a_claude_session_moved_to_the_background_reads_back_once_it_is_resumed() {
     assert_eq!(moved(&read), None, "the resume in the pane ends it");
 }
 
+/// One assistant record of `agent`, its words `text`.
+fn says(agent: Agent, text: &str, second: u32) -> Value {
+    let at = format!("2026-10-07T01:02:{second:02}Z");
+    match agent {
+        Agent::Claude => json!({"type":"assistant","sessionId":"question-session","timestamp":at,
+            "message":{"role":"assistant","content":[{"type":"text","text":text}]}}),
+        _ => json!({"type":"response_item","timestamp":at,
+            "payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}}),
+    }
+}
+
+/// The record `agent` ends a turn with.
+fn end_record(agent: Agent) -> Value {
+    match agent {
+        Agent::Claude => json!({"type":"system","subtype":"turn_duration","isSidechain":false,
+            "sessionId":"question-session","timestamp":"2026-10-07T01:02:09Z"}),
+        _ => json!({"type":"event_msg","timestamp":"2026-10-07T01:02:09Z",
+            "payload":{"type":"task_complete","turn_id":"turn-1"}}),
+    }
+}
+
+/// A turn no message began, which the agent's own
+/// background work woke it for, stands after a line of its own, so it is
+/// told from the turn before it. Every read gives it the same line, whether
+/// it reads from the start, on from the read before or from the last message
+/// again, and it is no message a reader comes back to.
+#[test]
+fn a_turn_the_agent_began_by_itself_stands_after_a_line_of_its_own() {
+    use hide_session::label_transcript::LabelEvent;
+    let lines = |events: &[LabelEvent]| -> Vec<(u64, bool)> {
+        events
+            .iter()
+            .filter(|event| event.begins_own_turn())
+            .map(|event| (event.offset, event.is_message()))
+            .collect()
+    };
+    for agent in [Agent::Claude, Agent::Codex] {
+        let mut session = Session::question(agent);
+        let ended = |session: &Session| session.read().turns.unwrap().ended();
+        session.append(&session.result("question-1"));
+        session.append(&says(agent, "빌드를 돌려 두었습니다.", 5));
+        session.append(&end_record(agent));
+        let rested = session.read();
+        assert_eq!(
+            lines(&rested.events),
+            [],
+            "{agent:?}: the person's own turn"
+        );
+        assert_eq!(ended(&session), Some(TurnEnded::Completed), "{agent:?}");
+
+        let whole = session.request.clone();
+        session.resume(&rested);
+        session.append(&json!({"type":"user","sessionId":"question-session",
+            "timestamp":"2026-10-07T01:02:10Z","origin":{"kind":"task-notification"},
+            "message":{"role":"user","content":"<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n</task-notification>"}}));
+        let woken = fs::metadata(&session.path).unwrap().len();
+        session.append(&says(agent, "빌드가 끝났습니다.", 11));
+        let working = session.read();
+        assert_eq!(
+            lines(&working.events),
+            [(woken, false)],
+            "{agent:?}: read on"
+        );
+        assert_eq!(
+            working.turns.as_ref().unwrap().ended(),
+            None,
+            "{agent:?}: the end before is not this turn's"
+        );
+        assert!(working.anchor.is_none(), "{agent:?}: no message came");
+
+        session.resume(&working);
+        session.append(&says(agent, "A와 B 중 어디에 배포할까요?", 12));
+        session.append(&end_record(agent));
+        let on = session.read();
+        assert_eq!(lines(&on.events), [], "{agent:?}: the line is given once");
+        assert_eq!(
+            on.turns.as_ref().unwrap().ended(),
+            Some(TurnEnded::Completed),
+            "{agent:?}: its own end"
+        );
+
+        // A reader that lost its events starts at the last message again.
+        session.resume(&on);
+        session.request.checkpoint = rested.anchor.clone();
+        assert_eq!(
+            lines(&session.read().events),
+            [(woken, false)],
+            "{agent:?}: from the last message"
+        );
+        session.request = whole;
+        assert_eq!(
+            lines(&session.read().events),
+            [(woken, false)],
+            "{agent:?}: from the start"
+        );
+    }
+}
+
+/// A turn the agent began by itself after one the operator interrupted ends
+/// as its own records say, not as the interrupted one did.
+#[test]
+fn a_woken_turn_after_an_interrupted_one_ends_as_its_own() {
+    let mut session = Session::question(Agent::Claude);
+    session.append(&session.human("[Request interrupted by user]"));
+    let interrupted = session.read();
+    assert_eq!(
+        interrupted.turns.as_ref().unwrap().ended(),
+        Some(TurnEnded::Interrupted)
+    );
+    session.resume(&interrupted);
+    session.append(&says(Agent::Claude, "빌드가 끝났습니다.", 11));
+    session.append(&end_record(Agent::Claude));
+    assert_eq!(
+        session.read().turns.unwrap().ended(),
+        Some(TurnEnded::Completed)
+    );
+}
+
+/// Words a person types into a turn the agent began by itself make it theirs,
+/// and Claude Code writes them in no message: the turn runs on past the end
+/// before it, and its own end is the next one, read at once or on the way.
+#[test]
+fn words_typed_into_a_turn_the_agent_began_by_itself_make_it_the_persons() {
+    let typed = json!({"type": "attachment", "sessionId": "question-session", "isSidechain": false,
+        "timestamp": "2026-10-07T01:02:12Z", "attachment": {"type": "queued_command",
+        "commandMode": "prompt", "prompt": "테스트도 돌려줘", "origin": {"kind": "human"}}});
+    let says = |text, second| says(Agent::Claude, text, second);
+    let mut session = Session::question(Agent::Claude);
+    session.append(&session.result("question-1"));
+    session.append(&says("빌드를 돌려 두었습니다.", 5));
+    session.append(&end_record(Agent::Claude));
+    let rested = session.read();
+    session.resume(&rested);
+    let from_rest = session.request.clone();
+    let rest = [
+        says("빌드가 끝났습니다.", 11),
+        typed,
+        says("테스트도 통과했습니다.", 13),
+        end_record(Agent::Claude),
+    ];
+    let mut seen = Vec::new();
+    for record in &rest {
+        session.append(record);
+        let read = session.read();
+        let own = read.events.iter().any(|event| event.begins_own_turn());
+        seen.push((own, read.turns.as_ref().unwrap().ended()));
+        session.resume(&read);
+    }
+    let ended = Some(TurnEnded::Completed);
+    assert_eq!(
+        seen,
+        [(true, None), (false, None), (false, None), (false, ended)]
+    );
+    session.request = from_rest;
+    assert_eq!(session.read().turns.unwrap().ended(), ended, "in one read");
+}
+
+/// The words of a turn the agent began by itself are read back whole from
+/// where its line stands, as a person's turn is from its message.
+#[test]
+fn the_turn_an_agent_began_by_itself_is_read_back_by_its_line() {
+    use hide_session::label_transcript::{WorkTurnRequest, read_work_turn, work_turn};
+    let session = Session::question(Agent::Claude);
+    session.append(&session.result("question-1"));
+    session.append(&says(Agent::Claude, "빌드를 돌려 두었습니다.", 5));
+    session.append(&end_record(Agent::Claude));
+    session.append(&says(Agent::Claude, "빌드가 끝났습니다.", 11));
+    session.append(&says(Agent::Claude, "어디에 배포할까요?", 12));
+    session.append(&end_record(Agent::Claude));
+    let read = session.read();
+    let line = read
+        .events
+        .iter()
+        .find(|event| event.begins_own_turn())
+        .expect("the line of its own");
+    let judged = work_turn(&read.events, line.offset).unwrap();
+    assert_eq!(judged.assistant, "빌드가 끝났습니다.\n어디에 배포할까요?");
+    let turn = WorkTurnRequest {
+        agent: Agent::Claude,
+        session_id: read.confirmed.native_session_id.clone().unwrap(),
+        path: read.confirmed.source_path.clone(),
+        cwd: "/work/app".to_owned(),
+        offset: line.offset,
+        witness: judged.witness(),
+    };
+    let accounts = hide_session::Accounts::new(session.home.path());
+    assert_eq!(read_work_turn(&accounts, &turn).unwrap(), judged);
+}
+
 /// Folds what `agent`'s `records` say of its turns, as each read does.
 fn tracked(agent: Agent, records: &[Value]) -> TurnTracker {
     let contents: String = records.iter().map(|record| format!("{record}\n")).collect();
@@ -1197,4 +1386,58 @@ fn words_typed_into_a_running_claude_turn_are_the_persons_and_start_no_turn() {
     assert_eq!(fact(&typed), None, "the question is answered");
     let ended = typed.turns.unwrap().ended();
     assert_eq!(ended, None, "the turn they were typed into still runs");
+}
+
+/// A reader that starts over (Hide started again) reads the last turn anew
+/// from its message, in as many reads as it is long, with the tracker the
+/// last one left: the turn ended as it did, it is one turn, and what its work
+/// wakes the agent for is the agent's own.
+#[test]
+fn a_long_turn_read_again_from_its_message_ends_as_it_did() {
+    let stopped = Session::question(Agent::Claude).human("[Request interrupted by user]");
+    for (end, expected) in [
+        (end_record(Agent::Claude), TurnEnded::Completed),
+        (stopped, TurnEnded::Interrupted),
+    ] {
+        let mut session = Session::question(Agent::Claude);
+        session.append(&session.human("계속해줘"));
+        for second in 10..18 {
+            session.append(&says(Agent::Claude, &"x".repeat(200 * 1024), second));
+        }
+        session.append(&end);
+        let mut read = session.read();
+        let mut anchor = read.anchor.clone();
+        while read.has_more {
+            session.resume(&read);
+            read = session.read();
+            anchor = read.anchor.clone().or(anchor);
+        }
+        assert_eq!(read.turns.as_ref().unwrap().ended(), Some(expected));
+
+        session.resume(&read);
+        session.request.checkpoint = anchor;
+        let (mut reads, mut lines) = (0, 0);
+        let again = loop {
+            let again = session.read();
+            reads += 1;
+            lines += again
+                .events
+                .iter()
+                .filter(|event| event.begins_own_turn())
+                .count();
+            session.resume(&again);
+            if !again.has_more {
+                break again;
+            }
+        };
+        assert!(reads > 1, "one read held it all");
+        assert_eq!(lines, 0, "{expected:?}: one turn");
+        let ended = again.turns.as_ref().unwrap().ended();
+        assert_eq!(ended, Some(expected), "read again");
+
+        session.append(&says(Agent::Claude, "빌드가 끝났습니다. 배포할까요?", 30));
+        let woken = session.read();
+        let own = woken.events.iter().any(|event| event.begins_own_turn());
+        assert!(own, "{expected:?}: its work woke the agent");
+    }
 }

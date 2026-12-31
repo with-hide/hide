@@ -241,6 +241,7 @@ fn agent_turn_snapshot() -> AgentTurnSnapshot {
         ended: Some(TurnEnd::Done),
         left: work_left(),
         number: 1,
+        since_unix_ms: 0,
     }
 }
 
@@ -479,6 +480,8 @@ pub(super) fn sidebar_agent_snapshot() -> SidebarAgentSnapshot {
         laid_more: Default::default(),
         laid_asks: Default::default(),
         held_asks: Default::default(),
+        own_asks: Default::default(),
+        out_of_reach: false,
         laid_read: Default::default(),
         views_unread: Default::default(),
         asks_read: Default::default(),

@@ -1259,6 +1259,7 @@ mod tests {
             line: words.clone(),
             question: false,
             end: None,
+            ids: Vec::new(),
         });
         let said = thread(&mut runtime, "제목", 4, |_| {});
         say(&mut runtime, said, &[&words]);

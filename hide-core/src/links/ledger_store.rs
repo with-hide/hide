@@ -1513,9 +1513,7 @@ impl LinkStore {
                     // A question the parent agent can answer is kept folded,
                     // out of the operator's questions; never one only the
                     // operator can take the step of.
-                    let to_parent = missed.kind == MissedKind::Ask
-                        && missed.to_parent
-                        && operator_only != Some(true);
+                    let to_parent = missed.is_the_parents();
                     // A turn a letter woke repeats a question still open, or one
                     // the operator put away: one line, and a put-away one stays put away.
                     // A question for the parent asked again stays its one folded line.
@@ -1554,7 +1552,7 @@ impl LinkStore {
                     };
                     tx.execute("INSERT INTO ledger_missed(device,agent,id,missed,kind,text,status,at,turn_offset,turn_witness,operator_only,quote) \
                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-                        params![session.device_id,session.agent,session.session_id,format!("missed-{offset}-{index}"),
+                        params![session.device_id,session.agent,session.session_id,missed_id(*offset, index),
                             encoded(&missed.kind)?,missed.text,encoded(&status)?,*at_unix_ms as i64,*offset as i64,turn_witness,operator_only,
                             missed.quote.as_deref().filter(|_| missed.kind == MissedKind::Ask)]).map_err(failed)?;
                 }

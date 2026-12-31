@@ -115,7 +115,8 @@ pub struct Queue {
     pub kind: String,
     pub paused: bool,
     pub lines: Vec<Line>,
-    /// The engine's state sequence when the line last started waiting: a
+    /// The state the agent's turn stood in
+    /// (`AgentTurnSnapshot::since_unix_ms`) when the line last started waiting: a
     /// turn interrupted at or before it was seen already and pauses nothing.
     #[serde(default)]
     pub baseline_seq: Option<u64>,
@@ -149,7 +150,7 @@ pub struct Queue {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Typed {
-    /// The engine's state sequence it was typed under.
+    /// The state the agent's turn stood in as it was typed.
     pub seq: Option<u64>,
     /// The observe pass that was laid when it landed.
     pub observed: u64,
@@ -264,7 +265,7 @@ impl Queues {
     }
 
     /// Adds `text` with its files to the end of `pane`'s line, refused past
-    /// the line's caps. A new line starts at the engine's sequence `seq`.
+    /// the line's caps. A new line starts at the turn's state `seq`.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
@@ -320,7 +321,7 @@ impl Queues {
         Ok(id)
     }
 
-    /// `pane`'s line, an empty one waiting from the engine's sequence `seq`
+    /// `pane`'s line, an empty one waiting from the turn's state `seq`
     /// when it has none.
     fn queue_of(&mut self, pane: &str, kind: &str, seq: Option<u64>) -> &mut Queue {
         self.panes.entry(pane.to_owned()).or_insert_with(|| Queue {
@@ -339,7 +340,7 @@ impl Queues {
 
     /// Puts Hide's own `text` telling the agent in `pane` to go on at the
     /// head of its line ([`Line::go_on`]), counting an interrupted turn seen
-    /// by the engine's sequence `seq` as over. One already there stands for
+    /// by the turn's state `seq` as over. One already there stands for
     /// it. It is past the operator's own cap of lines and refused only when
     /// the file could not hold it.
     pub fn push_go_on(
@@ -701,7 +702,7 @@ impl Queues {
         }
     }
 
-    /// How the line `id` on its way to `pane` ended; the engine's sequence
+    /// How the line `id` on its way to `pane` ended; the turn's state
     /// `seq` is the one it was typed under. Whether anything changed.
     pub fn settle(
         &mut self,

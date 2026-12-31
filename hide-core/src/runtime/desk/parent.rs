@@ -6134,4 +6134,97 @@ pub(super) mod tests {
             sends[0].1
         );
     }
+
+    /// A letter that comes to the thread of a stopped mission waits without
+    /// the thread reading at work: nothing wakes it but the operator.
+    #[test]
+    fn a_thread_whose_mission_is_stopped_reads_stopped_while_a_letter_waits() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        conducting(&mut bot);
+        bot.runtime.missions.book.get_mut("mission-1").unwrap().halt = Some(
+            serde_json::from_value(json!({
+                "key": 1, "since_unix_ms": 1, "stage": {"at": "stopped"}
+            }))
+            .unwrap(),
+        );
+        bot.runtime.compose_desk_threads();
+        let before = bot.state();
+        bot.letter("request", "Which way?");
+        bot.install();
+        assert!(bot.sends().is_empty(), "a stopped mission's thread sleeps");
+        assert_eq!(
+            (before, bot.state()),
+            (DeskThreadState::Stopped, DeskThreadState::Stopped)
+        );
+    }
+
+    /// A start of Hide before the device of its session is back: no row says
+    /// what the session does, so its thread's result waits on it.
+    #[test]
+    fn a_result_waits_while_the_device_its_session_works_on_is_not_back() {
+        use super::super::thread_call::tests::call;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        let origin = bot.ledger.agents[0].id.clone();
+        let child = Child {
+            machine: "mini",
+            pane: "w1:p4",
+            session: "remote",
+        };
+        spawn(
+            &mut bot.ledger,
+            &bot.thread,
+            &origin,
+            true,
+            None,
+            "port",
+            child,
+        )
+        .unwrap();
+        let mut row = crate::sidebar::project_agents(
+            serde_json::from_value(json!({"agents": [{
+                "pane_id": "remote:mini:pane:w1:p4", "agent": "claude",
+                "agent_status": "working", "state_change_seq": 1,
+            }]}))
+            .unwrap(),
+        )
+        .agents
+        .remove(0);
+        row.bot_owner = Some(crate::model::BotOwner::kept(1));
+        row.set_activity("working");
+        row.state.working = true;
+        crate::runtime::delivery::tests::show_rows(&mut bot.runtime, Some("mini"), vec![row]);
+        bot.install();
+        call(
+            &mut bot.runtime,
+            json!({"send":{"source":"conversation","text":"hello"}}),
+        )
+        .unwrap();
+        let room = sent(&bot.received);
+        let seat = bot.runtime.desk.seats.of(room.thread).unwrap();
+        ended(&mut bot.runtime, seat, room.tag);
+        assert!(say(&mut bot.runtime, json!({"text":"edit it on the mini"})));
+        let job = sent(&bot.received);
+        let line = bot.runtime.desk.threads.line_mut(1).unwrap();
+        line.reporting = true;
+        line.add_spawned("intent-port", 1, |_| true);
+        bot.runtime.test_seat_report(SeatReport::Text {
+            tag: job.tag,
+            text: "started a session there".into(),
+        });
+        ended(&mut bot.runtime, 0, job.tag);
+        bot.runtime.compose_desk_jobs();
+        bot.runtime.compose_desk_threads();
+        assert_eq!(bot.state(), DeskThreadState::Working, "it works there");
+        assert!(!bot.runtime.tick_desk_results(u64::MAX));
+        // As a start finds it: the device not connected and no row of it.
+        let device = &mut bot.runtime.snapshot.status.remote[0];
+        device.state = "disconnected".into();
+        device.session = None;
+        bot.runtime.compose_desk_jobs();
+        bot.runtime.compose_desk_threads();
+        let told = bot.runtime.tick_desk_results(u64::MAX);
+        assert_eq!((bot.state(), told), (DeskThreadState::Working, false));
+    }
 }

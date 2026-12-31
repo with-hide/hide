@@ -21,7 +21,10 @@ use super::analyzer::LabelAnalyzer;
 use super::facts::Requester;
 use super::input::OperatorInput;
 use super::store::{LOCAL_TARGET, LabelStore};
-use super::worker::{LabelWorker, ObservedAgent, ReadFailure, TranscriptSource, WorkerConfig};
+use super::worker::{
+    LabelWorker, ObservedAgent, ReadFailure, TranscriptSource, TurnStands, WorkerConfig,
+};
+use crate::model::TurnPhase;
 use crate::sidebar::{AgentLabel, SessionSnapshotPayload};
 
 #[path = "record_tests.rs"]
@@ -515,6 +518,20 @@ pub(crate) struct Links {
     _home: tempfile::TempDir,
 }
 
+/// The turn of an agent whose screen alone says where it stands, each of the
+/// engine's states at a time of its own, as the core lays it (`Turns::lay`).
+pub(crate) fn stands(status: &str, seq: u64) -> TurnStands {
+    TurnStands {
+        phase: match status {
+            "working" => TurnPhase::Working,
+            "blocked" => TurnPhase::Asking,
+            "idle" | "done" => TurnPhase::Resting,
+            _ => TurnPhase::Unknown,
+        },
+        since: 1_000 * (1 + seq),
+    }
+}
+
 fn agent(path: &Path, status: &str, seq: u64) -> ObservedAgent {
     ObservedAgent {
         account: Default::default(),
@@ -524,6 +541,7 @@ fn agent(path: &Path, status: &str, seq: u64) -> ObservedAgent {
         reference: Some(("path".to_owned(), path.display().to_string())),
         cwd: None,
         state_change_seq: seq,
+        turn: stands(status, seq),
     }
 }
 
@@ -679,6 +697,7 @@ fn agy_conversation(harness: &Harness, id: &str) -> ObservedAgent {
         reference: Some(("id".into(), id.into())),
         cwd: Some(cwd.to_str().unwrap().into()),
         state_change_seq: 1,
+        turn: stands("idle", 1),
     }
 }
 
@@ -1478,12 +1497,12 @@ fn a_restart_restores_the_label_with_one_read_from_where_it_stopped_and_no_reque
     );
 }
 
-/// A restarted daemon's engine counts each pane's state changes from its
-/// own start, so the count differs from the stored one although the agent
-/// did nothing; when the agent last changed, which dates its question's
-/// wait, stays, and a state that did move across the restart is dated anew.
+/// A restarted daemon makes each turn anew, though the agent did nothing: the
+/// label record hands it where the agent stood and since when, which dates
+/// its question's wait, until the turn says where it stands now
+/// (`agent_turn::Turns::lay`).
 #[test]
-fn a_restart_keeps_when_the_agent_last_changed_unless_its_state_moved() {
+fn a_restart_hands_the_turn_where_the_agent_stood_and_since_when() {
     let harness = Harness::new();
     let path = harness.session(
         "a",
@@ -1495,60 +1514,104 @@ fn a_restart_keeps_when_the_agent_last_changed_unless_its_state_moved() {
     );
     harness.backend.answer("묻고 기다리는 작업", "question", "");
     let asking = agent(&path, "idle", 40);
-    let live = HashSet::from([asking.pane_id.clone()]);
     {
         let store = harness.store();
         let (mut worker, woken, _) = harness.worker(Arc::clone(&store));
-        worker.observe(
-            std::slice::from_ref(&asking),
-            Some(&live),
-            Instant::now(),
-            1_000,
-        );
+        observe(&mut worker, &asking);
         settle(&mut worker, &woken);
-        assert_eq!(changed_at(&worker, &asking), Some(1_000));
+        assert_eq!(changed_at(&worker, &asking), Some(asking.turn.since));
         store.flush();
     }
-    // A restored pane reports in steps: sequence 0, `unknown`, then settled.
-    let restored = |worker: &mut LabelWorker, settled: &str, at: u64| {
-        for (step, status) in [(0, "idle"), (1, "unknown"), (3, settled)] {
-            let observed = agent(&path, status, step);
-            worker.observe(
-                std::slice::from_ref(&observed),
-                Some(&live),
-                Instant::now(),
-                at + step,
-            );
-        }
-        agent(&path, settled, 3)
+    let handed = |worker: &LabelWorker, agent: &ObservedAgent| {
+        let row = record_tests::projection(worker, agent);
+        (row.stood, row.changed_at_unix_ms)
     };
     let store = harness.store();
     let (mut worker, _, _) = harness.worker(Arc::clone(&store));
-    let settled = restored(&mut worker, "idle", 9_000);
-    assert_eq!(
-        changed_at(&worker, &settled),
-        Some(1_000),
-        "the restart dated the wait anew"
-    );
-    let working = agent(&path, "working", 4);
-    worker.observe(
-        std::slice::from_ref(&working),
-        Some(&live),
-        Instant::now(),
-        9_500,
-    );
-    worker.tick(Instant::now());
-    assert_eq!(changed_at(&worker, &working), Some(9_500));
-    store.flush();
-    drop(worker);
+    // A restored pane reports sequence 0, then `unknown`, and no turn is laid
+    // on it before the label record was asked.
+    for (seq, status) in [(0, "idle"), (1, "unknown")] {
+        let restored = ObservedAgent {
+            turn: super::worker::TurnStands::UNLAID,
+            ..agent(&path, status, seq)
+        };
+        observe(&mut worker, &restored);
+        assert_eq!(
+            handed(&worker, &restored),
+            (Some(TurnPhase::Resting), Some(asking.turn.since)),
+            "{status}"
+        );
+    }
+    let working = agent(&path, "working", 90);
+    observe(&mut worker, &working);
+    assert_eq!(handed(&worker, &working), (None, Some(working.turn.since)));
+}
 
-    let (mut worker, _, _) = harness.worker(harness.store());
-    let stopped = restored(&mut worker, "idle", 12_000);
-    assert_eq!(
-        changed_at(&worker, &stopped),
-        Some(12_003),
-        "a turn that ended across the restart kept the old time"
-    );
+/// A question only the session tells is still the one it was after a restart:
+/// the pane stands on it, whatever it shows, until the session's first read
+/// ends, in a read or a failure, or there is no session to read. A record
+/// from before the state was kept says it by the question its read left open.
+#[test]
+fn a_restart_says_a_question_stands_until_its_session_is_read() {
+    let harness = Harness::new();
+    let (path, done) = codex_plan_session(&harness, "done", 5);
+    let asking = ObservedAgent {
+        turn: TurnStands {
+            phase: TurnPhase::Asking,
+            since: done.turn.since,
+        },
+        ..done.clone()
+    };
+    let handed = |worker: &LabelWorker, agent: &ObservedAgent| {
+        let row = record_tests::projection(worker, agent);
+        (row.stood, row.session_unread)
+    };
+    let unread = (Some(TurnPhase::Asking), true);
+    let store = harness.store();
+    {
+        let (mut worker, woken, _) = harness.worker(Arc::clone(&store));
+        worker.set_summaries(false, Instant::now());
+        observe(&mut worker, &asking);
+        settle(&mut worker, &woken);
+        assert_eq!(handed(&worker, &asking), (None, false));
+        store.flush();
+    }
+    for ends in ["read", "older record", "no session", "failure"] {
+        let store = harness.store();
+        if ends == "older record" {
+            let mut records = store.target(LOCAL_TARGET);
+            records.get_mut(&done.pane_id).unwrap().turn_phase = None;
+            store.save_target(LOCAL_TARGET, &records);
+        }
+        if ends == "failure" {
+            std::fs::remove_file(&path).unwrap();
+        }
+        let (mut worker, woken, _) = harness.worker(Arc::clone(&store));
+        worker.set_summaries(false, Instant::now());
+        assert_eq!(handed(&worker, &done), unread, "{ends}");
+        let restored = ObservedAgent {
+            reference: done.reference.clone().filter(|_| ends != "no session"),
+            ..done.clone()
+        };
+        observe(&mut worker, &restored);
+        assert_eq!(
+            handed(&worker, &done),
+            (None, ends != "no session"),
+            "{ends}"
+        );
+        settle(&mut worker, &woken);
+        assert_eq!(handed(&worker, &done), (None, false), "{ends}");
+        drop(worker);
+        store.flush();
+        // Until the turn is dated anew the pane stands on its question, for
+        // another start too.
+        let mut records = store.target(LOCAL_TARGET);
+        let kept = &mut records.get_mut(&done.pane_id).unwrap().turn_phase;
+        assert_ne!(*kept, Some(TurnPhase::Resting), "{ends}");
+        *kept = Some(TurnPhase::Asking);
+        store.save_target(LOCAL_TARGET, &records);
+        store.flush();
+    }
 }
 
 /// A device's conversation and labels stay in memory, so a restart used to
@@ -2486,6 +2549,7 @@ fn an_imported_label_shows_only_for_the_session_it_was_proven_for() {
         reference: Some(("id".to_owned(), id.to_owned())),
         cwd: None,
         state_change_seq: 4,
+        turn: stands("idle", 4),
     };
     let proven = by_id("w1:p1", "native-a");
     let other = by_id("w1:p1", "native-b");
@@ -4658,6 +4722,7 @@ fn a_codex_plan_wait_is_known_only_for_the_state_it_was_read_under() {
     let working = ObservedAgent {
         status: crate::agent_state::agent_turn::Screen::reported(Some("working".to_owned())),
         state_change_seq: 6,
+        turn: stands("working", 6),
         ..done.clone()
     };
     assert_eq!(waits(&worker, &working), (None, Some(false)));
@@ -4752,6 +4817,7 @@ fn native_question_snapshot_is_current_without_ai_and_clears_after_answer() {
     assert_eq!(harness.backend.calls(), 0);
     let next = ObservedAgent {
         state_change_seq: 6,
+        turn: stands("idle", 6),
         ..asked.clone()
     };
     // The engine's state moving (a key, a resize) writes nothing in the
@@ -4986,6 +5052,7 @@ fn a_failed_same_state_follow_up_forgets_structured_question_without_ai() {
         } else {
             let next = ObservedAgent {
                 state_change_seq: 6,
+                turn: stands("idle", 6),
                 ..current
             };
             observe(&mut worker, &next);
@@ -5154,6 +5221,7 @@ fn a_device_codex_plan_wait_comes_through_its_helper_and_an_older_helper_is_not_
     // The engine's next state, so this worker reads whatever the first one saved.
     let next = ObservedAgent {
         state_change_seq: 6,
+        turn: stands("done", 6),
         ..done.clone()
     };
     observe(&mut worker, &next);
@@ -5180,6 +5248,7 @@ fn a_codex_session_not_found_is_not_known_until_a_later_state_reads_it() {
         )),
         cwd: None,
         state_change_seq: seq,
+        turn: stands("idle", seq),
     };
     observe(&mut worker, &by_id(2));
     settle(&mut worker, &woken);
@@ -5356,6 +5425,7 @@ fn a_turn_end_is_not_a_stop_until_its_session_read_lands() {
     let done = ObservedAgent {
         status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
+        turn: stands("done", 5),
         ..working.clone()
     };
     observe(&mut worker, &done);
@@ -5908,6 +5978,7 @@ fn a_stop_s_read_ends_when_the_stop_does() {
                             "working".to_owned(),
                         )),
                         state_change_seq: 6,
+                        turn: stands("working", 6),
                         ..done.clone()
                     },
                 );
@@ -5930,6 +6001,7 @@ fn a_stop_s_read_ends_when_the_stop_does() {
                     &mut worker,
                     &ObservedAgent {
                         state_change_seq: 7,
+                        turn: stands("done", 7),
                         ..done.clone()
                     },
                 );
@@ -6020,6 +6092,7 @@ fn a_read_that_finds_no_task_releases_the_turn_end_and_publishes_it() {
     let done = ObservedAgent {
         status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
+        turn: stands("done", 5),
         ..working.clone()
     };
     observe(&mut worker, &done);
@@ -6050,6 +6123,7 @@ fn a_read_that_fails_releases_the_turn_end_and_says_so() {
     let done = ObservedAgent {
         status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
+        turn: stands("done", 5),
         ..working.clone()
     };
     observe(&mut worker, &done);
@@ -6080,6 +6154,7 @@ fn a_stop_that_is_not_a_turn_just_ended_is_not_held() {
     let done = ObservedAgent {
         status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
+        turn: stands("done", 5),
         ..working.clone()
     };
     observe(&mut worker, &working);
@@ -6091,6 +6166,7 @@ fn a_stop_that_is_not_a_turn_just_ended_is_not_held() {
     let seen = ObservedAgent {
         status: crate::agent_state::agent_turn::Screen::reported(Some("idle".to_owned())),
         state_change_seq: 6,
+        turn: stands("idle", 6),
         ..done.clone()
     };
     observe(&mut worker, &seen);
@@ -6118,6 +6194,7 @@ fn a_stop_that_is_not_a_turn_just_ended_is_not_held() {
     let codex_working = ObservedAgent {
         status: crate::agent_state::agent_turn::Screen::reported(Some("working".to_owned())),
         state_change_seq: 4,
+        turn: stands("working", 4),
         ..codex_done.clone()
     };
     observe(&mut worker, &codex_working);
@@ -6146,6 +6223,7 @@ fn held_turn_end(
     let done = ObservedAgent {
         status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
+        turn: stands("done", 5),
         ..working
     };
     observe(worker, &done);
@@ -6204,6 +6282,7 @@ fn a_session_file_that_cannot_be_read_releases_the_turn_end() {
     let done = ObservedAgent {
         status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
+        turn: stands("done", 5),
         ..working
     };
     observe(&mut worker, &done);
@@ -6295,6 +6374,7 @@ fn native_session_read_once_then_gone(legacy: bool) {
     };
     let gone = ObservedAgent {
         state_change_seq: 2,
+        turn: stands("idle", 2),
         ..first.clone()
     };
     observe(&mut worker, &gone);
@@ -6306,6 +6386,7 @@ fn native_session_read_once_then_gone(legacy: bool) {
     assert!(!unrecorded(&worker, &gone));
     let later = ObservedAgent {
         state_change_seq: 3,
+        turn: stands("idle", 3),
         ..gone
     };
     observe(&mut worker, &later);
@@ -6343,6 +6424,7 @@ fn a_backlog_read_in_several_polls_holds_the_turn_end_until_the_last() {
     let done = ObservedAgent {
         status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
+        turn: stands("done", 5),
         ..working
     };
     observe(&mut worker, &done);
@@ -7908,6 +7990,298 @@ pub(crate) fn labeled_row(
         serde_json::from_value(json!({"agents": [row]})).unwrap();
     worker.overlay().apply(&mut payload);
     crate::sidebar::project_agents(payload).agents.remove(0)
+}
+
+/// Claude Code rests with background agents running under a line its screen
+/// rules read as working, while its hook says the turn ended. The end is in
+/// the session file, so the question it ended on waits on the operator now
+/// (docs/status-model/quiet-row-and-sources.md).
+#[test]
+fn a_turn_that_ended_under_a_screen_still_read_working_is_judged() {
+    let harness = Harness::new();
+    let (mut worker, woken, _) = harness.worker(harness.store());
+    let path = harness.session("a", "native-a", &[("user", "배포할까?")]);
+    harness.backend.begin("배포 방식 결정 작업");
+    let working = agent(&path, "working", 4);
+    observe(&mut worker, &working);
+    settle(&mut worker, &woken);
+    harness
+        .backend
+        .answer("배포 방식 결정 작업", "question", "A/B 선택");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    for record in [
+        json!({"type":"assistant","sessionId":"native-a","timestamp":"2026-10-01T00:01:00Z",
+            "message":{"role":"assistant","content":[{"type":"text","text":"A와 B 중 고르세요"}]}}),
+        json!({"type":"system","subtype":"turn_duration","sessionId":"native-a",
+            "isSidechain":false,"timestamp":"2026-10-01T00:01:01Z","durationMs":1000}),
+    ] {
+        text.push_str(&format!("{record}\n"));
+    }
+    std::fs::write(&path, text).unwrap();
+    // The hook says the turn ended: the screen still reads working at the
+    // same sequence.
+    let working = ObservedAgent {
+        turn: stands("idle", 5),
+        ..working
+    };
+    let later = Instant::now() + Duration::from_secs(120);
+    observe_at(&mut worker, &working, later);
+    settle_with_clock(&mut worker, &woken, || later);
+    observe_at(&mut worker, &working, later + Duration::from_secs(60));
+    settle_with_clock(&mut worker, &woken, || later + Duration::from_secs(60));
+    let facts = shown_facts(&worker, &working).unwrap();
+    assert_eq!(
+        facts.end,
+        Some(super::analysis::LabelEnd::Question),
+        "the finished turn's question is judged while its background agents run"
+    );
+}
+
+/// The screen alone goes working and back with nothing written to the
+/// session: no turn ran, so the question the last turn ended on stays.
+#[test]
+fn a_screen_flap_with_nothing_written_keeps_the_question() {
+    for between in ["working", "blocked", "unknown"] {
+        let harness = Harness::new();
+        let (mut worker, woken, _) = harness.worker(harness.store());
+        let path = harness.session(
+            "a",
+            "native-a",
+            &[("user", "배포할까?"), ("assistant", "A와 B 중 고르세요")],
+        );
+        harness
+            .backend
+            .answer("배포 방식 결정 작업", "question", "A/B 선택");
+        let done = agent(&path, "done", 3);
+        observe(&mut worker, &done);
+        settle(&mut worker, &woken);
+        assert!(shown(&worker, &done).unwrap().question, "{between}");
+        let flap = ObservedAgent {
+            turn: done.turn,
+            ..agent(&path, between, 4)
+        };
+        observe(&mut worker, &flap);
+        settle(&mut worker, &woken);
+        let back = ObservedAgent {
+            turn: done.turn,
+            ..agent(&path, "idle", 5)
+        };
+        observe(&mut worker, &back);
+        settle(&mut worker, &woken);
+        assert!(
+            shown(&worker, &back).unwrap().question,
+            "{between}: no turn ran, the question still waits"
+        );
+    }
+}
+
+/// A background task's end wakes the agent with no message of the operator's,
+/// and the woken turn ends on a question.
+#[test]
+fn a_turn_a_background_task_woke_that_ends_on_a_question_asks_the_operator() {
+    let harness = Harness::new();
+    let (mut worker, woken, _) = harness.worker(harness.store());
+    let id = "c1230000-0000-4000-8000-000000000001";
+    let path = harness.session(
+        "woken",
+        id,
+        &[
+            ("user", "빌드를 돌리고 배포까지 해줘"),
+            (
+                "assistant",
+                "빌드를 백그라운드로 돌렸습니다. 끝나면 이어서 합니다.",
+            ),
+        ],
+    );
+    harness.backend.answer("배포 방식 결정 작업", "waiting", "");
+    let ended = |at: &str| {
+        json!({"type":"system","subtype":"turn_duration","sessionId":id,
+            "isSidechain":false,"timestamp":at,"durationMs":1000})
+    };
+    append_line(&path, &ended("2026-10-01T00:01:00Z"));
+    let rested = agent(&path, "done", 3);
+    observe(&mut worker, &rested);
+    settle(&mut worker, &woken);
+    let first = shown_facts(&worker, &rested).unwrap().end;
+    assert_eq!(
+        first,
+        Some(crate::labels::analysis::LabelEnd::Waiting),
+        "the first rest is judged"
+    );
+
+    // The build ends: Claude Code wakes the agent with its notification.
+    let working = agent(&path, "working", 4);
+    append_line(
+        &path,
+        &json!({"type":"user","sessionId":id,"timestamp":"2026-10-01T00:05:00Z",
+            "origin":{"kind":"task-notification"},
+            "message":{"role":"user","content":
+                "<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n</task-notification>"}}),
+    );
+    observe(&mut worker, &working);
+    settle(&mut worker, &woken);
+    append_line(
+        &path,
+        &json!({"type":"assistant","sessionId":id,"timestamp":"2026-10-01T00:05:09Z",
+            "message":{"role":"assistant","content":[{"type":"text",
+                "text":"빌드가 끝났습니다. A와 B 중 어디에 배포할까요?"}]}}),
+    );
+    append_line(&path, &ended("2026-10-01T00:05:10Z"));
+    harness
+        .backend
+        .answer("배포 방식 결정 작업", "question", "A/B 중 배포할 곳");
+    let done = agent(&path, "done", 5);
+    observe(&mut worker, &done);
+    settle(&mut worker, &woken);
+    assert!(
+        shown(&worker, &done).is_some_and(|label| label.question),
+        "the woken turn's question reaches the operator; calls made: {}",
+        harness.backend.calls()
+    );
+}
+
+/// Claude Code compacts a session by itself about 55 minutes after its turn
+/// ended: its screen works and rests again and no turn of the agent runs.
+#[test]
+fn a_compaction_at_rest_keeps_the_question_and_the_block_the_turn_ended_on() {
+    let mut lost = Vec::new();
+    for (end, line) in [("question", "A/B 선택"), ("blocked", "디스크가 가득 참")] {
+        let harness = Harness::new();
+        let (mut worker, woken, _) = harness.worker(harness.store());
+        let id = "c1230000-0000-4000-8000-000000000002";
+        let path = harness.session(
+            "compact",
+            id,
+            &[("user", "배포할까?"), ("assistant", "답을 기다립니다")],
+        );
+        harness.backend.answer("배포 방식 결정 작업", end, line);
+        let finished = agent(&path, "done", 3);
+        observe(&mut worker, &finished);
+        settle(&mut worker, &woken);
+        let held = shown(&worker, &finished).unwrap();
+        assert!(held.question || held.blocked, "{end} is shown before");
+
+        let compacting = ObservedAgent {
+            turn: finished.turn,
+            ..agent(&path, "working", 4)
+        };
+        observe(&mut worker, &compacting);
+        settle(&mut worker, &woken);
+        for record in [
+            json!({"type":"system","subtype":"compact_boundary","sessionId":id,
+                "timestamp":"2026-10-01T00:55:00Z","isSidechain":false,
+                "compactMetadata":{"trigger":"auto"}}),
+            json!({"type":"user","sessionId":id,"timestamp":"2026-10-01T00:55:00Z",
+                "isCompactSummary":true,"isVisibleInTranscriptOnly":true,
+                "message":{"role":"user","content":
+                    "This session is being continued from a previous conversation."}}),
+            json!({"type":"attachment","timestamp":"2026-10-01T00:55:00Z",
+                "attachment":{"type":"hook_success","hookEvent":"SessionStart",
+                    "hookName":"SessionStart:compact"}}),
+        ] {
+            append_line(&path, &record);
+        }
+        let rested = ObservedAgent {
+            turn: finished.turn,
+            ..agent(&path, "done", 5)
+        };
+        observe(&mut worker, &rested);
+        settle(&mut worker, &woken);
+        let after = shown(&worker, &rested).unwrap();
+        if (after.question, after.blocked) != (held.question, held.blocked) {
+            lost.push(end);
+        }
+    }
+    assert!(lost.is_empty(), "lost without a turn: {lost:?}");
+}
+
+/// A woken turn that leaves work running and asks nothing brings another end
+/// soon, so it is judged only once it stood a while; the one that leaves
+/// nothing is judged at once. Each judgment is a request of the operator's AI
+/// account.
+#[test]
+fn a_woken_end_with_work_still_running_that_asks_nothing_is_judged_once_it_stands() {
+    for (left_running, calls) in [(true, 1), (false, 2)] {
+        let harness = Harness::new();
+        let (mut worker, woken, _) = harness.worker(harness.store());
+        let id = "c1230000-0000-4000-8000-000000000003";
+        let path = harness.session(
+            "woken-cost",
+            id,
+            &[("user", "빌드 두 개 돌려줘"), ("assistant", "돌렸습니다.")],
+        );
+        let ended = |at: &str| {
+            json!({"type":"system","subtype":"turn_duration","sessionId":id,
+                "isSidechain":false,"timestamp":at,"durationMs":1000})
+        };
+        // The process it runs in, without which no work is proven to run.
+        append_line(
+            &path,
+            &json!({"type":"attachment","timestamp":"2026-10-01T00:00:01Z",
+                "attachment":{"type":"hook_success","hookName":"SessionStart:startup"}}),
+        );
+        append_line(&path, &ended("2026-10-01T00:01:00Z"));
+        harness
+            .backend
+            .answer("빌드 두 개 돌리는 작업", "waiting", "");
+        let rested = agent(&path, "done", 3);
+        observe(&mut worker, &rested);
+        settle(&mut worker, &woken);
+        assert_eq!(harness.backend.calls(), 1);
+
+        append_line(
+            &path,
+            &json!({"type":"user","sessionId":id,"timestamp":"2026-10-01T00:05:00Z",
+                "origin":{"kind":"task-notification"},
+                "message":{"role":"user","content":
+                    "<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n</task-notification>"}}),
+        );
+        if left_running {
+            append_line(
+                &path,
+                &json!({"type":"assistant","sessionId":id,"timestamp":"2026-10-01T00:05:01Z",
+                    "message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_bg2",
+                        "name":"Bash","input":{"command":"make b","run_in_background":true}}]}}),
+            );
+            append_line(
+                &path,
+                &json!({"type":"user","sessionId":id,"timestamp":"2026-10-01T00:05:02Z",
+                    "toolUseResult":{"backgroundTaskId":"bg2"},
+                    "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bg2",
+                        "content":"Command running in background with ID: bg2."}]}}),
+            );
+        }
+        append_line(
+            &path,
+            &json!({"type":"assistant","sessionId":id,"timestamp":"2026-10-01T00:05:09Z",
+                "message":{"role":"assistant","content":[{"type":"text","text":"하나가 끝났습니다."}]}}),
+        );
+        append_line(&path, &ended("2026-10-01T00:05:10Z"));
+        harness.backend.answer("빌드 두 개 돌리는 작업", "done", "");
+        let done = agent(&path, "done", 5);
+        let began = Instant::now();
+        worker.observe(
+            std::slice::from_ref(&done),
+            Some(&HashSet::from([done.pane_id.clone()])),
+            began,
+            done.turn.since + 60_000,
+        );
+        settle(&mut worker, &woken);
+        assert_eq!(
+            harness.backend.calls(),
+            calls,
+            "work left running: {left_running}"
+        );
+        // One that stands may ask in words alone. The rest began a minute
+        // before `began`, where the wait counts from.
+        let at = |seconds: u64| began + Duration::from_secs(seconds);
+        worker.tick(at(18 * 60));
+        settle_with_clock(&mut worker, &woken, || at(18 * 60));
+        assert_eq!(harness.backend.calls(), calls, "it stood nineteen minutes");
+        worker.tick(at(19 * 60));
+        settle_with_clock(&mut worker, &woken, || at(19 * 60));
+        assert_eq!(harness.backend.calls(), 2, "it stood twenty minutes");
+    }
 }
 
 /// What reaches a running turn begins none: a letter's bell, which Hide types

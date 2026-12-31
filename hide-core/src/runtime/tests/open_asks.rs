@@ -750,3 +750,38 @@ fn a_moved_conversation_leaves_no_question_on_the_row_it_left() {
     assert_eq!(ids(&back), ["m1"]);
     assert_eq!(back.group, "needs_you");
 }
+
+/// A question the turn ended on is the same ask once a letter woke the agent
+/// and the core lays it from the record (docs/status-model/row-presentation.md,
+/// rule 4: a line never rings again for an ask already rung).
+#[test]
+fn a_question_rung_as_the_turns_own_is_the_same_ask_once_it_is_laid() {
+    let mut runtime = asking(vec![ask("missed-10-0", "A or B?", ASKED)]);
+    let with_label = |question: bool| {
+        let payload: crate::sidebar::SessionSnapshotPayload =
+            crate::sidebar::owned_label_fixture(json!({"agents": [
+                {"pane_id": "lead", "workspace_id": "w1", "tab_id": "w1:t1", "terminal_id": "t-lead",
+                 "revision": 1, "focused": false, "agent_status": "done", "agent": "claude",
+                 "name": "lead", "cwd": "/checkouts/fixture", "state_change_seq": 1,
+                 "changed_at_unix_ms": ASKED,
+                 "label": {"task": "t", "question": question, "expected_reply": question.then_some("A or B?")}},
+            ]}))
+            .unwrap();
+        let mut row = crate::sidebar::project_agents(payload).agents.remove(0);
+        row.session_id = Some("lead-session".into());
+        // What Hide AI read in the turn's end, as the record names it.
+        row.row_facts.get_or_insert_with(Default::default).asked = if question {
+            vec!["missed-10-0".into()]
+        } else {
+            Vec::new()
+        };
+        row
+    };
+    let own = laid(&mut runtime, with_label(true));
+    assert_eq!(own.demand, "question");
+    let rung = own.state.ask_keys.clone();
+    assert!(!rung.is_empty());
+    let later = laid(&mut runtime, with_label(false));
+    assert!(!later.laid_asks.is_empty(), "laid from the record");
+    assert_eq!(later.state.ask_keys, rung, "one question, one ask");
+}

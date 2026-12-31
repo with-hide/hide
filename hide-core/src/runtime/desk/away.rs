@@ -438,17 +438,24 @@ impl Runtime {
         id: &str,
         said: AwaySaid,
     ) -> Result<(), &'static str> {
+        let operator_said = self.desk.threads.body(thread).and_then(|body| {
+            body.conversation.items.iter().find_map(|one| match one {
+                DeskItem::User {
+                    id, text, author, ..
+                } if *id == said.item && author.is_operator() => Some(text.clone()),
+                _ => None,
+            })
+        });
         let line = self
             .desk
             .threads
             .line_mut(thread)
             .ok_or("thread_not_found")?;
         // As a turn of a bot of this machine that starts: what Hide AI read
-        // as a question in the thread's reply is over (D-11).
-        if line.lead.as_deref() == Some(id)
-            && let Some(verdict) = &mut line.verdict
-        {
-            verdict.question = false;
+        // as a question in the thread's replies is over once the operator's
+        // own words come.
+        if line.lead.as_deref() == Some(id) {
+            line.turn_begins(operator_said.as_deref());
         }
         let seat = line.away_seat_mut(id).ok_or("thread_not_found")?;
         let again = said.lost.is_some();

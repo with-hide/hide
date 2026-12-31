@@ -19,7 +19,7 @@ use crate::runtime::look::LookScreen;
 use serde_json::json;
 
 /// hided says what this machine's windows show, summed over every window.
-fn shows(runtime: &mut Runtime, screen: &str) -> bool {
+pub(super) fn shows(runtime: &mut Runtime, screen: &str) -> bool {
     runtime.dispatch_json(&event("window_screen", json!({"screen": screen})))
 }
 

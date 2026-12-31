@@ -29,12 +29,16 @@
 //! window shows outside their tab (`pane_viewing.rs`). The focus and the device in
 //! front count only while the screen they were chosen on shows: this
 //! machine's own screen while a window of it shows it rather than another
-//! computer's, another machine's view only while that machine shows it. One
+//! computer's, another machine's view only while that machine shows it; and
+//! this machine's own windows look at nothing while nobody sits there
+//! (`away.rs`). One
 //! selection can move several of them, such as
 //! a device brought forward and then its tab chosen; it is read once, as it
 //! completes, and never at a value it passed through. Two selections are two
 //! reads, whatever runs between them and whether or not a window reads the
 //! snapshot (with-hide/hide-private#685).
+
+mod away;
 
 use super::*;
 
@@ -214,6 +218,14 @@ pub(super) struct LookInputs {
     /// window's with its connection (`window_thread`). Memory only; a launch
     /// starts with none.
     shown_threads: BTreeSet<u64>,
+    /// Nobody sits at this machine, as its desktop hosts say
+    /// (`computer_use`): its windows show what they show and look at
+    /// nothing (`away.rs`). Memory only; a launch starts with someone there,
+    /// and so does a machine whose hosts never say.
+    away: bool,
+    /// The reads this machine's windows made since the computer was last in
+    /// use (`away.rs`).
+    unseen: away::UnseenReads,
     /// The screen the step running now was sent from: a window's or a
     /// view's event being dispatched, or the landing of a press it made
     /// (`Runtime::on_screen`); none otherwise.
@@ -237,6 +249,8 @@ impl LookInputs {
             phone_threads: BTreeSet::new(),
             shown_there: BTreeSet::new(),
             shown_threads: BTreeSet::new(),
+            away: false,
+            unseen: away::UnseenReads::default(),
             sent_from: None,
             open: 0,
         }
@@ -246,16 +260,23 @@ impl LookInputs {
         self.focus.as_deref()
     }
 
-    /// Whether `screen` shows now: this machine's own windows while one of
-    /// them shows its own screen, another machine's view while it is seated.
+    /// Whether this machine's own windows are looked at: one of them shows its
+    /// own screen, and someone sits there.
+    fn own_looks(&self) -> bool {
+        self.own.shows() && !self.away
+    }
+
+    /// Whether `screen` shows to someone now: this machine's own windows
+    /// while they are looked at, another machine's view while it is seated.
     fn shows(&self, screen: &LookScreen) -> bool {
         match screen {
-            LookScreen::Own => self.own.shows(),
+            LookScreen::Own => self.own_looks(),
             LookScreen::View(machine) => self.views.contains_key(machine),
         }
     }
 
-    /// Whether the screen the focus and the front were chosen on shows now.
+    /// Whether the screen the focus and the front were chosen on shows to
+    /// someone now.
     pub(super) fn chosen_shows(&self) -> bool {
         self.shows(&self.chosen)
     }
@@ -265,7 +286,7 @@ impl LookInputs {
     /// paired machine's view. The View in front of it is then seen, and so
     /// is the tab in front of Desk's desk (PRD unseen-agent-views D-07).
     pub(super) fn keyboard_draws(&self, drawn: FocusScreen) -> bool {
-        (self.own.shows() && self.own.keyboard == Some(drawn))
+        (self.own_looks() && self.own.keyboard == Some(drawn))
             || self.views.values().any(|keyboard| *keyboard == Some(drawn))
     }
 
@@ -275,6 +296,12 @@ impl LookInputs {
     /// screen only then (agent sleep's `on_screen`).
     pub(super) fn any_shows(&self) -> bool {
         self.own.shows() || !self.views.is_empty()
+    }
+
+    /// Whether any screen of this machine is looked at: as [`Self::any_shows`],
+    /// with someone at its own windows.
+    pub(super) fn any_looks(&self) -> bool {
+        self.own_looks() || !self.views.is_empty()
     }
 
     /// The focus pane while it counts as the operator's look: while the
@@ -343,9 +370,18 @@ impl LookInputs {
         &self.shown_there
     }
 
+    /// [`Self::shown_there`] while someone sits at the windows that show them.
+    pub(super) fn looked_there(&self) -> impl Iterator<Item = &String> {
+        self.shown_there.iter().filter(|_| !self.away)
+    }
+
     /// Every Hide Bot thread looked at now: those windows and views show,
-    /// and those phones have open.
+    /// and those phones have open. hided names a window's and a view's
+    /// together, so a view that shows keeps them all.
     pub(super) fn looked_threads(&self) -> BTreeSet<u64> {
+        if self.away && self.views.is_empty() {
+            return self.phone_threads.clone();
+        }
         &self.shown_threads | &self.phone_threads
     }
 
@@ -615,6 +651,7 @@ impl Runtime {
         if self.look.phones == panes && self.look.phone_threads == threads {
             return false;
         }
+        self.look.unseen.seen(&panes, &threads);
         self.change_look(|runtime| {
             runtime.look.phones = panes;
             runtime.look.phone_threads = threads;
@@ -649,8 +686,9 @@ impl Runtime {
     }
 
     /// Reads every row again when the operator's look has moved from the
-    /// look the rows were last read with, and does nothing otherwise or
-    /// while a selection is under way; true when that changed a row.
+    /// look the rows were last read with, then settles what an empty chair
+    /// read (`away.rs`), and does nothing otherwise or while a selection is
+    /// under way; true when that changed a row.
     ///
     /// This is the one place a moved look is read, whatever moved it: a pane
     /// or tab chosen on this machine, a device brought forward or left, the
@@ -661,9 +699,10 @@ impl Runtime {
     /// device's own keyboard that already rests on a pane sends nothing new,
     /// so the read cannot wait for the device's next session.
     fn follow_operator_look(&mut self) -> bool {
-        if self.look.selecting() || self.operator_look() == self.read_look {
+        if self.look.selecting() {
             return false;
         }
-        self.refresh_read_state_everywhere()
+        let read = self.operator_look() != self.read_look && self.refresh_read_state_everywhere();
+        read | self.settle_unseen()
     }
 }

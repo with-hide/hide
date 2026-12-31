@@ -712,7 +712,7 @@ pub(crate) fn task_input_cursor(events: &[LabelEvent]) -> Option<u64> {
     events
         .iter()
         .rev()
-        .find(|event| event.kind == LabelEventKind::Human)
+        .find(|event| event.is_message())
         .map(hash_event)
 }
 
@@ -722,7 +722,7 @@ pub(crate) fn new_human_turns(
 ) -> Vec<LabelEvent> {
     let humans = events
         .iter()
-        .filter(|event| event.kind == LabelEventKind::Human)
+        .filter(|event| event.is_message())
         .cloned()
         .collect::<Vec<_>>();
     let Some(previous_cursor) = previous_cursor else {
@@ -753,6 +753,22 @@ pub(crate) fn analysis_phase(
         return (!start_done).then_some(AnalysisPhase::TurnStart);
     }
     (!end_done).then_some(AnalysisPhase::TurnEnd)
+}
+
+/// The lines of an answer's end read for a question.
+const ASKING_LINES: usize = 3;
+
+/// Whether an answer's last lines can ask something: any of them holds a
+/// question mark, half or full width, as each language this app writes its
+/// questions with does. It only decides whether the answer is worth reading
+/// (`LabelWorker::decide`), never that it asks.
+pub(crate) fn may_ask(answer: &str) -> bool {
+    answer
+        .lines()
+        .rev()
+        .filter(|line| !line.trim().is_empty())
+        .take(ASKING_LINES)
+        .any(|line| line.contains(['?', '？']))
 }
 
 /// Whether the newest human, interruption or assistant event is the human.
@@ -912,18 +928,24 @@ pub(crate) fn context_fingerprint(context: &str) -> u64 {
 }
 
 /// Keeps what the context can still use: the first three human turns, the
-/// last eight, and everything from the second-last human on, capped at
-/// `MAX_RETAINED_EVENTS` so a long streamed answer cannot grow a pane.
+/// last eight, and everything from where the second-last turn begins, capped
+/// at `MAX_RETAINED_EVENTS` so a long streamed answer cannot grow a pane. A
+/// turn the agent began by itself is a turn and no human one, so an agent
+/// that wakes itself many times over pushes no request out.
 pub(crate) fn retain_bounded(events: &mut VecDeque<LabelEvent>) {
-    let human_positions = events
-        .iter()
-        .enumerate()
-        .filter_map(|(index, event)| (event.kind == LabelEventKind::Human).then_some(index))
-        .collect::<Vec<_>>();
-    let second_last_human = human_positions.iter().rev().nth(1).copied();
+    let positions = |of: fn(&LabelEvent) -> bool| {
+        events
+            .iter()
+            .enumerate()
+            .filter_map(|(index, event)| of(event).then_some(index))
+            .collect::<Vec<_>>()
+    };
+    let human_positions = positions(LabelEvent::is_message);
+    let turns = positions(|event| event.kind == LabelEventKind::Human);
+    let second_last_turn = turns.iter().rev().nth(1).copied();
     let mut retained = VecDeque::new();
     for (index, event) in events.drain(..).enumerate() {
-        let keep = if event.kind == LabelEventKind::Human {
+        let keep = if event.is_message() {
             // The first turns the initial context names, and the last ones.
             index
                 <= human_positions
@@ -936,10 +958,10 @@ pub(crate) fn retain_bounded(events: &mut VecDeque<LabelEvent>) {
                     .take(MAX_USER_REQUEST_TURNS)
                     .any(|position| *position == index)
         } else {
-            match human_positions.as_slice() {
+            match turns.as_slice() {
                 [] => false,
-                [first_human] => index >= *first_human,
-                _ => second_last_human.is_some_and(|boundary| index >= boundary),
+                [first] => index >= *first,
+                _ => second_last_turn.is_some_and(|boundary| index >= boundary),
             }
         };
         if keep {
@@ -948,10 +970,7 @@ pub(crate) fn retain_bounded(events: &mut VecDeque<LabelEvent>) {
     }
     *events = retained;
     while events.len() > MAX_RETAINED_EVENTS {
-        let Some(index) = events
-            .iter()
-            .position(|event| event.kind != LabelEventKind::Human)
-        else {
+        let Some(index) = events.iter().position(|event| !event.is_message()) else {
             break;
         };
         events.remove(index);

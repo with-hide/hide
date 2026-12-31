@@ -2059,8 +2059,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desktop_notices", payload: { wanted } });
     },
 
-    reportComputerUse(inUse: boolean) {
-      dispatch({ schema_version: 2, kind: "desktop_activity", payload: { in_use: inUse } satisfies DesktopActivityPayload });
+    reportComputerUse(inUse: boolean, idleSeconds?: number) {
+      const idle = idleSeconds === undefined ? {} : { idle_seconds: Math.max(0, Math.floor(idleSeconds)) };
+      dispatch({ schema_version: 2, kind: "desktop_activity", payload: { in_use: inUse, ...idle } satisfies DesktopActivityPayload });
     },
 
     /** An agent's switch on its machine's row (agent adapters): its skill and hook go in or come out. */

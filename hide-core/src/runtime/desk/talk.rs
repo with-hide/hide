@@ -62,6 +62,7 @@ impl Runtime {
                     .desk_thread_ask(seat, &theirs)
                     .is_some_and(|(_, read)| read.is_none());
                 joined.guest_work = super::threads::has_work(seat, &theirs);
+                joined.guest_unfinished = seat.unfinished();
             }
             if caller
                 && let Some(room) = line
@@ -1274,12 +1275,39 @@ impl Runtime {
         changed
     }
 
+    /// The item of thread `host` that its guest's own line keeps as `copy`.
+    pub(super) fn desk_handed_item(&self, host: u64, copy: &DeskItem) -> Option<u64> {
+        let DeskItem::User {
+            text: said,
+            call: called,
+            author: by,
+            ..
+        } = copy
+        else {
+            return None;
+        };
+        let items = &self.desk.threads.body(host)?.conversation.items;
+        items
+            .iter()
+            .rev()
+            .find(|one| {
+                matches!(one, DeskItem::User { text, call, author, .. }
+                    if (text, call, author) == (said, called, by))
+            })
+            .map(DeskItem::id)
+    }
+
     /// What thread `thread`'s agent reads when message `item` goes to it
     /// again: an answer with the question it answers and a call with who
-    /// calls, as they went before, and else the words alone.
+    /// calls, as they went before, and else the words alone. A guest's, on its
+    /// own line, is worded from the thread it takes part in.
     pub(super) fn desk_worded_again(&self, thread: u64, item: u64) -> Option<String> {
         let line = self.desk.threads.line(thread)?;
         let items = &self.desk.threads.body(thread)?.conversation.items;
+        if let Some(host) = line.host_here() {
+            let there = self.desk_handed_item(host, items.iter().find(|one| one.id() == item)?)?;
+            return self.desk_worded_after_cut(host, there, Some(thread), false);
+        }
         let (text, call) = items.iter().find_map(|one| match one {
             DeskItem::User { id, text, call, .. } if *id == item => Some((text, call)),
             _ => None,
@@ -2918,6 +2946,7 @@ mod tests {
                 line: "Which build?".into(),
                 question: true,
                 end: None,
+                ids: Vec::new(),
             });
             runtime.compose_desk_threads();
             let section = runtime.snapshot.desk_threads.as_deref().unwrap();
@@ -3528,6 +3557,7 @@ mod tests {
                     reply: reply.map(|reply| (reply, crate::labels::analysis::LabelEnd::Question)),
                     line: Some("어느 걸로 낼까요?".into()),
                     relayed: Vec::new(),
+                    ..Default::default()
                 }]);
             }
             runtime.tick_desk_results(u64::MAX);
@@ -3987,5 +4017,68 @@ mod tests {
             name: "tool".into(),
         };
         assert_eq!(Talking::of(&message(connection, None), 4), None);
+    }
+
+    /// A guest's failed turn stands in the thread it takes part in: its
+    /// notice, a check, and a press of `다시 시도` there sends its message
+    /// again to it.
+    #[test]
+    fn a_guest_whose_turn_failed_stands_in_its_thread() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = bots(root.path());
+        call(&mut runtime, json!({"send": {"text": "tidy the notes"}})).unwrap();
+        let post = sent(&received);
+        let thread = post.thread;
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        said(&mut runtime, seat, post.tag, "done.");
+        call(
+            &mut runtime,
+            json!({"send": {"thread": thread, "text": "one line please", "to": ["b1"]}}),
+        )
+        .unwrap();
+        runtime.desk_dispatch();
+        let work = sent(&received);
+        let seat_line = work.thread;
+        assert_ne!(seat_line, thread);
+        let guest_seat = runtime.desk.seats.of(seat_line).unwrap();
+        opened_in(&mut runtime, guest_seat, AdapterId::CLAUDE);
+        runtime.desk_report(Report::Seat(
+            guest_seat,
+            SeatReport::TurnEnded {
+                tag: work.tag,
+                outcome: TurnOutcome::Failed(Some("API Error: 529".into())),
+            },
+        ));
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let row = section
+            .rows
+            .iter()
+            .find(|row| row.number == thread)
+            .expect("its row");
+        let checks: usize = section.bots.iter().map(|bot| bot.checks.len()).sum();
+        let notice = runtime
+            .test_thread_items(thread)
+            .unwrap()
+            .iter()
+            .any(|item| {
+                matches!(
+                    item,
+                    DeskItem::Notice {
+                        notice: DeskNotice::TurnFailed,
+                        ..
+                    }
+                )
+            });
+        assert_eq!(
+            (checks, notice, row.state, row.stop_settled),
+            (1, true, DeskThreadState::Stopped, false)
+        );
+        while received.try_iter().next().is_some() {}
+        call(&mut runtime, json!({"retry": {"thread": thread}})).unwrap();
+        runtime.desk_dispatch();
+        let again = sent(&received);
+        assert_eq!(again.thread, seat_line);
+        assert!(again.text.contains("one line please"), "{}", again.text);
     }
 }

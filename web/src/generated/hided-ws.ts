@@ -1210,10 +1210,14 @@ export interface DesktopNoticesPayload {
   needs_you?: boolean;
 }
 /**
- * Desktop-only desktop_activity event, never dispatched to the core. The main host reports system use on connection, use transitions and input resumed after a five-second pause; disconnect withdraws it. A true report counts as computer input. hided rests phone pushes only while any desktop reports in_use, at least one wants Needs You notifications and no later accepted phone action has taken over.
+ * Desktop-only desktop_activity event, of which hided tells the core only whether anyone sits at the computer, each time that changes. The main host reports system use on connection, use transitions and input resumed after a five-second pause; disconnect withdraws it. A true report counts as computer input. hided rests phone pushes only while any desktop reports in_use, at least one wants Needs You notifications and no later accepted phone action has taken over.
  */
 export interface DesktopActivityPayload {
   in_use: boolean;
+  /**
+   * How long the computer had no input, as the host reads it: what a window showed since then was seen by nobody once the computer is out of use. Absent from an older host, whose windows then only stop looking from now on.
+   */
+  idle_seconds?: number;
 }
 /**
  * Payload of the `human_turn_done` client event (PRD ask-human B18): the operator's Done on the person's turn whose declaration is `declaration` (a row's `human_turn.id`). The core sends the declaring agent one letter and takes the declaration down; a declaration that no longer stands is ignored, so a repeat from any surface sends nothing more.

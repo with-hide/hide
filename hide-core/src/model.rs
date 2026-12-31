@@ -2981,6 +2981,16 @@ pub struct SidebarAgentSnapshot {
     /// read); one never read is never marked read by it.
     #[serde(skip)]
     pub(crate) held_asks: BTreeSet<String>,
+    /// The questions the turn ended on, by the names the record's lines are
+    /// laid under (`open_ask_id`): the turn's own ask and the line laid for it
+    /// once another turn went by are one ask, read once and rung once. Empty
+    /// where the record keeps none of the question the turn ended on.
+    #[serde(skip)]
+    pub(crate) own_asks: BTreeSet<String>,
+    /// The row is the last word of a device that is not connected: what it
+    /// says still works may long be over.
+    #[serde(skip)]
+    pub(crate) out_of_reach: bool,
     /// Whether the operator read every question laid on the row
     /// (`laid_asks`), decided with the read axis: such a question steps
     /// behind the agent's own turn while that turn is news
@@ -4196,6 +4206,17 @@ pub struct AgentTurnSnapshot {
     /// build, which numbers no turn.
     #[serde(default, skip_serializing_if = "turn_unnumbered")]
     pub number: u64,
+    /// Which state of its work the agent stands in, by when it came to it, in
+    /// epoch ms: the pass that saw it set to work, ask something or rest,
+    /// past every one the pane had before. A screen that moves with no turn
+    /// behind it (a resize, a compaction at rest, an open dialog drawn anew)
+    /// moves it not, and a question or an end that comes after another moves
+    /// it though the screen does not. What was read, asked, rung or judged of
+    /// a state is that one's by this alone, never by the screen's number.
+    /// Zero on a row no core laid a turn on. Never on the wire: a row carries
+    /// it as `changed_at_unix_ms`.
+    #[serde(skip)]
+    pub since_unix_ms: u64,
 }
 
 fn turn_unnumbered(number: &u64) -> bool {
@@ -7096,8 +7117,16 @@ pub struct RecentCheckout {
 /// reused pane from the same agent restored by a new engine run.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PaneReadRecord {
+    /// The engine's number of the state it was read in, which compares the
+    /// record with the pane only until the turn's own (`turn_since`) does.
     #[serde(default)]
     pub state_change_seq: Option<u64>,
+    /// The state of the agent's turn that was read
+    /// (`AgentTurnSnapshot::since_unix_ms`): the turn standing in another one
+    /// is news. None in a record written before it was kept, which the engine's
+    /// number judges until the pane is read again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_since: Option<u64>,
     #[serde(default)]
     pub session_id: Option<String>,
     pub demand: String,

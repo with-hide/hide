@@ -4021,8 +4021,9 @@ pub(super) mod tests {
             end: None,
             reply: 2,
             line: "more?".into(),
+            ids: Vec::new(),
         });
-        assert!(!line.asks() && line.open_verdict().is_none());
+        assert!(!line.asks() && line.open_question().is_none());
         call(&mut runtime, json!({"bot_edit":{"id":"hide","agent":"pi"}})).unwrap();
         assert_eq!(
             runtime.desk.threads.line(first.thread).unwrap().agent,

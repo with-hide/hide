@@ -575,6 +575,8 @@ impl SleepRecord {
         let lineage_session = self.session_digest();
         SessionAgentPayload {
             record: None,
+            stood: None,
+            session_unread: false,
             hide_name: None,
             hook: Default::default(),
             hook_refused: None,
@@ -1210,6 +1212,8 @@ mod tests {
             laid_more: 0,
             laid_asks: std::collections::BTreeSet::new(),
             held_asks: std::collections::BTreeSet::new(),
+            own_asks: std::collections::BTreeSet::new(),
+            out_of_reach: false,
             laid_read: false,
             views_unread: false,
             asks_read: 0,

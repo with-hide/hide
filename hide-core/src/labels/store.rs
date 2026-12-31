@@ -84,6 +84,10 @@ pub(crate) struct PaneRecord {
     /// while `end` says the turn ended on a question.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) asks_again: Vec<String>,
+    /// The record ids of the questions that turn asked anew, written and read
+    /// as `asks_again` is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) asked: Vec<String>,
     /// A v3 record's question and the reply it asked for, read only to
     /// carry a pending question into `end` and `line` on load; retired with
     /// the v3 records (`upgrade_v3`).
@@ -126,6 +130,11 @@ pub(crate) struct PaneRecord {
     /// (PRD codex-plan-approval-hold D-06); `None` while a read is partial.
     #[serde(default)]
     pub(crate) turns_seq: Option<u64>,
+    /// The state the agent's turn stood in as that read was asked
+    /// (`AgentTurnSnapshot::since_unix_ms`): only a read made of a stop holds
+    /// the words that end it. Not saved, as `notice_owed` is not.
+    #[serde(skip)]
+    pub(crate) read_since: Option<u64>,
     /// The engine read the agent at rest under `turns_seq`: only then does a
     /// request with nothing after it in the records say the turn never ran
     /// (`TurnEnded::Unanswered`); read while the agent works, it is a turn
@@ -147,8 +156,9 @@ pub(crate) struct PaneRecord {
     /// never ran. Not saved, as `turns_seq` is not.
     #[serde(skip)]
     pub(crate) unrecorded: Option<(String, u64)>,
-    /// The stopped lifecycle state whose final analysis must land before
-    /// announcing Done. Ephemeral: restarting never replays old notices.
+    /// The state of the turn's rest (`changed_unix_ms`) whose final analysis
+    /// must land before announcing Done. Ephemeral: restarting never replays
+    /// old notices.
     #[serde(skip)]
     pub(crate) notice_owed: Option<u64>,
     /// A fallback already settled this state as Done for notices.
@@ -156,8 +166,8 @@ pub(crate) struct PaneRecord {
     pub(crate) notice_finalized: Option<u64>,
     #[serde(skip)]
     pub(crate) provider_waiting: bool,
-    /// The engine's per-pane state counter and when the core saw it move, which
-    /// is the pane's elapsed time and recency whichever session it runs.
+    /// The engine's per-pane count of what the screen reads, which dates a
+    /// session read.
     #[serde(default)]
     pub(crate) state_change_seq: u64,
     /// `state_change_seq` was counted by an engine before the worker's own
@@ -165,13 +175,24 @@ pub(crate) struct PaneRecord {
     /// without reading the difference as a state that moved.
     #[serde(skip)]
     pub(crate) seq_of_earlier_engine: bool,
-    /// The state the agent was in when the worker's engine started, kept
-    /// until the restored pane settles: `changed_unix_ms` stays unless it
-    /// settles in another (`forget_engine_state`).
+    /// The pane has not been seen on the worker's engine yet
+    /// (`forget_engine_state`): its turn goes on from where this record says it
+    /// stood ([`Self::stood`]).
     #[serde(skip)]
-    pub(crate) status_before_engine: Option<crate::agent_state::agent_turn::ScreenRead>,
+    pub(crate) restoring: bool,
+    /// This worker's first read of the pane's session was asked for and has
+    /// not ended, in a read or a failure. A pane with no session to read, or
+    /// whose last read still stands, owes none.
+    #[serde(skip)]
+    pub(crate) first_read_owed: bool,
+    /// Since when the agent stands where it stands, as its turn says
+    /// (`AgentTurnSnapshot::since_unix_ms`), and where that is: the pane's
+    /// elapsed time and recency whichever session it runs, and what a turn
+    /// made anew after a restart goes on from.
     #[serde(default)]
     pub(crate) changed_unix_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) turn_phase: Option<crate::model::TurnPhase>,
     #[serde(default)]
     pub(crate) agent_status: Option<crate::agent_state::agent_turn::ScreenRead>,
     /// What the session says without any AI; see `facts`.
@@ -311,13 +332,45 @@ impl PaneRecord {
     /// next read continues from there, and so do the label and what it
     /// already said.
     pub(crate) fn forget_engine_state(&mut self) {
-        self.turns_seq = None;
+        self.void_read();
         self.unrecorded = None;
         self.turn_end_owed = None;
         self.notice_owed = None;
         self.notice_finalized = None;
         self.seq_of_earlier_engine = true;
-        self.status_before_engine = self.agent_status;
+        self.restoring = true;
+    }
+
+    /// The last read proves nothing of the agent's state now. Whether one did.
+    pub(crate) fn void_read(&mut self) -> bool {
+        self.read_since = None;
+        self.turns_seq.take().is_some()
+    }
+
+    /// Whether what the session says now is still to be learned: this worker
+    /// has not seen the pane yet, or reads its session for the first time.
+    pub(crate) fn unread(&self) -> bool {
+        self.restoring || self.first_read_owed
+    }
+
+    /// Where the agent stood at `changed_unix_ms`, for a pane its engine has
+    /// not been seen to settle; a record written before it was kept says so by
+    /// the question its last read left open, and by what the screen read.
+    pub(crate) fn stood(&self) -> Option<crate::model::TurnPhase> {
+        use crate::agent_state::agent_turn::ScreenRead;
+        use crate::model::TurnPhase;
+        if !self.restoring {
+            return None;
+        }
+        let asked = self.turns.as_ref().and_then(TurnTracker::user_turn);
+        self.turn_phase
+            .or(asked.map(|_| TurnPhase::Asking))
+            .or(match self.agent_status? {
+                ScreenRead::Working => Some(TurnPhase::Working),
+                ScreenRead::Asking => Some(TurnPhase::Asking),
+                ScreenRead::AtRest => Some(TurnPhase::Resting),
+                ScreenRead::Unknown => None,
+            })
     }
 
     /// A new session in the pane: nothing the old one said or decided stays.
@@ -449,7 +502,7 @@ impl PaneRecord {
         self.anchor = None;
         self.incarnation = None;
         self.turns = None;
-        self.turns_seq = None;
+        self.void_read();
         self.unrecorded = None;
     }
 
@@ -543,6 +596,8 @@ struct DeviceMark {
     end: Option<LabelEnd>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     asks_again: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    asked: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     goal: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -570,6 +625,7 @@ impl DeviceMark {
             analysis_turn_end: record.analysis_turn_end,
             end: record.end,
             asks_again: record.asks_again.clone(),
+            asked: record.asked.clone(),
             goal: record.goal.clone(),
             line: record.line.clone(),
             recent_turns: record.recent_turns.clone(),
@@ -587,7 +643,7 @@ impl DeviceMark {
             self.analysis_turn_start,
             self.analysis_turn_end,
             self.end,
-            &self.asks_again,
+            (&self.asks_again, &self.asked),
             &self.goal,
             &self.line,
             &self.recent_turns,
@@ -602,6 +658,7 @@ impl DeviceMark {
             analysis_turn_end: self.analysis_turn_end,
             end: self.end,
             asks_again: self.asks_again,
+            asked: self.asked,
             goal: self.goal,
             line: self.line,
             recent_turns: self.recent_turns,

@@ -124,7 +124,11 @@ pub type PeerNotices = BTreeMap<String, Vec<String>>;
 /// ambiguous case stays quiet.
 #[derive(Default)]
 struct ComputerUse {
+    /// The desktop hosts that say someone sits here.
     hosts: HashSet<u64>,
+    /// Whether someone does, as the hosts' last report said it; none before
+    /// one. A host that leaves says nothing.
+    sits: Option<bool>,
     computer: Option<Instant>,
     phone: Option<Instant>,
     /// What each computer that may open this machine last told of its
@@ -293,11 +297,13 @@ impl DesktopNotices {
 
     /// A host reports a use transition, connection replay, or input resumed
     /// after a five-second pause. No per-keystroke work or snapshot publish.
-    pub fn activity(&self, connection: u64, in_use: bool) {
-        self.activity_at(connection, in_use, Instant::now());
+    /// Whether anyone sits at this machine now, when that changed: the core's
+    /// to look by (`computer_use`).
+    pub fn activity(&self, connection: u64, in_use: bool) -> Option<bool> {
+        self.activity_at(connection, in_use, Instant::now())
     }
 
-    pub(crate) fn activity_at(&self, connection: u64, in_use: bool, at: Instant) {
+    pub(crate) fn activity_at(&self, connection: u64, in_use: bool, at: Instant) -> Option<bool> {
         let mut use_state = lock(&self.computer_use);
         if in_use {
             use_state.hosts.insert(connection);
@@ -306,6 +312,8 @@ impl DesktopNotices {
             use_state.hosts.remove(&connection);
         }
         self.seat_changed(&mut use_state, at);
+        let sits = !use_state.hosts.is_empty();
+        (use_state.sits.replace(sits) != Some(sits)).then_some(sits)
     }
 
     /// Called only for a newly accepted phone action, including a device pane.
@@ -367,7 +375,9 @@ impl DesktopNotices {
     /// A closed window takes its demand with it.
     pub fn release(&self, connection: u64) {
         self.demand.release(connection, |on| self.turned(on));
-        self.activity(connection, false);
+        let mut use_state = lock(&self.computer_use);
+        use_state.hosts.remove(&connection);
+        self.seat_changed(&mut use_state, Instant::now());
     }
 
     /// The windows' switch turned: this computer's seat shows notices or not.
@@ -982,17 +992,20 @@ mod tests {
     #[test]
     fn any_active_host_with_its_notice_switch_on_rests_phones_until_it_leaves() {
         let windows = super::DesktopNotices::default();
-        windows.activity(1, true);
+        // Whether anyone sits here is told once each time it changes.
+        assert_eq!(windows.activity(1, true), Some(true));
         assert!(
             !windows.rests_phone(),
             "an active host without notifications cannot replace the phone"
         );
         windows.set(1, true);
-        windows.activity(2, true);
+        assert_eq!(windows.activity(2, true), None);
         windows.set(2, true);
         assert!(windows.rests_phone());
-        windows.activity(1, false);
+        assert_eq!(windows.activity(1, false), None);
         assert!(windows.rests_phone(), "the second host is still in use");
+        assert_eq!(windows.activity(2, false), Some(false));
+        assert_eq!(windows.activity(2, true), Some(true));
         windows.release(2);
         assert!(!windows.rests_phone(), "a disconnected host is gone");
         windows.activity(1, true);

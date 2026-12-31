@@ -38,6 +38,7 @@ use hide_holder_protocol::room::Side;
 use serde_json::{Value, json};
 
 use super::limit;
+use super::own_end::{Cut, OwnTurn};
 use super::take_over::Heard;
 use super::worker::{OpenSessions, Report, Reporter, launch_for};
 use crate::desk::left_rooms::{RoomNote, TakenRoom};
@@ -115,6 +116,14 @@ pub(super) enum SeatOrder {
     Choice {
         grant: u64,
         choice: hide_session::thread::SessionChoice,
+    },
+    /// The record of the process `grant` says how turn `tag`, which its agent
+    /// started on its own, ended: cut short by its provider, or as its
+    /// adapter told ([`super::own_end`]).
+    OwnEnd {
+        grant: u64,
+        tag: u64,
+        cut: Option<Cut>,
     },
     /// The runner ends, and its process with it.
     Shutdown,
@@ -985,6 +994,13 @@ struct Running {
     /// When the running turn's prompt went out: the record's marks written
     /// before it are no turn's.
     since_ms: u64,
+    /// The turn the agent started on its own that runs, or that its adapter
+    /// ended and its record has yet to say how ([`SeatOrder::OwnEnd`]).
+    own: Option<OwnTurn>,
+    /// When the last turn ended.
+    rested_ms: u64,
+    /// The last line of what the running turn wrote.
+    last_line: String,
     /// The running turn's newest call, by id, and the step last sent for
     /// it as `Report::Step`: an update of an older call never moves it, and
     /// the agent writing forgets it, so the next call is told even when it
@@ -1062,9 +1078,7 @@ impl SeatWorker {
                 // No prompt is answered for a turn the agent started on its
                 // own, so its stop ends it here; what the agent still sends
                 // of the stopped work belongs to no turn.
-                if let Some(tag) = self.running.as_ref().and_then(|running| running.turn.own()) {
-                    self.own_turn_ended(tag, TurnOutcome::Cancelled);
-                }
+                self.own_turn_stopped();
             }
             SeatOrder::Answer { rpc_id, outcome } => {
                 if let Some(running) = &self.running {
@@ -1158,6 +1172,7 @@ impl SeatWorker {
                     });
                 }
             }
+            SeatOrder::OwnEnd { grant, tag, cut } => self.own_turn_read(grant, tag, cut),
         }
         true
     }
@@ -1266,6 +1281,7 @@ impl SeatWorker {
         ) {
             Ok(()) => {
                 running.turn.start(send.tag, from);
+                running.own_turn(None);
                 // The session holds the message now, and with the guide the
                 // bot's Memory, however the turn ends.
                 let given = running
@@ -1589,6 +1605,9 @@ impl SeatWorker {
                 record,
                 node: None,
                 since_ms: 0,
+                own: None,
+                rested_ms: crate::links::now_ms(),
+                last_line: String::new(),
                 now: None,
                 waited: Waited::default(),
                 work,
@@ -1711,6 +1730,9 @@ impl SeatWorker {
                 let text = running.turn.read(number, &update);
                 // The agent writing puts the call it spoke of behind it.
                 let cleared = text.as_ref().is_some_and(|(tag, _)| running.wrote(*tag));
+                if let Some((_, text)) = text.as_ref().filter(|_| running.own.is_some()) {
+                    running.wrote_line(text);
+                }
                 let adapter = running.adapter;
                 if let Some(opens) = limit::told_opens(&params) {
                     running.opens_at_unix_ms = Some(opens);
@@ -1839,6 +1861,9 @@ impl SeatWorker {
                     });
                 let answered = running.turn.end(tag);
                 let current = answered.is_some();
+                if current {
+                    running.rested_ms = crate::links::now_ms();
+                }
                 let failed = answered
                     .as_ref()
                     .and_then(|answered| answered.failed.clone());
@@ -1940,9 +1965,16 @@ impl SeatWorker {
             }
             return;
         }
+        // The one before it is over as its adapter told, its record unread.
+        if let Some(before) = running.own.take() {
+            self.own_turn_ended(before.tag, TurnOutcome::Done);
+        }
+        let Some(running) = &mut self.running else {
+            return;
+        };
         let tag = self.tags.fetch_add(1, Ordering::SeqCst) + 1;
-        running.turn.start_own(tag, number);
         running.since_ms = crate::links::now_ms();
+        running.starts_own(tag, number);
         let (grant, adapter) = (running.grant, running.adapter);
         self.tell(SeatReport::OwnTurn {
             grant,
@@ -1952,8 +1984,10 @@ impl SeatWorker {
         });
     }
 
-    /// Ends the turn the agent started on its own when `method` with
-    /// `params` is its adapter's end of it.
+    /// The adapter told the end of the turn the agent started on its own, when
+    /// `method` with `params` is that. It tells a refused one's no
+    /// differently, so the turn ends once its record says how
+    /// ([`Self::own_turn_read`]); as told, when it has none to read.
     fn own_turn_ends(&mut self, method: &str, params: &Value) {
         let Some(tag) = self
             .running
@@ -1962,25 +1996,84 @@ impl SeatWorker {
         else {
             return;
         };
-        self.own_turn_ended(tag, TurnOutcome::Done);
-    }
-
-    /// The turn `tag` the agent started on its own ends as `outcome`, or as
-    /// failed when its adapter marked it so, with what its record wrote.
-    fn own_turn_ended(&mut self, tag: u64, outcome: TurnOutcome) {
+        let Some(failed) = self.own_turn_closes(tag) else {
+            return;
+        };
+        if let Some(words) = failed {
+            return self.own_turn_ended(tag, TurnOutcome::Failed(first_line(&words)));
+        }
         let Some(running) = &mut self.running else {
             return;
         };
-        let Some(answered) = running.turn.end(tag) else {
+        let own = running.own.map(|own| OwnTurn { ended: true, ..own });
+        if !running.own_turn(own) {
+            self.own_turn_ended(tag, TurnOutcome::Done);
+        }
+    }
+
+    /// ■ on a turn the agent started on its own ends it.
+    fn own_turn_stopped(&mut self) {
+        if let Some(tag) = self.running.as_ref().and_then(|running| running.turn.own())
+            && self.own_turn_closes(tag).is_some()
+        {
+            self.own_turn_ended(tag, TurnOutcome::Cancelled);
+        }
+    }
+
+    /// The record of the process `grant` says how turn `tag`, which its agent
+    /// started on its own, ended. A cut ends one its adapter told no end of.
+    fn own_turn_read(&mut self, grant: u64, tag: u64, cut: Option<Cut>) {
+        let Some(running) = self.running.as_ref() else {
             return;
         };
+        if running.grant != grant || running.own.is_none_or(|own| own.tag != tag) {
+            return;
+        }
+        let adapter = running.adapter;
+        let opens_at_unix_ms = running.opens_at_unix_ms;
+        self.own_turn_closes(tag);
+        let said = self
+            .running
+            .as_ref()
+            .and_then(|running| first_line(&running.last_line));
+        let outcome = match cut {
+            None => TurnOutcome::Done,
+            Some(Cut::Error) => TurnOutcome::Failed(said),
+            Some(Cut::Limit) => TurnOutcome::Limited(
+                said,
+                limit::Limit {
+                    opens_at_unix_ms: opens_at_unix_ms
+                        .filter(|opens| *opens > crate::links::now_ms()),
+                    rolling_hours: None,
+                },
+            ),
+        };
+        if let Some(cut) = cut {
+            self.turn_failed(adapter, &format!("a turn of its own: {cut:?}"));
+        }
+        self.own_turn_ended(tag, outcome);
+    }
+
+    /// Turn `tag`, which the agent started on its own, takes no more of its
+    /// messages: what it wrote after its adapter's mark of a failed turn, and
+    /// none when it does not run.
+    fn own_turn_closes(&mut self, tag: u64) -> Option<Option<String>> {
+        let running = self.running.as_mut()?;
+        let answered = running.turn.end(tag)?;
+        running.rested_ms = crate::links::now_ms();
         if let Some(text) = answered.rest {
+            running.wrote_line(&text);
             self.tell(SeatReport::Text { tag, text });
         }
-        let outcome = match (outcome, answered.failed) {
-            (TurnOutcome::Done, Some(words)) => TurnOutcome::Failed(first_line(&words)),
-            (outcome, _) => outcome,
-        };
+        Some(answered.failed)
+    }
+
+    /// The turn `tag` the agent started on its own is over as `outcome`, with
+    /// what its record wrote.
+    fn own_turn_ended(&mut self, tag: u64, outcome: TurnOutcome) {
+        if let Some(running) = &mut self.running {
+            running.own_turn(None);
+        }
         self.read_record(tag);
         let past_cap = self.past_cap();
         self.turn_ended(tag, outcome, past_cap);
@@ -2218,6 +2311,14 @@ impl SeatWorker {
             record: self.follow_record(adapter, &session_id, &work, note.account.clone(), grant),
             node: Some(over.node),
             since_ms: over.since_ms,
+            own: None,
+            // Nothing says when the turn before one of the agent's own ended:
+            // the record's newest line is its.
+            rested_ms: match over.prompt {
+                Began::Own(_) => 0,
+                Began::Prompt(_) | Began::Before(_) => over.since_ms,
+            },
+            last_line: String::new(),
             now: None,
             waited: Waited::default(),
             work,
@@ -2330,7 +2431,10 @@ impl SeatWorker {
     /// turn left, goes on in its room, and one at rest is ended below with the
     /// runner.
     fn leave(&mut self) {
-        let works = |running: &Running| running.note.works(running.turn.running().is_some());
+        let works = |running: &Running| {
+            let turn = running.turn.running().is_some() || running.own.is_some();
+            running.note.works(turn)
+        };
         if self.running.as_ref().is_some_and(works) {
             self.leave_room();
         }
@@ -2374,14 +2478,17 @@ impl SeatWorker {
             host,
             credential,
             turn,
+            own,
             grant,
             ..
         } = running;
         let turn = last.or_else(|| {
-            turn.running().map(|tag| TurnEnd {
-                tag,
-                outcome: TurnOutcome::Ended,
-            })
+            let (tag, outcome) = match turn.running() {
+                Some(tag) => (tag, TurnOutcome::Ended),
+                // Its adapter told its end before the process went.
+                None => (own?.tag, TurnOutcome::Done),
+            };
+            Some(TurnEnd { tag, outcome })
         });
         self.platform.revoke(&credential);
         let ended = host.end();
@@ -2577,6 +2684,47 @@ impl Running {
         })
     }
 
+    /// The agent started turn `tag` on its own with line `from`: its record is
+    /// read on for how it ends.
+    fn starts_own(&mut self, tag: u64, from: u64) {
+        self.turn.start_own(tag, from);
+        self.last_line.clear();
+        self.own_turn(Some(OwnTurn {
+            tag,
+            after_ms: self.rested_ms,
+            ended: false,
+        }));
+    }
+
+    /// `own` is the turn the agent started on its own now; whether its record
+    /// is read on for how it ends.
+    fn own_turn(&mut self, own: Option<OwnTurn>) -> bool {
+        let moved = self.own != own;
+        self.own = own;
+        let (Some(record), Some(node)) = (&self.record, &self.node) else {
+            return false;
+        };
+        if moved {
+            record.own_turn(own, Arc::clone(node));
+        }
+        own.is_some()
+    }
+
+    /// Keeps the last line with a word in it of what the turn wrote, at most
+    /// [`MAX_REASON_CHARS`] and one more, by which a cut one shows.
+    fn wrote_line(&mut self, text: &str) {
+        self.last_line.push_str(text);
+        let mut lines = self.last_line.lines().rev();
+        let Some(last) = lines.find(|line| !line.trim().is_empty()) else {
+            return;
+        };
+        let mut last: String = last.chars().take(MAX_REASON_CHARS + 1).collect();
+        if self.last_line.ends_with('\n') {
+            last.push('\n');
+        }
+        self.last_line = last;
+    }
+
     /// The agent wrote in turn `tag`: the call it spoke of is behind it, so
     /// answers whether a step was showing and is now cleared.
     fn wrote(&mut self, tag: u64) -> bool {
@@ -2638,7 +2786,7 @@ impl Before {
         match self.prompt {
             Began::Own(line) if line >= from => return,
             Began::Before(_) => return,
-            Began::Own(_) => running.turn.start_own(self.tag, from),
+            Began::Own(_) => running.starts_own(self.tag, from),
             Began::Prompt(_) => running.turn.start(self.tag, from),
         }
         self.gone = true;
@@ -2669,7 +2817,7 @@ impl Before {
             self.began = number > over;
         }
         if self.prompt == Began::Own(number) {
-            running.turn.start_own(self.tag, number);
+            running.starts_own(self.tag, number);
             self.began = true;
         }
         match (old.side, old.message) {
@@ -2693,9 +2841,7 @@ impl Before {
                 if method == session::CANCEL && self.began {
                     tell(worker, Heard::Stopped);
                     // No prompt answers for a turn of the agent's own.
-                    if let Some(tag) = worker.running.as_ref().and_then(|one| one.turn.own()) {
-                        worker.own_turn_ended(tag, TurnOutcome::Cancelled);
-                    }
+                    worker.own_turn_stopped();
                 }
             }
             (Side::Hided, Message::Response { id, result }) => {
@@ -2951,6 +3097,9 @@ pub(super) mod tests {
                 record: None,
                 node: None,
                 since_ms: 0,
+                own: None,
+                rested_ms: 0,
+                last_line: String::new(),
                 now: None,
                 waited: Waited::default(),
                 work: PathBuf::new(),
@@ -4187,6 +4336,118 @@ pub(super) mod tests {
                 "updates": page, "start": cursor(at - 1), "before": null,
                 "end": cursor(at), "more": false, "skipped": {},
             })))
+        }
+    }
+
+    /// The adapter ends a turn its agent started on its own the same way
+    /// whether the provider refused it or not, writes the refusal as its
+    /// words, and may tell no end at all: the record says it, so the thread
+    /// stands failed with nothing to return.
+    #[test]
+    fn a_turn_of_the_agents_own_ends_as_its_record_says() {
+        for (wrote, told, failed) in [
+            ("error", true, true),
+            ("limit", true, true),
+            ("error", false, true),
+            ("words", true, false),
+        ] {
+            let case = format!("{wrote}, told: {told}");
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = runtime(root.path());
+            event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+            say(&mut runtime, json!({"text": "Build it"}));
+            let one = sent(&received);
+            opened(&mut runtime, AdapterId::CLAUDE);
+            let runtime = Arc::new(Mutex::new(runtime));
+            let mut worker = worker_running(&runtime, AdapterId::CLAUDE, one.tag);
+            let (read, _reads) = mpsc::channel();
+            let node = Arc::new(RecordNode {
+                pages: Mutex::default(),
+                reads: Mutex::default(),
+                read: Mutex::new(read),
+            });
+            let (orders, ordered) = mpsc::channel();
+            worker.orders = orders;
+            let running = worker.running.as_mut().unwrap();
+            running.record = Some(
+                super::super::record::Follow::start_every(
+                    super::super::record::Record::of(
+                        AdapterId::CLAUDE,
+                        "s1",
+                        "/desk",
+                        Default::default(),
+                    )
+                    .unwrap(),
+                    worker.orders.clone(),
+                    running.grant,
+                    std::time::Duration::from_millis(5),
+                )
+                .unwrap(),
+            );
+            running.node = Some(node.clone());
+            let update = |update: Value| Incoming::Notification {
+                method: "session/update".into(),
+                params: json!({"sessionId": "s1", "update": update}),
+            };
+            let said = |text: &str| json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}});
+            worker.incoming(100, update(said("It builds.")));
+            worker.incoming(
+                101,
+                Incoming::Reply {
+                    tag: one.tag,
+                    result: Ok(json!({"stopReason": "end_turn"})),
+                },
+            );
+            assert!(!after(&runtime).0, "{case}");
+
+            let words = "API Error: Unable to connect";
+            let mut line = match wrote {
+                "words" => said(words),
+                reason => json!({"sessionUpdate": "tool_call_update", "toolCallId": "turn_end:r1",
+                    "_meta": {"hide": {"turn_end": {"reason": reason}}}}),
+            };
+            line["_meta"]["hide"]["at_ms"] = json!(crate::links::now_ms());
+            worker.incoming(102, update(said(words)));
+            assert!(after(&runtime).0, "{case}: its own turn runs");
+            // The record is read on while it does.
+            node.pages.lock().unwrap().push_back(json!([line]));
+            if told {
+                worker.incoming(
+                    103,
+                    update(
+                        json!({"sessionUpdate": "usage_update", "used": 1, "size": 2,
+                        "cost": {"amount": 0.1, "currency": "USD"}}),
+                    ),
+                );
+            }
+            loop {
+                let order = ordered
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap_or_else(|_| panic!("{case}: no end"));
+                let ends = matches!(order, SeatOrder::OwnEnd { .. });
+                worker.handle(order);
+                if ends {
+                    break;
+                }
+            }
+            assert!(!after(&runtime).0, "{case}: it ended");
+            let runtime = runtime.lock().unwrap();
+            let line = runtime.desk.threads.line(one.thread).unwrap();
+            assert_eq!(
+                line.stopped,
+                failed.then_some(crate::desk::thread_store::ThreadStopped::Failed),
+                "{case}"
+            );
+            assert_eq!(line.limit.is_some(), wrote == "limit", "{case}");
+            let notice = items(&runtime).into_iter().find_map(|item| match item {
+                DeskItem::Notice {
+                    notice: DeskNotice::TurnFailed,
+                    detail,
+                    ..
+                } => detail,
+                _ => None,
+            });
+            assert_eq!(notice.as_deref(), failed.then_some(words), "{case}");
         }
     }
 

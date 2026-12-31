@@ -28,7 +28,7 @@ function Probe({ actions }: { actions: Actions }) {
 it("reports host activity on connection, transitions, and reconnect, and releases the listener", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let current = true;
-  let listener: ((inUse: boolean) => void) | undefined;
+  let listener: ((inUse: boolean, idleSeconds?: number) => void) | undefined;
   window.hideHost = {
     kind: "electron", platform: "linux",
     reportBadge: () => undefined, onNotificationOpen: () => () => undefined,
@@ -48,12 +48,12 @@ it("reports host activity on connection, transitions, and reconnect, and release
       root.render(<Probe actions={actions} />);
     });
     current = false;
-    await act(async () => listener?.(current));
+    await act(async () => listener?.(current, 600.5));
     await act(async () => useShellStore.setState({ connection: "connecting" } as never));
     expect(listener).toBeUndefined();
     await act(async () => useShellStore.setState({ connection: "live" }));
     expect(events.filter((event) => event.kind === "desktop_activity").map((event) => event.payload)).toEqual([
-      { in_use: true }, { in_use: false }, { in_use: false },
+      { in_use: true }, { in_use: false, idle_seconds: 600 }, { in_use: false },
     ]);
   } finally {
     await act(async () => root.unmount());

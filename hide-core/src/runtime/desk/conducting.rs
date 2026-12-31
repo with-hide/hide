@@ -121,7 +121,7 @@ impl Runtime {
         if self.desk_turn_runs(number) {
             return Some(HaltPlan::Conductor);
         }
-        if line.open_asks().any(|ask| ask.at_ms >= since) || line.open_verdict().is_some() {
+        if line.open_asks().any(|ask| ask.at_ms >= since) || line.open_question().is_some() {
             return Some(HaltPlan::Question);
         }
         if let Some(stopped) = line.stopped {

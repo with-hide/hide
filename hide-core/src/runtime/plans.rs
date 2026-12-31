@@ -1166,6 +1166,25 @@ impl Runtime {
             put_away: away,
         }: &CoreAsks,
     ) {
+        for agent in agents.iter_mut() {
+            // The agent's own question dialog is no line of the record.
+            let asked = agent
+                .row_facts
+                .as_ref()
+                .filter(|_| agent.user_turn.is_none())
+                .map_or(&[][..], |facts| facts.asked.as_slice());
+            agent.own_asks = match row_session(device, agent) {
+                Some(session) => asked
+                    .iter()
+                    .map(|id| ask_id::open_ask(&session, id))
+                    .collect(),
+                None => Default::default(),
+            };
+            // The ask is named anew with the ids.
+            if !agent.own_asks.is_empty() {
+                crate::agent_state::derive_from_axes(agent);
+            }
+        }
         if asks.is_empty() && away.is_empty() && !self.answers_wait() {
             return;
         }

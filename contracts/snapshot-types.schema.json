@@ -14256,6 +14256,10 @@
             }
           ]
         },
+        "stop_settled": {
+          "type": "boolean",
+          "description": "It stands stopped and left no answer unfinished: the operator stopped\nthe mission it conducts, or its process ended with everything\nanswered. A screen then says no failure and offers no `다시 시도`;\nabsent otherwise and from a core before it."
+        },
         "made": {
           "description": "What the sessions it started made, which its head draws as\n`뷰 N · 미션 · PR` on every screen (`DeskThreadMade`); absent while\nthey made nothing and from a core before it.",
           "allOf": [

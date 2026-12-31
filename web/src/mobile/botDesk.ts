@@ -89,6 +89,7 @@ export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
     mark_read: row.mark_read,
     blocked: row.blocked,
     ...(row.limit ? { limit: row.limit } : {}),
+    ...(row.stop_settled ? { stop_settled: true } : {}),
     ...(row.lead ? { lead: row.lead } : {}),
     ...(row.participants ? { participants: row.participants } : {}),
     ...(row.talk ? { talk: row.talk } : {}),

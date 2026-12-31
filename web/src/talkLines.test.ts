@@ -88,6 +88,8 @@ describe("what a line says", async () => {
 
   it("offers 다시 시도 only for a failure a retry can fix", () => {
     expect(lineRetries(row(1, { state: "stopped" }), 0)).toBe(true);
+    // Its mission was stopped by the operator, or its process ended after every answer: nothing to send again.
+    expect(lineRetries(row(1, { state: "stopped", stop_settled: true }), 0)).toBe(false);
     expect(lineRetries(row(1, { state: "stopped", blocked: "signed_out" }), 0)).toBe(false);
     expect(lineRetries(row(1), 0)).toBe(false);
   });

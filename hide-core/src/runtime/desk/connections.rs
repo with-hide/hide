@@ -1037,6 +1037,7 @@ mod tests {
             line: "Merge it now?".into(),
             question: true,
             end: None,
+            ids: Vec::new(),
         });
         assert_eq!(
             runtime

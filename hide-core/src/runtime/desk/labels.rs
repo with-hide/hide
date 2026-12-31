@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::super::Runtime;
-use crate::desk::thread_store::ThreadVerdict;
+use crate::desk::thread_store::{StandingQuestion, ThreadVerdict};
 use crate::labels::analysis::LabelEnd;
 use crate::labels::thread::{
     RelayQuestion, ThreadFacts, ThreadNews, ThreadTranscript, ThreadTurn, events_after,
@@ -247,6 +247,17 @@ impl Runtime {
             .seats
             .iter()
             .any(|(_, seat)| seat.turn.as_ref().is_some_and(|turn| turn.thread == thread));
+        // The operator's own words after the reply, in the conversation or in
+        // line, answer what it asks; a letter's or a wake's do not.
+        let answered = label.reply.is_some_and(|(reply, _)| {
+            self.desk.threads.body(thread).is_some_and(|body| {
+                body.queued.iter().any(|one| one.author.is_operator())
+                    || body.conversation.items.iter().any(|item| {
+                        matches!(item, crate::model::DeskItem::User { id, author, .. }
+                            if *id > reply && author.is_operator())
+                    })
+            })
+        });
         // A mission's question can reach its record after the turn that asked
         // it ended, so both are looked at.
         let carded = self
@@ -277,6 +288,27 @@ impl Runtime {
             line_moved = true;
         }
         let said = label.line.clone();
+        line_moved |= held.settle_questions(&label.settled);
+        // A turn began over the reply before its question was read: it waits
+        // all the same.
+        let asked = label.asked.first().map(|(_, text)| text.clone());
+        let ids: Vec<String> = label.asked.into_iter().map(|(id, _)| id).collect();
+        if let Some((reply, LabelEnd::Question)) = label.reply
+            && (running || label.line.is_none() || held.last_reply != Some(reply))
+            && !answered
+            && carded != Some(reply)
+            && !label.again
+            && let Some(line) = asked
+        {
+            held.stands(StandingQuestion {
+                reply,
+                line,
+                at_ms: held.last_at_ms,
+                ids: ids.clone(),
+            });
+            held.reporting |= returned;
+            line_moved = true;
+        }
         // How an answer ended holds though a report woke the thread again
         // before this came.
         if let Some((reply, end)) = label.reply {
@@ -285,14 +317,16 @@ impl Runtime {
         if let (Some((reply, end)), Some(line)) = (label.reply, label.line)
             && held.last_reply == Some(reply)
         {
-            // A reply the operator already queued answers the question, so a
-            // late verdict never puts the thread back on Needs You.
-            let asks = end == LabelEnd::Question;
+            // Words the operator already queued answer the question, so a
+            // late verdict never puts the thread back on Needs You, and one
+            // that only asks an open question again asks nothing new.
+            let asks = end == LabelEnd::Question && !(label.again && held.asks());
             let verdict = ThreadVerdict {
                 reply,
                 line,
-                question: asks && !running && held.queued == 0 && carded != Some(reply),
+                question: asks && !running && !answered && carded != Some(reply),
                 end: Some(end),
+                ids,
             };
             if held.verdict.as_ref() != Some(&verdict) {
                 held.verdict = Some(verdict);
@@ -346,6 +380,7 @@ impl Runtime {
                 line: said,
                 question: false,
                 end: Some(end),
+                ids: Vec::new(),
             };
             moved |= line.verdict.as_ref() != Some(&verdict);
             line.verdict = Some(verdict);
@@ -354,6 +389,63 @@ impl Runtime {
             self.desk.threads.line_changed(host);
         }
         moved
+    }
+
+    /// The operator put away the questions `ids` of thread `thread`, or took
+    /// them back (`open`), and the session record keeps the same: its lists and
+    /// the next reading of the thread go by it. A record that cannot be
+    /// written keeps them open there, which the log says; the thread's own
+    /// line has moved already.
+    pub(super) fn desk_record_put_away(&self, thread: u64, ids: Vec<String>, open: bool) {
+        use crate::links::ledger::{LedgerUpdate, MissedStatus, SessionIdentity};
+        let Some(client) = self.links_work.client.as_ref() else {
+            return;
+        };
+        let session = SessionIdentity::thread(self.node.as_str(), thread);
+        for id in ids {
+            let status = if open {
+                MissedStatus::Open
+            } else {
+                MissedStatus::Dismissed
+            };
+            if let Err(code) = client.ledger(LedgerUpdate::MissedStatus {
+                session: session.clone(),
+                id,
+                status,
+            }) {
+                crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.question_unrecorded",
+                    "thread": thread, "code": code,
+                }));
+            }
+        }
+    }
+
+    /// The bot of the thread its seat's `grant` works for settled the
+    /// question the record keeps as `id`: it leaves the thread's line, and the
+    /// record is folded by what this answers, the thread's conversation there.
+    pub(in crate::runtime) fn desk_question_settled(
+        &mut self,
+        grant: u64,
+        id: &str,
+    ) -> Result<crate::links::ledger::SessionIdentity, &'static str> {
+        if !self.desk_grant_live(grant) {
+            return Err("desk_not_running");
+        }
+        let thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
+        let line = self
+            .desk
+            .threads
+            .line_mut(thread)
+            .ok_or("ask_session_unknown")?;
+        if line.settle_questions(&[id.to_owned()]) {
+            self.desk.threads.line_changed(thread);
+            self.compose_desk_threads();
+        }
+        Ok(crate::links::ledger::SessionIdentity::thread(
+            self.node.as_str(),
+            thread,
+        ))
     }
 
     /// The questions of thread `thread`'s sessions its last reply was

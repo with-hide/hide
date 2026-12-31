@@ -844,3 +844,50 @@ fn claude_codes_permission_request_still_reports_its_turn_and_waiting_call() {
     assert_eq!(ended.get("asked"), None);
     assert_eq!(pane.turns(s).last(), Some(&Some("working".to_owned())));
 }
+
+/// A process that takes the session up again (`claude --resume` after its
+/// program or the computer went) runs none of the old process's background
+/// subagents, as `codex_subagent_counts` holds for Codex.
+#[test]
+fn a_new_process_of_the_session_runs_none_of_the_old_ones_subagents() {
+    let machine = Machine::new("registered");
+    let pane = Pane { machine: &machine };
+    pane.session_start(PANE_SESSION, "startup");
+    pane.subagent("SubagentStart", PANE_SESSION, "a");
+    pane.session_start(PANE_SESSION, "resume");
+    assert_eq!(pane.counts(PANE_SESSION).last(), Some(&(0, 0)));
+}
+
+/// Claude Code compacts in the middle of a turn, or by itself at rest, and
+/// goes on where it was: it says so with `SessionStart`, and it is no start.
+/// The turn, the counts and the calls after it stay as they were.
+#[test]
+fn a_compaction_starts_no_session_and_ends_no_turn() {
+    let machine = Machine::new("registered");
+    let pane = Pane { machine: &machine };
+    let s = PANE_SESSION;
+    pane.session_start(s, "startup");
+    pane.event(
+        "UserPromptSubmit",
+        json!({"session_id": s, "hook_event_name": "UserPromptSubmit", "prompt": "go"}),
+    );
+    pane.subagent("SubagentStart", s, "a");
+    let before = pane.reports(s).len();
+    pane.session_start(s, "compact");
+    pane.event(
+        "PostToolUse",
+        json!({"session_id": s, "hook_event_name": "PostToolUse", "tool_name": "Read",
+               "tool_input": {"file_path": "/tmp/x"}, "tool_response": {}}),
+    );
+    let reports = pane.reports(s);
+    assert!(
+        reports[before..]
+            .iter()
+            .all(|report| report["session_start"] != true),
+        "{reports:?}"
+    );
+    // Nothing after the prompt says otherwise of the turn.
+    let said = pane.turns(s).into_iter().flatten().last();
+    assert_eq!(said.as_deref(), Some("working"));
+    assert_eq!(pane.counts(s).last(), Some(&(1, 0)));
+}
