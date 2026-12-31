@@ -149,7 +149,7 @@ test("a terminal on Windows is drawn in Consolas and Malgun Gothic with the shel
     await page.evaluate(() => { document.documentElement.lang = "ko"; });
     await page.keyboard.type("한글 letters |HANGUL");
     await page.keyboard.press("Enter");
-    await expect.poll(() => page.evaluate((id) => window.__hideProbe!.paneText(id), paneId), { timeout: 15_000 }).toContain("|HANGUL");
+    await expect.poll(() => page.evaluate((id) => window.__hideProbe!.paneText(id), paneId)).toContain("|HANGUL");
     await painted(page);
     await screenshot(page, "terminal-fonts-windows-ko");
     const cdp = await page.context().newCDPSession(page);

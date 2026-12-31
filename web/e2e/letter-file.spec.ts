@@ -12,7 +12,7 @@ import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { fixtureExecutable } from "./platform-fixture";
 
-test.describe.configure({ timeout: 180_000 });
+test.describe.configure({ timeout: 180_000 }); // wait-ok: the daemon, the two agents it starts and the shell the letter is sent from have all started and answered
 
 const BODY = `The test "a b" fails: say "no"
 
