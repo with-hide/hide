@@ -48,6 +48,7 @@ It keeps which of the thread's messages were said in the room (`InRoom::asks`: t
 What comes to the room is decided in two places alone.
 The end of a turn that answered one of those messages puts its reply there at once, whatever goes on after it (`desk_room_answered`), unless it only put up a question (`Conversation::only_asked`), was stopped or failed.
 The result return's own judgement that the work is at rest puts the thread's last reply there as its finished result, unless it answers what the operator typed in the thread (`desk_settle_in_room`); nothing else judges it finished.
+The return counts a thread at rest while its agent's background command still runs, so a thread that left work running goes on owing (`desk_left_running`), and its agent's own turn that tells how it ended is the finished result.
 
 An answer is a copy in the room's conversation: the reply's own item under the bot that wrote it, `told_threads` naming the thread, with its words, what they name, its files and the automations it changed, while the steps of its turn and a draft card stay in the thread, which registers it.
 A copy, not a reference, so the room reads, pages and hands over as it always did with the thread's words away or the thread gone, and deleting the thread leaves what the operator read.
