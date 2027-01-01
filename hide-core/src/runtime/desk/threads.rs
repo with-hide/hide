@@ -4148,6 +4148,7 @@ mod tests {
             continued: None,
             origin: None,
             reporting: false,
+            in_room: None,
             head_is_start: false,
             moving: false,
             took_back: None,

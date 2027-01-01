@@ -169,7 +169,12 @@ impl Runtime {
             text = self.desk_with_checks(thread, text, said);
             (text, answers) = self.desk_with_answers(thread, text, true);
             // Those the turn was given as it began are its own already.
-            if let Some(turn) = self.desk.seats.get(seat).and_then(|held| held.turn.as_ref()) {
+            if let Some(turn) = self
+                .desk
+                .seats
+                .get(seat)
+                .and_then(|held| held.turn.as_ref())
+            {
                 answers.retain(|item| !turn.kept.read.results.contains(item));
             }
         }

@@ -26,7 +26,7 @@ fn a_bot_of_another_device_answers_in_the_room_and_again_when_its_work_is_done()
     let pair = Pair::start();
     pair.paired(true, true, true);
     let (thread, turn, seat, _) = pair.at_work("@빌드 로그인 버그 고쳐 줘");
-    assert_eq!(pair.mac.row(thread).in_room.unwrap().item, None);
+    assert!(pair.mac.row(thread).in_room.unwrap().answers.is_empty());
     pair.mini.runs_behind(seat, 1);
     pair.mini
         .ends(seat, &turn, "원인을 찾아 고칠게요.", TurnOutcome::Done);

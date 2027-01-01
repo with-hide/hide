@@ -170,9 +170,7 @@ impl Runtime {
                 .threads
                 .body(thread)
                 .and_then(|body| body.placed_after(after))
-                .is_some_and(|placed| {
-                    placed.iter().any(DeskItem::is_own_reply)
-                }),
+                .is_some_and(|placed| placed.iter().any(DeskItem::is_own_reply)),
         };
         let moving = Facts {
             asks: false,

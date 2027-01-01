@@ -11,6 +11,10 @@ use crate::model::DeskItem;
 /// only the turn under way and those behind it are still to answer.
 const MAX_ROOM_ASKS: usize = crate::model::DESK_QUEUED_MAX + 1;
 
+/// The answers the line names, past which the oldest goes: its copy stays in
+/// the room, and only a press on it no longer finds the reply it is of.
+const MAX_ROOM_ANSWERS: usize = 16;
+
 /// What a thread's line keeps while its bot answers in the room's
 /// conversation. An older Hide reads past it and returns the thread's result
 /// as any thread's.
@@ -20,9 +24,9 @@ pub(crate) struct InRoom {
     /// thread, oldest first: the post, what they answered in the room, and
     /// one of those sent again.
     pub asks: Vec<u64>,
-    /// The newest of its replies that stands there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answer: Option<RoomAnswer>,
+    /// Its replies that stand there, the newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<RoomAnswer>,
     /// The last reply judged with the work at rest, whether it went there or
     /// not: nothing of it is owed any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,9 +53,39 @@ impl InRoom {
         }
     }
 
+    pub(crate) fn answered(&mut self, reply: u64, item: u64) {
+        let over = (self.answers.len() + 1).saturating_sub(MAX_ROOM_ANSWERS);
+        self.answers.drain(..over);
+        self.answers.push(RoomAnswer {
+            reply,
+            item,
+            shown: false,
+        });
+    }
+
     /// Whether reply `reply` stands in the room.
     pub(crate) fn holds(&self, reply: u64) -> bool {
-        self.answer.is_some_and(|answer| answer.reply == reply)
+        self.answers.iter().any(|answer| answer.reply == reply)
+    }
+
+    /// The answers in the room through item `through` are shown there; the
+    /// newest reply among those that were not before.
+    pub(crate) fn show(&mut self, through: Option<u64>) -> Option<u64> {
+        let mut newest = None;
+        for answer in &mut self.answers {
+            if !answer.shown && through.is_none_or(|through| answer.item <= through) {
+                answer.shown = true;
+                newest = newest.max(Some(answer.reply));
+            }
+        }
+        newest
+    }
+
+    /// Nobody saw what was read past reply `seen`.
+    pub(crate) fn unshown_past(&mut self, seen: u64) {
+        for answer in &mut self.answers {
+            answer.shown &= answer.reply <= seen;
+        }
     }
 }
 

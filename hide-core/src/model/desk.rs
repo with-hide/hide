@@ -3143,17 +3143,25 @@ impl DeskThreadRow {
 
 /// What a thread answered in its room's conversation
 /// ([`DeskThreadRow::in_room`]).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 pub struct DeskThreadInRoom {
-    /// The conversation's item that holds its newest answer there; absent
-    /// until one came.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub item: Option<u64>,
+    /// Its answers there, the newest last; absent until one came.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<DeskRoomAnswer>,
     /// Its last reply is that answer, so a line under it has nothing new to
     /// say of a reply.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub current: bool,
+}
+
+/// Item `item` of a room's conversation is a copy of reply `reply` of the
+/// thread.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct DeskRoomAnswer {
+    pub item: u64,
+    pub reply: u64,
 }
 
 /// The device a thread waits for ([`DeskThreadRow::reconnecting`]).

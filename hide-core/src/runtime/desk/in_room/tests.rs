@@ -112,18 +112,26 @@ fn a_called_bot_s_answer_stands_in_the_room_and_its_bot_reads_it_with_the_next_m
         Some(DeskThreadInRoom::default()),
         "called, with no answer yet"
     );
-    said(&mut runtime, seat, turn.tag, "① 두 배 빨라요. ② 봇끼리 일해요.");
+    said(
+        &mut runtime,
+        seat,
+        turn.tag,
+        "① 두 배 빨라요. ② 봇끼리 일해요.",
+    );
     assert_eq!(
         answers(&runtime),
-        [("b1".into(), thread, "① 두 배 빨라요. ② 봇끼리 일해요.".into())]
+        [(
+            "b1".into(),
+            thread,
+            "① 두 배 빨라요. ② 봇끼리 일해요.".into()
+        )]
     );
     let items = runtime.test_thread_items(ROOM).unwrap();
     assert!(items.last().unwrap().called_answer(), "it came last");
     let shown = row(&mut runtime, thread).in_room.unwrap();
-    assert_eq!(
-        (shown.item, shown.current),
-        (Some(items.last().unwrap().id()), true)
-    );
+    let item = items.last().unwrap().id();
+    assert_eq!(shown.answers.last().unwrap().item, item);
+    assert!(shown.current);
     // At rest it is settled, with no second copy, no letter and no turn.
     assert!(runtime.tick_desk_results(u64::MAX));
     assert!(!runtime.tick_desk_results(u64::MAX));
@@ -170,7 +178,10 @@ fn the_first_answer_and_the_finished_result_come_and_the_thread_s_own_talk_stays
     .unwrap();
     said(&mut runtime, seat, turn.tag, "원인을 찾아 고칠게요.");
     let texts = |runtime: &Runtime| -> Vec<String> {
-        answers(runtime).into_iter().map(|(.., text)| text).collect()
+        answers(runtime)
+            .into_iter()
+            .map(|(.., text)| text)
+            .collect()
     };
     assert_eq!(texts(&runtime), ["원인을 찾아 고칠게요."]);
     let typed = sent(&received);
@@ -184,7 +195,10 @@ fn the_first_answer_and_the_finished_result_come_and_the_thread_s_own_talk_stays
     said(&mut runtime, seat, 900, "고쳐서 합쳤어요.");
     assert_eq!(texts(&runtime).len(), 1, "a step until the work rests");
     assert!(runtime.tick_desk_results(u64::MAX));
-    assert_eq!(texts(&runtime), ["원인을 찾아 고칠게요.", "고쳐서 합쳤어요."]);
+    assert_eq!(
+        texts(&runtime),
+        ["원인을 찾아 고칠게요.", "고쳐서 합쳤어요."]
+    );
     nobody_goes(&received);
 
     // At rest, its ask is over: what is said and done there stays there.
@@ -208,7 +222,7 @@ fn an_answer_counts_once_and_showing_the_room_reads_the_thread() {
     said(&mut runtime, seat, turn.tag, "한 줄이에요.");
     let section = runtime.snapshot.desk_threads.clone().unwrap();
     assert_eq!(section.reads, [thread], "the room has no reply of its own");
-    let item = row(&mut runtime, thread).in_room.unwrap().item.unwrap();
+    let item = row(&mut runtime, thread).in_room.unwrap().answers[0].item;
     assert!(!runtime.desk_thread_seen(ROOM, item - 1) || row(&mut runtime, thread).unread);
     assert!(runtime.desk_thread_seen(ROOM, item));
     assert!(!row(&mut runtime, thread).unread);
@@ -297,13 +311,13 @@ fn a_restart_keeps_one_answer_and_a_thread_from_before_returns_its_result() {
     said(&mut runtime, seat, turn.tag, "한 줄이에요.");
     // The index was not written after the room was.
     let line = runtime.desk.threads.line_mut(thread).unwrap();
-    line.in_room.as_mut().unwrap().answer = None;
+    line.in_room.as_mut().unwrap().answers.clear();
     runtime.desk.threads.line_changed(thread);
     let (mut runtime, received) = again(runtime);
     runtime.compose_desk();
     runtime.tick_desk_results(u64::MAX);
     assert_eq!(answers(&runtime).len(), 1);
-    assert!(row(&mut runtime, thread).in_room.unwrap().item.is_some());
+    assert_eq!(row(&mut runtime, thread).in_room.unwrap().answers.len(), 1);
     let next = say(&mut runtime, &received, None, "그걸로 가자");
     assert_eq!(next.thread, ROOM);
 

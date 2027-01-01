@@ -844,7 +844,7 @@ impl PhoneThreadRow {
             missions: row.row_missions.clone(),
             work: row.work.clone(),
             lead: row.lead.clone(),
-            in_room: row.in_room,
+            in_room: row.in_room.clone(),
             participants: row.participants.clone(),
             talk: row.talk.clone(),
             device_bots: row.device_bots.clone(),

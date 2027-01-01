@@ -10,11 +10,10 @@ use std::fmt::Write as _;
 
 use serde_json::json;
 
-use crate::desk::thread_store::in_room::{InRoom, RoomAnswer};
-use crate::desk::thread_store::{ThreadLine, first_line};
 use crate::desk::carry::SUMMARY_BYTES;
+use crate::desk::thread_store::{ThreadLine, first_line};
 use crate::desk::{MAX_CARRIED_BYTES, ThreadResult, cut_text};
-use crate::model::{DeskItem, DeskReplyState, DeskThreadInRoom};
+use crate::model::{DeskItem, DeskReplyState, DeskRoomAnswer, DeskThreadInRoom};
 use crate::runtime::Runtime;
 
 /// What heads the answers the room's bot is handed with its next turn.
@@ -29,7 +28,14 @@ const ANSWER_BYTES: usize = SUMMARY_BYTES;
 pub(super) fn row_in_room(line: &ThreadLine) -> Option<DeskThreadInRoom> {
     let room = line.in_room.as_ref()?;
     Some(DeskThreadInRoom {
-        item: room.answer.map(|answer| answer.item),
+        answers: room
+            .answers
+            .iter()
+            .map(|answer| DeskRoomAnswer {
+                item: answer.item,
+                reply: answer.reply,
+            })
+            .collect(),
         current: line.last_reply.is_some_and(|reply| room.holds(reply)),
     })
 }
@@ -61,7 +67,11 @@ impl Runtime {
     ) {
         let owed = answers_ask
             && self.desk.threads.line(thread).is_some_and(|line| {
-                line.reporting && line.in_room.as_ref().is_some_and(|room| room.answer.is_none())
+                line.reporting
+                    && line
+                        .in_room
+                        .as_ref()
+                        .is_some_and(|room| room.answers.is_empty())
             });
         if from_conversation || owed {
             self.desk_room_asked(thread, item);
@@ -142,7 +152,6 @@ impl Runtime {
         let lead = self.desk.bots.owner(line.seat_bot()).to_owned();
         let asked = first_line(&line.text);
         let DeskItem::Reply {
-            id,
             text,
             state: DeskReplyState::Done,
             bot,
@@ -193,8 +202,10 @@ impl Runtime {
             .find(|one| one.answered && one.thread == thread && one.reply == reply)
             .map(|one| one.item);
         let at = stood.unwrap_or_else(|| {
-            *id = centre.next_id();
-            let at = *id;
+            let at = centre.next_id();
+            if let DeskItem::Reply { id, .. } = &mut item {
+                *id = at;
+            }
             centre
                 .results
                 .retain(|one| one.thread != thread || one.text.is_some());
@@ -217,11 +228,7 @@ impl Runtime {
             .line_mut(thread)
             .and_then(|line| line.in_room.as_mut())
         {
-            kept.answer = Some(RoomAnswer {
-                reply,
-                item: at,
-                shown: false,
-            });
+            kept.answered(reply, at);
         }
         crate::diagnostic!(json!({
             "component": "desk",
@@ -273,7 +280,9 @@ impl Runtime {
                     (*text).clone()
                 } else {
                     let thread = receipt.thread;
-                    format!("[Answered in thread #{thread}: read it with `hide thread read {thread}`.]")
+                    format!(
+                        "[Answered in thread #{thread}: read it with `hide thread read {thread}`.]"
+                    )
                 }
             })
             .collect();
@@ -301,37 +310,36 @@ impl Runtime {
     /// answer of a called bot it holds there is read in its thread as well,
     /// once. The threads that read.
     pub(super) fn desk_read_room_answers(&mut self, room: u64, through: Option<u64>) -> Vec<u64> {
-        let shown: Vec<(u64, u64)> = self
+        let here: Vec<u64> = self
             .desk
             .threads
             .lines()
             .filter(|line| {
-                line.origin
-                    .is_some_and(|origin| origin.conversation == room)
+                line.in_room.is_some()
+                    && line
+                        .origin
+                        .is_some_and(|origin| origin.conversation == room)
             })
-            .filter_map(|line| {
-                let answer = line.room_answer().filter(|answer| !answer.shown)?;
-                through
-                    .is_none_or(|through| answer.item <= through)
-                    .then_some((line.number, answer.reply))
-            })
+            .map(|line| line.number)
             .collect();
-        for &(thread, reply) in &shown {
+        let mut read = Vec::new();
+        for thread in here {
             let Some(line) = self.desk.threads.line_mut(thread) else {
                 continue;
             };
             let before = line.read_state();
+            let Some(reply) = line
+                .in_room
+                .as_mut()
+                .and_then(|in_room| in_room.show(through))
+            else {
+                continue;
+            };
             line.read_through(reply);
-            if let Some(InRoom {
-                answer: Some(answer),
-                ..
-            }) = &mut line.in_room
-            {
-                answer.shown = true;
-            }
             self.keep_unseen_thread_read(thread, room, before);
+            read.push(thread);
         }
-        shown.into_iter().map(|(thread, _)| thread).collect()
+        read
     }
 }
 

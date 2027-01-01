@@ -114,9 +114,7 @@ impl Runtime {
                 body.conversation
                     .results
                     .iter()
-                    .any(|result| {
-                        result.text.is_some() && !result.attempted && !result.answered
-                    })
+                    .any(|result| result.text.is_some() && !result.attempted && !result.answered)
             })
     }
 

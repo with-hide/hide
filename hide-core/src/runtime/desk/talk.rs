@@ -2510,12 +2510,7 @@ pub(super) mod tests {
     }
 
     /// Seat `seat`'s turn `tag` says `text`, if any, and ends done.
-    pub(in crate::runtime::desk) fn said(
-        runtime: &mut Runtime,
-        seat: usize,
-        tag: u64,
-        text: &str,
-    ) {
+    pub(in crate::runtime::desk) fn said(runtime: &mut Runtime, seat: usize, tag: u64, text: &str) {
         if !text.is_empty() {
             runtime.desk_report(Report::Seat(
                 seat,

@@ -228,9 +228,6 @@ pub(crate) struct ReadState {
     newest: Option<u64>,
     seen: u64,
     bot_told: u64,
-    /// Whether its answer in the room was shown there
-    /// ([`in_room::RoomAnswer::shown`]).
-    shown: bool,
     ended_missions: Vec<String>,
 }
 
@@ -1592,9 +1589,7 @@ impl ThreadLine {
                     .count() as u32,
             );
         let last = items.iter().rev().find_map(|item| match item {
-            DeskItem::Reply { id, at_ms, .. } if item.is_own_reply() => {
-                Some((*id, *at_ms, item))
-            }
+            DeskItem::Reply { id, at_ms, .. } if item.is_own_reply() => Some((*id, *at_ms, item)),
             _ => None,
         });
         let previous = self.last_answer.or(self.last_reply);
@@ -1817,7 +1812,6 @@ impl ThreadLine {
             newest: self.newest_read(),
             seen: self.seen,
             bot_told: self.bot_told,
-            shown: self.room_answer().is_some_and(|answer| answer.shown),
             ended_missions: self.ended_missions.clone(),
         }
     }
@@ -1834,16 +1828,11 @@ impl ThreadLine {
         }
         self.seen = before.seen;
         self.bot_told = before.bot_told;
-        if let Some(answer) = self.in_room.as_mut().and_then(|room| room.answer.as_mut()) {
-            answer.shown = before.shown;
+        if let Some(room) = &mut self.in_room {
+            room.unshown_past(before.seen);
         }
         self.ended_missions = before.ended_missions;
         true
-    }
-
-    /// Its newest reply that stands in its room's conversation.
-    pub(crate) fn room_answer(&self) -> Option<in_room::RoomAnswer> {
-        self.in_room.as_ref()?.answer
     }
 
     /// The operator reads the thread through item `through`; whether that
