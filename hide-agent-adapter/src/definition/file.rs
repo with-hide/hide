@@ -48,9 +48,13 @@ struct File {
     pub hooks: Option<Hooks>,
     /// The reasoning efforts the agent takes, in its own order: the one list
     /// its start (`[launch] effort`) and a running session (`[switch]
-    /// effort`) offer. The built-in files' alone, like the five below.
+    /// effort`) offer. The built-in files' alone, like the six below.
     #[serde(default)]
     pub efforts: Option<Vec<String>>,
+    /// Its records write the effort, one of `efforts`, at the end of the
+    /// model's name after a dash (`gemini-4-neon-high`).
+    #[serde(default)]
+    pub effort_in_model: bool,
     /// For an agent that titles no session itself: the command whose name for
     /// the session its records keep, whoever gave it, so that name reads as
     /// the agent's title and never as one the operator chose.
@@ -1261,6 +1265,7 @@ pub struct Fields {
     pub home: Option<Vec<String>>,
     pub hooks: Option<Hooks>,
     pub efforts: Vec<String>,
+    pub effort_in_model: bool,
     pub title_command: Option<String>,
     pub price_provider: Option<String>,
     pub launch: Option<LaunchFile>,
@@ -1288,7 +1293,7 @@ pub struct Fields {
 
 /// What only a built-in agent's file may say: each was measured or checked on
 /// the agent's own screens before it shipped.
-const BUILTIN_ONLY: [&str; 13] = [
+const BUILTIN_ONLY: [&str; 14] = [
     "answer",
     "desk",
     "switch",
@@ -1297,6 +1302,7 @@ const BUILTIN_ONLY: [&str; 13] = [
     "shared",
     "sign_in",
     "efforts",
+    "effort_in_model",
     "title_command",
     "price_provider",
     "launch",
@@ -1389,6 +1395,9 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         check_efforts(name, efforts, taken)?;
     }
     let efforts = file.efforts.unwrap_or_default();
+    if file.effort_in_model && efforts.is_empty() {
+        return Err(format!("{name}: effort_in_model needs efforts"));
+    }
     if let Some(switch) = &mut file.switch {
         if switch.effort.is_some() {
             switch.efforts.clone_from(&efforts);
@@ -1503,6 +1512,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         home,
         hooks: file.hooks,
         efforts,
+        effort_in_model: file.effort_in_model,
         title_command: file.title_command,
         price_provider: file.price_provider,
         launch: file.launch,
@@ -2698,6 +2708,7 @@ mod tests {
         .unwrap();
         assert_eq!(switch.efforts, ["low", "x-high"]);
         for (efforts, refused) in [
+            ("effort_in_model = true\n", "model = \"/model {model}\"\n"),
             ("", "model = \"/model\"\n"),
             ("", "model = \"/model {model} {effort}\"\n"),
             ("", "model = \"/model {name}\"\n"),
@@ -2834,6 +2845,7 @@ mod tests {
             "[find]\nopen = [\"f3\"]\n",
             "[input]\nfocus_report = true\n",
             "efforts = [\"low\"]\n",
+            "effort_in_model = true\n",
             "title_command = \"/name\"\n",
             "price_provider = \"openai\"\n",
         ] {

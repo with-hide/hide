@@ -1430,6 +1430,120 @@ fn hermes_calls_told_twice_and_made_with_hide_closed_count_once() {
     assert_eq!(counted(&store), expected);
 }
 
+/// with-hide/hide#4735: a build that did not read the model agy names counted
+/// every call of it under none. This build reads the transcript again once
+/// and moves each call to its name, never adding it again; a call whose
+/// record names no model and a day past the event horizon stay as counted.
+#[test]
+fn agy_calls_counted_under_no_model_move_once_to_the_model_their_records_name() {
+    use crate::usage_ledger::prices::{Table, cost};
+    let home = tempfile::tempdir().unwrap();
+    let transcript = hide_session::antigravity::transcript(
+        &home.path().join(".gemini/antigravity-cli/brain"),
+        "a9c0e2f4-0000-4000-8000-00000000000a",
+    );
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let step_line = |step: u32, day: &str, model: &str| {
+        format!(
+            r#"{{"step_index":{step},"type":"PLANNER_RESPONSE","created_at":"{day}T04:20:00Z",{model}"input_tokens":5,"cache_read_tokens":0,"output_tokens":1}}"#
+        ) + "\n"
+    };
+    std::fs::write(
+        &transcript,
+        step_line(1, "2026-10-20", r#""model":"gemini-4-neon-high","#)
+            + include_str!("../../../../hide-session/tests/fixtures/usage/antigravity-1.6.6/transcript_full.jsonl")
+            + &step_line(90, "2026-12-31", ""),
+    )
+    .unwrap();
+    let now = instant("2026-12-31");
+    let zone = jiff::tz::TimeZone::system();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(&hide_kit::layout::usage_store(dir.path())).unwrap();
+    let agent = Agent::Antigravity;
+    let rows = |store: &Store| -> Vec<(String, u64, Tokens)> {
+        let mut rows: Vec<_> = store
+            .daily()
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.model, row.totals.calls, row.totals.tokens))
+            .collect();
+        rows.sort_by_key(|(model, _, tokens)| (model.clone(), tokens.input));
+        rows
+    };
+    let tokens = |input, output, cache_read| Tokens {
+        input,
+        output,
+        cache_read,
+        ..Tokens::default()
+    };
+
+    read_native_files_as(&mut store, "node-a", agent, home.path(), now, |mut step| {
+        for event in &mut step.events {
+            event.model = UNNAMED_MODEL.into();
+        }
+        let mut checkpoint = serde_json::to_value(&step.checkpoint).unwrap();
+        checkpoint["parser_version"] = 3.into();
+        step.checkpoint = serde_json::from_value(checkpoint).unwrap();
+        step
+    });
+    store
+        .complete_backfill("node-a", agent, now, &zone)
+        .unwrap();
+    let before = rows(&store);
+    assert!(before.iter().all(|(model, ..)| model == UNNAMED_MODEL));
+    assert_eq!(before.iter().map(|(_, calls, _)| calls).sum::<u64>(), 4);
+
+    let named = [
+        (
+            "gemini-4-carbon-medium".to_owned(),
+            1,
+            tokens(2254, 1415, 127_406),
+        ),
+        (
+            "gemini-4-neon-high".to_owned(),
+            1,
+            tokens(2236, 517, 12_032),
+        ),
+        (UNNAMED_MODEL.to_owned(), 1, tokens(5, 1, 0)),
+        (UNNAMED_MODEL.to_owned(), 1, tokens(5, 1, 0)),
+    ];
+    read_native_files(&mut store, "node-a", agent, home.path(), now);
+    assert_eq!(rows(&store), named);
+    let mut calls = Vec::new();
+    store
+        .recent_calls("node-a", 0, 100, |_, _, event| {
+            calls.push(event.model);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        calls,
+        [
+            UNNAMED_MODEL,
+            "gemini-4-carbon-medium",
+            "gemini-4-neon-high"
+        ]
+    );
+    // $4, $20 and $0.20 a million: 9,016 + 28,300 + 25,481.2 micro-USD.
+    let table = Table::parse(
+        br#"{"gemini/gemini-4-carbon":{"litellm_provider":"gemini","input_cost_per_token":0.000004,"output_cost_per_token":0.00002,"cache_read_input_token_cost":0.0000002}}"#,
+        now,
+    )
+    .unwrap();
+    let carbon = store
+        .daily()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.model == "gemini-4-carbon-medium")
+        .unwrap();
+    let price = cost(&carbon, Some(&table), now).unwrap();
+    assert_eq!((price.micro_usd, price.unpriced), (62_797, false));
+
+    store.execute_for_test("DELETE FROM cursors");
+    read_native_files(&mut store, "node-a", agent, home.path(), now);
+    assert_eq!(rows(&store), named);
+}
+
 /// The folder `HIDE_TEST_CROSS_BUILD` names: the state folder whose usage
 /// store a build from before the calls format made, in a run by hand
 /// beside that build's own binary.
@@ -1449,6 +1563,18 @@ fn cross_build_device(db: &Connection) -> String {
 /// Reads every file of `agent`'s under `home` from the checkpoint `store`
 /// holds for it, as the worker does, and counts what it finds.
 fn read_native_files(store: &mut Store, device: &str, agent: Agent, home: &Path, now: u64) {
+    read_native_files_as(store, device, agent, home, now, |step| step);
+}
+
+/// The same read, counting each step as `told` has it.
+fn read_native_files_as(
+    store: &mut Store,
+    device: &str,
+    agent: Agent,
+    home: &Path,
+    now: u64,
+    told: impl Fn(Step) -> Step,
+) {
     let zone = jiff::tz::TimeZone::system();
     for candidate in hide_session::usage::list(&hide_session::Accounts::new(home), agent, 0)
         .unwrap()
@@ -1457,7 +1583,7 @@ fn read_native_files(store: &mut Store, device: &str, agent: Agent, home: &Path,
         let saved = store.checkpoint(device, agent, &candidate.path).unwrap();
         if saved
             .as_ref()
-            .is_some_and(|(stamp, checkpoint)| stamp == &candidate && checkpoint.is_finished())
+            .is_some_and(|(stamp, checkpoint)| stamp == &candidate && checkpoint.is_finished(agent))
         {
             continue;
         }
@@ -1472,7 +1598,7 @@ fn read_native_files(store: &mut Store, device: &str, agent: Agent, home: &Path,
             )
             .unwrap();
             store
-                .ingest(device, agent, &candidate, &step, now, &zone)
+                .ingest(device, agent, &candidate, &told(step.clone()), now, &zone)
                 .unwrap();
             if !step.has_more {
                 break;

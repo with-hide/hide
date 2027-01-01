@@ -28,9 +28,12 @@ pub const CANDIDATE_LIMIT: usize = 10_000;
 const DISCOVERY_ENTRY_LIMIT: usize = 100_000;
 const DISCOVERY_DEPTH_LIMIT: usize = 16;
 const PATH_BYTES_LIMIT: usize = 4096;
-pub const PARSER_VERSION: u32 = 3;
-/// The model of a call whose records name none (agy's): a ledger key that
-/// is never shown as a model's name.
+/// How records are read: a file whose checkpoint another version made is read
+/// again from its start. Raised for every agent at once; a change to how one
+/// agent's files are read raises [`CountedFiles::parser_version`] alone.
+pub(crate) const PARSER_VERSION: u32 = 3;
+/// The model of a call whose records name none (agy's before 1.5.19): a
+/// ledger key that is never shown as a model's name.
 pub const UNNAMED_MODEL: &str = "unnamed";
 /// The session of a call its agent made in none.
 pub const UNNAMED_SESSION: &str = "unnamed";
@@ -155,8 +158,10 @@ struct Witness {
 }
 
 impl Checkpoint {
-    pub fn is_finished(&self) -> bool {
-        self.parser_version == PARSER_VERSION && self.finished
+    /// Whether `agent`'s file was read to its end as this build reads it.
+    pub fn is_finished(&self, agent: Agent) -> bool {
+        self.finished
+            && counted(agent).is_ok_and(|counted| self.parser_version == counted.parser_version())
     }
 }
 
@@ -223,6 +228,9 @@ pub(crate) struct CountedFiles {
     pub(crate) folders: fn(&Accounts, Agent) -> Vec<PathBuf>,
     /// The files in them.
     pub(crate) files: SessionFiles,
+    /// The version their records are read by, [`PARSER_VERSION`] or one past
+    /// it, so a change to one agent's reads no other agent's history again.
+    pub(crate) parser_version: u32,
     /// Begins one step's read of a file, with what the agent keeps of its
     /// session beside it.
     pub(crate) begin: fn(
@@ -239,12 +247,20 @@ impl CountedFiles {
     pub(crate) const RECORDS: Self = Self {
         folders: crate::session_roots,
         files: SessionFiles::Named(crate::catalog::is_jsonl),
+        parser_version: PARSER_VERSION,
         begin: |_, agent, _, _| Ok(Calls::in_records(agent)),
     };
 }
 
 impl Counted {
     pub(crate) const RECORDS: Self = Self::Files(CountedFiles::RECORDS);
+
+    fn parser_version(&self) -> u32 {
+        match self {
+            Self::Files(counted) => counted.parser_version,
+            Self::Rows(_) => PARSER_VERSION,
+        }
+    }
 }
 
 /// How one step reads the calls of a file.
@@ -522,7 +538,7 @@ pub fn read(
             .as_deref()
             .is_some_and(|saved| !crate::source::incarnation_continues(saved, &identity))
             || size < checkpoint.offset
-            || checkpoint.parser_version != PARSER_VERSION);
+            || checkpoint.parser_version != counted.parser_version);
     let mut witness_bytes = 0;
     if !rescanned && let Some(saved) = &checkpoint.witness {
         let (current, read) = witness(&file, checkpoint.offset)?;
@@ -534,7 +550,7 @@ pub fn read(
         checkpoint = Checkpoint::default();
     }
     checkpoint.identity = Some(identity);
-    checkpoint.parser_version = PARSER_VERSION;
+    checkpoint.parser_version = counted.parser_version;
     let calls = (counted.begin)(accounts, agent, path, &mut checkpoint.context)?;
     if calls.counted_elsewhere {
         checkpoint.offset = size;

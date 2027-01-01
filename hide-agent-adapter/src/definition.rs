@@ -56,6 +56,9 @@ pub struct Builtin {
     pub title_command: Option<&'static str>,
     /// The provider the public price table lists the agent's models under.
     pub price_provider: Option<&'static str>,
+    /// The efforts its records write at the end of a model's name; none for
+    /// an agent that names the model alone (`effort_in_model`).
+    pub model_efforts: &'static [&'static str],
     pub launch: Option<Launch>,
     /// The agent's own search over its conversation (`[find]`).
     pub find: Option<Find>,
@@ -79,6 +82,15 @@ pub struct Shared {
 }
 
 impl Builtin {
+    /// The model `name` is without the effort the agent's records write at
+    /// its end (`gemini-4-neon-high` is `gemini-4-neon`), or `None` for a
+    /// name that ends with none.
+    pub fn model_without_effort<'a>(&self, name: &'a str) -> Option<&'a str> {
+        self.model_efforts
+            .iter()
+            .find_map(|effort| name.strip_suffix(effort)?.strip_suffix('-'))
+    }
+
     /// `[launch]`, for an agent declared as one Hide starts: a declaration is
     /// a constant, so a file without the table fails the build.
     pub(crate) const fn launch(&self) -> Launch {

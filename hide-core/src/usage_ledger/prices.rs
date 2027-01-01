@@ -1,5 +1,6 @@
 //! Exact native model ids and standard API-rate equivalents. No aliases,
-//! provider routing guesses or inferred cache-price multipliers.
+//! provider routing guesses or inferred cache-price multipliers; an effort
+//! an agent writes into a model's name is read off it first.
 
 use super::{DAY_MS, store::Daily};
 use hide_session::usage::Tokens;
@@ -68,7 +69,7 @@ impl Cache {
                 if id.is_empty()
                     || id.len() > 128
                     || id.chars().any(char::is_control)
-                    || !matches!(model.provider.as_str(), "anthropic" | "openai")
+                    || !is_priced_provider(&model.provider)
                     || model.bands.iter().any(|band| {
                         band.0
                             .iter()
@@ -82,6 +83,14 @@ impl Cache {
         }
         Ok(())
     }
+}
+
+/// Whether an agent's definition names `provider` as the one its models are
+/// priced by.
+fn is_priced_provider(provider: &str) -> bool {
+    hide_agent_adapter::ADAPTERS
+        .iter()
+        .any(|row| row.definition.price_provider == Some(provider))
 }
 
 /// One public, constant URL with no credentials, query, model ids or usage
@@ -140,8 +149,18 @@ fn download(own: &dyn hide_node_link::NodeLink) -> Result<Table, &'static str> {
 }
 
 impl Table {
-    /// Keep only first-party Anthropic and OpenAI text-model rows. Other
-    /// providers' native recorded costs never need a price-table estimate.
+    /// The row of `provider`'s `model`, under its own name or, as the list
+    /// writes Google's, under `<provider>/`.
+    fn row(&self, provider: &str, model: &str) -> Option<&Model> {
+        [model, &format!("{provider}/{model}")]
+            .into_iter()
+            .filter_map(|id| self.models.get(id))
+            .find(|row| row.provider == provider)
+    }
+
+    /// Keep only the first-party text-model rows of the providers an agent
+    /// is priced by. Other providers' native recorded costs never need a
+    /// price-table estimate.
     pub fn parse(bytes: &[u8], fetched_at: u64) -> Result<Self, &'static str> {
         if bytes.len() > SOURCE_LIMIT {
             return Err("usage_prices_capacity");
@@ -153,8 +172,10 @@ impl Table {
         }
         let mut models = BTreeMap::new();
         for (id, row) in rows {
-            let Some(provider @ ("anthropic" | "openai")) =
-                row.get("litellm_provider").and_then(|v| v.as_str())
+            let Some(provider) = row
+                .get("litellm_provider")
+                .and_then(|v| v.as_str())
+                .filter(|provider| is_priced_provider(provider))
             else {
                 continue;
             };
@@ -265,8 +286,9 @@ pub fn cost(day: &Daily, table: Option<&Table>, now: u64) -> Result<Cost, &'stat
     if day.totals.missing_cost_calls == 0 {
         return Ok(cost);
     }
-    let Some(provider) =
-        hide_agent_adapter::adapter(&day.agent).and_then(|row| row.definition.price_provider)
+    let definition = hide_agent_adapter::adapter(&day.agent).map(|row| row.definition);
+    let Some((definition, provider)) =
+        definition.and_then(|definition| Some((definition, definition.price_provider?)))
     else {
         cost.unpriced = day.totals.missing_cost_calls > 0;
         return Ok(cost);
@@ -280,11 +302,11 @@ pub fn cost(day: &Daily, table: Option<&Table>, now: u64) -> Result<Cost, &'stat
         return Ok(cost);
     };
     cost.stale = now.saturating_sub(table.fetched_at) > STALE_MS;
-    let Some(model) = table
-        .models
-        .get(&day.model)
-        .filter(|model| model.provider == provider)
-    else {
+    // The effort changes how many tokens a call takes, never their price.
+    let Some(model) = table.row(provider, &day.model).or_else(|| {
+        let model = definition.model_without_effort(&day.model)?;
+        table.row(provider, model)
+    }) else {
         cost.unpriced = true;
         return Ok(cost);
     };
