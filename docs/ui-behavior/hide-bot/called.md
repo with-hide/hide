@@ -46,4 +46,4 @@ A question or an approval of the called bot stands where any thread's does ([Wha
 A deleted thread takes its line away and leaves its answers under their bot's name; a deleted bot's answers read as `지워진 봇`'s, never as the room's bot's.
 ⌘F in the room finds an answer where it stands, and a search over the bot's threads lists it once, in its thread.
 
-A thread from before this keeps its line under the operator's message, as does every thread on a phone from before it, which draws the answers under their bots' faces with the thread's name over them.
+A thread from before this keeps its line under the operator's message, as does every thread on a phone from before it, which draws an answer under the room's bot's face with its thread's name over it.

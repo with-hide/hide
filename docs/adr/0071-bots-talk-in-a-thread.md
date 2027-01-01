@@ -52,7 +52,7 @@ The return counts a thread at rest while its agent's background command still ru
 
 An answer is a copy in the room's conversation: the reply's own item under the bot that wrote it, `told_threads` naming the thread, with its words, what they name, its files and the automations it changed, while the steps of its turn and a draft card stay in the thread, which registers it.
 A copy, not a reference, so the room reads, pages and hands over as it always did with the thread's words away or the thread gone, and deleting the thread leaves what the operator read.
-No new kind of item was made for it: an older Hide and an older phone draw a reply of that bot under the thread's name.
+No new kind of item was made for it: an older Hide and an older phone draw it as the room's bot's reply, under the thread's name.
 Everything a conversation reads of its own replies, its unread reply, its preview, a turn's end, the questions of its last turn and Hide AI's judgement, goes by `DeskItem::is_own_reply`, which leaves the copies out; the thread holds the reply that is counted, judged, read and found.
 A receipt beside it (`ThreadResult::answered`) makes placing it again after a stop find the one there.
 
