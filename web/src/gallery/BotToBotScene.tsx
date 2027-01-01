@@ -25,7 +25,7 @@ export const BOT_TO_BOT_SCENES = [
   { state: "at-menu", label: "1 · @ in Hide's room: the 봇 group first, each bot's face, name and its role's first sentence, then the threads and projects" },
   { state: "at-menu-many", label: "1 · The same menu with 9 bots, 9 sessions, 18 threads and 12 projects: three of each, `n개 모두 보기` on each title, the bot called last first" },
   ...CALLED_SCENES,
-  { state: "after-send", label: "2 · My @마케팅 message with 마케팅's thread under it: its line and head wear 마케팅's face, `마케팅이 답해요`, its box says who gets my next words" },
+  { state: "after-send", label: "2 · A thread from before a called bot answered in the room: my @마케팅 message with 마케팅's thread under it, its line and head wear 마케팅's face, `마케팅이 답해요`, its box says who gets my next words" },
   { state: "bot-calls-bot", label: "3 · Hide called 마케팅: `받으면 끝` and `주고받기 3 / 6`, each message `@로 깨움 · n` under its bot's face, the conclusion and where it went" },
   { state: "marketing-room", label: "4 · 마케팅's room: the thread it was called into is not listed; its answer links to Hide's thread" },
   { state: "count-used-up", label: "5 · The count used up: `주고받기 6 / 6`, the reply it stopped at, Hide's question with `3번 더 주고받기`, the line asking me to decide" },
