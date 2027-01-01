@@ -13,7 +13,7 @@ const MAX_ROOM_ASKS: usize = crate::model::DESK_QUEUED_MAX + 1;
 
 /// The answers the line names, past which the oldest goes: its copy stays in
 /// the room, and only a press on it no longer finds the reply it is of.
-const MAX_ROOM_ANSWERS: usize = 16;
+pub(crate) const MAX_ROOM_ANSWERS: usize = 16;
 
 /// What a thread's line keeps while its bot answers in the room's
 /// conversation. An older Hide reads past it and returns the thread's result

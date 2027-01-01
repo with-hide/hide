@@ -2005,6 +2005,8 @@ impl DeskItem {
     /// Whether it is, in a room's conversation, the answer of a bot the
     /// operator called there with `@`: a copy of a reply of the thread that
     /// bot answers in, which `told_threads` names, under that bot's own name.
+    /// A screen reads the same two fields by the same rule (`calledThread`,
+    /// web/src/calledAnswers.ts).
     pub fn called_answer(&self) -> bool {
         matches!(
             self,

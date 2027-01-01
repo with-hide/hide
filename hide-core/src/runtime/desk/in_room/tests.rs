@@ -13,7 +13,8 @@ use super::super::tests::{opened_in, sent};
 use super::super::thread_call::tests::call;
 use super::super::worker::Order;
 use crate::desk::AdapterId;
-use crate::model::{DeskItem, DeskThreadInRoom, DeskThreadRow};
+use crate::desk::thread_store::in_room::MAX_ROOM_ANSWERS;
+use crate::model::{DESK_QUEUED_MAX, DeskItem, DeskThreadInRoom, DeskThreadRow};
 use crate::runtime::Runtime;
 
 const ROOM: u64 = hide_kit::layout::DESK_CONVERSATION_BASE;
@@ -49,6 +50,19 @@ fn wakes(runtime: &mut Runtime, seat: usize, tag: u64) {
             tag,
             adapter: AdapterId::CLAUDE,
             line: 1,
+        },
+    ));
+}
+
+/// The operator presses ■ on turn `tag` of thread `thread`, and it ends.
+fn stopped(runtime: &mut Runtime, thread: u64, tag: u64) {
+    let seat = runtime.desk.seats.of(thread).unwrap();
+    runtime.desk_stop(thread, true);
+    runtime.desk_report(Report::Seat(
+        seat,
+        SeatReport::TurnEnded {
+            tag,
+            outcome: TurnOutcome::Cancelled,
         },
     ));
 }
@@ -146,6 +160,11 @@ fn a_called_bot_s_answer_stands_in_the_room_and_its_bot_reads_it_with_the_next_m
     assert!(!next.text.contains("Thread changes"), "{}", next.text);
     assert!(!next.text.contains("[Result #"), "{}", next.text);
     said(&mut runtime, room, next.tag, "①로 할게요.");
+    let items = runtime.test_thread_items(ROOM).unwrap();
+    assert!(
+        matches!(items.last(), Some(DeskItem::Reply { told_threads, .. }) if told_threads.is_empty()),
+        "what it read heads no reply of its own"
+    );
     let after = say(&mut runtime, &received, None, "고마워");
     assert!(!after.text.contains("① 두 배"), "{}", after.text);
 
@@ -296,14 +315,7 @@ fn a_stopped_answer_stays_in_the_thread_and_the_message_sent_again_answers_in_th
             text: "쓰다가".into(),
         },
     ));
-    runtime.desk_stop(thread, true);
-    runtime.desk_report(Report::Seat(
-        seat,
-        SeatReport::TurnEnded {
-            tag: turn.tag,
-            outcome: TurnOutcome::Cancelled,
-        },
-    ));
+    stopped(&mut runtime, thread, turn.tag);
     assert!(!runtime.tick_desk_results(u64::MAX));
     assert!(answers(&runtime).is_empty());
     call(&mut runtime, json!({"retry": {"thread": thread}})).unwrap();
@@ -413,6 +425,13 @@ fn a_new_topic_hands_no_answer_from_before_and_a_deleted_thread_leaves_its_words
         let next = say(&mut runtime, &received, None, "다른 얘기 하자");
         assert!(!next.text.contains("한 줄이에요."), "{}", next.text);
         assert_eq!(answers(&runtime).len(), 1);
+        let items = runtime.test_thread_items(ROOM).unwrap();
+        let answer = items.iter().find(|item| item.called_answer()).unwrap();
+        let start = json!({"send": {"text": "이걸로 시작하자", "intent": "start",
+            "start": {"conversation": ROOM, "item": answer.id()}}});
+        let started = call(&mut runtime, start).unwrap();
+        let page = call(&mut runtime, json!({ "read": started })).unwrap();
+        assert_eq!(page["start"]["author"]["name"], "마케팅", "who wrote it");
     }
 }
 
@@ -441,6 +460,243 @@ fn an_answer_during_the_room_s_own_turn_ends_nothing_of_it() {
     assert_eq!(said, [true, false]);
     let next = say(&mut runtime, &received, None, "그 줄로 가자");
     assert_eq!(next.text.matches("한 줄이에요.").count(), 1);
+}
+
+/// The room's own turn, stopped after an answer of a called bot came, is
+/// still to answer: `다시 시도` sends its message again.
+#[test]
+fn a_stopped_turn_of_the_room_is_sent_again_past_an_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let (_, turn, seat) = called(&mut runtime, &received, "@마케팅 한 줄 써 줘");
+    let own = say(&mut runtime, &received, None, "오늘 일정 알려 줘");
+    let room = runtime.desk.seats.of(ROOM).unwrap();
+    opened_in(&mut runtime, room, AdapterId::CLAUDE);
+    said(&mut runtime, seat, turn.tag, "한 줄이에요.");
+    stopped(&mut runtime, ROOM, own.tag);
+    call(&mut runtime, json!({"retry": {"thread": ROOM}})).unwrap();
+    let again = sent(&received);
+    assert_eq!(again.thread, ROOM);
+    assert!(again.text.contains("오늘 일정 알려 줘"), "{}", again.text);
+}
+
+/// `지금 전달` while the room's turn runs: the message takes the answers that
+/// came since that turn began, never one it was handed as it began.
+#[test]
+fn a_message_given_to_the_running_turn_hands_only_the_answers_that_came_since() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let first = say(&mut runtime, &received, None, "안녕");
+    let room = runtime.desk.seats.of(ROOM).unwrap();
+    let grant = opened_in(&mut runtime, room, AdapterId::CLAUDE);
+    said(&mut runtime, room, first.tag, "안녕하세요.");
+    runtime.desk.seats.get_mut(room).unwrap().steers = true;
+    let (_, turn, seat) = called(&mut runtime, &received, "@마케팅 한 줄 써 줘");
+    said(&mut runtime, seat, turn.tag, "첫 답이에요.");
+    let running = say(&mut runtime, &received, None, "첫 번째로 가자");
+    assert_eq!(running.text.matches("첫 답이에요.").count(), 1);
+    let give = |runtime: &mut Runtime, text: &str| -> String {
+        call(
+            runtime,
+            json!({"send": {"text": text, "source": "conversation"}}),
+        )
+        .unwrap();
+        let queued = &runtime.desk.threads.body(ROOM).unwrap().queued;
+        let message = queued.last().unwrap().id;
+        call(runtime, json!({"deliver": {"thread": ROOM, "id": message}})).unwrap();
+        let hand = received
+            .try_iter()
+            .find_map(|order| match order {
+                Order::Seat(_, SeatOrder::Hand(hand)) => Some(hand),
+                _ => None,
+            })
+            .expect("it goes to the running turn");
+        let taken = SeatReport::Handed {
+            grant,
+            message,
+            steered: hide_desk::session::Steered::Taken,
+        };
+        runtime.desk_report(Report::Seat(room, taken));
+        hand.text
+    };
+    let nothing_new = give(&mut runtime, "짧게 해 줘");
+    assert!(!nothing_new.contains("첫 답이에요."), "{nothing_new}");
+    let (_, turn, seat) = called(&mut runtime, &received, "@마케팅 하나 더");
+    said(&mut runtime, seat, turn.tag, "둘째 답이에요.");
+    let newer = give(&mut runtime, "새로 온 것도 봐 줘");
+    assert_eq!(newer.matches("둘째 답이에요.").count(), 1, "{newer}");
+    assert!(!newer.contains("첫 답이에요."), "{newer}");
+    let last = give(&mut runtime, "끝");
+    assert!(!last.contains("답이에요."), "{last}");
+    said(&mut runtime, room, running.tag, "네.");
+    let next = say(&mut runtime, &received, None, "고마워");
+    assert!(!next.text.contains("답이에요."), "{}", next.text);
+}
+
+/// A room used only to call bots keeps for its own bot no more words than
+/// one prompt hands: the newest answers whole, the rest by their threads.
+#[test]
+fn a_room_that_only_calls_keeps_one_prompt_of_answers_and_names_the_rest() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let first = say(&mut runtime, &received, None, "안녕");
+    let room = runtime.desk.seats.of(ROOM).unwrap();
+    opened_in(&mut runtime, room, AdapterId::CLAUDE);
+    said(&mut runtime, room, first.tag, "안녕하세요.");
+    let calls = crate::desk::MAX_CARRIED_BYTES / super::ANSWER_BYTES + super::NAMED_THREADS + 2;
+    let mut threads = Vec::new();
+    for n in 0..calls {
+        let (thread, turn, seat) = called(&mut runtime, &received, &format!("@마케팅 {n}번째"));
+        let long = format!("답 {n}. {}", "가".repeat(super::ANSWER_BYTES));
+        said(&mut runtime, seat, turn.tag, &long);
+        threads.push(thread);
+    }
+    let held: usize = runtime
+        .desk
+        .threads
+        .body(ROOM)
+        .unwrap()
+        .conversation
+        .results
+        .iter()
+        .filter_map(|one| one.text.as_ref())
+        .map(String::len)
+        .sum();
+    assert!(held <= crate::desk::MAX_CARRIED_BYTES, "{held}");
+    assert_eq!(answers(&runtime).len(), calls, "the room keeps them all");
+    let next = say(&mut runtime, &received, None, "마지막 걸로 가자");
+    assert!(next.text.contains(&format!("답 {}. ", calls - 1)));
+    assert!(!next.text.contains("답 0. "));
+    let note = next
+        .text
+        .lines()
+        .find(|line| line.contains("earlier threads answered here as well"))
+        .expect("the rest are named");
+    assert!(note.contains("hide thread read"), "{note}");
+    assert_eq!(note.matches('#').count(), super::NAMED_THREADS, "{note}");
+    assert!(!note.contains(&format!("#{},", threads[0])), "{note}");
+    said(&mut runtime, room, next.tag, "네.");
+    let after = say(&mut runtime, &received, None, "고마워");
+    assert!(!after.text.contains("answered here"), "{}", after.text);
+}
+
+/// What the operator says to the thread from the room's box is answered in
+/// the room, past the answers its line names too; a full queue of such words
+/// behind a running turn loses none of them.
+#[test]
+fn words_said_from_the_room_are_answered_there_past_every_cap() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let (thread, mut turn, seat) = called(&mut runtime, &received, "@마케팅 한 줄 써 줘");
+    let mut asked = 0;
+    while asked < MAX_ROOM_ANSWERS {
+        for _ in 0..DESK_QUEUED_MAX {
+            asked += 1;
+            call(
+                &mut runtime,
+                json!({"send": {"thread": thread, "text": format!("{asked}번째"), "from_conversation": true}}),
+            )
+            .unwrap();
+        }
+        for _ in 0..DESK_QUEUED_MAX {
+            said(&mut runtime, seat, turn.tag, "답이에요.");
+            turn = sent(&received);
+        }
+    }
+    said(&mut runtime, seat, turn.tag, "마지막 답이에요.");
+    let said_there = answers(&runtime);
+    assert_eq!(said_there.len(), asked + 1, "each once");
+    assert_eq!(said_there.last().unwrap().2, "마지막 답이에요.");
+    runtime.tick_desk_results(u64::MAX);
+    assert_eq!(answers(&runtime).len(), asked + 1);
+    let shown = row(&mut runtime, thread).in_room.unwrap();
+    assert_eq!(shown.answers.len(), MAX_ROOM_ANSWERS);
+    let newest = runtime
+        .test_thread_items(ROOM)
+        .unwrap()
+        .last()
+        .unwrap()
+        .id();
+    assert_eq!(shown.answers.last().unwrap().item, newest);
+    assert!(shown.current);
+}
+
+/// Words typed in the thread while the work asked for in the room goes on
+/// are answered there alone, also as the thread comes to rest on them.
+#[test]
+fn a_thread_at_rest_on_its_own_talk_brings_none_of_it_to_the_room() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let (thread, turn, seat) = called(&mut runtime, &received, "@마케팅 한 줄 써 줘");
+    call(
+        &mut runtime,
+        json!({"send": {"thread": thread, "text": "급한 거 아니야"}}),
+    )
+    .unwrap();
+    said(&mut runtime, seat, turn.tag, "한 줄이에요.");
+    let typed = sent(&received);
+    said(&mut runtime, seat, typed.tag, "천천히 볼게요.");
+    assert!(runtime.tick_desk_results(u64::MAX), "it rests");
+    let there: Vec<String> = answers(&runtime).into_iter().map(|one| one.2).collect();
+    assert_eq!(there, ["한 줄이에요."]);
+    nobody_goes(&received);
+}
+
+/// A topic's first turn that was stopped leaves the next one on the session
+/// it opened, which is handed nothing said before the divider either.
+#[test]
+fn a_topic_whose_first_turn_was_stopped_still_hands_nothing_from_before() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let first = say(&mut runtime, &received, None, "안녕");
+    let room = runtime.desk.seats.of(ROOM).unwrap();
+    opened_in(&mut runtime, room, AdapterId::CLAUDE);
+    said(&mut runtime, room, first.tag, "안녕하세요.");
+    let (_, turn, seat) = called(&mut runtime, &received, "@마케팅 한 줄 써 줘");
+    said(&mut runtime, seat, turn.tag, "한 줄이에요.");
+    runtime.desk_new_topic(ROOM).unwrap();
+    let opening = say(&mut runtime, &received, None, "다른 얘기 하자");
+    let room = runtime.desk.seats.of(ROOM).unwrap();
+    opened_in(&mut runtime, room, AdapterId::CLAUDE);
+    stopped(&mut runtime, ROOM, opening.tag);
+    let next = say(&mut runtime, &received, None, "이어서 하자");
+    assert!(!next.text.contains("한 줄이에요."), "{}", next.text);
+}
+
+/// The called bot is deleted: what it said stays in the room, and the thread,
+/// its room's bot's now, answers in the thread.
+#[test]
+fn a_deleted_bot_s_thread_answers_in_the_room_no_more() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let (thread, turn, seat) = called(&mut runtime, &received, "@마케팅 한 줄 써 줘");
+    said(&mut runtime, seat, turn.tag, "한 줄이에요.");
+    call(&mut runtime, json!({"bot_delete": {"id": "b1"}})).unwrap();
+    assert_eq!(row(&mut runtime, thread).in_room, None);
+    assert!(!runtime.tick_desk_results(u64::MAX));
+    nobody_goes(&received);
+    let next = say(&mut runtime, &received, Some(thread), "하나 더 써 줘");
+    let seat = runtime.desk.seats.of(thread).unwrap();
+    opened_in(&mut runtime, seat, AdapterId::CLAUDE);
+    said(&mut runtime, seat, next.tag, "두 줄이에요.");
+    runtime.tick_desk_results(u64::MAX);
+    assert_eq!(answers(&runtime).len(), 1);
+}
+
+/// An answer the room showed to nobody is unread once the computer is left,
+/// and read again as the operator comes back to the room.
+#[test]
+fn an_answer_shown_to_an_empty_chair_is_unread_until_someone_is_back() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let (thread, turn, seat) = called(&mut runtime, &received, "@마케팅 한 줄 써 줘");
+    runtime.set_shown_threads(vec![ROOM]);
+    said(&mut runtime, seat, turn.tag, "한 줄이에요.");
+    assert!(!row(&mut runtime, thread).unread, "the room shows it");
+    runtime.set_computer_use(false, Some(0));
+    assert!(row(&mut runtime, thread).unread, "nobody saw it");
+    runtime.set_computer_use(true, None);
+    assert!(!row(&mut runtime, thread).unread, "back at the room");
 }
 
 /// A search over the bot's threads lists the answer once, in its thread,

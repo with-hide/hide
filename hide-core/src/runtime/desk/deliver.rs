@@ -167,16 +167,13 @@ impl Runtime {
         if line.is_conversation() {
             let said = takes_checks(&message.author, message.to_agent.as_deref()).then_some(id);
             text = self.desk_with_checks(thread, text, said);
-            (text, answers) = self.desk_with_answers(thread, text, true);
-            // Those the turn was given as it began are its own already.
-            if let Some(turn) = self
+            let turn = self
                 .desk
                 .seats
                 .get(seat)
-                .and_then(|held| held.turn.as_ref())
-            {
-                answers.retain(|item| !turn.kept.read.results.contains(item));
-            }
+                .and_then(|held| held.turn.as_ref());
+            let given = turn.map_or(&[] as &[u64], |turn| turn.kept.read.results.as_slice());
+            (text, answers) = self.desk_with_answers(thread, text, true, given);
         }
         let node = self.own_node();
         let held = self

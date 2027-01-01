@@ -1640,9 +1640,7 @@ impl ThreadLine {
             .unwrap_or(self.at_ms);
         self.last_at_ms = self.last_at_ms.max(newest);
         let last_said = items.iter().rev().find_map(|item| match item {
-            DeskItem::Reply { id, text, .. } if !item.holds_only_its_end() => {
-                Some((*id, text.len()))
-            }
+            DeskItem::Reply { id, text, .. } if item.is_own_reply() => Some((*id, text.len())),
             _ => None,
         });
         // With every reply in the archive none was said since; with none at

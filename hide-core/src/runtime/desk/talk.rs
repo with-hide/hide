@@ -2119,6 +2119,12 @@ impl Runtime {
             line.lead = None;
             line.session = None;
             line.guide = None;
+            // It was that bot who was called from the room, so nothing is
+            // owed there any more: what it said stays, and the thread's talk
+            // goes on in the thread.
+            if line.in_room.take().is_some() {
+                line.reporting = false;
+            }
         }
         for left in line.away.iter_mut().filter(|left| left.id == bot) {
             left.seat = None;

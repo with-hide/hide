@@ -6,6 +6,7 @@
 //! what was said in the room ([`Runtime::desk_room_answered`]), and the result
 //! return's own judgement that the work is at rest (`results.rs`).
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use serde_json::json;
@@ -24,6 +25,25 @@ const ANSWERED_HERE: &str = "Since your last turn, bots the operator called here
 /// topic's summary takes, so an ordinary answer goes whole: the operator read
 /// all of it and may say "the second one".
 const ANSWER_BYTES: usize = SUMMARY_BYTES;
+
+/// The most threads whose answers were let go that one prompt names.
+const NAMED_THREADS: usize = 16;
+
+/// No turn of the room's bot has to come, so what its receipts hold for it is
+/// kept to what one prompt hands, [`MAX_CARRIED_BYTES`] with the newest
+/// first. An answer past that keeps its receipt without its words, which the
+/// room and its thread hold.
+fn let_go_past_a_prompt(results: &mut [ThreadResult]) {
+    let mut left = MAX_CARRIED_BYTES;
+    for receipt in results.iter_mut().rev().filter(|one| one.answered) {
+        let size = receipt.text.as_ref().map_or(0, String::len);
+        if size > left {
+            left = 0;
+            receipt.text = None;
+        }
+        left = left.saturating_sub(size);
+    }
+}
 
 /// What a screen reads of a thread whose bot answers in its room.
 pub(super) fn row_in_room(line: &ThreadLine) -> Option<DeskThreadInRoom> {
@@ -236,6 +256,7 @@ impl Runtime {
                 call: false,
                 answered: true,
             });
+            let_go_past_a_prompt(&mut centre.results);
             centre.push(item);
             at
         });
@@ -263,47 +284,50 @@ impl Runtime {
     }
 
     /// `sent`, which goes to room `room`'s agent, after the answers of called
-    /// bots it has not read, and their receipts for the turn to take. A
-    /// session that is new is handed the conversation, which holds them, so
-    /// they are only taken. The newest that fit go whole, an older one by
-    /// its thread's number.
+    /// bots it has not read, and their receipts for the turn to take; those
+    /// in `given` the turn under way was handed already. A session that is
+    /// new is handed the conversation, which holds them, so they are only
+    /// taken. One whose words were let go goes by its thread's number.
     pub(super) fn desk_with_answers(
         &self,
         room: u64,
         sent: String,
         resumed: bool,
+        given: &[u64],
     ) -> (String, Vec<u64>) {
         let Some(body) = self.desk.threads.body(room) else {
             return (sent, Vec::new());
         };
-        let waiting: Vec<(&ThreadResult, &String)> = body
+        let waiting: Vec<&ThreadResult> = body
             .conversation
             .results
             .iter()
-            .filter(|receipt| receipt.answered)
-            .filter_map(|receipt| Some((receipt, receipt.text.as_ref()?)))
+            .filter(|receipt| receipt.answered && !given.contains(&receipt.item))
             .collect();
-        let taken = waiting.iter().map(|(receipt, _)| receipt.item).collect();
+        let taken = waiting.iter().map(|receipt| receipt.item).collect();
         if waiting.is_empty() || !resumed {
             return (sent, taken);
         }
-        let mut left = MAX_CARRIED_BYTES;
-        let mut said: Vec<String> = waiting
+        let mut said: Vec<String> = Vec::new();
+        let gone: BTreeSet<u64> = waiting
             .iter()
-            .rev()
-            .map(|(receipt, text)| {
-                left = left.saturating_sub(text.len());
-                if left > 0 {
-                    (*text).clone()
-                } else {
-                    let thread = receipt.thread;
-                    format!(
-                        "[Answered in thread #{thread}: read it with `hide thread read {thread}`.]"
-                    )
-                }
-            })
+            .filter(|receipt| receipt.text.is_none())
+            .map(|receipt| receipt.thread)
             .collect();
-        said.reverse();
+        if !gone.is_empty() {
+            let newest: Vec<String> = gone
+                .iter()
+                .rev()
+                .take(NAMED_THREADS)
+                .map(|thread| format!("#{thread}"))
+                .collect();
+            said.push(format!(
+                "[{} earlier threads answered here as well, the newest {}: read one with `hide thread read <n>` when their words are about it.]",
+                gone.len(),
+                newest.join(", ")
+            ));
+        }
+        said.extend(waiting.iter().filter_map(|receipt| receipt.text.clone()));
         (
             format!("{ANSWERED_HERE}{}\n\n{sent}", said.join("\n\n")),
             taken,
@@ -311,15 +335,10 @@ impl Runtime {
     }
 
     /// The answers a new topic leaves behind: its first session is carried
-    /// nothing said before the divider.
+    /// nothing said before the divider, and neither is a later turn.
     pub(super) fn desk_answers_passed(&mut self, room: u64) {
-        let Some(body) = self.desk.threads.body_mut(room) else {
-            return;
-        };
-        for receipt in &mut body.conversation.results {
-            if receipt.answered {
-                receipt.text = None;
-            }
+        if let Some(body) = self.desk.threads.body_mut(room) {
+            body.conversation.results.retain(|one| !one.answered);
         }
     }
 

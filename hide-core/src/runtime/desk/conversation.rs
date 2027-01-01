@@ -683,20 +683,30 @@ impl Runtime {
         {
             return None;
         }
-        let author = DeskThreadOpener::Bot {
+        let named = |id: &str, name: String| DeskThreadOpener::Bot {
             id: id.to_owned(),
-            name: self.desk_bot_name(id)?,
+            name,
         };
+        let mut bots = vec![named(id, self.desk_bot_name(id)?)];
+        bots.extend(
+            self.desk
+                .bots
+                .list
+                .live()
+                .map(|bot| named(&bot.id, bot.name.clone())),
+        );
+        let away = self.snapshot.desk.iter().flat_map(|desk| &desk.device_bots);
+        bots.extend(away.map(|bot| named(&bot.id, bot.name.clone())));
         let live = room
             .conversation
             .items
             .iter()
             .any(|item| item.id() == origin.item);
-        let recent = live.then(|| room.starting_message(None, origin.item, author.clone()));
+        let recent = live.then(|| room.starting_message(None, origin.item, &bots));
         let older = (!live).then(|| room.parts_only());
         let dir = self.desk.threads.dir();
         Some(move || {
-            recent.unwrap_or_else(|| older?.starting_message(dir.as_deref(), origin.item, author))
+            recent.unwrap_or_else(|| older?.starting_message(dir.as_deref(), origin.item, &bots))
         })
     }
 }

@@ -18,6 +18,8 @@ import { PicturePreview } from "../conversation/image-preview";
 import { RAIL_ALONE, RailLetterLine, type RailSize } from "../conversation/rail";
 import { RuleLine } from "../conversation/rule-line";
 import { Button } from "../ui/button";
+import type { BotNames } from "../../botTalk";
+import { useTalkNames } from "./bot-talk";
 import { MarkedText, SentFiles } from "./desk-chat";
 import { shownThreadItems } from "./desk-thread-panel";
 import { postHead } from "./post-menu";
@@ -26,10 +28,15 @@ import { useOverflowing } from "./useOverflowing";
 /** The message a thread starts from, as its quote reads it. */
 export type StartMessage = DeskThreadMessage & { author: DeskThreadOpener };
 
+/** Who wrote reply `item` of `bot`'s conversation: that bot, or one called there. */
+export function replyWriter(item: { bot?: string }, bot: { id: string; name: string }, names: BotNames): { id: string; name: string } {
+  return item.bot === undefined || item.bot === bot.id ? { id: bot.id, name: bot.name } : { id: item.bot, name: names(item.bot) };
+}
+
 /** A conversation's item as the message a thread starts from; null for one no thread can start from. */
-function startMessage(item: DeskItem, bot: { id: string; name: string }): StartMessage | null {
+function startMessage(item: DeskItem, bot: { id: string; name: string }, names: BotNames): StartMessage | null {
   if (item.kind === "user") return { item: item.id, author: item.author ?? { kind: "operator" }, text: item.text, mentions: item.mentions, attachments: item.attachments ?? [], at_unix_ms: item.at_ms };
-  if (item.kind === "reply") return { item: item.id, author: { kind: "bot", ...bot }, text: item.text, mentions: [], attachments: [], at_unix_ms: item.at_ms };
+  if (item.kind === "reply") return { item: item.id, author: { kind: "bot", ...replyWriter(item, bot, names) }, text: item.text, mentions: [], attachments: [], at_unix_ms: item.at_ms };
   return null;
 }
 
@@ -39,12 +46,13 @@ function startMessage(item: DeskItem, bot: { id: string; name: string }): StartM
  */
 export function useStartMessage(start: ThreadStart | null, bot: { id: string; name: string }): StartMessage | null {
   const at = start ? `${start.conversation}:${start.item}` : "";
+  const names = useTalkNames();
   const [found, setFound] = useState<{ at: string; message: StartMessage | null }>({ at: "", message: null });
   useEffect(() => {
     if (!start) return;
     const own = (items: readonly DeskItem[]) => {
       const item = items.find((one) => one.id === start.item);
-      return item ? startMessage(item, bot) : null;
+      return item ? startMessage(item, bot, names) : null;
     };
     const held = own(shownThreadItems(start.conversation));
     if (held) return setFound({ at, message: held });

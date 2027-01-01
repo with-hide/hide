@@ -938,8 +938,10 @@ pub(crate) struct ThreadResult {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub call: bool,
     /// What a bot the operator called here with `@` answered in this
-    /// conversation, `item` its copy: the room's next turn reads it, and it
-    /// wakes none. An older Hide reads it as a result still to tell.
+    /// conversation, `item` its copy: the room's next turn reads it, which
+    /// ends the receipt, and it wakes none. Without `text` its words were let
+    /// go for newer ones (`runtime/desk/in_room.rs`). An older Hide reads it
+    /// as a result still to tell.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub answered: bool,
 }

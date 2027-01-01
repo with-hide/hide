@@ -4,7 +4,7 @@
 // message with its thread's line under it, and a box whose message starts a thread, as that computer takes it.
 
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
-import { asksIn } from "../botTalk";
+import { asksIn, canCallBots } from "../botTalk";
 import { DeskChat, DeskEmpty, type DeskChatActions, type MessageLines } from "../components/desk/desk-chat";
 import { NowButton } from "../components/desk/glance-now";
 import { calledDeviceBots, calledLines, calledPost } from "../components/desk/called-answer";
@@ -200,7 +200,7 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
     openThread(bot.id, called.thread);
     return true;
   }, [threads, messages, bot.id]);
-  const calls = usePhone((s) => s.botTalks && (s.bots?.bots.length ?? 0) > 1);
+  const calls = usePhone((s) => canCallBots({ bots: s.bots?.bots, device_bots: s.bots?.device_bots, bot_talk: s.botTalks }, bot.id));
   const box = useMemo(() => ({ kind: "talk" as const, bot: bot.id }), [bot.id]);
   const finds = usePhone((s) => s.finds) && number !== null;
   const [finding, setFinding] = useFinding();

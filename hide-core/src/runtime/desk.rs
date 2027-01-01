@@ -3266,7 +3266,7 @@ impl Runtime {
                 .map(|message| message.id);
             let resumed = open || opening.resume.is_some();
             let sent = self.desk_with_checks(thread, sent, said);
-            let (sent, answers) = self.desk_with_answers(thread, sent, resumed);
+            let (sent, answers) = self.desk_with_answers(thread, sent, resumed, &[]);
             read.results.extend(answers);
             self.desk_with_changes(thread, sent, resumed)
         } else {
@@ -4600,7 +4600,10 @@ impl Runtime {
             if !kept.read.results.is_empty()
                 && let Some(body) = self.desk.threads.body_mut(thread)
             {
-                for receipt in &mut body.conversation.results {
+                let results = &mut body.conversation.results;
+                // A called bot's answer was read, and no result waits on it.
+                results.retain(|one| !(one.answered && kept.read.results.contains(&one.item)));
+                for receipt in results {
                     if kept.read.results.contains(&receipt.item) {
                         receipt.text = None;
                     }

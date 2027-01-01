@@ -1196,11 +1196,16 @@ mod tests {
             device_id: "mini".into(),
             device: "맥미니".into(),
         };
+        let in_room = crate::model::DeskThreadInRoom {
+            answers: vec![crate::model::DeskRoomAnswer { item: 9, reply: 2 }],
+            current: true,
+        };
         let section = DeskThreadsSection {
             rows: vec![DeskThreadRow {
                 lead: Some(there.id.clone()),
                 device_bots: vec![there.clone()],
                 reconnecting: Some(waits.clone()),
+                in_room: Some(in_room.clone()),
                 ..row(1, "hide")
             }],
             ..DeskThreadsSection::default()
@@ -1209,6 +1214,7 @@ mod tests {
         assert_eq!(phone.device_bots, std::slice::from_ref(&there));
         assert_eq!(phone.rows[0].device_bots, [there]);
         assert_eq!(phone.rows[0].reconnecting, Some(waits));
+        assert_eq!(phone.rows[0].in_room, Some(in_room));
         assert_eq!(
             serde_json::to_value(&phone.device_bots).unwrap(),
             serde_json::json!([{"id": "core:mini:bot:b3", "device_id": "mini",

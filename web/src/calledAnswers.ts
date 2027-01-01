@@ -8,7 +8,7 @@ import { splitQuote } from "./deskQuote";
 import type { DeskItem, DeskThreadRow } from "./snapshot";
 import { bringsResult, type StartedThreads } from "./talkLines";
 
-/** The thread whose bot wrote `item` of a room's conversation; null for any other item, the room's own replies among them. */
+/** The thread whose bot wrote `item` of a room's conversation; null for any other item, the room's own replies among them: `DeskItem::called_answer` (hide-core/src/model/desk.rs) read from the wire. */
 export function calledThread(item: { kind: string; bot?: string; automation_threads?: readonly number[] } | null | undefined): number | null {
   return item?.kind === "reply" && item.bot !== undefined ? (item.automation_threads?.[0] ?? null) : null;
 }

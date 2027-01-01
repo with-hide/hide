@@ -504,6 +504,38 @@ mod tests {
         assert!(!line.held() && line.cut_turn().is_none());
     }
 
+    /// An answer of a bot called in the room comes while another turn of the
+    /// room runs: it answers no message of that turn, and a question card
+    /// that turn put up before it stays the turn's.
+    #[test]
+    fn a_called_bot_s_answer_is_no_end_of_the_room_s_own_turn() {
+        let mut line = ThreadLine::new(1, None, "", &[]);
+        let mut body = ThreadBody::lost(&mut line);
+        let items = json!([
+            {"kind": "user", "id": 1, "text": "일", "at_ms": 4, "mentions": []},
+            {"kind": "ask", "id": 2, "question": "할까요?", "choices": [], "session": null,
+                "at_ms": 5, "answer": null, "no_result": true},
+            {"kind": "reply", "id": 3, "agent": "claude", "text": "답", "at_ms": 6,
+                "state": "done", "bot": "b1", "automation_threads": [7]},
+        ]);
+        body.conversation.items = serde_json::from_value(items).unwrap();
+        assert!(body.conversation.items[2].called_answer());
+        assert_eq!(body.unanswered(), Some((1, 4)));
+        assert!(body.conversation.carded());
+        body.conversation.spend_no_result();
+        let spent = &body.conversation.items[1];
+        assert!(
+            matches!(
+                spent,
+                DeskItem::Ask {
+                    no_result: false,
+                    ..
+                }
+            ),
+            "{spent:?}"
+        );
+    }
+
     /// Only what a cut turn's agent got is told as given before: a turn that
     /// never reached it left nothing half done.
     #[test]

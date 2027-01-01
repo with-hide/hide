@@ -13,7 +13,7 @@ import { ResultHead } from "./components/desk/result-head";
 import { ThreadLines, type ThreadLineActions } from "./components/desk/thread-lines";
 import { DeskFindBar } from "./Overlays";
 import { botBox, EMPTY_BOX, startBox, threadBox, unsentDraft, type ThreadStart } from "./deskBoxes";
-import { mentionBots } from "./botTalk";
+import { canCallBots } from "./botTalk";
 import { calledThread, roomThreads, type RoomThreads } from "./calledAnswers";
 import { quoteOf } from "./deskQuote";
 import { calledDeviceBots, calledLines, calledPost } from "./components/desk/called-answer";
@@ -104,7 +104,7 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
   // Which first tasks a bot never talked to offers: about a project once Hide lists one (`deskExamples.ts`).
   const hasProject = useShellStore((s) => catalogWorkspaces(s.rest).length > 0);
   const findPlace = useMemo(() => ({ bot: conversation === null ? { room: botId } : { thread: conversation } }), [botId, conversation]);
-  const calls = useShellStore((s) => mentionBots(s.desk, { room: botId }, "").length > 0);
+  const calls = useShellStore((s) => canCallBots(s.desk, botId));
   const to = t(calls ? "desk.talk.toOrCall" : "desk.talk.to", { name: face.name });
   return (
     <LinkOpenContext.Provider value={links}>
