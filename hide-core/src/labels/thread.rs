@@ -100,6 +100,13 @@ pub(crate) fn events_after(
     let mut asked = true;
     for item in items {
         let read = after.is_some_and(|after| item.id() <= after);
+        // A called bot's answer is judged in its thread, where it was asked.
+        if item.called_answer() {
+            if !read {
+                last = Some(last.map_or(item.id(), |last| last.max(item.id())));
+            }
+            continue;
+        }
         let own_turn = matches!(item, DeskItem::Reply { wake: true, .. }) && !asked;
         match item {
             DeskItem::User { .. } | DeskItem::Letter { .. } | DeskItem::SessionEnd { .. } => {

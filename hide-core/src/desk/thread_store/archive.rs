@@ -140,7 +140,7 @@ impl Archive {
                 DeskItem::User { id, .. } => {
                     self.first_user.get_or_insert(*id);
                 }
-                DeskItem::Reply { .. } if !item.holds_only_its_end() => {
+                DeskItem::Reply { .. } if item.is_own_reply() => {
                     self.last_reply_part = number;
                 }
                 _ => continue,
@@ -647,9 +647,7 @@ impl ThreadBody {
                 }
             }
             if forward && number == start {
-                let reply = |item: &DeskItem| {
-                    matches!(item, DeskItem::Reply { .. }) && !item.holds_only_its_end()
-                };
+                let reply = DeskItem::is_own_reply;
                 out.has_reply = archive.last_reply_part > start
                     || slice.iter().any(reply)
                     || (start < tail && self.conversation.items.iter().any(reply));

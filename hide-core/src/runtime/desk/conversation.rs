@@ -2,7 +2,7 @@
 //! allocating their own post numbers when they reopen the same store.
 use crate::desk::{
     AdapterId, Initial,
-    thread_store::{ThreadBody, ThreadLine},
+    thread_store::{ThreadBody, ThreadLine, in_room::InRoom},
 };
 use crate::model::{
     DeskAgentState, DeskItem, DeskStartingMessage, DeskThreadAskedIn, DeskThreadCall,
@@ -448,6 +448,7 @@ impl Runtime {
             at_ms: crate::links::now_ms(),
         });
         line.session = None;
+        self.desk_answers_passed(room);
         crate::diagnostic!(serde_json::json!({
             "component": "desk",
             "kind": "desk.topic_placed",
@@ -602,6 +603,17 @@ impl Runtime {
                 DeskThreadOpenedBy::Operator
             },
         });
+        line.in_room = match line.origin {
+            Some(DeskThreadOrigin {
+                asked_in: DeskThreadAskedIn::Conversation,
+                opened_by: DeskThreadOpenedBy::Operator,
+                ..
+            }) if line.lead.is_some() => Some(InRoom {
+                asks: line.head_item.into_iter().collect(),
+                ..InRoom::default()
+            }),
+            _ => None,
+        };
         line.head_is_start = initial.start.is_none();
         body.conversation.initial = initial.carried;
         Ok(())

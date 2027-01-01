@@ -937,6 +937,19 @@ pub(crate) struct ThreadResult {
     /// result: its thread still owes its result.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub call: bool,
+    /// What a bot the operator called here with `@` answered in this
+    /// conversation, `item` its copy: the room's next turn reads it, and it
+    /// wakes none. An older Hide reads it as a result still to tell.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answered: bool,
+}
+
+impl ThreadResult {
+    /// Whether it is a thread's result, which wakes the room's bot and which
+    /// that bot tells.
+    pub(crate) fn is_result(&self) -> bool {
+        !self.call && !self.answered
+    }
 }
 
 /// The conversation as Desk keeps it.
@@ -1035,7 +1048,7 @@ impl Conversation {
         self.items
             .iter()
             .rev()
-            .take_while(|item| !matches!(item, DeskItem::Reply { .. }))
+            .take_while(|item| !matches!(item, DeskItem::Reply { .. }) || item.called_answer())
             .any(|item| matches!(item, DeskItem::Ask { .. }))
     }
 
@@ -1098,6 +1111,9 @@ impl Conversation {
     /// nothing of the next one's.
     pub(crate) fn spend_no_result(&mut self) {
         for item in self.items.iter_mut().rev() {
+            if item.called_answer() {
+                continue;
+            }
             match item {
                 DeskItem::Reply { .. } => break,
                 DeskItem::Ask { no_result, .. } => *no_result = false,

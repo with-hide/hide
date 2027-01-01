@@ -19,6 +19,7 @@
 
 pub(crate) mod archive;
 pub(crate) mod away;
+pub(crate) mod in_room;
 pub(crate) mod talk;
 pub(crate) mod turn;
 
@@ -227,6 +228,9 @@ pub(crate) struct ReadState {
     newest: Option<u64>,
     seen: u64,
     bot_told: u64,
+    /// Whether its answer in the room was shown there
+    /// ([`in_room::RoomAnswer::shown`]).
+    shown: bool,
     ended_missions: Vec<String>,
 }
 
@@ -348,6 +352,11 @@ pub(crate) struct ThreadLine {
     /// the operator says in the thread never acquire this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reporting: bool,
+    /// Its bot was called with `@` from the room's conversation, and answers
+    /// there ([`in_room::InRoom`]). None on every other thread, one from
+    /// before it included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_room: Option<in_room::InRoom>,
     /// Kept beside the origin, even when an older host rewrites the post.
     #[serde(skip)]
     pub head_is_start: bool,
@@ -937,6 +946,7 @@ impl ThreadLine {
             continued: None,
             origin: None,
             reporting: false,
+            in_room: None,
             head_is_start: false,
             moving: false,
             took_back: None,
@@ -1576,13 +1586,13 @@ impl ThreadLine {
                     .iter()
                     .filter(|item| match item {
                         DeskItem::User { id, .. } => *id != body.head.item,
-                        DeskItem::Reply { .. } => !item.holds_only_its_end(),
+                        DeskItem::Reply { .. } => item.is_own_reply(),
                         _ => false,
                     })
                     .count() as u32,
             );
         let last = items.iter().rev().find_map(|item| match item {
-            DeskItem::Reply { id, at_ms, .. } if !item.holds_only_its_end() => {
+            DeskItem::Reply { id, at_ms, .. } if item.is_own_reply() => {
                 Some((*id, *at_ms, item))
             }
             _ => None,
@@ -1595,7 +1605,7 @@ impl ThreadLine {
         let answer = items.iter().rev().find_map(|item| match item {
             DeskItem::Reply {
                 id, wake: false, ..
-            } if !item.holds_only_its_end() => Some(*id),
+            } if item.is_own_reply() => Some(*id),
             _ => None,
         });
         // The answer before a wake's reply may be in the archive already.
@@ -1807,6 +1817,7 @@ impl ThreadLine {
             newest: self.newest_read(),
             seen: self.seen,
             bot_told: self.bot_told,
+            shown: self.room_answer().is_some_and(|answer| answer.shown),
             ended_missions: self.ended_missions.clone(),
         }
     }
@@ -1823,8 +1834,16 @@ impl ThreadLine {
         }
         self.seen = before.seen;
         self.bot_told = before.bot_told;
+        if let Some(answer) = self.in_room.as_mut().and_then(|room| room.answer.as_mut()) {
+            answer.shown = before.shown;
+        }
         self.ended_missions = before.ended_missions;
         true
+    }
+
+    /// Its newest reply that stands in its room's conversation.
+    pub(crate) fn room_answer(&self) -> Option<in_room::RoomAnswer> {
+        self.in_room.as_ref()?.answer
     }
 
     /// The operator reads the thread through item `through`; whether that

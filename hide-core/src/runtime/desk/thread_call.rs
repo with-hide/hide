@@ -654,6 +654,11 @@ impl Runtime {
                     .line(thread)
                     .and_then(|line| line.ask.as_ref())
                     .is_some_and(|ask| ask.by.is_some() || ask.lost.is_some());
+                let asking = self
+                    .desk
+                    .threads
+                    .line(thread)
+                    .is_some_and(|line| line.ask.is_some());
                 let follows = person
                     .then(|| self.desk_result_follows(thread, send.from_conversation))
                     .flatten();
@@ -677,6 +682,12 @@ impl Runtime {
                     };
                     self.desk_talk_person(thread, words, answering, &send.to)
                 };
+                let answered_ask = asking
+                    && self
+                        .desk
+                        .threads
+                        .line(thread)
+                        .is_some_and(|line| line.ask.is_none());
                 // Words that were refused said nothing.
                 if item.is_err()
                     && let Some((told, was)) = follows
@@ -685,6 +696,12 @@ impl Runtime {
                     line.reporting = was;
                 }
                 let item = item?;
+                if person {
+                    self.desk_room_said(thread, item, send.from_conversation, answered_ask);
+                }
+                if let Some(again) = send.again {
+                    self.desk_room_asked_again(thread, again, item);
+                }
                 // A person's word starts the thread's talk anew (PRD 4), but
                 // for the answer to a bot's question, which goes on in it.
                 let answered_bot = asked_by_bot

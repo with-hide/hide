@@ -398,6 +398,8 @@ impl ThreadBody {
                 DeskItem::User {
                     id, author, at_ms, ..
                 } => Some(author.run().is_none().then_some((*id, *at_ms))),
+                // A bot called here answered its own thread's message.
+                DeskItem::Reply { .. } if item.called_answer() => None,
                 DeskItem::Reply { .. } | DeskItem::Notice { .. } => Some(None),
                 _ => None,
             })

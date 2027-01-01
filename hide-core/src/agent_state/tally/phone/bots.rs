@@ -418,6 +418,11 @@ pub struct PhoneThreadRow {
     /// (protocol 6) reads past them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,
+    /// Its lead answers in the room's conversation (`DeskThreadRow::in_room`),
+    /// as the desktop's row; an older phone reads past it and draws the
+    /// thread under the operator's message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_room: Option<crate::model::DeskThreadInRoom>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub participants: Vec<crate::model::DeskThreadParticipant>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -839,6 +844,7 @@ impl PhoneThreadRow {
             missions: row.row_missions.clone(),
             work: row.work.clone(),
             lead: row.lead.clone(),
+            in_room: row.in_room,
             participants: row.participants.clone(),
             talk: row.talk.clone(),
             device_bots: row.device_bots.clone(),
@@ -1135,6 +1141,7 @@ mod tests {
             stand: "3:12/".into(),
             rev: number,
             lead: None,
+            in_room: None,
             participants: Vec::new(),
             talk: None,
             device_bots: Vec::new(),

@@ -30,6 +30,9 @@ pub(super) struct Handing {
     grant: u64,
     /// ■ was pressed on the turn meanwhile.
     pub(super) stopped: bool,
+    /// The receipts of called bots' answers that go with it
+    /// (`Runtime::desk_with_answers`), the turn's once the agent took it.
+    answers: Vec<u64>,
 }
 
 impl Handing {
@@ -41,6 +44,8 @@ impl Handing {
             message,
             grant,
             stopped: false,
+            // Not known any more, so the next turn is given them again.
+            answers: Vec::new(),
         }
     }
 }
@@ -158,9 +163,15 @@ impl Runtime {
             .collect();
         let words = message.to_agent.as_ref().unwrap_or(&message.text).clone();
         let mut text = sent_with_files(Kind::Message, words, &files);
+        let mut answers = Vec::new();
         if line.is_conversation() {
             let said = takes_checks(&message.author, message.to_agent.as_deref()).then_some(id);
             text = self.desk_with_checks(thread, text, said);
+            (text, answers) = self.desk_with_answers(thread, text, true);
+            // Those the turn was given as it began are its own already.
+            if let Some(turn) = self.desk.seats.get(seat).and_then(|held| held.turn.as_ref()) {
+                answers.retain(|item| !turn.kept.read.results.contains(item));
+            }
         }
         let node = self.own_node();
         let held = self
@@ -174,6 +185,7 @@ impl Runtime {
             message: id,
             grant,
             stopped: false,
+            answers,
         });
         if let Some(body) = self.desk.threads.body_mut(thread)
             && let Some(message) = body.queued.iter_mut().find(|message| message.id == id)
@@ -207,7 +219,10 @@ impl Runtime {
             return false;
         };
         let Some(Handing {
-            thread, stopped, ..
+            thread,
+            stopped,
+            answers,
+            ..
         }) = held.handing.take_if(|handing| handing.message == id)
         else {
             return false;
@@ -258,7 +273,10 @@ impl Runtime {
                         after,
                     });
                 }
-                self.desk_turn_keep(thread, |kept| kept.delivered.push((id, to_agent)));
+                self.desk_turn_keep(thread, |kept| {
+                    kept.delivered.push((id, to_agent));
+                    kept.read.results.extend(answers);
+                });
                 self.desk_mark_item(thread, id);
             }
         }

@@ -88,7 +88,7 @@ impl Runtime {
             .conversation
             .results
             .iter()
-            .find(|r| r.text.is_some())
+            .find(|r| r.text.is_some() && !r.answered)
             .map(|r| r.item)
     }
 
@@ -114,7 +114,9 @@ impl Runtime {
                 body.conversation
                     .results
                     .iter()
-                    .any(|result| result.text.is_some() && !result.attempted)
+                    .any(|result| {
+                        result.text.is_some() && !result.attempted && !result.answered
+                    })
             })
     }
 
@@ -189,10 +191,14 @@ impl Runtime {
                 let reply = line.last_reply?;
                 // Each reply returns once. One whose line in the thread a
                 // stop lost goes on, to get it.
-                if self.desk.threads.returned(line)
-                    && body.conversation.handed(&result_id(line.number, reply))
-                    || body.conversation.only_asked(reply)
-                {
+                let went = match &line.in_room {
+                    Some(room) => room.settled == Some(reply),
+                    None => {
+                        self.desk.threads.returned(line)
+                            && body.conversation.handed(&result_id(line.number, reply))
+                    }
+                };
+                if went || body.conversation.only_asked(reply) {
                     return None;
                 }
                 // A run that left no reply (its turn failed, was cut short or
@@ -249,6 +255,11 @@ impl Runtime {
         let mut changed = false;
         for &(room, thread, reply, at) in &ready {
             if !settled.contains(&room) {
+                continue;
+            }
+            let in_room = |line: &ThreadLine| line.in_room.is_some();
+            if self.desk.threads.line(thread).is_some_and(in_room) {
+                changed |= self.desk_settle_in_room(thread, reply);
                 continue;
             }
             let Some(body) = self.desk.threads.body(thread) else {
@@ -321,6 +332,7 @@ impl Runtime {
                     attempted: false,
                     changed: told,
                     call: false,
+                    answered: false,
                 });
                 centre.push(DeskItem::Letter {
                     thread: Some(thread),
@@ -395,6 +407,33 @@ impl Runtime {
             let _ = self.desk.threads.save_index_written();
         }
         changed
+    }
+
+    /// Thread `thread`, whose bot answers in its room, rests with reply
+    /// `reply`: what its work ended in stands there as its first answer does,
+    /// but for what the operator was told in the thread, where they asked it.
+    /// It stays to be read there, since no bot tells it. False while its room
+    /// cannot take it, which a later pass asks again.
+    fn desk_settle_in_room(&mut self, thread: u64, reply: u64) -> bool {
+        let Some(line) = self.desk.threads.line(thread) else {
+            return false;
+        };
+        if !self.desk_said_in_thread(line, reply) && !self.desk_answer_in_room(thread, reply) {
+            return false;
+        }
+        let unanswered = self.desk.threads.line(thread).and_then(|line| {
+            let facts = self.desk_thread_facts_of(thread);
+            self.desk_unanswered(line, &facts)
+        });
+        if let Some(line) = self.desk.threads.line_mut(thread) {
+            line.reporting = unanswered.is_some();
+            if let Some(room) = &mut line.in_room {
+                room.settled = Some(reply);
+            }
+        }
+        self.desk.threads.results_due.remove(&thread);
+        self.desk.threads.line_changed(thread);
+        true
     }
 
     /// The operator's words come to thread `thread`: whether what it does
@@ -500,7 +539,9 @@ impl Runtime {
         };
         let mut threads = Vec::new();
         for receipt in &body.conversation.results {
-            if taken.contains(&receipt.item) && !receipt.call && !threads.contains(&receipt.thread)
+            if taken.contains(&receipt.item)
+                && receipt.is_result()
+                && !threads.contains(&receipt.thread)
             {
                 threads.push(receipt.thread);
             }
@@ -568,6 +609,7 @@ impl Runtime {
             attempted: false,
             changed: Vec::new(),
             call: true,
+            answered: false,
         });
         centre.push(DeskItem::Letter {
             thread: Some(thread),
@@ -615,11 +657,11 @@ impl Runtime {
             .conversation
             .results
             .iter()
-            .filter(|receipt| !receipt.call && receipt.text.is_some())
+            .filter(|receipt| receipt.is_result() && receipt.text.is_some())
             .count()
             > 1;
         for receipt in &mut body.conversation.results {
-            if receipt.call {
+            if !receipt.is_result() {
                 continue;
             }
             if let Some(result) = &receipt.text {
@@ -669,7 +711,7 @@ impl Runtime {
             .body(room)
             .into_iter()
             .flat_map(|body| &body.conversation.results)
-            .filter(|receipt| !receipt.call && receipt.text.is_some())
+            .filter(|receipt| receipt.is_result() && receipt.text.is_some())
             .map(|receipt| receipt.thread)
             .collect();
         if told.is_empty() {

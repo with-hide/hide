@@ -315,8 +315,13 @@ impl Threads {
     }
 
     /// Whether the last reply of `line` went back to its bot's conversation,
-    /// which keeps its receipt.
+    /// which keeps its receipt, or stands there as its bot's answer.
     pub(super) fn returned(&self, line: &ThreadLine) -> bool {
+        if let Some(room) = &line.in_room {
+            return line
+                .last_reply
+                .is_some_and(|reply| room.settled == Some(reply) && room.holds(reply));
+        }
         super::conversation::number(line.bot.as_deref())
             .ok()
             .and_then(|room| self.body(room))
@@ -329,7 +334,14 @@ impl Threads {
 
     /// Whether the last reply of `line` is still to go back.
     pub(super) fn owes_result(&self, line: &ThreadLine) -> bool {
-        line.reporting && line.last_reply.is_some() && !self.returned(line)
+        line.reporting
+            && line.last_reply.is_some()
+            && match &line.in_room {
+                // Its first answer stands there while the work goes on: the
+                // thread is judged once more as it comes to rest.
+                Some(room) => room.settled != line.last_reply,
+                None => !self.returned(line),
+            }
     }
 
     pub(super) fn unreadable(&self) -> bool {
@@ -2412,6 +2424,7 @@ impl Runtime {
             },
             rev: self.desk.threads.rev(line.number),
             lead: line.lead.clone(),
+            in_room: super::in_room::row_in_room(line),
             participants: self.desk_thread_participants(line, facts, state),
             talk: super::talk::row_talk(line),
             device_bots: self.desk_thread_device_bots(line),
