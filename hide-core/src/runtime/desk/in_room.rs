@@ -11,7 +11,6 @@ use std::fmt::Write as _;
 
 use serde_json::json;
 
-use super::threads::Facts;
 use crate::desk::carry::SUMMARY_BYTES;
 use crate::desk::thread_store::{ThreadLine, first_line};
 use crate::desk::{MAX_CARRIED_BYTES, ThreadResult, cut_text};
@@ -124,20 +123,16 @@ impl Runtime {
             .is_some_and(|asked| !asked.iter().any(|item| room.asks.contains(item)))
     }
 
-    /// Whether the agent of thread `thread` left work running after its turn,
-    /// here or on the device it works on. A server left up for good counts as
-    /// well: it holds nothing up, since the answer stands in the room already.
-    pub(super) fn desk_left_running(&self, thread: u64, facts: &Facts) -> bool {
-        facts.behind
-            || self
-                .desk
-                .seats
-                .of(thread)
-                .and_then(|seat| self.desk.seats.get(seat))
-                .is_some_and(|seat| {
-                    !seat.running.subagent_rows.is_empty()
-                        || !seat.running.background_rows.is_empty()
-                })
+    /// Whether the agent of thread `thread` left anything running after the
+    /// turn whose answer stands in the room already. A server left up for
+    /// good counts as well, and an answer Hide AI read as the end of it all:
+    /// neither holds anything up, and what is still told of it is owed.
+    pub(super) fn desk_left_running(&self, thread: u64) -> bool {
+        let seat = self.desk.seats.of(thread);
+        seat.and_then(|seat| self.desk.seats.get(seat))
+            .is_some_and(|seat| {
+                !seat.running.subagent_rows.is_empty() || !seat.running.background_rows.is_empty()
+            })
     }
 
     /// A turn of thread `thread` ended done: the answer it left to what was

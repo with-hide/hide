@@ -49,6 +49,7 @@ What comes to the room is decided in two places alone.
 The end of a turn that answered one of those messages puts its reply there at once, whatever goes on after it (`desk_room_answered`), unless it only put up a question (`Conversation::only_asked`), was stopped or failed.
 The result return's own judgement that the work is at rest puts the thread's last reply there as its finished result, unless it answers what the operator typed in the thread (`desk_settle_in_room`); nothing else judges it finished.
 The return counts a thread at rest while its agent's background command still runs, so a thread that left work running goes on owing (`desk_left_running`), and its agent's own turn that tells how it ended is the finished result.
+What such a turn says while more of that work still runs (`Facts::left_running`) is a step and stays in the thread; only Hide AI's reading of it as finished brings it (`desk_room_judged`), since what runs then is a server left up for good, and with Hide AI off it stays there.
 
 An answer is a copy in the room's conversation: the reply's own item under the bot that wrote it, `told_threads` naming the thread, with its words, what they name, its files and the automations it changed, while the steps of its turn and a draft card stay in the thread, which registers it.
 A copy, not a reference, so the room reads, pages and hands over as it always did with the thread's words away or the thread gone, and deleting the thread leaves what the operator read.
@@ -56,7 +57,9 @@ No new kind of item was made for it: an older Hide and an older phone draw it as
 Everything a conversation reads of its own replies, its unread reply, its preview, a turn's end, the questions of its last turn and Hide AI's judgement, goes by `DeskItem::is_own_reply`, which leaves the copies out; the thread holds the reply that is counted, judged, read and found.
 A receipt beside it (`ThreadResult::answered`) makes placing it again after a stop find the one there.
 
-The same receipt hands the answer to the room's bot with its next turn and wakes none (`desk_with_answers`), a message given to a running turn included: whole up to 8 KiB, the size of a topic's summary, and past that cut with the cut said and the command that reads the rest, 64 KiB in all.
+The same receipt hands the answer to the room's bot with its next turn and wakes none (`desk_with_answers`), a message given to a running turn included: whole up to 8 KiB, the size of a topic's summary, and past that cut with the cut said and the command that reads the rest.
+Each goes once: a message given to a running turn leaves out what that turn was handed, and a turn that ends done ends the receipts it took.
+Nothing makes the room's bot take a turn, so the receipts together hold 64 KiB, one prompt's worth: an older answer's words are let go as a newer one comes, and the prompt names its thread, 16 at most.
 A thread whose answer waits so is left out of the passive changes line, a new session is handed the conversation itself, and a new topic lets the answers before it go.
 Seeing an answer in the room reads the thread through the reply it is of, once (`RoomAnswer::shown`).
 

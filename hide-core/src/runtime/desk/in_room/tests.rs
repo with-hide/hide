@@ -281,6 +281,45 @@ fn the_result_of_a_command_left_running_comes_after_the_first_answer() {
     nobody_goes(&received);
 }
 
+/// What the agent says between while another command of it still runs is a
+/// step: it stays in the thread, also in the moment between that command's
+/// end and the turn that tells it. One Hide AI reads as the end comes, since
+/// what runs then is left up for good.
+#[test]
+fn a_step_while_other_work_runs_stays_in_the_thread_unless_it_reads_as_the_end() {
+    use crate::labels::analysis::LabelEnd;
+    for left_up in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = bots(root.path());
+        let (thread, turn, seat) = called(&mut runtime, &received, "@개발 둘 다 돌려 줘");
+        runs_behind(&mut runtime, seat, 2);
+        said(&mut runtime, seat, turn.tag, "둘 다 시작했어요.");
+        assert!(runtime.tick_desk_results(u64::MAX));
+        runs_behind(&mut runtime, seat, 1);
+        wakes(&mut runtime, seat, 900);
+        said(&mut runtime, seat, 900, "첫 번째는 끝났어요.");
+        runtime.tick_desk_results(u64::MAX);
+        assert_eq!(answers(&runtime).len(), 1, "a step");
+        if left_up {
+            runtime.test_thread_judged(thread, LabelEnd::Done);
+            assert_eq!(answers(&runtime).last().unwrap().2, "첫 번째는 끝났어요.");
+        } else {
+            runtime.test_thread_judged(thread, LabelEnd::Waiting);
+            runs_behind(&mut runtime, seat, 0);
+            runtime.tick_desk_results(u64::MAX);
+            assert_eq!(answers(&runtime).len(), 1, "its turn is still to come");
+            wakes(&mut runtime, seat, 901);
+            said(&mut runtime, seat, 901, "둘 다 끝났어요.");
+            assert!(runtime.tick_desk_results(u64::MAX));
+            assert_eq!(answers(&runtime).last().unwrap().2, "둘 다 끝났어요.");
+        }
+        assert_eq!(answers(&runtime).len(), 2, "left up: {left_up}");
+        runtime.tick_desk_results(u64::MAX);
+        assert_eq!(answers(&runtime).len(), 2);
+        nobody_goes(&received);
+    }
+}
+
 /// D10: the answer is the thread's one reply to read, and no reply of the
 /// room's own; the open room reads it in the thread too, once, so a thread
 /// marked unread after that stays unread beside the room.
@@ -521,6 +560,7 @@ fn a_message_given_to_the_running_turn_hands_only_the_answers_that_came_since() 
     };
     let nothing_new = give(&mut runtime, "짧게 해 줘");
     assert!(!nothing_new.contains("첫 답이에요."), "{nothing_new}");
+    assert!(!nothing_new.contains(super::ANSWERED_HERE), "{nothing_new}");
     let (_, turn, seat) = called(&mut runtime, &received, "@마케팅 하나 더");
     said(&mut runtime, seat, turn.tag, "둘째 답이에요.");
     let newer = give(&mut runtime, "새로 온 것도 봐 줘");

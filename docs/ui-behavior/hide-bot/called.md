@@ -22,8 +22,9 @@ It names no thread over its words, as the room's bot's message that tells a resu
 
 Two things come: the first answer to what the operator asked in the room, as soon as that turn ends, and the finished result of the same ask when its work went on after it, its sessions', a mission's or its own in the background.
 What the thread says in between and its answers to what the operator typed in the thread stay in the thread.
+Words its agent says while a command or a subagent it left running still runs are such a step, until Hide AI reads them as the end, as beside a server left up for good.
 An answer the operator gives to the thread's question over the room's box is said in the room, so its answer comes there too; so does the one to a question answered in the thread before anything was answered in the room, and to a message sent again with `다시 시도`.
-A turn that only put up a question leaves no answer, and neither does one that was stopped or failed.
+A turn that only put up a question leaves no answer, and neither does one that was stopped or failed; a called bot's message with nothing left to say, stopped before its first word, says `답 없이 끝났어요`.
 
 ## The thread's one line
 
@@ -35,7 +36,7 @@ Under its title it says nothing while its last reply is the answer right over it
 
 The room's box speaks to the room's bot whatever stands over it, and says so: `<봇>에게 말하기 · @로 다른 봇 부르기` while another bot can be called.
 `답하기` on a called bot's answer opens its thread with the answer quoted over the thread's box, and `스레드 열기` opens the same thread, since threads go one level deep.
-The room's bot reads the answer with the operator's next message, so `첫 번째로 가자` means the answer's first; no answer wakes it.
+The room's bot reads the answer with the operator's next message, so `첫 번째로 가자` means the answer's first; no answer wakes it, and it is handed each one once.
 The next bot called reads the whole conversation up to its call, the answers among it.
 
 ## Read and gone
@@ -43,7 +44,7 @@ The next bot called reads the whole conversation up to its call, the answers amo
 An answer is the thread's one reply to read and none of the room's: seeing it in the open room reads it in the thread, and reading the thread leaves nothing in the room.
 Marked unread after that, the thread stays unread beside the open room.
 A question or an approval of the called bot stands where any thread's does ([What waits over the main box](waiting.md#what-waits-over-the-main-box)).
-A deleted thread takes its line away and leaves its answers under their bot's name; a deleted bot's answers read as `지워진 봇`'s, never as the room's bot's.
+A deleted thread takes its line away and leaves its answers under their bot's name; a deleted bot's answers read as `지워진 봇`'s, never as the room's bot's, and its thread, the room's bot's now, answers in the thread and stands under the operator's message.
 ⌘F in the room finds an answer where it stands, and a search over the bot's threads lists it once, in its thread.
 
 A thread from before this keeps its line under the operator's message, as does every thread on a phone from before it, which draws an answer under the room's bot's face with its thread's name over it.

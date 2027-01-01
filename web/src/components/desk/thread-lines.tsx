@@ -169,12 +169,16 @@ function useSays(row: DeskThreadRow, facts: LineFacts, jobs: Readonly<Record<str
 
 /**
  * A called bot's message before its first answer (`CalledMessage`): what its thread's line would say, in the message's own
- * size, `mark` before the words while its turn runs. Nothing where the lines of its work say it.
+ * size, `mark` before the words while its turn runs, and that it ended with no answer once nothing is left to say. Nothing
+ * where the lines of its work say it.
  */
 export function ThreadSays({ row, jobs, mark }: { row: DeskThreadRow; jobs: Readonly<Record<string, DeskJob>>; mark: ReactNode }) {
+  const { t } = useInterfaceTranslation();
   const facts = useContext(ThreadLineReads).useFacts(row.number);
   const { words, wordless } = useSays(row, facts, jobs, true);
-  if (wordless || (words.text === null && words.turn === null)) return null;
+  if (wordless) return null;
+  // Its turn is over, as one stopped with ■ before its first word, and the message says so rather than stand with a name alone.
+  if (!words.text && words.turn === null) return <p className="text-subhead text-muted-foreground" data-desk-called-says="none">{t("desk.called.none")}</p>;
   return (
     <div className="flex min-w-0 items-center gap-sm text-subhead" data-desk-called-says={words.tone}>
       {words.turn ? mark : null}

@@ -1321,6 +1321,12 @@ describe("a bot's lasting conversation", () => {
       expect(find("[data-desk-called-says='stop']")?.textContent, "the message names its bot already").toBe("답을 끝내지 못했어요");
       expect(find("[data-desk-line='7'] [data-desk-line-action='retry']")).not.toBeNull();
 
+      // ■ before its first word leaves a reply with none.
+      rows = [called({ replies: 1, rev: 3, unread: true, mark: "done", preview: { kind: "text", text: "" } })];
+      await draw();
+      expect(find("[data-desk-called='7'] [data-desk-called-says='none']")?.textContent).toBe("답 없이 끝났어요");
+      expect(find("[data-desk-line='7'] [data-desk-line-words]"), "said once").toBeNull();
+
       talk.push(answer(4, "출시해도 돼요."));
       rows = [called({ rev: 2, summary: "출시해도 된다고 했어요", in_room: { answers: [{ item: 4, reply: 2 }], current: true } })];
       talkRow = { rev: 2 };
