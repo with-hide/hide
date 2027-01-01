@@ -2,8 +2,14 @@ import { fileWords, mentionAt, type MentionFile } from "./deskComposer";
 
 // The index speaks slash-separated relative paths on every system. A query
 // may end in a slash, but no part of it can choose a different root.
-function relative(path: string) {
-  return !/^(?:~|[a-z]:)|[\\"]|[\r\n]/i.test(path) && path.replace(/\/$/, "").split("/").every((part) => part !== "" && part !== "." && part !== ".." && part !== ".git");
+function relative(path: string, typing = false) {
+  if (/^(?:~|[a-z]:)|[\\"]|[\r\n]/i.test(path)) return false;
+  return path.replace(/\/$/, "").split("/").every((part, i, parts) => {
+    if (!part || part === "..") return false;
+    // A prefix of .github or .gitignore is a search term, never a directory to enter.
+    if (part === "." || part.toLowerCase() === ".git") return typing && i === parts.length - 1 && !path.endsWith("/");
+    return true;
+  });
 }
 
 export function isStartPath(file: MentionFile) {
@@ -17,7 +23,7 @@ export function startMentionAt(text: string, caret: number) {
   const at = quoted ? { start: caret - quoted.length - 1, query: quoted } : mentionAt(text, caret);
   if (!at) return null;
   const search = quoted ? quoted.slice(1).replace('"', "") : at.query;
-  if (search && !relative(search)) return null;
+  if (search && !relative(search, true)) return null;
   return { ...at, search };
 }
 
