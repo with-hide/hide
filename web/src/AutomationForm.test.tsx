@@ -198,6 +198,16 @@ it("offers 봇 while Hide Bot is on and swaps the agent's fields for the bot's",
     expect(loads()).toEqual([]);
     await act(async () => document.querySelector<HTMLElement>("[data-desk-model-list] [role=menuitem]")!.click());
     expect(loads()).toEqual([{ schema_version: 2, kind: "desk_models", payload: { bot: "b1", agent: "claude", profile: null } }]);
+    const work = { id: "work", name: "Work", refused: null, models: [{ id: "opus", label: "Work model" }] };
+    const updated = {
+      ...desk,
+      bots: [{ ...desk.bots[0], agent: "claude", profile: "work", model: "opus" }],
+      agents: [{ ...desk.agents[0], models: [{ id: "opus", label: "Personal model" }], profiles: [work] }],
+    };
+    await act(async () => { useShellStore.setState({ desk: updated } as never); });
+    const own = container.querySelector("[data-automation-bot-note]")?.textContent;
+    expect(own).toContain("Work model");
+    expect(own).not.toContain("Personal model");
   } finally {
     await act(async () => root.unmount());
     useShellStore.setState(saved, true);

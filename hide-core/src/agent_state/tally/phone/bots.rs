@@ -645,7 +645,7 @@ impl PhoneBots {
         let (asks, resting) = (lines(&threads.asks), lines(&threads.resting));
         // What an agent's state names (an install's last line, a Node
         // version) stays on the Mac with every other path and log line.
-        let (agents, added_agents): (Vec<DeskAgentSnapshot>, Vec<DeskAgentSnapshot>) = desk
+        let (mut agents, mut added_agents): (Vec<DeskAgentSnapshot>, Vec<DeskAgentSnapshot>) = desk
             .agents
             .iter()
             .map(|agent| DeskAgentSnapshot {
@@ -654,12 +654,41 @@ impl PhoneBots {
             })
             .partition(|agent| agent.id.key().is_some());
         bound_checks(&mut bots, CHECKS_BUDGET);
-        let beside = wire_len(&bots)
+        let mut beside = wire_len(&bots)
             + wire_len(&agents)
             + wire_len(&added_agents)
             + wire_len(&asks)
             + wire_len(&resting)
             + wire_len(&desk.device_bots);
+        // The agent lists alone can fill a frame before any rows are sent.
+        // Keep whole accounts, preferring a bot's current pick. A list
+        // omitted for space must not advertise a load that would be a no-op.
+        if beside > LIST_BUDGET {
+            let mut accounts = Vec::new();
+            for agent in agents.iter_mut().chain(&mut added_agents) {
+                for profile in agent.profiles.iter_mut().flatten() {
+                    if profile.models.is_empty() && profile.efforts.is_empty() {
+                        continue;
+                    }
+                    let picked = bots.iter().any(|bot| {
+                        bot.selection.agent == Some(agent.id)
+                            && bot.selection.profile.as_deref() == Some(profile.id.as_str())
+                    });
+                    accounts.push((picked, profile));
+                }
+            }
+            accounts.sort_by_key(|(picked, _)| *picked);
+            for (_, profile) in accounts {
+                let before = wire_len(&*profile);
+                profile.models.clear();
+                profile.efforts.clear();
+                profile.model_list = None;
+                beside -= before - wire_len(&*profile);
+                if beside <= LIST_BUDGET {
+                    break;
+                }
+            }
+        }
         let budget = LIST_BUDGET.saturating_sub(beside);
         let dropped_sources = fit(&mut sources, budget);
         if dropped_sources > 0 {
@@ -1045,6 +1074,47 @@ mod tests {
         assert_eq!(
             phone_bot(&bot, &desk.agents, None).model.as_deref(),
             Some("Work model")
+        );
+    }
+
+    #[test]
+    fn profile_lists_leave_a_sendable_frame_and_favor_the_selected_account() {
+        let mut chosen = bot("hide", true);
+        chosen.selection.agent = Some(AdapterId::CLAUDE);
+        chosen.selection.profile = Some("p0".into());
+        let mut desk = desk(true, vec![chosen]);
+        let agent = &mut desk.agents[0];
+        let mut model = agent.models[0].clone();
+        model.label = "m".repeat(96);
+        agent.model_list = Some(crate::model::DeskModelList::Idle);
+        agent.profiles = Some(
+            (0..64)
+                .map(|n| crate::model::DeskAgentProfileSnapshot {
+                    id: format!("p{n}"),
+                    name: format!("Profile {n}"),
+                    signed_in: true,
+                    model_list: agent.model_list,
+                    models: vec![model.clone(); 64],
+                    efforts: agent.efforts.clone(),
+                    refused: None,
+                    login_blocked: false,
+                    cli_default_model: None,
+                    default_efforts: Default::default(),
+                })
+                .collect(),
+        );
+        assert!(wire_len(&desk.agents) > LIST_BUDGET);
+        let frame = PhoneBots::project(Some(&desk), None);
+        assert!(wire_len(&frame) <= super::super::FRAME_LIMIT);
+        let profiles = frame.agents[0].profiles.as_ref().unwrap();
+        assert_eq!(profiles[0].models.len(), 64);
+        assert!(!profiles[0].efforts.is_empty());
+        assert!(profiles[1].models.is_empty());
+        assert!(profiles[1].efforts.is_empty());
+        assert!(profiles[1].model_list.is_none());
+        assert_eq!(
+            desk.agents[0].profiles.as_ref().unwrap()[1].models.len(),
+            64
         );
     }
 

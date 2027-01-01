@@ -54,6 +54,12 @@ impl Reads {
         crate::desk::keep_newest_agents(&mut self.failed);
     }
 
+    pub(super) fn unavailable(&mut self, tag: u64) {
+        if let Some(key) = self.opening.remove(&tag) {
+            self.fail(key, State::Unavailable);
+        }
+    }
+
     pub(super) fn ended(&mut self, tag: u64, error: Option<&OpenError>) {
         if let Some(key) = self.opening.remove(&tag) {
             self.fail(
@@ -189,5 +195,26 @@ impl Runtime {
             }
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_accounts_drop_the_oldest_error_and_can_fail_again() {
+        let mut reads = Reads::default();
+        let agent = AdapterId::CLAUDE;
+        let cap = crate::desk::MAX_AGENTS_KEPT;
+        for n in 0..=cap {
+            reads.fail((agent, Some(n.to_string())), State::Failed);
+        }
+        assert_eq!(reads.failed.len(), cap);
+        assert_eq!(reads.state(agent, Some("0")), State::Idle);
+        assert_eq!(reads.state(agent, Some(&cap.to_string())), State::Failed);
+        reads.fail((agent, Some("0".into())), State::SignIn);
+        assert_eq!(reads.state(agent, Some("0")), State::SignIn);
+        assert_eq!(reads.state(agent, Some("1")), State::Idle);
     }
 }

@@ -150,6 +150,8 @@ pub(super) struct Seat {
     /// (mission-132): a turn of a thread that names another opens a new
     /// process, so an open process is its thread's only in this one.
     pub(super) profile: Option<String>,
+    /// The revision that supplied this process's account and program.
+    pub(super) profile_version: Option<u64>,
     pub(super) host: Host,
     /// When its thread's last turn ended, which orders the quiet seats a
     /// new thread takes (D-08); zero before any.
@@ -258,6 +260,7 @@ impl Seat {
         self.untold = None;
         self.session = None;
         self.profile = None;
+        self.profile_version = None;
         self.preload = None;
         self.opening = None;
         self.running = crate::model::DeskRunningWork::default();

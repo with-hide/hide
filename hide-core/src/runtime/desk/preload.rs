@@ -453,7 +453,9 @@ impl Runtime {
         let opening = self.desk_opening(&of, agent, pick.profile.as_deref());
         let tag = self.desk_next_tag();
         let node = self.own_node();
+        let version = self.desk_profile_version(agent, pick.profile.as_deref());
         let held = self.desk.seats.opened(seat);
+        held.profile_version = version;
         held.thread = thread;
         held.profile = pick.profile.clone();
         held.preload = Some(Preload {
@@ -863,6 +865,78 @@ mod tests {
         );
         assert_eq!(rt.desk_selection("hide").model, None);
         assert_eq!(rt.desk.threads.lines().count(), 0);
+    }
+
+    #[test]
+    fn changing_the_profile_discards_cached_choices_and_old_process_answers() {
+        use super::super::profiles::tests::{listed, profile};
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 2);
+        let agent = AdapterId::CLAUDE;
+        let set_version = |rt: &mut Runtime, version| {
+            let mut work = profile(agent, "work", "Work");
+            work.version = version;
+            listed(rt, vec![work]);
+        };
+        let start = |rt: &mut Runtime| {
+            assert!(request(rt, Some("work")));
+            let sent = orders(&rx);
+            let (seat, open) = opens(&sent)[0];
+            (seat, open.tag)
+        };
+        set_version(&mut rt, 1);
+        let (seat, tag) = start(&mut rt);
+        opened_with(&mut rt, seat, tag, "v1", 508, told("opus", "high"));
+        assert!(!request(&mut rt, Some("work")));
+        set_version(&mut rt, 2);
+        assert!(rt.known_choices(agent, Some("work")).is_none());
+        let (seat, tag) = start(&mut rt);
+        set_version(&mut rt, 3);
+        opened_with(&mut rt, seat, tag, "v2", 509, told("opus", "high"));
+        assert!(rt.known_choices(agent, Some("work")).is_none());
+        let (seat, tag) = start(&mut rt);
+        opened_with(&mut rt, seat, tag, "v3", 510, told("opus", "high"));
+        assert_eq!(
+            rt.known_choices(agent, Some("work"))
+                .unwrap()
+                .profile_version,
+            Some(3)
+        );
+        listed(&mut rt, vec![]);
+        assert!(rt.desk.stored.profile_choices.is_empty());
+    }
+
+    #[test]
+    fn taking_the_last_seat_for_a_post_reports_unavailability_in_the_menu() {
+        use super::super::profiles::tests::{listed, profile};
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 1);
+        let agent = AdapterId::CLAUDE;
+        listed(&mut rt, vec![profile(agent, "work", "Work")]);
+        assert!(request(&mut rt, Some("work")));
+        let sent = orders(&rx);
+        let (seat, _) = opens(&sent)[0];
+        post(&mut rt, "default account");
+        assert_eq!(ends(&orders(&rx)), vec![seat]);
+        assert_eq!(
+            rt.desk.model_reads.state(agent, Some("work")),
+            crate::model::DeskModelList::Unavailable
+        );
+    }
+
+    #[test]
+    fn writing_another_profile_at_capacity_displaces_the_oldest_write() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, _) = seated(root.path(), 1);
+        let agent = AdapterId::CLAUDE;
+        let cap = crate::desk::MAX_AGENTS_KEPT;
+        for n in (0..cap).chain([0, cap]) {
+            rt.learn_choices(agent, Some(n.to_string()), &told("opus", "high"), false);
+        }
+        assert_eq!(rt.desk.stored.profile_choices.len(), cap);
+        assert!(rt.known_choices(agent, Some("1")).is_none());
+        assert!(rt.known_choices(agent, Some("0")).is_some());
+        assert!(rt.known_choices(agent, Some(&cap.to_string())).is_some());
     }
 
     #[test]

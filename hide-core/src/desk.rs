@@ -1273,6 +1273,8 @@ impl Conversation {
 pub(crate) struct KnownChoices {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_version: Option<u64>,
     pub model_config: Option<String>,
     pub models: Vec<DeskChoiceSnapshot>,
     pub effort_config: Option<String>,
@@ -1931,10 +1933,12 @@ fn leave_out_outside_files(stored: &mut Stored) -> usize {
         .sum()
 }
 
-/// The agents [`Stored`] keeps a last session and the choices of: more than
-/// one machine's definition files name (the built-in ones and
-/// `hide_agent_adapter::definition::MAX_USER_FILES` of the operator's), so
-/// only kinds no file names any more are ever past it.
+/// Per list, leave room for all built-in and user-defined agents plus
+/// retired definitions. Sessions and built-in choices count agents. Profile
+/// choices and transient read failures each count (agent, profile) pairs
+/// separately. At capacity a write evicts the earliest written entry, even
+/// for a live profile. A read never changes that order. An evicted account
+/// can load its list again without displacing another account's selection.
 pub(crate) const MAX_AGENTS_KEPT: usize = 128;
 
 /// Keeps the [`MAX_AGENTS_KEPT`] entries written last; the oldest go first.
@@ -2318,6 +2322,27 @@ mod tests {
             vec!["/p/a.md".to_owned()],
             "a file with no checkout and a diff go"
         );
+    }
+
+    #[test]
+    fn restarting_with_excess_profile_lists_keeps_the_latest_writes() {
+        let mut store = Stored::default();
+        for i in 0..=MAX_AGENTS_KEPT {
+            store.profile_choices.push((
+                AdapterId::CLAUDE,
+                KnownChoices {
+                    profile: Some(i.to_string()),
+                    profile_version: Some(7),
+                    ..Default::default()
+                },
+            ));
+        }
+        let saved = decode(&encode(&store).unwrap()).unwrap();
+        assert_eq!(saved.profile_choices.len(), MAX_AGENTS_KEPT);
+        assert_eq!(saved.profile_choices[0].1.profile.as_deref(), Some("1"));
+        let newest = &saved.profile_choices.last().unwrap().1;
+        assert_eq!(newest.profile, Some(MAX_AGENTS_KEPT.to_string()));
+        assert_eq!(newest.profile_version, Some(7));
     }
 
     #[test]

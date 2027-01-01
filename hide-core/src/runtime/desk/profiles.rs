@@ -64,6 +64,38 @@ impl Runtime {
         Some(listed)
     }
 
+    pub(super) fn desk_profile_version(&self, agent: AdapterId, id: Option<&str>) -> Option<u64> {
+        let id = id?;
+        self.machine_profiles(self.node.as_str())?
+            .profiles
+            .iter()
+            .find(|p| p.kind == agent.definition_id() && p.id == id)
+            .map(|p| p.version)
+    }
+
+    /// Discard choices learned under a different program or account, even
+    /// if the profile name and the rest of the agent bar stayed the same.
+    pub(super) fn desk_drop_old_choices(&mut self) -> bool {
+        let Some(profiles) = self
+            .kit_states
+            .get(self.node.as_str())
+            .and_then(|kit| kit.profiles.as_ref())
+            .filter(|p| p.state == crate::model::ProfilesState::Listed)
+        else {
+            return false;
+        };
+        let list = &mut self.desk.stored.profile_choices;
+        let before = list.len();
+        list.retain(|(agent, known)| {
+            profiles.profiles.iter().any(|p| {
+                p.kind == agent.definition_id()
+                    && Some(p.id.as_str()) == known.profile.as_deref()
+                    && Some(p.version) == known.profile_version
+            })
+        });
+        before != list.len()
+    }
+
     /// Why a bot's session of `agent` cannot open in the profile `id` now;
     /// none when it can. The built-in default always can, and so does none.
     /// Before the machine's first list nothing is judged: the seat's start

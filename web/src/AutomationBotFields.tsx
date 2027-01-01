@@ -5,6 +5,7 @@ import { DeskAgentBar } from "./components/desk/desk-composer";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
+import { deskChoiceLabel } from "./threadChoice";
 import { botsOf } from "./deskBots";
 import { keptProfile, type DeskSelection } from "./desk";
 import { useShellStore } from "./store";
@@ -23,10 +24,10 @@ import type { DeskAgent, DeskBot, DeskSection, Workspace } from "./snapshot";
 const BOT_PROJECT = "__bot";
 
 /** `Claude · Opus 5.5`: an agent and its model as Hide Bot's lists name them; the model left out while it is the agent's default. */
-export function deskAgentText(agents: readonly DeskAgent[], agent: string | null, model: string | null): string | null {
+export function deskAgentText(agents: readonly DeskAgent[], agent: string | null, model: string | null, profile: string | null): string | null {
   const found = agents.find((one) => one.id === agent);
   if (!found) return null;
-  const chosen = model === null ? null : found.models.find((one) => one.id === model)?.label ?? model;
+  const chosen = deskChoiceLabel([found], "models", model, profile);
   return chosen ? `${found.label} · ${chosen}` : found.label;
 }
 
@@ -52,7 +53,7 @@ export function BotRunnerFields({ desk, bot, fixed = false, folders, change, fie
   const chosen = bots.find((one) => one.id === bot.id) ?? null;
   const own = chosen ? ownPick(desk, chosen) : desk.selection;
   const selection = bot.pick ?? own;
-  const ownText = deskAgentText(desk.agents, own.agent, own.model);
+  const ownText = deskAgentText(desk.agents, own.agent, own.model, own.profile ?? null);
   const usage = useShellStore((s) => s.usage);
   const project = useMemo(() => (bot.project === null ? null : folders.find((one) => one.path === bot.project) ?? null), [bot.project, folders]);
   return (

@@ -2715,6 +2715,22 @@ fn a_usage_limit_skips_nothing_and_a_sign_in_refused_stops_it() {
     );
 }
 
+#[test]
+fn the_automation_card_names_the_profile_that_supplies_its_model() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = core(root.path());
+    add_bot(
+        &mut runtime,
+        json!({
+            "id": "hide", "agent": {"agent": "claude", "profile": "work", "model": "team"}
+        }),
+    );
+    runtime.snapshot_delta_payload(0);
+    let agent = &runtime.snapshot.automations.as_ref().unwrap().items[0].agent;
+    assert_eq!(agent.profile.as_deref(), Some("work"));
+    assert_eq!(agent.model.as_deref(), Some("team"));
+}
+
 /// An agent, a folder or a worktree beside a bot names a second runner,
 /// refused, and so is a project this machine does not have; a bot
 /// automation's agent fields cannot change on their own (B3, B4).

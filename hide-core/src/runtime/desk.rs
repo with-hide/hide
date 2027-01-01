@@ -3365,10 +3365,14 @@ impl Runtime {
         };
         let tag = self.desk_next_tag();
         self.desk.given_back.remove(&thread);
+        let version = self.desk_profile_version(agent, profile.as_deref());
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
         };
         held.thread = Some(thread);
+        if !open && held.opening.is_none() {
+            held.profile_version = version;
+        }
         held.profile = profile;
         // A message came: what was opened ahead of it is its thread's
         // ordinary seat from now (mission-132).
@@ -3870,7 +3874,7 @@ impl Runtime {
                 .opening
                 .or_else(|| held.turn.as_ref().map(|turn| turn.tag))
         {
-            self.desk.model_reads.ended(tag, None);
+            self.desk.model_reads.unavailable(tag);
         }
         self.order(Order::Seat(seat, SeatOrder::End));
         self.close_approvals(seat);
@@ -4445,8 +4449,13 @@ impl Runtime {
         } else {
             &stored.choices
         };
+        let version = self.desk_profile_version(agent, profile);
         list.iter()
-            .find(|(adapter, known)| *adapter == agent && known.profile.as_deref() == profile)
+            .find(|(adapter, known)| {
+                *adapter == agent
+                    && known.profile.as_deref() == profile
+                    && known.profile_version == version
+            })
             .map(|(_, known)| known.clone())
     }
 
@@ -5032,7 +5041,10 @@ impl Runtime {
                 let Some((adapter, _)) = held.session.as_ref() else {
                     return false;
                 };
-                if !self.learn_choices(*adapter, held.profile.clone(), &choices, true) {
+                if held.profile_version
+                    != self.desk_profile_version(*adapter, held.profile.as_deref())
+                    || !self.learn_choices(*adapter, held.profile.clone(), &choices, true)
+                {
                     return false;
                 }
                 self.save_desk();
@@ -5085,6 +5097,7 @@ impl Runtime {
                     held.untold = Some((adapter, session_id.clone()));
                 }
                 let opened_in = held.profile.clone();
+                let opened_version = held.profile_version;
                 self.desk
                     .agents
                     .insert(adapter, (DeskAgentState::Ready, None));
@@ -5152,14 +5165,18 @@ impl Runtime {
                 if let Some(thread) = thread {
                     self.follow_thread_conductor(thread);
                 }
-                let requested = self.desk.model_reads.answered(
-                    tag,
-                    choices
-                        .model
-                        .as_ref()
-                        .is_none_or(|one| one.values.is_empty()),
-                );
-                self.learn_choices(adapter, opened_in, &choices, !requested);
+                if opened_version == self.desk_profile_version(adapter, opened_in.as_deref()) {
+                    let requested = self.desk.model_reads.answered(
+                        tag,
+                        choices
+                            .model
+                            .as_ref()
+                            .is_none_or(|one| one.values.is_empty()),
+                    );
+                    self.learn_choices(adapter, opened_in, &choices, !requested);
+                } else {
+                    self.desk.model_reads.unavailable(tag);
+                }
                 self.save_desk();
                 // An open session has its list, empty until the agent sends
                 // one: the `/` menu no longer waits for it.
@@ -5841,6 +5858,7 @@ impl Runtime {
             .known_choices(adapter, profile.as_deref())
             .unwrap_or_default();
         known.profile = profile.clone();
+        known.profile_version = self.desk_profile_version(adapter, profile.as_deref());
         let before = known.clone();
         let list = |choice: &Choice| {
             choice
@@ -6113,8 +6131,9 @@ impl Runtime {
         if self.desk.worker.is_none() {
             return;
         }
+        let dropped = self.desk_drop_old_choices();
         let catalog = self.desk_catalog();
-        if catalog == self.desk.catalog {
+        if !dropped && catalog == self.desk.catalog {
             return;
         }
         // An agent switched on or off, or signed in or out, is looked at
@@ -6122,7 +6141,7 @@ impl Runtime {
         // reads again a list its sign-out left unread.
         let moved = reading(&catalog) != reading(&self.desk.catalog);
         let signed_in = self.desk_resume_accounts(&catalog);
-        if (moved || signed_in) && self.desk_dispatch() {
+        if ((moved || signed_in) && self.desk_dispatch()) || dropped {
             self.save_desk();
         }
         self.compose_desk();

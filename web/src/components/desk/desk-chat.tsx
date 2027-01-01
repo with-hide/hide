@@ -1,5 +1,6 @@
 import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, LockIcon, MicIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type LiHTMLAttributes, type ReactNode, type Ref, type RefObject } from "react";
+import { deskChoiceLabel } from "../../threadChoice";
 import { sameData, useSteady } from "../../steady";
 import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
 import { AuthorFace, AuthorName, authorKey, authorMine, postName, type PostAuthor } from "./post-author";
@@ -1386,7 +1387,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   const inWindow = size === "window";
   const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
   // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers. One left to the agent names nothing.
-  const choice = (id: string | null, of: "models" | "efforts") => id === null ? null : (agents.flatMap((agent) => agent[of]).find((one) => one.id === id)?.label ?? id);
+  const choice = (id: string | null, of: "models" | "efforts") => deskChoiceLabel(agents, of, id);
   // A reply's quote pressed, or an item gone to from outside (`goTo`): the row drawing it comes to the middle and
   // lights once (B14), by its key (`deskItemRow`), since a card the bot asked with inside its answer is one of the
   // answer's rows.
