@@ -93,8 +93,8 @@ it("searches only the selected device and checkout and stops when the device goe
     await render(targetSnapshot(true), "w-hide");
     const draft = useStartPanel.getState();
     const field = q("[data-start-text]") as HTMLTextAreaElement;
-    const reply = (device_id: string, root_path: string, relative_path: string) => act(async () => {
-      useShellStore.setState({ fileIndex: { device_id, root_path, query: "ts", files: [{ relative_path, path: root_path + "/" + relative_path }], indexing: false, truncated: false, unavailable: null } });
+    const reply = (device_id: string, root_path: string, relative_path: string, browse = true) => act(async () => {
+      useShellStore.getState().applyFrame({ type: "file_index_result", payload: { browse, device_id, root_path, query: "ts", files: [{ relative_path, path: root_path + "/" + relative_path }], indexing: false, truncated: false, unavailable: null } });
     });
     await act(async () => {
       draft.setTarget(checkoutKey("core", "/hide.worktrees/rail"));
@@ -102,26 +102,76 @@ it("searches only the selected device and checkout and stops when the device goe
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const requests = () => events.filter((event) => event.kind === "file_index").map((event) => event.payload);
-    await vi.waitFor(() => expect(requests()).toEqual([{ root: "/hide.worktrees/rail", query: "ts" }]));
+    await vi.waitFor(() => expect(requests()).toEqual([{ root: "/hide.worktrees/rail", query: "ts", browse: true }]));
+    // An Explorer filter can answer the same search before and after Start.
+    await reply("core", "/hide.worktrees/rail", "first.ts", false);
     await reply("core", "/hide.worktrees/rail", "local.ts");
+    expect(useShellStore.getState().fileIndex?.files[0]?.relative_path).toBe("first.ts");
+    await reply("core", "/hide.worktrees/rail", "second.ts", false);
     expect(q('[data-desk-mention-file="local.ts"]')).not.toBeNull();
     await act(async () => draft.setTarget(worktreeKey("core", "/hide")));
     expect(q("[data-desk-mention-file]")).toBeNull();
-    await vi.waitFor(() => expect(requests().at(-1)).toEqual({ root: "/hide", query: "ts" }));
+    await vi.waitFor(() => expect(requests().at(-1)).toEqual({ root: "/hide", query: "ts", browse: true }));
     await act(async () => draft.setTarget(checkoutKey("mini", "/srv/app")));
     expect(field.value).toBe("검토 @ts");
     expect(q("[data-desk-mention-file]")).toBeNull();
-    await vi.waitFor(() => expect(requests().at(-1)).toEqual({ device_id: "mini", root: "/srv/app", query: "ts" }));
+    await vi.waitFor(() => expect(requests().at(-1)).toEqual({ device_id: "mini", root: "/srv/app", query: "ts", browse: true }));
     await reply("core", "/srv/app", "wrong-device.ts");
     expect(q("[data-desk-mention-file]")).toBeNull();
     await reply("mini", "/other", "wrong-root.ts");
     expect(q("[data-desk-mention-file]")).toBeNull();
+    await act(async () => {
+      useShellStore.getState().applyFrame({ type: "file_index_result", payload: { browse: true, device_id: "mini", root_path: "/srv/app", query: "ts", unavailable: "path.outside_checkout" } });
+    });
+    expect(q("[data-desk-mention-menu]")?.textContent).toContain("outside this checkout");
     await reply("mini", "/srv/app", "remote.ts");
     expect(q('[data-desk-mention-file="remote.ts"]')).not.toBeNull();
     await act(async () => useShellStore.setState({ rest: targetSnapshot(false) }));
     expect(q("[data-desk-mention-menu]")).toBeNull();
     expect(field.value).toBe("검토 @ts");
     expect(requests()).toHaveLength(3);
+  });
+});
+
+it("stops requesting matches for a dismissed word even while typing continues", async () => {
+  await withPanel(async ({ render, events, q }) => {
+    await render(targetSnapshot(true), "w-hide");
+    const field = q("[data-start-text]") as HTMLTextAreaElement;
+    const type = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    vi.useFakeTimers();
+    try {
+      await type("@src");
+      expect(q("[data-desk-mention-menu]")).not.toBeNull();
+      await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+      await type("@src/lo");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(q("[data-desk-mention-menu]")).toBeNull();
+      expect(events.filter((event) => event.kind === "file_index")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+it("keeps a pick as text but highlights it only on its own target", async () => {
+  await withPanel(async ({ render, q }) => {
+    await render(targetSnapshot(true), "w-hide");
+    const field = q("[data-start-text]") as HTMLTextAreaElement;
+    const draft = useStartPanel.getState();
+    await act(async () => {
+      draft.setTarget(checkoutKey("core", "/hide"));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "@");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      useShellStore.getState().applyFrame({ type: "file_index_result", payload: { browse: true, device_id: "core", root_path: "/hide", query: "", files: [{ relative_path: "src/", path: "/hide/src" }] } });
+    });
+    await act(async () => q('[data-desk-mention-file="src/"]')!.click());
+    expect(q("[data-start-path]")?.textContent).toBe("@src/");
+    await act(async () => draft.setTarget(checkoutKey("mini", "/srv/app")));
+    expect(field.value).toBe("@src/ ");
+    expect(q("[data-start-path]")).toBeNull();
   });
 });
 

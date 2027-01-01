@@ -40,9 +40,13 @@ export function StartPanelScene({ params }: { params: URLSearchParams }) {
     const actions = createActions(() => false);
     if (state === "mentions") {
       actions.requestFileIndex = (root_path, query, device_id) => {
-        const paths = ["docs/getting started.md", "src/components/Button.tsx", "src/App.tsx", "src/login.ts", "src/styles.css", "tests/login.test.ts", "package.json", "README.md"];
-        const files = paths.map((relative_path) => ({ relative_path, path: `${root_path}/${relative_path}` }));
-        useShellStore.setState({ fileIndex: { device_id, root_path, query, files, indexing: false, truncated: false, unavailable: null } });
+        const paths = ["docs/", "src/", "tests/", "package.json", "README.md", "docs/getting started.md", "src/components/", "src/App.tsx", "src/login.ts", "src/styles.css", "tests/login.test.ts"];
+        const parent = query.slice(0, query.lastIndexOf("/") + 1);
+        const files = paths.filter((path) => {
+          const name = path.replace(/\/$/, "").split("/").at(-1)!;
+          return (query && !parent || path === parent + name || path === parent + name + "/") && name.toLowerCase().includes(query.slice(parent.length).toLowerCase());
+        }).map((relative_path) => ({ relative_path, path: `${root_path}/${relative_path}` }));
+        useShellStore.setState({ browseIndex: { device_id, root_path, query, files, indexing: false, truncated: false, unavailable: null } });
       };
     }
     return actions;

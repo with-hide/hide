@@ -34,8 +34,8 @@ import { useComposerMenus } from "./components/desk/composer-menus";
 import { DESK_MENU_GAP, DESK_MENU_PANEL } from "./components/desk/desk-menu";
 import { fileWords, pickWords } from "./deskComposer";
 import { readFailureText } from "./fileFailure";
-import { useMentionIndex } from "./sessionInput";
-import { enterFolder, startMentionAt, startMentionFiles } from "./startMentions";
+import { useComposerWrite, useMentionAnswer, useRequestMentionIndex } from "./sessionInput";
+import { enterFolder, isStartPath, startMentionAt } from "./startMentions";
 import { composingKey } from "./keys";
 import { followStartedPane } from "./opening";
 import { ModalSurface } from "./components/ui/floating-surface";
@@ -360,46 +360,38 @@ function StartPanel({ actions }: { actions: Actions }) {
   const previous = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const working = request !== null;
   const [caret, setCaret] = useState(0);
-  const highlights = useStartPanel((s) => s.paths);
+  const picked = useStartPanel((s) => s.paths);
+  const highlights = useMemo(() => picked.filter((path) => path.target === target?.key), [picked, target?.key]);
   const backdrop = useRef<HTMLDivElement>(null);
   const alignPaths = () => {
     if (backdrop.current && field.current) backdrop.current.scrollTop = field.current.scrollTop;
   };
   useLayoutEffect(alignPaths, [text, highlights]);
-  const placed = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const next = placed.current;
-    if (next === null) return;
-    placed.current = null;
-    field.current?.focus();
-    field.current?.setSelectionRange(next, next);
-  }, [text, caret]);
-  const write = (next: { text: string; caret: number }, picked?: number) => {
-    placed.current = next.caret;
-    useStartPanel.getState().setText(next.text, next.caret, picked);
-    setCaret(next.caret);
-  };
+  const write = useComposerWrite(field, text, caret, (value, next, start) => {
+    useStartPanel.getState().setText(value, next, start !== undefined && target ? { start, target: target.key } : undefined);
+  }, setCaret);
   // A new worktree does not exist yet. Its primary checkout can differ from the chosen base.
   const place = target && !target.disabled && (!chosen || chosen === target.key) && !working
     ? { device: target.deviceId, root: target.kind === "checkout" ? target.checkoutPath : target.repositoryRoot }
     : null;
   const at = place && !highlights.some((path) => path.start < caret && caret <= path.end) ? startMentionAt(text, caret) : null;
-  const index = useMentionIndex(actions.requestFileIndex, place, at?.search ?? null);
-  const files = useMemo(() => index ? startMentionFiles(index.files, index.query) : [], [index]);
+  const index = useMentionAnswer(place, at?.search ?? null, true);
+  const files = useMemo(() => index?.files.filter(isStartPath) ?? [], [index]);
   const paths = useComposerMenus({
     text, caret, projects: false, commands: null, mentions: null,
     files,
     browse: {
       at,
-      heading: t("startPanel.paths"),
+      heading: index?.truncated ? t("startPanel.partialPaths") : t("startPanel.paths"),
       empty: index?.unavailable ? t("documents.filesUnavailable", { reason: readFailureText(index.unavailable, t) })
-        : !index || index.indexing ? t("common.loading") : t("startPanel.noMatch"),
+        : !index || index.indexing ? t("common.loading") : index.truncated ? t("startPanel.partialPaths") : t("startPanel.noMatch"),
       enter: (folder) => { if (at) write(enterFolder(text, at, folder)); },
     },
     onCommand: () => {},
     onMention: () => {},
     onFile: (word, file) => write(pickWords(text, word, fileWords(file)), word.start),
   });
+  useRequestMentionIndex(actions.requestFileIndex, place, paths.menuOpen && at ? at.search : null, index, true);
 
   const dismiss = () => {
     useStartPanel.getState().close();

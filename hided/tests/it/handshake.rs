@@ -1953,6 +1953,43 @@ async fn the_file_index_answers_the_ranked_matches_for_a_checkout() {
         "a palette entry carries the absolute path to open"
     );
 
+    assert!(result["payload"].get("browse").is_none());
+    let browse = send_event_expecting(
+        &mut socket,
+        "file_index",
+        json!({"root": root, "query": "", "browse": true}),
+        |frame| frame["type"] == "file_index_result",
+    )
+    .await;
+    assert_eq!(browse["payload"]["browse"], true);
+    let rows: Vec<_> = browse["payload"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["relative_path"].as_str().unwrap())
+        .collect();
+    assert_eq!(rows, ["docs/", "src/", ".gitignore"]);
+
+    // Start needs a correlated answer even if a checkout vanished.
+    for payload in [
+        json!({"root": wire(&home.join("projects")), "query": "x", "browse": true}),
+        json!({"root": root, "device_id": "unknown", "query": "x", "browse": true}),
+    ] {
+        let failed = send_event_expecting(&mut socket, "file_index", payload.clone(), |frame| {
+            frame["type"] == "file_index_result"
+        })
+        .await;
+        let answer = &failed["payload"];
+        assert_eq!(answer["browse"], true);
+        assert_eq!(answer["root_path"], payload["root"]);
+        assert_eq!(answer["query"], "x");
+        assert_eq!(answer["unavailable"], "path.outside_checkout");
+        assert_eq!(answer["files"], json!([]));
+        if payload.get("device_id").is_some() {
+            assert_eq!(answer["device_id"], "unknown");
+        }
+    }
+
     // A root that is not a registered checkout is refused.
     let refused = send_event_expecting(
         &mut socket,

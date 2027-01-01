@@ -12,8 +12,8 @@ describe("the start panel's draft", () => {
     };
     draft.setText("me@host @src/ ");
     expect(marks()).toEqual([]);
-    draft.setText("me@host @src/ @src/ ", 20, 14);
-    draft.setText("@a me@host @src/ @src/ ", 3, 0);
+    draft.setText("me@host @src/ @src/ ", 20, { start: 14, target: "repo" });
+    draft.setText("@a me@host @src/ @src/ ", 3, { start: 0, target: "repo" });
     expect(marks()).toEqual(["@a", "@src/"]);
     draft.setText("@b me@host @src/ @src/ ", 2);
     expect(marks()).toEqual(["@src/"]);

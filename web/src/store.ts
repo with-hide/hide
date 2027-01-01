@@ -156,6 +156,7 @@ export type Frame = {
     session_thread_history?: import("./snapshot").SessionThreadHistorySection;
     session_thread_find?: import("./snapshot").SessionThreadFindSection;
     find?: PaneFind;
+    browse?: boolean;
     chunks?: TerminalChunk[];
   } & Partial<DirectoryList> &
     Partial<DirectoryUnavailable> &
@@ -307,6 +308,7 @@ type Store = {
   directoryUnavailable: DirectoryUnavailable | null;
   /** The ⌘P palette's last answer, keyed by the query it answered. */
   fileIndex: FileIndexResult | null;
+  browseIndex: FileIndexResult | null;
   fileIndexAll: FileIndexAllResult | null;
   /** The last ask a `pane_ask` read, for the session open beside Desk (B14). */
   paneAsk: PaneAskAnswer | null;
@@ -500,6 +502,7 @@ export const useShellStore = create<Store>((set, get) => ({
   projectTarget: null,
   directoryUnavailable: null,
   fileIndex: null,
+  browseIndex: null,
   fileIndexAll: null,
   paneAsk: null,
   paneChoice: null,
@@ -812,17 +815,16 @@ export const useShellStore = create<Store>((set, get) => ({
       return [];
     }
     if (frame.type === "file_index_result") {
-      set({
-        fileIndex: {
-          device_id: payload.device_id || localDeviceId(get().rest),
-          unavailable: payload.unavailable ?? null,
-          root_path: payload.root_path ?? "",
-          query: payload.query ?? "",
-          files: payload.files ?? [],
-          truncated: payload.truncated ?? false,
-          indexing: payload.indexing ?? false,
-        },
-      });
+      const result = {
+        device_id: payload.device_id || localDeviceId(get().rest),
+        unavailable: payload.unavailable ?? null,
+        root_path: payload.root_path ?? "",
+        query: payload.query ?? "",
+        files: payload.files ?? [],
+        truncated: payload.truncated ?? false,
+        indexing: payload.indexing ?? false,
+      };
+      set(payload.browse ? { browseIndex: result } : { fileIndex: result });
       return [];
     }
     // The daemon refused an event this connection may not send (D-67): the

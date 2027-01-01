@@ -15,11 +15,11 @@ Enter starts with the path menu closed. Shift+Enter adds a line and keys during 
 
 At a word boundary in the first instruction, `@` offers files and folders at the root of the selected checkout on its own device.
 Type a name to search throughout that checkout, or a path such as `@src/` or `@src/lo` to list or filter that folder's immediate children.
-The menu shares the [session box](session-thread/waiting-line.md)'s file index. It infers folders from at most 80 files returned per query, so empty folders and entries beyond those results can be missing. Ignored paths and symbolic links stay out.
-The menu offers no skills, sessions, commands or paths outside the checkout. Changing targets keeps the words and drops results for other devices or roots. An unavailable target has no fallback.
+The menu shares the [session box](session-thread/waiting-line.md)'s file index. The daemon infers folders from the whole indexed file list before limiting the menu to 80 matches. The menu marks partial results when there are more matches or the walk hit its cap. Type more of the name to narrow the search. Empty folders, ignored paths and symbolic links stay out.
+The menu offers no skills, sessions, commands or paths outside the checkout. Changing targets keeps the words and shows only the picks highlighted for that target and results for its device and root. An unavailable target has no fallback.
 Until a new worktree exists the menu searches the project's primary checkout, which can differ from the base branch.
 
-↑ and ↓ move the highlight, Tab enters a folder and Enter or a click picks the row. While the menu is open Enter never starts an agent, even while waiting or with no match. Escape closes just the menu.
+↑ and ↓ move the highlight, Tab enters a folder and Enter or a click picks the row. While the menu is open Enter never starts an agent, even while waiting or with no match. Escape closes just the menu and stops searching the current word. Tab leaves a folder with spaces in matching quotes, so typing a space can end the search.
 A pick replaces the search at the caret with a relative path and a space, as in `@src/` or `@"src/login form.ts"`. Each picked path has a light blue background until edited. The draft keeps these highlights across a close or a failed start. Hide sends only the text, with no file contents attached.
 
 Opened while Settings is up, it takes Settings' place: Settings closes and the target is the front device's most recently used project.
@@ -61,7 +61,7 @@ It shows the name typed, or `기본 모델` while the line is empty, which sends
 A name with a space or a sign no model has, and one that is too long, is refused by the core as the start is asked, in words that say which (`coreError.start.modelCharacters`, `coreError.start.modelTooLong`).
 Every supported agent start, here or in a dialog, is remembered by the core with its model and effort, nothing chosen included, so the next open preselects that kind with both and no `recent` mark; the target is not remembered and follows what is in front on every open.
 Resuming a session is no choice of what to start next and leaves what is remembered as it was.
-With the menus closed, Escape or a press outside closes the panel and keeps the text for the next open. A successful start clears it.
+Escape with the menus closed or a press outside the panel and its menus closes the panel and keeps the text for the next open. A successful start clears it.
 The panel follows only the answer carrying its own request id, even after it closes: a refusal or a failed start shows its reason inside the panel and keeps the text, and a start that went brings the center to the new pane, on a device by moving the rail, the sidebar and the center together, except a start from an open the Overview's work map made (a start circle, a `+`, `나`'s `+`), which leaves the Overview in front, the layer over a Workspace and the page alike, and presents nothing (the panel's `stay`; issue #2514).
 Over the Overview's layer the panel is drawn inside that layer, since a modal layer keeps the pointer and the keyboard to its own subtree and would read a press on the panel as outside.
 The page opens that Workspace only after the core has selected the correlated pane and its checkout lists it, including the first start after setup.

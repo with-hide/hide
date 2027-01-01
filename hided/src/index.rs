@@ -101,6 +101,53 @@ pub fn rank(paths: &[String], query: &str, limit: usize) -> Vec<(String, i64)> {
     scored
 }
 
+/// Browse the files already admitted by the walk. A name alone matches at
+/// any depth. After a slash only direct children of that folder can match.
+/// Keep borrowed prefixes until the distinct rows have been ranked and capped.
+fn browse_paths(paths: &[String], query: &str) -> (Vec<String>, bool) {
+    let query = query.to_lowercase();
+    let mut parts = query.split('/').collect::<Vec<_>>();
+    let needle = parts.pop().unwrap_or_default();
+    let anywhere = parts.is_empty() && !needle.is_empty();
+    let mut seen = HashSet::new();
+    let mut matches = Vec::new();
+    for path in paths {
+        let mut end = 0;
+        for (depth, part) in path.split_inclusive('/').enumerate() {
+            end += part.len();
+            let name = part.trim_end_matches('/');
+            if let Some(parent) = parts.get(depth) {
+                if !part.ends_with('/') || name.to_lowercase() != *parent {
+                    break;
+                }
+                continue;
+            }
+            let child = &path[..end];
+            if seen.insert(child)
+                && let Some(score) = fuzzy_score(&name.to_lowercase(), needle)
+            {
+                matches.push((child, score));
+            }
+            if !anywhere {
+                break;
+            }
+        }
+    }
+    matches.sort_unstable_by(|(a, left), (b, right)| {
+        right
+            .cmp(left)
+            .then_with(|| b.ends_with('/').cmp(&a.ends_with('/')))
+            .then_with(|| hide_host::list::natural_cmp(a, b))
+    });
+    let more = matches.len() > RESULT_LIMIT;
+    let rows = matches
+        .into_iter()
+        .take(RESULT_LIMIT)
+        .map(|(path, _)| path.to_owned())
+        .collect();
+    (rows, more)
+}
+
 /// The answer to one palette query.
 pub enum IndexAnswer {
     /// The first request kicked a build; the next one has the list.
@@ -366,6 +413,7 @@ impl IndexService {
         device: &str,
         root: &str,
         query: &str,
+        browse: bool,
         walk: impl FnOnce() -> Result<Walked, String> + Send + 'static,
     ) -> IndexAnswer {
         match self.lookup(&(device.to_owned(), root.to_owned()), true, || -> WalkFn {
@@ -373,14 +421,22 @@ impl IndexService {
         }) {
             Lookup::Indexing => IndexAnswer::Indexing,
             Lookup::Failed(message) => IndexAnswer::Failed(message),
-            Lookup::Ready { walked, refreshing } => IndexAnswer::Ready {
-                entries: rank(&walked.paths, query, RESULT_LIMIT)
-                    .into_iter()
-                    .map(|(path, _)| path)
-                    .collect(),
-                truncated: walked.truncated,
-                refreshing,
-            },
+            Lookup::Ready { walked, refreshing } => {
+                let (entries, more) = if browse {
+                    browse_paths(&walked.paths, query)
+                } else {
+                    let files = rank(&walked.paths, query, RESULT_LIMIT)
+                        .into_iter()
+                        .map(|(path, _)| path)
+                        .collect();
+                    (files, false)
+                };
+                IndexAnswer::Ready {
+                    entries,
+                    truncated: walked.truncated || more,
+                    refreshing,
+                }
+            }
         }
     }
 
@@ -617,12 +673,12 @@ mod tests {
     #[allow(clippy::disallowed_methods)] // a polling helper: it sleeps between observations of a state, bounded by a deadline
     fn answer_after_walk(service: &IndexService, walk: Result<Walked, String>) -> IndexAnswer {
         assert!(matches!(
-            service.query("device", "/root", "", move || walk),
+            service.query("device", "/root", "", false, move || walk),
             IndexAnswer::Indexing
         ));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let answer = service.query("device", "/root", "", || Ok(Walked::default()));
+            let answer = service.query("device", "/root", "", false, || Ok(Walked::default()));
             if !matches!(answer, IndexAnswer::Indexing) {
                 return answer;
             }
@@ -649,7 +705,7 @@ mod tests {
         let elsewhere = key("mini", "/home/me");
         service.set_roots(&[home.clone(), other.clone(), elsewhere.clone()]);
         for (device, root) in [&home, &other, &elsewhere] {
-            let _ = service.query(device, root, "", || Ok(walked("old")));
+            let _ = service.query(device, root, "", false, || Ok(walked("old")));
         }
         let held = |service: &IndexService, (device, root): &IndexKey| {
             let entries = service.entries.lock().unwrap();
@@ -669,7 +725,7 @@ mod tests {
         assert!(held(&service, &elsewhere));
 
         // The same root set again changes nothing.
-        let _ = service.query("mac", "/home/me", "", || Ok(walked("new")));
+        let _ = service.query("mac", "/home/me", "", false, || Ok(walked("new")));
         service.set_roots(&[home.clone(), other.clone(), elsewhere.clone(), inside]);
         assert!(held(&service, &home));
     }
@@ -680,7 +736,9 @@ mod tests {
         let failed = answer_after_walk(&service, Err("helper gone".to_owned()));
         assert!(matches!(failed, IndexAnswer::Failed(message) if message == "helper gone"));
         // A device that is away is not asked again on every keystroke.
-        let held = service.query("device", "/root", "", || panic!("walked again at once"));
+        let held = service.query("device", "/root", "", false, || {
+            panic!("walked again at once")
+        });
         assert!(matches!(held, IndexAnswer::Failed(message) if message == "helper gone"));
         service.age(STALE_AFTER);
         let again = answer_after_walk(
@@ -698,12 +756,14 @@ mod tests {
     fn a_walk_that_panics_leaves_the_index_to_walk_again() {
         let service = IndexService::new();
         assert!(matches!(
-            service.query("device", "/root", "", || panic!("the walker crashed")),
+            service.query("device", "/root", "", false, || panic!(
+                "the walker crashed"
+            )),
             IndexAnswer::Indexing
         ));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let answer = service.query("device", "/root", "", || {
+            let answer = service.query("device", "/root", "", false, || {
                 Ok(Walked {
                     paths: vec!["a.txt".to_owned()],
                     truncated: false,
@@ -746,7 +806,7 @@ mod tests {
     fn settled(service: &IndexService, query: &str) -> Vec<String> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let answer = service.query("device", "/root", query, || {
+            let answer = service.query("device", "/root", query, false, || {
                 panic!("a fresh list is not walked again")
             });
             if let IndexAnswer::Ready {
@@ -771,7 +831,7 @@ mod tests {
         service.age(STALE_AFTER);
         // A file made after the first walk: the old list is answered at once,
         // marked refreshing, and the walk it started has the new file.
-        let answer = service.query("device", "/root", "", || {
+        let answer = service.query("device", "/root", "", false, || {
             Ok(walked(&["app.js", "zqnew_after_index.txt"]))
         });
         assert!(
@@ -785,23 +845,29 @@ mod tests {
     fn a_refresh_that_fails_or_panics_keeps_the_list_it_replaced() {
         let service = walked_service(&["app.js"]);
         service.age(STALE_AFTER);
-        service.query("device", "/root", "", || Err("helper gone".to_owned()));
+        service.query("device", "/root", "", false, || {
+            Err("helper gone".to_owned())
+        });
         // The failed refresh lands as a list just walked: still served, and
         // not walked again until it is stale once more.
         assert_eq!(settled(&service, ""), ["app.js"]);
         service.age(STALE_AFTER);
-        service.query("device", "/root", "", || panic!("the walker crashed"));
+        service.query("device", "/root", "", false, || {
+            panic!("the walker crashed")
+        });
         assert_eq!(settled(&service, ""), ["app.js"]);
         // A refresh after that still lands.
         service.age(STALE_AFTER);
-        service.query("device", "/root", "", || Ok(walked(&["app.js", "b.js"])));
+        service.query("device", "/root", "", false, || {
+            Ok(walked(&["app.js", "b.js"]))
+        });
         assert_eq!(settled(&service, ""), ["app.js", "b.js"]);
     }
 
     #[test]
     fn a_fresh_list_starts_no_walk() {
         let service = walked_service(&["app.js"]);
-        let answer = service.query("device", "/root", "", || {
+        let answer = service.query("device", "/root", "", false, || {
             panic!("a fresh list is not walked again")
         });
         assert!(
@@ -816,13 +882,13 @@ mod tests {
         let (release, held) = std::sync::mpsc::channel::<()>();
         let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = Arc::clone(&started);
-        service.query("device", "/root", "", move || {
+        service.query("device", "/root", "", false, move || {
             counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let _ = held.recv();
             Ok(walked(&["a", "b"]))
         });
         for _ in 0..3 {
-            let answer = service.query("device", "/root", "", || {
+            let answer = service.query("device", "/root", "", false, || {
                 panic!("a second walk started while one runs")
             });
             assert!(matches!(
@@ -850,6 +916,39 @@ mod tests {
         // A prefix match scores higher than a late one.
         assert!(
             fuzzy_score("readme.md", "r").unwrap() > fuzzy_score("docs/readme.md", "r").unwrap()
+        );
+    }
+
+    #[test]
+    fn browsing_groups_and_filters_the_whole_walk_before_limiting_rows() {
+        let mut paths: Vec<_> = (0..100).map(|n| format!("app/entry{n}.ts")).collect();
+        paths.extend(["src/logs/archive.txt".into(), "src/login.ts".into()]);
+        assert_eq!(
+            browse_paths(&paths, ""),
+            (vec!["app/".into(), "src/".into()], false)
+        );
+        assert_eq!(
+            browse_paths(&paths, "SRC/lo"),
+            (vec!["src/logs/".into(), "src/login.ts".into()], false)
+        );
+        assert_eq!(
+            browse_paths(&paths, "logs").0,
+            ["src/logs/", "src/login.ts"]
+        );
+        assert_eq!(browse_paths(&paths, "archive").0, ["src/logs/archive.txt"]);
+        paths.extend((0..100).map(|n| format!("logs-{n}/nested.txt")));
+        paths.push("log".into());
+        assert_eq!(browse_paths(&paths, "log").0[0], "log");
+        paths.push("app/z-last/file".into());
+        let (listed, more) = browse_paths(&paths, "app/");
+        assert!(more);
+        assert_eq!(listed.len(), RESULT_LIMIT);
+        assert_eq!(listed[0], "app/z-last/");
+        assert_eq!(browse_paths(&paths, "app/entry99").0, ["app/entry99.ts"]);
+        assert!(
+            rank(&paths, "", RESULT_LIMIT)
+                .iter()
+                .all(|(path, _)| !path.ends_with('/'))
         );
     }
 

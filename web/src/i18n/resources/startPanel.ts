@@ -8,6 +8,7 @@ const words = {
   "startPanel.findProject": ["Find a project", "프로젝트 찾기", "プロジェクトを検索", "查找项目"],
   "startPanel.addProject": ["Add project…", "프로젝트 추가…", "プロジェクトを追加…", "添加项目…"],
   "startPanel.findBranch": ["Find a branch", "브랜치 찾기", "ブランチを検索", "查找分支"],
+  "startPanel.partialPaths": ["Partial results, type to narrow", "일부 결과만 표시합니다. 더 입력해 보세요", "一部の結果のみ表示中です。入力して絞り込めます", "仅显示部分结果，继续输入以缩小范围"],
   "startPanel.paths": ["Files and folders", "파일과 폴더", "ファイルとフォルダー", "文件和文件夹"],
   "startPanel.noMatch": ["Nothing matches", "맞는 항목이 없어요", "一致する項目がありません", "没有匹配项"],
   "startPanel.deviceOffline": ["{{device}} · not connected", "{{device}} · 연결 안 됨", "{{device}} · 未接続", "{{device}} · 未连接"],

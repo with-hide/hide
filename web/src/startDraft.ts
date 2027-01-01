@@ -62,11 +62,12 @@ export function endedSentence(text: string): string {
   return /[.!?。！？]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
-type PathRange = { start: number; end: number };
+type PickedPath = { start: number; target: string };
+type PathRange = PickedPath & { end: number };
 
 // Only a menu pick adds a highlight. Move intact paths with an edit and forget
 // any that were edited. The caret distinguishes edits beside identical words.
-function editedPaths(before: string, paths: PathRange[], text: string, caret: number, picked?: number): PathRange[] {
+function editedPaths(before: string, paths: PathRange[], text: string, caret: number, picked?: PickedPath): PathRange[] {
   if (!paths.length && picked === undefined) return paths;
   const delta = text.length - before.length;
   let left = 0;
@@ -76,12 +77,12 @@ function editedPaths(before: string, paths: PathRange[], text: string, caret: nu
   const kept = [];
   for (const path of paths) {
     if (path.end > left && path.start < right) continue;
-    const range = path.end <= left ? path : { start: path.start + delta, end: path.end + delta };
-    if (picked !== undefined && range.end > picked && range.start < caret) continue;
+    const range = path.end <= left ? path : { ...path, start: path.start + delta, end: path.end + delta };
+    if (picked !== undefined && range.end > picked.start && range.start < caret) continue;
     if ((range.start === 0 || /\s/.test(text[range.start - 1]!)) && (range.end === text.length || /\s/.test(text[range.end]!))) kept.push(range);
   }
   if (picked !== undefined) {
-    kept.push({ start: picked, end: caret - 1 });
+    kept.push({ ...picked, end: caret - 1 });
     kept.sort((a, b) => a.start - b.start);
   }
   return kept;
@@ -125,7 +126,7 @@ type StartPanelState = {
   handed: { request: string; text: string; paths: PathRange[]; target: string; device: string; starting: boolean } | null;
   open: (overSettings: boolean, preset?: StartPreset | null, stay?: boolean) => void;
   close: () => void;
-  setText: (text: string, caret?: number, picked?: number) => void;
+  setText: (text: string, caret?: number, picked?: PickedPath) => void;
   setTarget: (key: string) => void;
   begin: (requestId: string, kind?: "agent_start" | "worktree_create", present?: boolean) => void;
   fail: (failure: StartFailure) => void;
