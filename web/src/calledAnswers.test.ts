@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { askBefore, calledThread, roomThreads } from "./calledAnswers";
+import { noticeSettled } from "./components/desk/desk-chat";
+import { handTurns } from "./components/desk/handed-turns";
 import type { DeskItem, DeskThreadRow } from "./snapshot";
 
 const TALK = 900;
@@ -47,5 +49,20 @@ describe("the words an answer heads itself with", () => {
     expect(quote([me(3), me(5), answer])).toBe("초안 써 줘");
     expect(quote([answer], null), "the message is on an earlier page").toBe("초안 써 줘");
     expect(quote([me(3), says(5), answer], null, "이거\n봐 줘")).toBe("이거 봐 줘");
+  });
+});
+
+describe("the room's own turn while a called bot answers", () => {
+  it("ends as its own reply, never as the answer that came meanwhile", () => {
+    const running = handTurns(null, [me(1)], true);
+    const meanwhile = handTurns(running, [me(1), says(4, { bot: "b1", thread: 7 })], false);
+    expect([...meanwhile.handed]).toEqual([]);
+    expect([...handTurns(running, [me(1), says(5), says(6, { bot: "b1", thread: 7 })], false).handed.keys()]).toEqual([5]);
+  });
+
+  it("leaves what the room's turn failed on standing", () => {
+    const failed = { kind: "notice", id: 2, notice: "turn_failed", agent: "claude" } as DeskItem;
+    expect(noticeSettled([me(1), failed, says(4, { bot: "b1", thread: 7 })], 1, false)).toBe(false);
+    expect(noticeSettled([me(1), failed, says(4)], 1, false)).toBe(true);
   });
 });

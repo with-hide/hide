@@ -9,8 +9,13 @@ import type { DeskItem, DeskThreadRow } from "./snapshot";
 import { bringsResult, type StartedThreads } from "./talkLines";
 
 /** The thread whose bot wrote `item` of a room's conversation; null for any other item, the room's own replies among them. */
-export function calledThread(item: DeskItem | null | undefined): number | null {
+export function calledThread(item: { kind: string; bot?: string; automation_threads?: readonly number[] } | null | undefined): number | null {
   return item?.kind === "reply" && item.bot !== undefined ? (item.automation_threads?.[0] ?? null) : null;
+}
+
+/** Whether `item` is a reply of the conversation's own turns, which alone ends one and answers what was said before it: a called bot's answer comes while another turn runs. */
+export function ownReply<T extends { kind: string }>(item: T): item is Extract<T, { kind: "reply" }> {
+  return item.kind === "reply" && calledThread(item) === null;
 }
 
 /** Where the threads started from a room's messages stand: under a message, after it as the called bot's message, or under an answer. */

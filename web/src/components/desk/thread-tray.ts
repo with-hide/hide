@@ -4,6 +4,7 @@
 // while that message is not held, and the conversation lights it (`DeskChat`'s `goTo`). The thread's Views (볼 것) are each
 // screen's own list of them, handed to the tray beside this.
 
+import { ownReply } from "../../calledAnswers";
 import { useEffect, useMemo, useState } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { deskAskItem, deskAskLine, type AskOf, type DeskAskWords } from "../../ownAsks";
@@ -47,7 +48,7 @@ function questionBody(item: number, items: readonly Held[], more: boolean, head:
   for (let at = start + 1; at < items.length; at += 1) {
     const one = items[at]!;
     if (one.kind === "user") break;
-    if (one.kind === "reply") return one.id;
+    if (ownReply(one)) return one.id;
   }
   return item;
 }

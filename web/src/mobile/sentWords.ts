@@ -10,6 +10,7 @@
 // again and its conversation still stands where it stood at the press; else, or where that cannot be told, it `asks` the person
 // (`later.ts`).
 
+import { ownReply } from "../calledAnswers";
 import { sentWords } from "../deskComposer";
 import type { DeskItem, ThreadLine } from "../desk";
 import type { DeskAgentId, InputQueue } from "../snapshot";
@@ -234,7 +235,7 @@ export function sessionPlace({ conversation, queue, awaits }: Pick<Detail, "conv
 /** A bot's conversation as `settled` reads it: its first post, its messages and what waits. */
 function botSaid(page: PhoneThreadPage, older: BotPage["older"]): { said: Said[]; line: Said[] } {
   const items = [...older, ...page.items];
-  const lastWords = items.findLastIndex((item) => item.kind === "reply");
+  const lastWords = items.findLastIndex(ownReply);
   const mine = (one: { author?: { kind: string } }) => !one.author || one.author.kind === "operator";
   const { head } = page;
   return {

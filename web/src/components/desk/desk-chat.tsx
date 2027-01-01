@@ -72,7 +72,7 @@ import { BotMention, botMentionParts } from "./bot-mention";
 import { cardBot, guestNotice, tagWords, type MessageTag } from "../../botTalk";
 import { useOverflowing } from "./useOverflowing";
 import { FoldedWords } from "../conversation/folded-words";
-import { calledThread } from "../../calledAnswers";
+import { calledThread, ownReply } from "../../calledAnswers";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { FoundWash } from "../conversation/found-wash";
 import { CONVERSATION_RESIZED, scrollAnchor } from "../../conversationScroll";
@@ -982,12 +982,12 @@ function sessionPress(onOpen: ((paneId: string) => void) | undefined, pane: stri
  */
 export function noticeSettled(items: readonly DeskItem[], index: number, waiting: boolean): boolean {
   if (waiting && items[index]?.kind === "notice" && items[index].notice === "turn_failed") return true;
-  return items.slice(index + 1).some((later) => later.kind === "user" || later.kind === "reply" || later.kind === "notice" || (later.kind === "ask" && later.lost !== undefined));
+  return items.slice(index + 1).some((later) => later.kind === "user" || ownReply(later) || later.kind === "notice" || (later.kind === "ask" && later.lost !== undefined));
 }
 
 function replyBefore(items: readonly DeskItem[], index: number): string | null {
   const before = items[index - 1];
-  return before?.kind === "reply" ? before.text : null;
+  return before && ownReply(before) ? before.text : null;
 }
 
 /** A job card's job: an item naming a job the snapshot does not carry is a broken snapshot, not an empty card. */

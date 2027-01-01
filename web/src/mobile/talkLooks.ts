@@ -1,6 +1,7 @@
 // Which reply of a Hide Bot conversation each View stands under (mission-177): the reply whose turn opened it, by when an agent opened it
 // (`LookRow.opened`) and when each reply ended, since a reply names no View. Pure.
 
+import { ownReply } from "../calledAnswers";
 import type { LookRow, PhoneItem } from "./protocol";
 
 /**
@@ -11,7 +12,7 @@ import type { LookRow, PhoneItem } from "./protocol";
 export function looksByReply(items: readonly PhoneItem[], rows: readonly LookRow[], older: boolean): Map<number, LookRow[]> {
   const timed = items.flatMap((item) => ("at_ms" in item ? [item.at_ms] : []));
   const from = older ? (timed[0] ?? Infinity) : 0;
-  const replies = items.filter((item) => item.kind === "reply");
+  const replies = items.filter((item) => ownReply(item));
   const under = new Map<number, LookRow[]>();
   for (const row of [...rows].sort((a, b) => (a.opened ?? 0) - (b.opened ?? 0))) {
     const opened = row.opened;
