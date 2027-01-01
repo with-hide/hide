@@ -62,7 +62,34 @@ export function endedSentence(text: string): string {
   return /[.!?。！？]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
+type PathRange = { start: number; end: number };
+
+// Only a menu pick adds a highlight. Move intact paths with an edit and forget
+// any that were edited. The caret distinguishes edits beside identical words.
+function editedPaths(before: string, paths: PathRange[], text: string, caret: number, picked?: number): PathRange[] {
+  if (!paths.length && picked === undefined) return paths;
+  const delta = text.length - before.length;
+  let left = 0;
+  while (left < caret && left < before.length && before[left] === text[left]) left++;
+  let right = before.length;
+  while (right > left && right + delta > caret && before[right - 1] === text[right + delta - 1]) right--;
+  const kept = [];
+  for (const path of paths) {
+    if (path.end > left && path.start < right) continue;
+    const range = path.end <= left ? path : { start: path.start + delta, end: path.end + delta };
+    if (picked !== undefined && range.end > picked && range.start < caret) continue;
+    if ((range.start === 0 || /\s/.test(text[range.start - 1]!)) && (range.end === text.length || /\s/.test(text[range.end]!))) kept.push(range);
+  }
+  if (picked !== undefined) {
+    kept.push({ start: picked, end: caret - 1 });
+    kept.sort((a, b) => a.start - b.start);
+  }
+  return kept;
+}
+
 type StartPanelState = {
+  paths: PathRange[];
+  sentPaths: PathRange[];
   isOpen: boolean;
   text: string;
   /** The target picked in this open; null follows what is in front. */
@@ -87,7 +114,7 @@ type StartPanelState = {
   /** The text the request in flight carries. */
   sent: string;
   /** A start whose tab is open but whose agent has not answered yet, with its text. */
-  spent: { taskId: number; text: string } | null;
+  spent: { taskId: number; text: string; paths: PathRange[] } | null;
   /**
    * A start handed to another computer's screen (PRD device-connect-iroh
    * D-73), with the panel's text and target, until that computer says how it
@@ -95,10 +122,10 @@ type StartPanelState = {
    * `starting`: its tab exists there and its agent is coming up, so no
    * silence bound applies any more, as for `spent`.
    */
-  handed: { request: string; text: string; target: string; device: string; starting: boolean } | null;
+  handed: { request: string; text: string; paths: PathRange[]; target: string; device: string; starting: boolean } | null;
   open: (overSettings: boolean, preset?: StartPreset | null, stay?: boolean) => void;
   close: () => void;
-  setText: (text: string) => void;
+  setText: (text: string, caret?: number, picked?: number) => void;
   setTarget: (key: string) => void;
   begin: (requestId: string, kind?: "agent_start" | "worktree_create", present?: boolean) => void;
   fail: (failure: StartFailure) => void;
@@ -133,26 +160,28 @@ export const useStartPanel = create<StartPanelState>((set) => ({
   requestKind: "agent_start",
   present: true,
   failure: null,
+  paths: [],
+  sentPaths: [],
   sent: "",
   spent: null,
   handed: null,
   // A reason the last start did not go stays with its text until the text changes.
   open: (overSettings, preset = null, stay = false) => set({ isOpen: true, target: null, overSettings, preset, stay }),
   close: () => set({ isOpen: false }),
-  setText: (text) => set({ text, failure: null }),
+  setText: (text, caret = text.length, picked) => set((s) => ({ text, paths: editedPaths(s.text, s.paths, text, caret, picked), failure: null })),
   setTarget: (target) => set({ target }),
-  begin: (request, requestKind = "agent_start", present = true) => set((s) => ({ request, requestKind, present, failure: null, sent: s.text })),
+  begin: (request, requestKind = "agent_start", present = true) => set((s) => ({ request, requestKind, present, failure: null, sent: s.text, sentPaths: s.paths })),
   fail: (failure) => set({ request: null, failure }),
-  finish: (taskId) => set((s) => ({ isOpen: false, text: "", request: null, failure: null, spent: taskId === null ? null : { taskId, text: s.sent } })),
-  restore: (failure) => set((s) => (s.spent ? { text: s.text === "" ? s.spent.text : s.text, failure, spent: null } : {})),
+  finish: (taskId) => set((s) => ({ isOpen: false, text: "", paths: [], request: null, failure: null, spent: taskId === null ? null : { taskId, text: s.sent, paths: s.sentPaths } })),
+  restore: (failure) => set((s) => (s.spent ? { ...(s.text === "" ? { text: s.spent.text, paths: s.spent.paths } : {}), failure, spent: null } : {})),
   settle: () => set({ spent: null }),
-  handOff: (request, target, device) => set((s) => ({ isOpen: false, text: "", request: null, failure: null, handed: { request, text: s.text, target, device, starting: false } })),
+  handOff: (request, target, device) => set((s) => ({ isOpen: false, text: "", paths: [], request: null, failure: null, handed: { request, text: s.text, paths: s.paths, target, device, starting: false } })),
   takeBack: (failure) =>
     set((s) => {
       if (!s.handed) return {};
       if (s.request !== null) return { handed: null };
       if (s.text !== "") return { isOpen: true, failure, handed: null };
-      return { isOpen: true, overSettings: false, preset: null, stay: false, text: s.handed.text, target: s.handed.target, failure, handed: null };
+      return { isOpen: true, overSettings: false, preset: null, stay: false, text: s.handed.text, paths: s.handed.paths, target: s.handed.target, failure, handed: null };
     }),
   handedStarting: () => set((s) => (s.handed ? { handed: { ...s.handed, starting: true } } : {})),
   settleHanded: () => set({ handed: null }),

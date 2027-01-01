@@ -1,5 +1,5 @@
 import { CheckIcon, ChevronDownIcon, FolderIcon, GitBranchIcon, PlusIcon, XIcon } from "lucide-react";
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Actions } from "./actions";
 import { launchToSend, rememberedSelection, selectKind, type AgentSelection } from "./agentPicker";
@@ -8,7 +8,7 @@ import { BUILT_IN_PROFILE, preselectedProfile, startCatalog, startItems } from "
 import { Button } from "./components/ui/button";
 import { useEscapeLayer } from "./components/ui/layer";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
-import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "./components/ui/command";
 import { Textarea } from "./components/ui/textarea";
 import { Hint } from "./components/ui/tooltip";
@@ -30,6 +30,12 @@ import { Input } from "./components/ui/input";
 import { catalogWorkspaces, localDeviceId } from "./snapshot";
 import { projectBaseBranch } from "./projectSettings";
 import { branchProblem } from "./workspaceManage";
+import { useComposerMenus } from "./components/desk/composer-menus";
+import { DESK_MENU_GAP, DESK_MENU_PANEL } from "./components/desk/desk-menu";
+import { fileWords, pickWords } from "./deskComposer";
+import { readFailureText } from "./fileFailure";
+import { useMentionIndex } from "./sessionInput";
+import { enterFolder, startMentionAt, startMentionFiles } from "./startMentions";
 import { composingKey } from "./keys";
 import { followStartedPane } from "./opening";
 import { ModalSurface } from "./components/ui/floating-surface";
@@ -353,6 +359,47 @@ function StartPanel({ actions }: { actions: Actions }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const previous = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const working = request !== null;
+  const [caret, setCaret] = useState(0);
+  const highlights = useStartPanel((s) => s.paths);
+  const backdrop = useRef<HTMLDivElement>(null);
+  const alignPaths = () => {
+    if (backdrop.current && field.current) backdrop.current.scrollTop = field.current.scrollTop;
+  };
+  useLayoutEffect(alignPaths, [text, highlights]);
+  const placed = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const next = placed.current;
+    if (next === null) return;
+    placed.current = null;
+    field.current?.focus();
+    field.current?.setSelectionRange(next, next);
+  }, [text, caret]);
+  const write = (next: { text: string; caret: number }, picked?: number) => {
+    placed.current = next.caret;
+    useStartPanel.getState().setText(next.text, next.caret, picked);
+    setCaret(next.caret);
+  };
+  // A new worktree does not exist yet. Its primary checkout can differ from the chosen base.
+  const place = target && !target.disabled && (!chosen || chosen === target.key) && !working
+    ? { device: target.deviceId, root: target.kind === "checkout" ? target.checkoutPath : target.repositoryRoot }
+    : null;
+  const at = place && !highlights.some((path) => path.start < caret && caret <= path.end) ? startMentionAt(text, caret) : null;
+  const index = useMentionIndex(actions.requestFileIndex, place, at?.search ?? null);
+  const files = useMemo(() => index ? startMentionFiles(index.files, index.query) : [], [index]);
+  const paths = useComposerMenus({
+    text, caret, projects: false, commands: null, mentions: null,
+    files,
+    browse: {
+      at,
+      heading: t("startPanel.paths"),
+      empty: index?.unavailable ? t("documents.filesUnavailable", { reason: readFailureText(index.unavailable, t) })
+        : !index || index.indexing ? t("common.loading") : t("startPanel.noMatch"),
+      enter: (folder) => { if (at) write(enterFolder(text, at, folder)); },
+    },
+    onCommand: () => {},
+    onMention: () => {},
+    onFile: (word, file) => write(pickWords(text, word, fileWords(file)), word.start),
+  });
 
   const dismiss = () => {
     useStartPanel.getState().close();
@@ -456,25 +503,71 @@ function StartPanel({ actions }: { actions: Actions }) {
         </div>
         {target?.kind === "worktree" && worktreeBranch && branchProblem(worktreeBranch) ? <p role="alert" className="px-md pt-xs text-caption text-destructive">{t(branchProblem(worktreeBranch)!)}</p> : null}
         {target?.kind === "worktree" && initialBase?.missing ? <p className="px-md pt-xs text-caption text-warning">{t("projectSettings.branchMissing", { branch: initialBase.missing, fallback: initialBase.branch })}</p> : null}
-        <Textarea
-          ref={field}
-          bare
-          rows={1}
-          value={text}
-          autoComplete="off"
-          spellCheck={false}
-          aria-label={t("shell.firstInstruction")}
-          placeholder={t("shell.instructionPrompt")}
-          data-start-text="true"
-          className="field-sizing-content max-h-(--size-start-text-max) min-h-(--size-control-lg) overflow-y-auto px-md pt-xs pb-sm"
-          onChange={(event) => useStartPanel.getState().setText(event.target.value)}
-          onKeyDown={(event) => {
-            // Enter starts; Shift+Enter is a new line, and an Enter that ends a composition is neither.
-            if (event.key !== "Enter" || event.shiftKey || composingKey(event)) return;
-            event.preventDefault();
-            start();
-          }}
-        />
+        <div className="relative isolate">
+          {highlights.length ? (
+            <div
+              ref={backdrop}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 -z-10 overflow-y-auto px-md pt-xs pb-sm text-body whitespace-pre-wrap wrap-break-word text-transparent select-none [scrollbar-color:transparent_transparent]"
+            >
+              {highlights.map(({ start, end }, i) => (
+                <span key={start}>
+                  {text.slice(highlights[i - 1]?.end ?? 0, start)}
+                  <span className="rounded-xs bg-mention-session/25 box-decoration-clone" data-start-path="true">{text.slice(start, end)}</span>
+                </span>
+              ))}
+              {text.slice(highlights.at(-1)!.end)}<br />
+            </div>
+          ) : null}
+          <Textarea
+            ref={field}
+            bare
+            rows={1}
+            value={text}
+            autoComplete="off"
+            spellCheck={false}
+            aria-label={t("shell.firstInstruction")}
+            placeholder={t("shell.instructionPrompt")}
+            data-start-text="true"
+            className="field-sizing-content max-h-(--size-start-text-max) min-h-(--size-control-lg) overflow-y-auto px-md pt-xs pb-sm"
+            aria-autocomplete={paths.menuIds ? "list" : undefined}
+            aria-controls={paths.menuIds?.list}
+            aria-activedescendant={paths.menuIds?.option ?? undefined}
+            onScroll={alignPaths}
+            onBlur={(event) => {
+              // Leaving the field for a target picker ends this search, including an Escape dismissal.
+              if (surface.current?.contains(event.relatedTarget)) setCaret(0);
+            }}
+            onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+            onChange={(event) => {
+              setCaret(event.currentTarget.selectionStart);
+              useStartPanel.getState().setText(event.target.value, event.target.selectionStart);
+            }}
+            onKeyDown={(event) => {
+              if (composingKey(event)) return;
+              paths.onKeyDown(event);
+              if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey) return;
+              event.preventDefault();
+              // A pending or empty search still owns Enter. Holding a pick must not start an agent.
+              if (!paths.menuOpen && !event.repeat) start();
+            }}
+          />
+        </div>
+        <Popover open={paths.menuOpen} onOpenChange={paths.onMenuOpenChange}>
+          <PopoverAnchor virtualRef={surface} />
+          {paths.menu ? (
+            <PopoverContent
+              side="bottom"
+              sideOffset={DESK_MENU_GAP}
+              className={DESK_MENU_PANEL}
+              onOpenAutoFocus={(event) => event.preventDefault()}
+              onCloseAutoFocus={(event) => event.preventDefault()}
+              onInteractOutside={(event) => { if (event.target === field.current) event.preventDefault(); }}
+            >
+              {paths.menu}
+            </PopoverContent>
+          ) : null}
+        </Popover>
         {failure ? (
           <p role="alert" data-start-failure="true" data-core-error={"code" in failure ? failure.code : undefined} className="whitespace-pre-line break-words px-md pb-xs text-caption text-destructive">
             {"values" in failure ? t(failure.key, failure.values) : "key" in failure ? t(failure.key) : failure.message}

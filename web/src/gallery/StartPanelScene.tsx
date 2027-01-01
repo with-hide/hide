@@ -15,7 +15,7 @@ import { REFERENCE_FOLDS, sidebarStatusAxisScene } from "./sceneData";
 import { sceneParams } from "./SidebarScene";
 
 // `no-list` is an agent with no model list, whose model box opens to a line to type a name in, `no-list-typed` with one chosen.
-const STATES = ["default", "written", "new-branch", "no-list", "no-list-typed"] as const;
+const STATES = ["default", "written", "mentions", "new-branch", "no-list", "no-list-typed"] as const;
 
 export function StartPanelScene({ params }: { params: URLSearchParams }) {
   const { theme, scale, content } = sceneParams(params);
@@ -36,13 +36,24 @@ export function StartPanelScene({ params }: { params: URLSearchParams }) {
     fixture.rest.status = { ...fixture.rest.status, background_ai: { ...fixture.rest.status?.background_ai, providers: [claude] } as BackgroundAi };
     return fixture;
   }, [content, state]);
-  const actions = useMemo(() => createActions(() => false), []);
+  const actions = useMemo(() => {
+    const actions = createActions(() => false);
+    if (state === "mentions") {
+      actions.requestFileIndex = (root_path, query, device_id) => {
+        const paths = ["docs/getting started.md", "src/components/Button.tsx", "src/App.tsx", "src/login.ts", "src/styles.css", "tests/login.test.ts", "package.json", "README.md"];
+        const files = paths.map((relative_path) => ({ relative_path, path: `${root_path}/${relative_path}` }));
+        useShellStore.setState({ fileIndex: { device_id, root_path, query, files, indexing: false, truncated: false, unavailable: null } });
+      };
+    }
+    return actions;
+  }, [state]);
   useLayoutEffect(() => {
     useShellStore.setState({ rest: scene.rest, agents: scene.agents, connection: "live" });
     useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: false });
     const panel = useStartPanel.getState();
     panel.open(false);
     panel.setText(state === "written" ? (content === "long" ? "로그인 화면의 예외 상황을 모두 찾아서 정리하고, 재현 순서와 함께 고칠 방법을 제안해 줘" : "로그인 예외 상황 점검해 줘") : "");
+    if (state === "mentions") panel.setText("로그인 흐름을 확인해 줘. @");
     if (state === "new-branch") {
       const project = scene.rest.navigator!.workspaces![0]!;
       panel.setTarget(worktreeKey(project.device_id ?? "local", project.path));

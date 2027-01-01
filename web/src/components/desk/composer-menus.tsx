@@ -54,6 +54,8 @@ export type ComposerMenuSource = {
   ownThread?: number | null;
   /** The files of the session's project that match what follows `@`, listed above the sessions. */
   files?: readonly MentionFile[];
+  /** A file-only picker can enter a folder and keep editing its path. */
+  browse?: { at: ReturnType<typeof mentionAt>; heading: string; empty: string; enter: (file: MentionFile) => void };
   onCommand: (at: { query: string }, command: DeskCommand) => void;
   onMention: (at: { start: number; query: string }, mention: DraftMention) => void;
   onFile?: (at: { start: number; query: string }, file: MentionFile) => void;
@@ -88,10 +90,10 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   const shareIds = useCallback((next: DeskMenuIds | null) => setMenuIds((now) => (now?.list === next?.list && now?.option === next?.option ? now : next)), []);
 
   // The `@` menu: open while the caret ends an `@` word Esc did not close; when nothing matches it says so in one row.
-  const at = mentionAt(text, caret);
+  const at = source.browse ? source.browse.at : mentionAt(text, caret);
   const entered = source.projects && menu.entered !== null ? mentions?.projects.find((project) => project.id === menu.entered) ?? null : null;
   // A box that lists bots opens its menu before the core's mention list came, with the bots alone.
-  const found = at && (mentions || source.bots) ? mentionTree(mentions ?? NO_MENTIONS, at.query, menu.folds) : null;
+  const found = at && (mentions || source.bots || source.browse) ? mentionTree(mentions ?? NO_MENTIONS, at.query, menu.folds) : null;
   const listed = source.threads ?? null;
   // A bot's lasting conversation is no thread to name, nor the thread the box writes in.
   const lasting = useShellStore((s) => s.deskThreads?.bots);
@@ -107,7 +109,7 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   const searching = at !== null && at.query !== "";
   const cap = <T,>(group: MentionGroup, rows: readonly T[], counts?: (row: T) => boolean) => mentionGroup(rows, { whole: searching, open: menu.more.includes(group), counts });
   const botRows = cap("bots", shownBots);
-  const fileRows = cap("files", shownFiles);
+  const fileRows = source.browse ? { rows: shownFiles, more: 0 as const } : cap("files", shownFiles);
   const sessionRows = cap("sessions", tree?.rows ?? [], (row) => row.depth === 0);
   const threadRows = cap("threads", tree?.threads ?? []);
   const projectRows = cap("projects", tree?.projects ?? []);
@@ -271,6 +273,13 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
     } else if (key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       choose(active);
+    } else if (key === "Tab" && !event.shiftKey && source.browse && active.startsWith("file:") && active.endsWith("/")) {
+      event.preventDefault();
+      const folder = shownFiles.find((file) => `file:${file.relative_path}` === active);
+      if (folder) {
+        setMenu(NO_PLACE);
+        source.browse.enter(folder);
+      }
     } else if (key === "Tab" && !event.shiftKey && active.startsWith("project:")) {
       event.preventDefault();
       const id = active.slice("project:".length);
@@ -299,6 +308,7 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
       onBot={pickBot}
       threadFace={source.threads === "all" ? null : (source.threads ?? null)}
       files={fileRows.rows}
+      browse={source.browse}
       more={more}
       onMore={openGroup}
       searching={searching}

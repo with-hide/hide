@@ -6,6 +6,10 @@
 // preselects the kind, model and effort; the default names what it runs;
 // Esc keeps what was written until a start spends it.
 
+import fs from "node:fs";
+import path from "node:path";
+import { composeKorean } from "./ime";
+import { git } from "./work-prs-fixture";
 import { expect, test, type Page } from "@playwright/test";
 import { corePaneFocus, withControl } from "./daemon-actions";
 import { paneArguments, startFixture } from "./engine-fixture";
@@ -138,6 +142,105 @@ test("⌘K Start an agent… starts an agent in the checkout in front with the c
     const main = (await page.locator("[data-main], main").first().boundingBox())!;
     await page.mouse.click(main.x + 5, main.y + 5);
     await expect(panel).toHaveCount(0);
+  } finally {
+    daemon?.stop();
+    fixture.stop();
+  }
+});
+
+// Only the browser sees the window's Escape owner, the native textarea and the portalled menu together.
+// @platform: the index must skip directory junctions on Windows and symbolic links on Unix.
+test("the first instruction picks checkout paths, keeps its draft and starts only after the menu closes", { tag: "@platform" }, async ({ page }) => {
+  const fixture = await startFixture({ agents: false });
+  let daemon: Daemon | null = null;
+  try {
+    const root = path.join(fixture.root, "fixture");
+    git(root, ["init", "-q", "-b", "main"]);
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src", "login form.ts"), "file contents stay out of the prompt");
+    fs.writeFileSync(path.join(root, "src", "other.ts"), "");
+    fs.writeFileSync(path.join(root, "README.md"), "");
+    fs.writeFileSync(path.join(root, ".gitignore"), "secret/\n");
+    fs.mkdirSync(path.join(root, "secret"));
+    fs.writeFileSync(path.join(root, "secret", "login.txt"), "");
+    fs.symlinkSync(path.join(root, "src"), path.join(root, "alias"), "junction");
+    git(root, ["add", ".gitignore", "README.md", "src"]);
+    git(root, ["commit", "-qm", "fixture"]);
+    daemon = await startHided(fixture, "start-paths");
+    const last = new Map<string, Record<string, unknown>>();
+    countSent(page, last);
+    await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
+    await enterWorkspace(page, "fixture");
+    await openFromPalette(page);
+    const field = page.locator("[data-start-text]");
+    const menu = page.locator("[data-desk-mention-menu]");
+    const row = (name: string) => page.locator(`[data-desk-mention-file="${name}"]`);
+    const marks = page.locator("[data-start-path]");
+    await composeKorean(page, [["ㅎ", "하", "한"]]);
+    await field.press("Shift+Enter");
+    await page.keyboard.insertText("@");
+    await expect(field).toHaveValue("한\n@");
+    await expect(row("src/")).toHaveAttribute("data-selected", "true");
+    await expect(menu.locator("[data-desk-mention-file]")).toHaveCount(3);
+    await field.press("ArrowDown");
+    await expect(row(".gitignore")).toHaveAttribute("data-selected", "true");
+    for (const key of ["ArrowUp", "Enter", "Escape"]) await field.dispatchEvent("keydown", { key, isComposing: true });
+    await expect(row(".gitignore")).toHaveAttribute("data-selected", "true");
+    await field.press("ArrowUp");
+    await field.press("Tab");
+    await expect(field).toHaveValue("한\n@src/");
+    await expect(row("src/other.ts")).toBeVisible();
+    await page.keyboard.insertText("lo");
+    await expect(row("src/login form.ts")).toHaveAttribute("data-selected", "true");
+    await expect(row("src/other.ts")).toHaveCount(0);
+    await field.press("Enter");
+    await expect(field).toHaveValue('한\n@"src/login form.ts" ');
+    await page.keyboard.insertText("@src");
+    await row("src/").click();
+    await expect(field).toBeFocused();
+    await expect(marks).toHaveText(['@"src/login form.ts"', "@src/"]);
+    await page.keyboard.insertText("@no-match");
+    await field.press("Enter");
+    await expect(menu).toContainText("Nothing matches");
+    await field.press("Enter");
+    await field.press("Escape");
+    await expect(menu).toHaveCount(0);
+    const prompt = '한\n@"src/login form.ts" @src/ @no-match';
+    await expect(field).toHaveValue(prompt);
+    expect(last.has("agent_start_in_checkout")).toBe(false);
+    await field.press("Escape");
+    await expect(field).toHaveCount(0);
+    await openFromPalette(page);
+    await expect(field).toHaveValue(prompt);
+    await expect(marks).toHaveText(['@"src/login form.ts"', "@src/"]);
+    for (const raw of ["@../", "@~/", "@/tmp", "/help", "me@host"]) {
+      await field.fill(raw);
+      await expect(menu).toHaveCount(0);
+      await expect(field).toHaveValue(raw);
+    }
+    await field.fill("검토 @");
+    await expect(row("src/")).toBeVisible();
+    await field.press("Escape");
+    await page.locator("[data-start-branch]").click();
+    await page.locator("[data-start-new-branch]").click();
+    await expect(field).toHaveValue("검토 @");
+    // Escape on the previous target must not suppress a new search at the same position.
+    await field.fill("검토 @login");
+    await expect(row("src/login form.ts")).toBeVisible();
+    await field.press("Shift+Enter");
+    await expect(field).toHaveValue("검토 @login\n");
+    await field.fill("검토 @login 부탁");
+    await field.press("ArrowLeft");
+    await field.press("ArrowLeft");
+    await field.press("ArrowLeft");
+    await expect(row("src/login form.ts")).toBeVisible();
+    await expect(menu.locator("[data-desk-mention-file]")).toHaveCount(1);
+    await field.press("Enter");
+    await expect(field).toHaveValue('검토 @"src/login form.ts" 부탁');
+    await page.locator("[data-start-cancel-new-branch]").click();
+    await field.press("Enter");
+    await expect(field).toHaveCount(0);
+    expect(last.get("agent_start_in_checkout")).toMatchObject({ prompt: '검토 @"src/login form.ts" 부탁' });
   } finally {
     daemon?.stop();
     fixture.stop();

@@ -110,6 +110,12 @@ export function sessionBarSlots(kind: string, choice: SessionThreadSection["choi
  * walking, at most `MENTION_FILES`.
  */
 export function useMentionFiles(requestFileIndex: (root: string, query: string, device: string) => void, place: { device: string; root: string } | null, query: string | null): readonly MentionFile[] {
+  const answer = useMentionIndex(requestFileIndex, place, query);
+  return answer ? answer.files.slice(0, MENTION_FILES).map((file) => ({ relative_path: file.relative_path })) : NO_FILES;
+}
+
+/** Start infers folders from the whole answer. A session lists just the first few files. */
+export function useMentionIndex(requestFileIndex: (root: string, query: string, device: string) => void, place: { device: string; root: string } | null, query: string | null) {
   const answer = useShellStore((s) => (place && query !== null && s.fileIndex && s.fileIndex.device_id === place.device && s.fileIndex.root_path === place.root && s.fileIndex.query === query ? s.fileIndex : null));
   const ask = useRef(requestFileIndex);
   ask.current = requestFileIndex;
@@ -127,7 +133,7 @@ export function useMentionFiles(requestFileIndex: (root: string, query: string, 
     const poll = window.setTimeout(() => ask.current(root, query, device), 250);
     return () => window.clearTimeout(poll);
   }, [device, root, query, indexing, answer]);
-  return answer ? answer.files.slice(0, MENTION_FILES).map((file) => ({ relative_path: file.relative_path })) : NO_FILES;
+  return answer;
 }
 
 const NO_FILES: readonly MentionFile[] = [];
