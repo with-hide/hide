@@ -136,7 +136,7 @@ const NO_WORDS_YET: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: []
  * `row` its row as the computer's frames carry it, whose state moves without a page read. `lasting`: the bot's one conversation,
  * whose days are named, and whose messages start threads (`onStart`, contract B6).
  */
-export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKey, lead = null, empty = null, lines, foot = null, main = false, checks = null, asked, placeholder, label, onStart, onFindClose }: {
+export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKey, lead = null, empty = null, lines, foot = null, main = false, checks = null, asked, placeholder, label, onStart, onCalled, onFindClose }: {
   bot: PhoneBot;
   thread: number | null;
   row: PhoneThreadRow | null;

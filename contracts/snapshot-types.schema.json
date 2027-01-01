@@ -12661,6 +12661,26 @@
         }
       ]
     },
+    "DeskRoomAnswer": {
+      "type": "object",
+      "properties": {
+        "item": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reply": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "item",
+        "reply"
+      ],
+      "description": "Item `item` of a room's conversation is a copy of reply `reply` of the\nthread."
+    },
     "DeskSection": {
       "type": "object",
       "properties": {
@@ -13374,6 +13394,23 @@
         "text"
       ],
       "description": "The line of a thread a find's words stand in."
+    },
+    "DeskThreadInRoom": {
+      "type": "object",
+      "properties": {
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeskRoomAnswer"
+          },
+          "description": "Its answers there, the newest last; absent until one came."
+        },
+        "current": {
+          "type": "boolean",
+          "description": "Its last reply is that answer, so a line under it has nothing new to\nsay of a reply."
+        }
+      },
+      "description": "What a thread answered in its room's conversation\n([`DeskThreadRow::in_room`])."
     },
     "DeskThreadListPage": {
       "type": "object",
@@ -14313,6 +14350,14 @@
         "lead": {
           "type": "string",
           "description": "The bot that leads it when it is not its room's bot (PRD\nbot-to-bot-talk 3): its replies wear that bot's face, and a message\nwith no `@` goes to it. Absent when the room's bot leads, and from a\ncore before it."
+        },
+        "in_room": {
+          "description": "The operator called its lead with `@` in the room's conversation,\nwhere that bot answers under its own name: a screen draws the thread\nunder that bot's message there, not under the operator's. Absent on\nevery other thread, and from a core before it.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/DeskThreadInRoom"
+            }
+          ]
         },
         "participants": {
           "type": "array",

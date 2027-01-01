@@ -155,11 +155,11 @@ const ThreadLine = memo(function ThreadLine({ row, first, last, selected, arrive
 }, sameData);
 
 /** What thread `row` says now, as its line does and as the message of a called bot that has not answered yet does over that line. */
-function useSays(row: DeskThreadRow, facts: LineFacts, jobs: Readonly<Record<string, DeskJob>>) {
+function useSays(row: DeskThreadRow, facts: LineFacts, jobs: Readonly<Record<string, DeskJob>>, inMessage = false) {
   const { t, i18n } = useInterfaceTranslation();
   const names = useTalkNames(row, true);
   const limit = useLimitWords(row.limit);
-  const own = lineWords(row, { ...facts, limit, agent: agentProductName(row.agent) ?? "", jobs, said: row.in_room?.current, talk: { names, language: i18n.language } }, t);
+  const own = lineWords(row, { ...facts, limit, agent: agentProductName(row.agent) ?? "", jobs, said: row.in_room?.current, inMessage, talk: { names, language: i18n.language } }, t);
   const words = overWork(own, facts.mission ?? null);
   const { ask } = facts;
   const work = useStandingWork(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session") ? undefined : row.child_work);
@@ -173,14 +173,14 @@ function useSays(row: DeskThreadRow, facts: LineFacts, jobs: Readonly<Record<str
  */
 export function ThreadSays({ row, jobs, mark }: { row: DeskThreadRow; jobs: Readonly<Record<string, DeskJob>>; mark: ReactNode }) {
   const facts = useContext(ThreadLineReads).useFacts(row.number);
-  const { words, wordless } = useSays(row, facts, jobs);
+  const { words, wordless } = useSays(row, facts, jobs, true);
   if (wordless || (words.text === null && words.turn === null)) return null;
   return (
-    <p className="flex min-w-0 items-center gap-sm text-subhead" data-desk-called-says={words.tone}>
+    <div className="flex min-w-0 items-center gap-sm text-subhead" data-desk-called-says={words.tone}>
       {words.turn ? mark : null}
       {words.text !== null ? <span className={cn("min-w-0 break-keep", SAYS_TONE[words.tone])}>{words.text}</span>
         : words.turn ? <WorkingLine dense className="text-subhead" phase={words.turn.phase} since={null} place={words.turn.place} line={words.turn.line} /> : null}
-    </p>
+    </div>
   );
 }
 

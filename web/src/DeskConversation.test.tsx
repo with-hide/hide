@@ -1296,7 +1296,7 @@ describe("a bot's lasting conversation", () => {
   describe("a bot called with @ in the room", () => {
     const CALLED = "b2";
     const TWO = { ...DESK, bot_talk: true, bots: [BOT_ROW, { ...BOT_ROW, id: CALLED, name: "개발", look: { animal: "penguin", color: "teal" } }] } as unknown as DeskSection;
-    const called = (extra: Partial<DeskThreadRow> = {}) => row(7, "출시 전 점검", { lead: CALLED, participants: [{ bot: CALLED, role: "lead", state: "done" }], text: "@개발 점검해 줘", origin: { conversation: TALK, item: 3, opened_by: "operator", asked_in: "conversation" }, in_room: {}, ...extra });
+    const called = (extra: Partial<DeskThreadRow> = {}) => row(7, "출시 전 점검", { lead: CALLED, participants: [{ bot: CALLED, role: "lead", state: "done" }], text: "@개발 점검해 줘", preview: { kind: "text", text: "출시해도 돼요." }, origin: { conversation: TALK, item: 3, opened_by: "operator", asked_in: "conversation" }, in_room: {}, ...extra });
     const answer = (id: number, text: string): DeskItem => ({ ...(bot(id, text) as Extract<DeskItem, { kind: "reply" }>), bot: CALLED, automation_threads: [7] });
     const openTwo = async () => {
       await open();
@@ -1315,6 +1315,11 @@ describe("a bot's lasting conversation", () => {
       expect(waiting.querySelector("[data-desk-line='7'] [data-desk-line-words]"), "the message says it, so its line does not").toBeNull();
       expect(find("[data-desk-message-mine] [data-desk-line]"), "nothing of it stands under my bubble").toBeNull();
       expect(lines()).toEqual(["7"]);
+
+      rows = [called({ state: "stopped", replies: 0, rev: 2 })];
+      await draw();
+      expect(find("[data-desk-called-says='stop']")?.textContent, "the message names its bot already").toBe("답을 끝내지 못했어요");
+      expect(find("[data-desk-line='7'] [data-desk-line-action='retry']")).not.toBeNull();
 
       talk.push(answer(4, "출시해도 돼요."));
       rows = [called({ rev: 2, summary: "출시해도 된다고 했어요", in_room: { answers: [{ item: 4, reply: 2 }], current: true } })];

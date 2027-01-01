@@ -2033,7 +2033,7 @@ it("lists the three bots called last for an @ and opens the rest from the list's
 it("draws a called bot's answer in the room with its thread's line under it, and goes on with that bot in the thread", async () => {
   const phone = await connect(false, { thread_look: true });
   const { q, serve, store, unmount } = phone;
-  const led = (over: Partial<PhoneThreadRow> = {}) => started(12, 2, { lead: "four", participants: [{ bot: "four", role: "lead", state: "done" }], origin: { conversation: TALK, item: 2, opened_by: "operator", asked_in: "conversation" }, state: "done", mark: "quiet", ...over });
+  const led = (over: Partial<PhoneThreadRow> = {}) => started(12, 2, { lead: "four", participants: [{ bot: "four", role: "lead", state: "done" }], origin: { conversation: TALK, item: 2, opened_by: "operator", asked_in: "conversation" }, state: "done", mark: "quiet", text: "@Bot four Look at the signing", ...over });
   const withBots = (frame: ServerFrame) => ({ ...frame, bots: [...(frame as { bots: PhoneBot[] }).bots, bot("four")] }) as ServerFrame;
   const answer = { ...replied(6, "The signing is fine."), bot: "four", automation_threads: [12] } as PhoneThreadPage["items"][number];
   try {

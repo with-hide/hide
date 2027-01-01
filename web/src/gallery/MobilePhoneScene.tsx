@@ -243,7 +243,7 @@ function calledPhoneState(state: CalledPhoneScene) {
   const talk = 4_503_599_627_370_498;
   const held = calledMoment(state.slice("phone-".length) as CalledScene, BOT_NOW, talk, (number, title, at, extra) => ({ ...BOT_ROW, bot: "hide", number, title, at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: at, unread: false, mark: "quiet", ...extra }) as unknown as DeskThreadRow);
   const rows = held.rows.map((row) => ({ ...row, line: row.summary ? { kind: "text" as const, text: row.summary } : null }) as unknown as PhoneThreadRow);
-  const lasting: PhoneThreadRow = { ...BOT_ROW, bot: "hide", number: talk, title: "Hide", source: "conversation" };
+  const lasting: PhoneThreadRow = { ...BOT_ROW, bot: "hide", number: talk, title: "Hide", source: "conversation", unread: false, mark: "quiet" };
   const [first, ...items] = phoneItems(held.items);
   if (first?.kind !== "user") throw new Error("a called scene starts with the operator's words");
   const asks: PhoneBotAsk[] = state === "phone-called-asking" ? [{ id: "desk:144:9", thread: 144, bot: "hide", asker: "marketing", title: "공지 한 줄", since_unix_ms: BOT_NOW - 420_000, ask: { kind: "bot", line: "누구 보라고 쓸까요?" } }] : [];
