@@ -355,11 +355,12 @@ impl Seats {
     }
 
     /// The seat holding bot `bot`'s box for a new post (mission-132).
-    pub(super) fn of_post(&self, bot: &str) -> Option<usize> {
+    pub(super) fn of_post(&self, bot: &str, pick: Option<&DeskSelection>) -> Option<usize> {
         self.seats.iter().position(|seat| {
-            seat.preload
-                .as_ref()
-                .is_some_and(|preload| preload.for_box == DeskBox::Post(bot.to_owned()))
+            seat.preload.as_ref().is_some_and(|preload| {
+                matches!(&preload.for_box, DeskBox::Post(id) if id == bot)
+                    && pick.is_none_or(|wanted| preload.pick.as_ref() == Some(wanted))
+            })
         })
     }
 
@@ -411,8 +412,21 @@ impl Seats {
         line_waits: bool,
         exempt: impl Fn(u64) -> bool,
     ) -> Option<usize> {
-        if line_waits
-            || !under(self.counted(&exempt) + 1, cap)
+        if line_waits {
+            return None;
+        }
+        self.box_room(cap, true, exempt)
+    }
+
+    /// Typing leaves one seat free. An explicit model request can take
+    /// that seat, and gives it up like a preload when a message needs it.
+    pub(super) fn box_room(
+        &self,
+        cap: Option<u16>,
+        reserve: bool,
+        exempt: impl Fn(u64) -> bool,
+    ) -> Option<usize> {
+        if !under(self.counted(&exempt) + usize::from(reserve), cap)
             || self.rss_total(&exempt) > max_seats_rss_bytes()
         {
             return None;
@@ -707,7 +721,7 @@ mod tests {
         );
         preloaded(&mut seats, 2, DeskBox::Post("hide".into()), 50);
         assert_eq!(seats.occupied(), 3, "the preload counts");
-        assert_eq!(seats.of_post("hide"), Some(2));
+        assert_eq!(seats.of_post("hide", None), Some(2));
         assert_eq!(
             seats.preload_room(Some(4), false, |_| false),
             None,

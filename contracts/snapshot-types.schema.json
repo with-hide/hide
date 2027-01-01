@@ -8635,6 +8635,13 @@
         "id": {
           "type": "string"
         },
+        "model_list": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DeskModelList"
+            }
+          ]
+        },
         "label": {
           "type": "string",
           "description": "The catalog's name for it (`Claude Code`, `omp`), or the name its\ndefinition file gives an agent that file adds."
@@ -8705,6 +8712,25 @@
     "DeskAgentProfile": {
       "type": "object",
       "properties": {
+        "model_list": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DeskModelList"
+            }
+          ]
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeskChoice"
+          }
+        },
+        "efforts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeskChoice"
+          }
+        },
         "id": {
           "type": "string"
         },
@@ -12081,6 +12107,20 @@
         "title"
       ],
       "description": "A mission a reply names: its id, and the title the reply wrote, shown\nwhile the app holds no mission of that id."
+    },
+    "DeskModelList": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "loading",
+        "sign_in",
+        "install_failed",
+        "node_missing",
+        "unavailable",
+        "failed",
+        "empty"
+      ],
+      "description": "The model menu's explicit ACP read, scoped to one account. Absent on\ncomputers that do not support the request."
     },
     "DeskMoved": {
       "type": "object",

@@ -35,8 +35,9 @@ function ownPick(desk: DeskSection, bot: DeskBot): DeskSelection {
   return bot.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort, profile: bot.profile ?? null } : desk.selection;
 }
 
-export function BotRunnerFields({ desk, bot, fixed = false, folders, change, field }: {
+export function BotRunnerFields({ desk, bot, fixed = false, folders, change, field, onLoadModels }: {
   desk: DeskSection;
+  onLoadModels?: Parameters<typeof DeskAgentBar>[0]["onLoadModels"];
   bot: BotFields;
   /** The bot is fixed (a bot's own new-automation dialog), drawn by the form as 실행할 것, so no bot is picked here. */
   fixed?: boolean;
@@ -82,6 +83,7 @@ export function BotRunnerFields({ desk, bot, fixed = false, folders, change, fie
             {chosen ? (
               <DeskAgentBar
                 agents={desk.agents}
+                onLoadModels={onLoadModels}
                 selection={selection}
                 usage={usage}
                 onAgent={(agent, profile) => change({ ...bot, pick: agent === selection.agent ? { agent, model: selection.model, effort: selection.effort, profile: keptProfile(profile) } : { agent, model: null, effort: null, profile: keptProfile(profile) } })}

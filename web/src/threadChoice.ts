@@ -65,14 +65,18 @@ function boxSlot(listed: readonly DeskChoice[], choice: ThreadChoiceValue | unde
  * what the agent's CLI says of the account the box runs in: the built-in
  * one's stand on the lists' own rows, another profile's on that profile.
  */
-export function boxSlots(agent: Pick<DeskAgent, "models" | "efforts" | "profiles">, choice: ThreadChoice, profile: string | null): { model: BoxSlot; effort: BoxSlot } {
+export function boxSlots(agent: Pick<DeskAgent, "models" | "efforts" | "profiles" | "model_list">, choice: ThreadChoice, profile: string | null): { model: BoxSlot; effort: BoxSlot } {
   const other = profile === null ? null : agent.profiles?.find((one) => one.id === profile);
-  const said = other === null ? agent.models.find((one) => one.cli_default)?.id : other?.cli_default_model;
-  const model = boxSlot(agent.models, choice.model, offered(agent.models, said));
+  // Computers before per-profile ACP reads only send the agent's lists.
+  const separate = profile !== null && (agent.model_list !== undefined || other?.model_list !== undefined);
+  const models = separate ? (other?.models ?? []) : agent.models;
+  const efforts = separate ? (other?.efforts ?? []) : agent.efforts;
+  const said = other === null ? models.find((one) => one.cli_default)?.id : other?.cli_default_model;
+  const model = boxSlot(models, choice.model, offered(models, said));
   // A slot that names no model yet has none picked, so the default runs, at that model's own effort.
   const runs = model.value ?? model.byDefault;
   const effort = runs === null ? undefined : other === null ? agent.models.find((one) => one.id === runs)?.default_effort : other?.default_efforts?.[runs];
-  return { model, effort: boxSlot(agent.efforts, choice.effort, offered(agent.efforts, effort)) };
+  return { model, effort: boxSlot(efforts, choice.effort, offered(efforts, effort)) };
 }
 
 /** `said` where the list holds a row for it, which the agent's own entry for its default is not. */

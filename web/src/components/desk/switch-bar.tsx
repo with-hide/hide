@@ -19,7 +19,7 @@ export function SwitchNext({ agent, className }: { agent: string; className?: st
  * opened (`DeskThreadPage.switch`), so the bar shows that pick behind `다음 메시지부터`, and a model or effort picked
  * meanwhile goes with it; picking the thread's own agent again drops the wait (`desk_select`).
  */
-export function SwitchAgentBar({ agents, unable: given, current, waiting, choice, usage = null, size = "desktop", open = null, onSwitch, onModel, onEffort }: {
+export function SwitchAgentBar({ agents, unable: given, current, waiting, choice, usage = null, size = "desktop", open = null, onLoadModels, onSwitch, onModel, onEffort }: {
   agents: readonly DeskAgent[];
   /** The added agents its menu lists dimmed (`DeskAgentBar`, which reads the core's when not given). */
   unable?: readonly UnableAgent[];
@@ -32,6 +32,7 @@ export function SwitchAgentBar({ agents, unable: given, current, waiting, choice
   size?: "desktop" | "phone";
   /** A menu drawn open, for the gallery and a test. */
   open?: "agent" | "model" | "effort" | null;
+  onLoadModels?: Parameters<typeof DeskAgentBar>[0]["onLoadModels"];
   onSwitch: (pick: SwitchPick) => void;
   onModel: (model: string) => void;
   onEffort: (effort: string) => void;
@@ -56,6 +57,7 @@ export function SwitchAgentBar({ agents, unable: given, current, waiting, choice
         choice={shown ? undefined : choice}
         usage={usage}
         open={open}
+        onLoadModels={onLoadModels}
         onAgent={(agent, profile) => onSwitch({ agent, profile })}
         onModel={(model) => (shown ? onSwitch(keep({ model })) : onModel(model))}
         onEffort={(effort) => (shown ? onSwitch(keep({ effort })) : onEffort(effort))}

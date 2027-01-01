@@ -46,6 +46,9 @@ impl Runtime {
             .map(|profile| {
                 let read = provider.and_then(|row| read_for(row, &profile.id, profile.version));
                 DeskAgentProfileSnapshot {
+                    model_list: None,
+                    models: Vec::new(),
+                    efforts: Vec::new(),
                     signed_in: profile.login == Some(ProfileLogin::SignedIn),
                     id: profile.id.clone(),
                     name: profile.name.clone(),

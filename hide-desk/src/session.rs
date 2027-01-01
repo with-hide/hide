@@ -881,6 +881,26 @@ mod tests {
     }
 
     #[test]
+    fn long_acp_lists_keep_the_first_64_even_when_the_current_choice_is_later() {
+        for count in [65, 69] {
+            let options: Vec<_> = (1..=count)
+                .map(|id| json!({"value": id.to_string()}))
+                .collect();
+            let answer = json!({"configOptions": [
+                {"id":"model","category":"model","currentValue":"65","options":options},
+                {"id":"depth","category":"thought_level","currentValue":"65","options":options},
+            ]});
+            let read = choices(&answer);
+            for list in [read.model.unwrap(), read.effort.unwrap()] {
+                assert_eq!(list.current.as_deref(), Some("65"));
+                assert_eq!(list.values.len(), 64);
+                assert_eq!(list.values[0].0, "1");
+                assert_eq!(list.values[63].0, "64");
+            }
+        }
+    }
+
+    #[test]
     fn model_and_effort_choices_are_read_by_category() {
         // The shape claude-agent-acp 0.97 answered session/new with.
         let answer = json!({"configOptions": [

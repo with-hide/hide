@@ -2403,19 +2403,24 @@ async fn handle(
         }
         // The phone's agent bar picked an agent, a model, an effort or a
         // profile for a bot's next post or a thread (mission-135).
-        "bot_select" => {
-            match super::bots::select_event(message, &mobile.bots()) {
+        kind @ ("bot_select" | "bot_models") => {
+            let event = if kind == "bot_models" {
+                super::bots::models_event(message, &mobile.bots())
+            } else {
+                super::bots::select_event(message, &mobile.bots())
+            };
+            match event {
                 Ok(event) => {
                     if mobile.config.core.dispatch(event).is_err() {
-                        refusal_logged("scope.refused", Some(phone_id), "bot_select:unavailable");
+                        refusal_logged(
+                            "scope.refused",
+                            Some(phone_id),
+                            &format!("{kind}:unavailable"),
+                        );
                     }
                 }
                 Err(reason) => {
-                    refusal_logged(
-                        "scope.refused",
-                        Some(phone_id),
-                        &format!("bot_select:{reason}"),
-                    );
+                    refusal_logged("scope.refused", Some(phone_id), &format!("{kind}:{reason}"));
                 }
             }
             None

@@ -229,7 +229,7 @@ export function AutomationForm({ section, automation, example = null, dialog = n
         ) : null}
         {draft.runner === "bot" && desk ? (
           <Field label="">
-            <BotRunnerFields desk={desk} bot={draft.bot} fixed={dialog !== null} folders={folders} change={(bot) => change({ bot })} field={field} />
+            <BotRunnerFields desk={desk} onLoadModels={(agent, profile) => actions.deskModels(agent, profile, draft.bot.id ?? undefined)} bot={draft.bot} fixed={dialog !== null} folders={folders} change={(bot) => change({ bot })} field={field} />
           </Field>
         ) : null}
         <Field label={draft.runner === "bot" ? t("automationScreen.form.botTask") : t("automationScreen.form.task")} htmlFor="automation-task">

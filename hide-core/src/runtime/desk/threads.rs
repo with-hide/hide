@@ -3456,6 +3456,7 @@ impl Runtime {
             changed |= self.desk_start_queued_head(seat, number);
         }
         changed |= self.desk_preloads_open();
+        changed |= self.desk_open_models();
         changed
     }
 

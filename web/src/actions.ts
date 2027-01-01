@@ -3810,6 +3810,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_select", payload: { thread, agent: pick.agent, model: pick.model ?? null, effort: pick.effort ?? null, ...(pick.profile !== undefined ? { profile: pick.profile } : {}) } });
     },
 
+    deskModels(agent: DeskAgentId, profile: string | null, bot?: string) {
+      dispatch({ schema_version: 2, kind: "desk_models", payload: { agent, profile, bot } });
+    },
+
     /** `다시 받기` after an agent's adapter failed to install (B5). */
     deskInstall(agent: DeskAgentId) {
       dispatch({ schema_version: 2, kind: "desk_install", payload: { agent } });

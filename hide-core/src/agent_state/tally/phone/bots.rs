@@ -728,19 +728,24 @@ fn phone_bot(
     let offered = agents.iter().find(|one| Some(one.id) == agent);
     // A model or effort the agent's list names reads as that name; one it
     // does not list yet reads as the value itself.
-    let label =
-        |value: &Option<String>,
-         list: fn(&DeskAgentSnapshot) -> &[crate::model::DeskChoiceSnapshot]| {
-            value.as_ref().map(|value| {
-                offered
-                    .and_then(|agent| list(agent).iter().find(|choice| &choice.id == value))
-                    .map_or_else(|| value.clone(), |choice| choice.label.clone())
-            })
-        };
-    let (model, effort) = if selection.agent.is_some() {
-        (&selection.model, &selection.effort)
+    let (model, effort, profile) = if selection.agent.is_some() {
+        (&selection.model, &selection.effort, &selection.profile)
     } else {
-        (&bot.model, &bot.effort)
+        (&bot.model, &bot.effort, &bot.profile)
+    };
+    let lists = offered.and_then(|agent| {
+        if let Some(id) = profile {
+            let account = agent.profiles.as_ref()?.iter().find(|p| p.id == *id)?;
+            Some((&account.models, &account.efforts))
+        } else {
+            Some((&agent.models, &agent.efforts))
+        }
+    });
+    let label = |value: &Option<String>, list: Option<&Vec<crate::model::DeskChoiceSnapshot>>| {
+        value.as_ref().map(|value| {
+            list.and_then(|list| list.iter().find(|choice| &choice.id == value))
+                .map_or_else(|| value.clone(), |choice| choice.label.clone())
+        })
     };
     PhoneBot {
         id: bot.id.clone(),
@@ -749,8 +754,8 @@ fn phone_bot(
         default: bot.default,
         look: bot.look,
         agent,
-        model: label(model, |agent| &agent.models),
-        effort: label(effort, |agent| &agent.efforts),
+        model: label(model, lists.map(|(models, _)| models)),
+        effort: label(effort, lists.map(|(_, efforts)| efforts)),
         selection: selection.clone(),
         unread: threads.is_some_and(|of| of.unread),
         turn: threads.is_some_and(|of| of.turn),
@@ -1012,10 +1017,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_phone_names_a_model_from_its_own_profile_only() {
+        let mut bot = bot("hide", true);
+        bot.selection.agent = Some(AdapterId::CLAUDE);
+        bot.selection.model = Some("opus".into());
+        bot.selection.profile = Some("work".into());
+        let mut desk = desk(true, vec![]);
+        assert_eq!(
+            phone_bot(&bot, &desk.agents, None).model.as_deref(),
+            Some("opus")
+        );
+        let mut model = desk.agents[0].models[0].clone();
+        model.label = "Work model".into();
+        desk.agents[0].profiles = Some(vec![crate::model::DeskAgentProfileSnapshot {
+            id: "work".into(),
+            name: "Work".into(),
+            signed_in: true,
+            model_list: Some(crate::model::DeskModelList::Idle),
+            models: vec![model],
+            efforts: vec![],
+            refused: None,
+            login_blocked: false,
+            cli_default_model: None,
+            default_efforts: Default::default(),
+        }]);
+        assert_eq!(
+            phone_bot(&bot, &desk.agents, None).model.as_deref(),
+            Some("Work model")
+        );
+    }
+
     fn desk(enabled: bool, bots: Vec<DeskBotSnapshot>) -> DeskSnapshot {
         DeskSnapshot {
             selection: DeskSelection::default(),
             agents: vec![DeskAgentSnapshot {
+                model_list: None,
                 id: AdapterId::CLAUDE,
                 label: "Claude Code".into(),
                 state: DeskAgentState::Ready,

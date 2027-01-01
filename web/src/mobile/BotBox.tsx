@@ -28,7 +28,7 @@ import { AttachButton, ComposerFiles, FileNoticeLines } from "./Attachments";
 import { DictateButton, DictationBox, DictationLine, usePhoneDictation } from "./Dictation";
 import { pickInto } from "./pickFiles";
 import { standsWithBox, takeOff } from "./giveBack";
-import { boxKey, botSendFits, selectBot, sendBot, talkBot, type BotBox } from "./botThreads";
+import { boxKey, botSendFits, loadBotModels, selectBot, sendBot, talkBot, type BotBox } from "./botThreads";
 import { Composer } from "./layout";
 import { BoxFoot, OverBox } from "./TalkRoom";
 import { BotPicks } from "./BotPicks";
@@ -100,7 +100,7 @@ export function useBotBar(target: { bot: PhoneBot } | { /** The bot of another d
       return {
         pickFirst,
         sends: deskBoxSends(chosen),
-        bar: <DeskAgentBar size="phone" agents={agents} selection={selection} pickFirst={pickFirst} onAgent={(agent, profile) => selectBot({ bot: bot.id, agent, profile })} onModel={(model) => selectBot({ bot: bot.id, model })} onEffort={(effort) => selectBot({ bot: bot.id, effort })} />,
+        bar: <DeskAgentBar size="phone" agents={agents} onLoadModels={(agent, profile) => loadBotModels(agent, profile, bot.id)} selection={selection} pickFirst={pickFirst} onAgent={(agent, profile) => selectBot({ bot: bot.id, agent, profile })} onModel={(model) => selectBot({ bot: bot.id, model })} onEffort={(effort) => selectBot({ bot: bot.id, effort })} />,
       };
     }
     if (!bot.agent) return OLDER;
@@ -127,11 +127,11 @@ export function useBotBar(target: { bot: PhoneBot } | { /** The bot of another d
       next: waiting?.agent ?? null,
       bar: switches ? (
         <SwitchAgentBar
-          size="phone" agents={agents} current={target.selection ?? selection} waiting={waiting} choice={choice}
+          size="phone" agents={agents} onLoadModels={loadBotModels} current={target.selection ?? selection} waiting={waiting} choice={choice}
           onSwitch={(pick) => selectBot({ thread, ...pick })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })}
         />
       ) : (
-        <DeskAgentBar size="phone" fixed agents={agents} selection={selection} choice={choice} onAgent={(_, profile) => selectBot({ thread, profile })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })} />
+        <DeskAgentBar size="phone" fixed agents={agents} onLoadModels={loadBotModels} selection={selection} choice={choice} onAgent={(_, profile) => selectBot({ thread, profile })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })} />
       ),
     };
   }

@@ -1075,7 +1075,7 @@ it("opens the hotkey conversation's agent ahead once words are typed, and lets i
 /** Two agents, Claude running the bot and Codex beside it. */
 function twoAgents() {
   const claude = { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "", models: [{ id: "m1", label: "One" }, { id: "m2", label: "Two" }], efforts: [] };
-  const codex = { ...claude, id: "codex", label: "Codex", models: [] };
+  const codex = { ...claude, id: "codex", label: "Codex", model_list: "idle", models: [] };
   useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", agent: "claude", model: null, effort: null, selection: { agent: "claude", model: null, effort: null } }] } as never });
 }
 const bar = () => document.querySelector<HTMLElement>("[data-desk-agent-bar] [data-desk-bar='agent']")!;
@@ -1091,6 +1091,22 @@ async function choose(label: string) {
 }
 const picks = () => calls.sends.map((one) => (one as { pick?: { agent: string } }).pick?.agent);
 const told = (kind: string) => calls.dispatched.filter((event) => (event as { kind: string }).kind === kind).map((event) => (event as { payload: unknown }).payload);
+
+it("requests the hotkey conversation's models without sending or changing the room", async () => {
+  withConversation();
+  twoAgents();
+  calls.page = { ...(calls.page as object), next: { agent: "codex", model: null, effort: null, profile: null } };
+  await render();
+  await act(async () => push(ready("p1")));
+  await settle();
+  const model = document.querySelector<HTMLElement>("[data-desk-bar=model]")!;
+  await act(async () => model.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+  expect(told("desk_models")).toEqual([]);
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-model-list] [role=menuitem]")!.click());
+  expect(told("desk_models")).toEqual([{ agent: "codex", profile: null }]);
+  expect(told("desk_select")).toEqual([]);
+  expect(calls.sends).toEqual([]);
+});
 
 it("shows the hotkey conversation's own choice in its bar and sends it with the message, never touching the bot or the room", async () => {
   withConversation();

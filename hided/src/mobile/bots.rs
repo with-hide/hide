@@ -560,6 +560,46 @@ struct Select {
     profile: Option<String>,
 }
 
+/// A load button only names an account the computer offered. Like a
+/// selection, it reaches the core as one screen event.
+pub(super) fn models_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>, &'static str> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Models {
+        agent: String,
+        profile: Option<String>,
+        bot: Option<String>,
+    }
+    if bots.bots.is_empty() {
+        return Err("desk_off");
+    }
+    let request: Models =
+        serde_json::from_value(message["models"].clone()).map_err(|_| "invalid_request")?;
+    let offered = bots
+        .agents
+        .iter()
+        .chain(&bots.added_agents)
+        .find(|agent| agent.id.as_str() == request.agent)
+        .ok_or("gone")?;
+    if request
+        .bot
+        .as_deref()
+        .is_some_and(|id| bots.bot(id).is_none())
+        || request
+            .profile
+            .as_ref()
+            .is_some_and(|id| !offered.profiles.iter().flatten().any(|p| p.id == *id))
+    {
+        return Err("gone");
+    }
+    Ok(json!({
+        "schema_version": hide_core::SCHEMA_VERSION, "kind": "desk_models",
+        "payload": {"agent": request.agent, "profile": request.profile, "bot": request.bot},
+    })
+    .to_string()
+    .into_bytes())
+}
+
 /// A phone's `bot_select`: the desktop's own `desk_select`, which the core
 /// judges as it judges a window's (no rule of the phone's own). It names a
 /// bot the phone was sent, or a thread, whose agent its next turn opens
@@ -625,6 +665,20 @@ mod tests {
                 .collect(),
             ..PhoneBots::default()
         }
+    }
+
+    #[test]
+    fn a_phone_cannot_request_models_for_an_unlisted_agent_or_send_extra_data() {
+        let ask = |models: Value, listed: &[&str]| {
+            models_event(&json!({"type":"bot_models","models":models}), &bots(listed)).unwrap_err()
+        };
+        let read = json!({"bot":"hide","agent":"claude","profile":"work"});
+        assert_eq!(ask(read.clone(), &[]), "desk_off");
+        assert_eq!(ask(read, &["hide"]), "gone");
+        assert_eq!(
+            ask(json!({"agent":"claude","text":"hello"}), &["hide"]),
+            "invalid_request"
+        );
     }
 
     fn call(value: Value) -> Result<Call, serde_json::Error> {

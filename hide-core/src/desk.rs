@@ -1271,6 +1271,8 @@ impl Conversation {
 /// selector lists them before a session opens.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct KnownChoices {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     pub model_config: Option<String>,
     pub models: Vec<DeskChoiceSnapshot>,
     pub effort_config: Option<String>,
@@ -1291,6 +1293,9 @@ pub(crate) struct Stored {
     /// Each agent's last ACP session, loaded again on the next start (B11).
     pub sessions: Vec<(AdapterId, String)>,
     pub choices: Vec<(AdapterId, KnownChoices)>,
+    /// Separate so a build that predates profiles never offers another account's list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profile_choices: Vec<(AdapterId, KnownChoices)>,
     /// Spawns waiting for a place, in order (B21); kept across a restart.
     #[serde(default)]
     pub queue: Vec<QueuedJob>,
@@ -1960,7 +1965,7 @@ fn leave_out_what_is_no_kind(file: &mut serde_json::Value) -> usize {
             left_out += 1;
         }
     }
-    for list in ["sessions", "choices"] {
+    for list in ["sessions", "choices", "profile_choices"] {
         if let Some(entries) = file.get_mut(list).and_then(Value::as_array_mut) {
             let before = entries.len();
             entries.retain(|entry| !no_kind(entry.get(0)));
@@ -2067,7 +2072,8 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
         .bot_sides
         .retain(|_, side| *side != crate::model::DeskBotSide::default());
     keep_newest_agents(&mut stored.choices);
-    for (_, choices) in &mut stored.choices {
+    keep_newest_agents(&mut stored.profile_choices);
+    for (_, choices) in stored.choices.iter_mut().chain(&mut stored.profile_choices) {
         choices.models.truncate(hide_desk::session::MAX_CHOICES);
         choices.efforts.truncate(hide_desk::session::MAX_CHOICES);
     }
@@ -2312,6 +2318,47 @@ mod tests {
             vec!["/p/a.md".to_owned()],
             "a file with no checkout and a diff go"
         );
+    }
+
+    #[test]
+    fn saved_acp_choices_restart_separately_by_account_and_stay_bounded() {
+        let mut store = Stored::default();
+        let make = |profile: Option<&str>, prefix: &str| {
+            let values: Vec<_> = (1..=69)
+                .map(|i| DeskChoiceSnapshot {
+                    id: format!("{prefix}-{i}"),
+                    label: i.to_string(),
+                    runs: None,
+                    cli_default: false,
+                    default_effort: None,
+                })
+                .collect();
+            KnownChoices {
+                profile: profile.map(str::to_owned),
+                models: values.clone(),
+                efforts: values,
+                ..Default::default()
+            }
+        };
+        for agent in AdapterId::all() {
+            store.choices.push((agent, make(None, "home")));
+            store
+                .profile_choices
+                .push((agent, make(Some("work"), "office")));
+        }
+        let saved = decode(&encode(&store).unwrap()).unwrap();
+        for (list, profile, last) in [
+            (&saved.choices, None, "home-64"),
+            (&saved.profile_choices, Some("work"), "office-64"),
+        ] {
+            assert_eq!(list.len(), AdapterId::all().count());
+            for (_, choices) in list {
+                assert_eq!(choices.profile.as_deref(), profile);
+                assert_eq!(choices.models.len(), 64);
+                assert_eq!(choices.efforts.len(), 64);
+                assert_eq!(choices.models[63].id, last);
+            }
+        }
     }
 
     /// An agent's kind is the id of a definition file, which is read after

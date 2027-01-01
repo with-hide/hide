@@ -38,6 +38,7 @@ pub(crate) mod labels;
 mod limit;
 mod lists;
 mod made;
+mod models;
 mod named;
 mod opens;
 mod overview;
@@ -234,6 +235,7 @@ pub(super) struct Desk {
     handle: Option<jobs::DeskHandle>,
     summarizing: std::collections::BTreeSet<u64>,
     agents: BTreeMap<AdapterId, (DeskAgentState, Option<String>)>,
+    model_reads: models::Reads,
     /// This machine's bots (`desk/bots.rs`).
     bots: bots::Bots,
     /// What the devices that open this one were last told of its bots and
@@ -709,6 +711,7 @@ pub(super) enum DeskEvent {
     Restart(ThreadPayload),
     Select(SelectPayload),
     Install(InstallPayload),
+    Models(models::Request),
     SettingsSet(SettingsPayload),
     /// `취소` on a waiting card.
     JobCancel(JobPayload),
@@ -948,11 +951,12 @@ fn present<'de, D: serde::Deserializer<'de>>(
 }
 
 impl DeskEvent {
-    pub(super) const KINDS: [&'static str; 21] = [
+    pub(super) const KINDS: [&'static str; 22] = [
         "desk_approval",
         "desk_restart",
         "desk_select",
         "desk_install",
+        "desk_models",
         "desk_settings_set",
         "desk_job_cancel",
         "desk_job_requeue",
@@ -987,6 +991,7 @@ impl DeskEvent {
             "desk_approval" => Self::Approval(parse(payload)?),
             "desk_restart" => Self::Restart(thread(payload)?),
             "desk_select" => Self::Select(parse(payload)?),
+            "desk_models" => Self::Models(parse(payload)?),
             "desk_install" => Self::Install(parse(payload)?),
             "desk_settings_set" => Self::SettingsSet(parse(payload)?),
             "desk_job_cancel" => Self::JobCancel(parse(payload)?),
@@ -1263,7 +1268,8 @@ impl Runtime {
         // seen moves the cards; the desk in front moves only the desk.
         let jobs = !matches!(
             event,
-            DeskEvent::Lane(_)
+            DeskEvent::Models(_)
+                | DeskEvent::Lane(_)
                 | DeskEvent::ThreadSeen(_)
                 | DeskEvent::AskFold(_)
                 | DeskEvent::Front(_)
@@ -1276,7 +1282,8 @@ impl Runtime {
         // The boxes written in are kept in memory only.
         let stored = !matches!(
             event,
-            DeskEvent::OutputSeen(_)
+            DeskEvent::Models(_)
+                | DeskEvent::OutputSeen(_)
                 | DeskEvent::ViewOpen(_)
                 | DeskEvent::Front(_)
                 | DeskEvent::ThreadSeen(_)
@@ -1302,6 +1309,7 @@ impl Runtime {
                 };
                 self.desk_restart(thread)
             }
+            DeskEvent::Models(request) => self.desk_models(request),
             DeskEvent::Select(payload) => self.desk_select(payload),
             // An event names any kind a file or a later build could; only an
             // agent this Hide talks to is fetched or read.
@@ -1904,10 +1912,11 @@ impl Runtime {
             Some(lead) => Some(self.desk_callable(&lead)?).filter(|lead| *lead != bot),
             None => None,
         };
-        // A source conversation runs on the bot's own settings and leaves
-        // the room box's pick for the box's next post (review S3); the
-        // hotkey's first message on what its small window showed, when it
-        // sent a pick (`DeskThreadSend::pick`).
+        // The room and hotkey windows can supply what the first message
+        // showed. Other sources use the bot's settings and leave the
+        // box's pick alone (review S3).
+        let room_pick =
+            source == Some(crate::model::DeskThreadSource::Conversation) && pick.is_some();
         let selection = match (source, pick, &lead) {
             (_, _, Some(lead)) => self.desk_post_selection(lead, None),
             (Some(_), Some(pick), None) => pick,
@@ -1931,7 +1940,7 @@ impl Runtime {
         })?;
         // The box's pick was for this post alone: the next one starts from
         // the bot's own agent, model and effort again (D-10, B8).
-        if source.is_none() && lead.is_none() {
+        if (source.is_none() || room_pick) && lead.is_none() {
             self.desk_selection_reset(&bot);
         }
         Ok(thread)
@@ -2271,6 +2280,10 @@ impl Runtime {
     /// thread, where the fetch's end is said too (B44). Nothing for an agent
     /// ready or already fetching.
     fn desk_fetch_adapter(&mut self, thread: u64, agent: AdapterId) {
+        self.desk_fetch_for(agent, Some(thread));
+    }
+
+    fn desk_fetch_for(&mut self, agent: AdapterId, thread: Option<u64>) {
         if !matches!(
             self.desk_agent_state(agent),
             DeskAgentState::NotFetched
@@ -2282,7 +2295,9 @@ impl Runtime {
         self.desk
             .agents
             .insert(agent, (DeskAgentState::Preparing, None));
-        self.push_preparing(thread, agent);
+        if let Some(thread) = thread {
+            self.push_preparing(thread, agent);
+        }
         self.order(Order::Install {
             adapter: agent,
             asked: false,
@@ -3850,6 +3865,13 @@ impl Runtime {
     /// each waiting card closes as a refusal, and the process's identity is
     /// refused from now (D-06).
     fn end_desk_process(&mut self, seat: usize) {
+        if let Some(held) = self.desk.seats.get(seat)
+            && let Some(tag) = held
+                .opening
+                .or_else(|| held.turn.as_ref().map(|turn| turn.tag))
+        {
+            self.desk.model_reads.ended(tag, None);
+        }
         self.order(Order::Seat(seat, SeatOrder::End));
         self.close_approvals(seat);
         self.forget_refusal(seat);
@@ -3984,7 +4006,7 @@ impl Runtime {
             })
         });
         if let Some(seat) = seated {
-            let known = self.known_choices(agent);
+            let known = self.known_choices(agent, line.profile.as_deref());
             for (config, value, before) in [
                 (
                     known.as_ref().and_then(|known| known.model_config.clone()),
@@ -4409,18 +4431,22 @@ impl Runtime {
                 self.desk_views_switched(false);
                 // Every adapter download under way ends with Desk, not later
                 // in a folder nobody watches (engineering principle 14).
+                self.desk.model_reads = Default::default();
                 self.order(Order::Off);
             }
         }
         before != self.desk.stored.settings
     }
 
-    fn known_choices(&self, agent: AdapterId) -> Option<KnownChoices> {
-        self.desk
-            .stored
-            .choices
-            .iter()
-            .find(|(adapter, _)| *adapter == agent)
+    fn known_choices(&self, agent: AdapterId, profile: Option<&str>) -> Option<KnownChoices> {
+        let stored = &self.desk.stored;
+        let list = if profile.is_some() {
+            &stored.profile_choices
+        } else {
+            &stored.choices
+        };
+        list.iter()
+            .find(|(adapter, known)| *adapter == agent && known.profile.as_deref() == profile)
             .map(|(_, known)| known.clone())
     }
 
@@ -4823,6 +4849,10 @@ impl Runtime {
                     // An install that ended without the agent is said in
                     // the thread that runs it, where its start was.
                     if was == Some(DeskAgentState::Preparing)
+                        && (!self.desk.model_reads.installing(adapter)
+                            || self.desk.threads.lines().any(|line| {
+                                self.desk_next_agent(line) == Some(adapter) && self.desk_goes(line)
+                            }))
                         && matches!(
                             state,
                             DeskAgentState::InstallFailed | DeskAgentState::NodeMissing
@@ -4913,12 +4943,6 @@ impl Runtime {
                 self.compose_agent_commands();
                 return true;
             }
-            Report::Choices { adapter, choices } => {
-                if !self.learn_choices(adapter, &choices) {
-                    return false;
-                }
-                self.save_desk();
-            }
             Report::Seat(seat, report) => {
                 let changed = self.desk_apply_seat_report(seat, report);
                 self.desk_items_again(seat, false);
@@ -4948,11 +4972,28 @@ impl Runtime {
         if !current {
             return false;
         }
+        if let SeatReport::Opened { tag, adapter, .. }
+        | SeatReport::OpenFailed {
+            turn: tag, adapter, ..
+        } = &report
+        {
+            let profile = self
+                .desk
+                .seats
+                .get(seat)
+                .and_then(|held| held.profile.as_deref());
+            if !self.desk.model_reads.accepts(*tag, *adapter, profile) {
+                return false;
+            }
+        }
         let before = self.desk_taking_over(seat);
         if matches!(
             report,
             SeatReport::Ended { .. } | SeatReport::OpenFailed { .. }
         ) {
+            if let SeatReport::OpenFailed { turn, error, .. } = &report {
+                self.desk.model_reads.ended(*turn, Some(error));
+            }
             self.desk_reading_over(seat);
         }
         match report {
@@ -4983,6 +5024,18 @@ impl Runtime {
                 if let Some(held) = self.desk.seats.get_mut(seat) {
                     held.grant = Some(grant);
                 }
+            }
+            SeatReport::Choices { grant: _, choices } => {
+                let Some(held) = self.desk.seats.get(seat) else {
+                    return false;
+                };
+                let Some((adapter, _)) = held.session.as_ref() else {
+                    return false;
+                };
+                if !self.learn_choices(*adapter, held.profile.clone(), &choices, true) {
+                    return false;
+                }
+                self.save_desk();
             }
             SeatReport::Opened {
                 tag,
@@ -5099,7 +5152,14 @@ impl Runtime {
                 if let Some(thread) = thread {
                     self.follow_thread_conductor(thread);
                 }
-                self.learn_choices(adapter, &choices);
+                let requested = self.desk.model_reads.answered(
+                    tag,
+                    choices
+                        .model
+                        .as_ref()
+                        .is_none_or(|one| one.values.is_empty()),
+                );
+                self.learn_choices(adapter, opened_in, &choices, !requested);
                 self.save_desk();
                 // An open session has its list, empty until the agent sends
                 // one: the `/` menu no longer waits for it.
@@ -5699,6 +5759,7 @@ impl Runtime {
                 if let Some(TurnEnd { tag, outcome }) = turn
                     && self.desk_turn_tag(seat) == Some(tag)
                 {
+                    self.desk.model_reads.ended(tag, None);
                     self.desk_close_turn(seat, outcome);
                 }
                 self.close_approvals(seat);
@@ -5769,8 +5830,17 @@ impl Runtime {
 
     /// Keeps what the session offers to choose; the selection follows the
     /// session's current values where the operator chose none.
-    fn learn_choices(&mut self, adapter: AdapterId, choices: &Choices) -> bool {
-        let mut known = self.known_choices(adapter).unwrap_or_default();
+    fn learn_choices(
+        &mut self,
+        adapter: AdapterId,
+        profile: Option<String>,
+        choices: &Choices,
+        teach: bool,
+    ) -> bool {
+        let mut known = self
+            .known_choices(adapter, profile.as_deref())
+            .unwrap_or_default();
+        known.profile = profile.clone();
         let before = known.clone();
         let list = |choice: &Choice| {
             choice
@@ -5796,7 +5866,7 @@ impl Runtime {
         let taught = self.desk.stored.selection.clone();
         let selection = &mut self.desk.stored.selection;
         let mut changed = known != before;
-        if selection.agent == Some(adapter) {
+        if teach && selection.agent == Some(adapter) && selection.profile == profile {
             for (current, chosen) in [
                 (choices.model.as_ref(), &mut selection.model),
                 (choices.effort.as_ref(), &mut selection.effort),
@@ -5809,12 +5879,15 @@ impl Runtime {
                 }
             }
         }
-        self.desk
-            .stored
-            .choices
-            .retain(|(stored, _)| *stored != adapter);
-        self.desk.stored.choices.push((adapter, known));
-        crate::desk::keep_newest_agents(&mut self.desk.stored.choices);
+        let stored = &mut self.desk.stored;
+        let list = if profile.is_some() {
+            &mut stored.profile_choices
+        } else {
+            &mut stored.choices
+        };
+        list.retain(|(stored, choices)| *stored != adapter || choices.profile != profile);
+        list.push((adapter, known));
+        crate::desk::keep_newest_agents(list);
         if self.desk.stored.selection != taught {
             self.desk_preloads_taught(&taught);
         }
@@ -5899,15 +5972,10 @@ impl Runtime {
                 } else {
                     (DeskAgentState::Off, None)
                 };
-                let known = desk
-                    .stored
-                    .choices
-                    .iter()
-                    .find(|(adapter, _)| *adapter == id)
-                    .map(|(_, known)| known.clone())
-                    .unwrap_or_default();
+                let known = self.known_choices(id, None).unwrap_or_default();
                 DeskAgentSnapshot {
                     id,
+                    model_list: Some(desk.model_reads.state(id, None)),
                     label: id.label().into_owned(),
                     state,
                     detail,
@@ -5933,9 +6001,15 @@ impl Runtime {
                     profiles: agent.profiles.map(|profiles| {
                         profiles
                             .into_iter()
-                            .map(|profile| crate::model::DeskAgentProfileSnapshot {
-                                login_blocked: self.desk_login_blocked(id, Some(&profile.id)),
-                                ..profile
+                            .map(|mut profile| {
+                                let of = Some(profile.id.as_str());
+                                profile.login_blocked = self.desk_login_blocked(id, of);
+                                profile.model_list = Some(desk.model_reads.state(id, of));
+                                if let Some(known) = self.known_choices(id, of) {
+                                    profile.models = known.models;
+                                    profile.efforts = known.efforts;
+                                }
+                                profile
                             })
                             .collect()
                     }),
@@ -9927,10 +10001,12 @@ mod tests {
         };
         runtime.learn_choices(
             AdapterId::CLAUDE,
+            None,
             &Choices {
                 model: Some(choice("model", &["opus", "sonnet"])),
                 effort: Some(choice("effort", &["high", "xhigh"])),
             },
+            true,
         );
         let mut said = read(&[("claude-code", "ready", true)]);
         let row = said
