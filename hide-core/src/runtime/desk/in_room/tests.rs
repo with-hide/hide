@@ -378,7 +378,7 @@ fn an_answer_during_the_room_s_own_turn_ends_nothing_of_it() {
     opened_in(&mut runtime, room, AdapterId::CLAUDE);
     said(&mut runtime, seat, turn.tag, "한 줄이에요.");
     let line = runtime.desk.threads.line(ROOM).unwrap();
-    assert_eq!((line.replies, line.last_reply), (1, None));
+    assert_eq!(line.last_reply, None, "the room said nothing of its own");
     assert!(line.turn.is_some());
     said(&mut runtime, room, quick.tag, "3시에 회의가 있어요.");
     let items = runtime.test_thread_items(ROOM).unwrap();

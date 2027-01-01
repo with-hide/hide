@@ -91,6 +91,7 @@ export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
     ...(row.limit ? { limit: row.limit } : {}),
     ...(row.stop_settled ? { stop_settled: true } : {}),
     ...(row.lead ? { lead: row.lead } : {}),
+    ...(row.in_room ? { in_room: row.in_room } : {}),
     ...(row.participants ? { participants: row.participants } : {}),
     ...(row.talk ? { talk: row.talk } : {}),
     ...(row.device_bots ? { device_bots: row.device_bots } : {}),

@@ -11,7 +11,7 @@ import { EntryContextMenu } from "../entry-menu";
 import { fileEntries, PostMenu, PostTools, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { AskWay } from "../../deskThreadCall";
-import type { DeskAttachment, DeskAutomationMention, DeskSessionChip, InputQueueFailure } from "../../snapshot";
+import type { DeskAttachment, DeskAutomationMention, DeskDeviceBot, DeskSessionChip, InputQueueFailure } from "../../snapshot";
 import { AutomationMentionChip, type MentionedAutomation } from "./glance-automations";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
@@ -72,6 +72,7 @@ import { BotMention, botMentionParts } from "./bot-mention";
 import { cardBot, guestNotice, tagWords, type MessageTag } from "../../botTalk";
 import { useOverflowing } from "./useOverflowing";
 import { FoldedWords } from "../conversation/folded-words";
+import { calledThread } from "../../calledAnswers";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { FoundWash } from "../conversation/found-wash";
 import { CONVERSATION_RESIZED, scrollAnchor } from "../../conversationScroll";
@@ -353,7 +354,8 @@ function PickedWith({ attachments, name }: { attachments: readonly DeskAttachmen
 /**
  * A post's words in a bot's conversation and its threads, then their files: the operator's own (`mine`) in a bubble at the
  * right (Doop 16, `MineBubble`), an automation's or an outside writer's at the left under its face (`ThreadMessage`); past
- * seven lines any of them folds to six (`FoldedWords`), while the bot's answers stay whole (a report, a table). A message
+ * seven lines any of them folds to six (`FoldedWords`), while the bot's answers stay whole (a report, a table), but for a
+ * called bot's in the room that called it, whose whole words are its thread's. A message
  * offers no `복사` of its own (operator decision 2026-11-27): its post tools and right-click copy it.
  */
 /** `🔊 읽는 중` under the answer talk mode reads now (`talk.ts`), by its turn's key (`r<item>`). */
@@ -1219,9 +1221,10 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
 /**
  * What a conversation draws around its messages: `over` what heads message `item`'s words, the threads whose results it tells
  * (`ResultHead`), `under` its lines, each null for none, and `tail` the lines of a message the conversation does not hold yet,
- * its answer still being written, under that answer.
+ * its answer still being written, under that answer. `after` is a message of another writer's that follows message `item` and is
+ * kept nowhere: a called bot's that has not answered yet. `bots` are the bots of other devices those threads name.
  */
-export type MessageLines = { over?: (item: number) => ReactNode; under: (item: number) => ReactNode; tail: ReactNode };
+export type MessageLines = { over?: (item: number) => ReactNode; under: (item: number) => ReactNode; after?: (item: number) => ReactNode; tail: ReactNode; bots?: readonly DeskDeviceBot[] };
 
 /**
  * The phone's way to a message's tools (contract B6, drawing 14-2): held, `onHold` is told the message, which stands raised on a card
@@ -1441,7 +1444,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   const foundEnd = (key: string) => setFound((now) => (now?.key === key ? null : now));
   const replyBy = posts?.bot ?? (hold ? (bot?.name ?? null) : null);
   // Each kept reply as a post by its turn's key, for its menu, its tools or its hold.
-  const replies = useMemo(() => new Map<string, QuotedPost>(replyBy === null ? [] : items.flatMap((item) => (item.kind === "reply" ? [[`r${item.id}`, { item: item.id, who: replyBy, at_ms: item.at_ms, text: item.text, mentions: replyMentions(item) }] as const] : []))), [items, replyBy]);
+  const replies = useMemo(() => new Map<string, QuotedPost>(replyBy === null ? [] : items.flatMap((item) => (item.kind === "reply" ? [[`r${item.id}`, { item: item.id, who: (item.bot !== undefined && item.bot !== talk?.seat ? talk?.names(item.bot) : undefined) ?? replyBy, at_ms: item.at_ms, text: item.text, mentions: replyMentions(item) }] as const] : []))), [items, replyBy, talk]);
   const replyPosts = useMemo(() => new Map([...(posts ? replies : [])].map(([key, post]) => [key, { post, actions: posts! }] as const)), [replies, posts]);
   // A hit on a reply lights the first of its rows of words that holds the term, and the row of the list it stands in.
   const lit = useMemo(() => (hit ? foundIn(built.rows, hit) : null), [built.rows, hit]);
@@ -1526,6 +1529,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
   // The last row of each message, where its lines stand: an answer's rows are one message (`message`), a post its own.
   const under = built.rows.map((): ReactNode => null);
   const over = built.rows.map((): ReactNode => null);
+  const after = built.rows.map((): ReactNode => null);
   if (lines) {
     const ends = new Map<number, number>();
     const starts = new Map<number, number>();
@@ -1539,7 +1543,10 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         if (!starts.has(reply.id)) starts.set(reply.id, index);
       } else if (row.kind === "item") ends.set(row.item.id, index);
     });
-    for (const [item, index] of ends) under[index] = lines.under(item);
+    for (const [item, index] of ends) {
+      under[index] = lines.under(item);
+      after[index] = lines.after?.(item) ?? null;
+    }
     if (lines.over) for (const [item, index] of starts) over[index] = lines.over(item);
     if (lines.tail && under.length > 0) under[under.length - 1] = <>{under[under.length - 1]}{lines.tail}</>;
   }
@@ -1558,7 +1565,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
     const by = writerOf(row);
     // A message after another's lines heads itself, so the lines never read as its own.
     // So does one that names the threads whose results it tells.
-    return by && index > 0 && ((under[index - 1] !== null && by.message === undefined) || over[index] !== null) ? { ...by, apart: true } : by;
+    return by && index > 0 && ((under[index - 1] !== null && by.message === undefined) || after[index - 1] !== null || over[index] !== null) ? { ...by, apart: true } : by;
   });
   const groups = messageGroups(writers, (one) => one);
   // The time a day's line stands by, over the first row of a message written on another day than the message before it.
@@ -1758,6 +1765,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         </HeldMessage>
       </li>,
     );
+    const follows = lines?.after?.(first.item);
+    if (follows) top.push(<li key="~after-first" className="flex min-w-0 flex-col">{follows}</li>);
     if (first.replies > 0 && !inWindow) {
       top.push(<li key="~replies" className="px-lg pt-md pb-xs"><RuleLine align="start" tone="count" data-desk-thread-count={String(first.replies)}>{t("desk.list.replies", { count: first.replies })}</RuleLine></li>);
     }
@@ -1780,7 +1789,9 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       const folded = row.kind === "item" && row.item.kind === "ask" && questionFolded(row.item, actions.questionFold);
       const linked = links[index]!;
       const held = heldPost(row);
-      const body = row.kind === "item" ? own(row.item, row.index, linked[0]!)
+      // A called bot's answer folds as a long post does: the whole of it is its thread's, one press away (operator 2027-01-02).
+      const called = row.kind === "segment" && calledThread(replyOf.get(row.segment.source.key)) !== null;
+      const inside = row.kind === "item" ? own(row.item, row.index, linked[0]!)
         : row.kind === "segment" ? [...row.segment.rows.map((one, at) => {
           const link = linked[at]!;
           return (
@@ -1801,6 +1812,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
         // Its own key, `<reply>~trail`, which the reply's first row's key (its id) does not move.
         : row.kind === "trail" ? <TrailLine summary={row.summary} open={row.open} onToggle={() => onToggle(`${row.source.key}~trail`)} size={railSize} />
         : <DeskReply text={row.source.text} />;
+      const body = called ? <FoldedWords found={lit?.list === row.key} touch={size === "phone"}>{inside}</FoldedWords> : inside;
       return (
         // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows
         // carry their own gaps.
@@ -1811,6 +1823,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       );
     // A selection that starts in the first post reaches down from the first row.
     }, [...(key === row.key ? [] : [row.key]), ...(index === 0 && first ? [String(first.item)] : [])]);
+    const follows = after[index];
+    if (follows) push(`~after-${key}`, 96, (place) => <li {...place} key={`~after-${key}`} className={cn("relative isolate flex min-w-0 flex-col rounded-md", place?.className)}>{follows}</li>);
   });
   const dropped = threadRow?.reconnecting;
   if (dropped) push("~dropped", 32, (place) => <li {...place} key="~dropped"><DropLine device={dropped.device} size={size === "phone" ? "phone" : "desktop"} /></li>);

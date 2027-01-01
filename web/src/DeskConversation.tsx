@@ -12,7 +12,12 @@ import type { MentionInputHandle } from "./components/desk/mention-input";
 import { ResultHead } from "./components/desk/result-head";
 import { ThreadLines, type ThreadLineActions } from "./components/desk/thread-lines";
 import { DeskFindBar } from "./Overlays";
-import { botBox, EMPTY_BOX, startBox, unsentDraft, type ThreadStart } from "./deskBoxes";
+import { botBox, EMPTY_BOX, startBox, threadBox, unsentDraft, type ThreadStart } from "./deskBoxes";
+import { mentionBots } from "./botTalk";
+import { calledThread, roomThreads, type RoomThreads } from "./calledAnswers";
+import { quoteOf } from "./deskQuote";
+import { calledDeviceBots, calledLines, calledPost } from "./components/desk/called-answer";
+import type { PostAction, QuotedPost } from "./components/desk/post-menu";
 import { deskChosenAgent, deskSendRefusal } from "./deskBox";
 import { letGoTrays, useTrayStarts } from "./deskComposer";
 import { examplePost, exampleProject } from "./deskExamples";
@@ -20,7 +25,7 @@ import { conversationRow, type StartedThreads } from "./talkLines";
 import { DeskTalk, useTalkPage, type BoxLook, type TalkOpens } from "./DeskTalk";
 import type { DeskItem, DeskJob, DeskMention } from "./desk";
 import { useInterfaceTranslation } from "./i18n/client";
-import { catalogWorkspaces, type DeskAgent, type DeskBot } from "./snapshot";
+import { catalogWorkspaces, type DeskAgent, type DeskBot, type DeskThreadRow } from "./snapshot";
 import { botThreads, HIDE_FACE } from "./deskBots";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -36,7 +41,7 @@ import { ReplyAutomationCards, type DraftRegistration } from "./components/desk/
 import { AnsweredHereMessages } from "./components/desk/answered-here";
 import { useChecksTray, type CheckAnswer, type CheckPresses } from "./components/desk/checks-tray";
 import { MissionCheckCard } from "./components/desk/thread-mission";
-import { talkMore } from "./components/desk/bot-talk";
+import { talkMore, useTalkBots } from "./components/desk/bot-talk";
 import { AutomationDialog, botAutomations, useRemoveConfirm } from "./components/desk/glance-automations";
 import { draftAddCall } from "./automationDraft";
 import { callDeskThreads } from "./deskThreadCall";
@@ -74,10 +79,23 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
   const onStart = useCallback((item: number) => {
     if (conversation !== null) actions.openDeskStart({ conversation, item });
   }, [actions, conversation]);
-  const posts = usePostMenu(botBox(botId), face.name, actions, onStart);
+  const roomPosts = usePostMenu(botBox(botId), face.name, actions, onStart);
   const automationCards = useAutomationCards(botId, conversation, page?.items ?? NO_ITEMS, actions);
   const checks = useChecks(botId, conversation, page?.items.at(-1)?.id ?? null, actions, room);
-  const { lines, dialog } = useMessageLines({ botId, conversation, started, titles, items: page?.items ?? NO_ITEMS, head: page?.head.item ?? null, newer: page?.newer ?? false, actions, line: room.line, held: automationCards.under });
+  const items = page?.items ?? NO_ITEMS;
+  const newer = page?.newer ?? false;
+  const threads = useMemo(() => roomThreads(started, items, newer), [started, items, newer]);
+  // Talk with a called bot goes on in its thread, so a press on its answer goes there: the room's box always speaks to the room's bot.
+  const posts = useMemo(() => ({
+    ...roomPosts,
+    onPost: (post: QuotedPost, action: PostAction) => {
+      const called = action === "copy" ? null : calledPost(threads, items, post.item);
+      if (!called) return roomPosts.onPost(post, action);
+      if (action === "quote" && called.reply !== null) useUiStore.getState().setDeskBox(threadBox(called.thread), { quote: quoteOf(called.reply, post.who, post.at_ms, post.text, post.mentions) });
+      actions.openDeskThread(called.thread, botId);
+    },
+  }), [roomPosts, threads, items, actions, botId]);
+  const { lines, dialog } = useMessageLines({ botId, conversation, started, threads, titles, items, head: page?.head.item ?? null, more: page?.more ?? false, newer, actions, line: room.line, held: automationCards.under });
 
   // Before the first message the box picks what the conversation starts on: the bot's own choice.
   const selection = bot?.selection ?? desk?.selection ?? NO_SELECTION;
@@ -86,7 +104,8 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
   // Which first tasks a bot never talked to offers: about a project once Hide lists one (`deskExamples.ts`).
   const hasProject = useShellStore((s) => catalogWorkspaces(s.rest).length > 0);
   const findPlace = useMemo(() => ({ bot: conversation === null ? { room: botId } : { thread: conversation } }), [botId, conversation]);
-  const to = t("desk.talk.to", { name: face.name });
+  const calls = useShellStore((s) => mentionBots(s.desk, { room: botId }, "").length > 0);
+  const to = t(calls ? "desk.talk.toOrCall" : "desk.talk.to", { name: face.name });
   return (
     <LinkOpenContext.Provider value={links}>
     <AnswerFolders.Provider value={talk.folders}>
@@ -126,7 +145,7 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
  * lines of the threads started from it and its new thread not sent yet. A line of a
  * message the window does not hold yet, the answer still being written, stands under that answer.
  */
-function useMessageLines({ botId, conversation, started, titles, items, head, newer, actions, line, held: heldCards }: { botId: string; conversation: number | null; started: StartedThreads; titles: ReadonlyMap<number, string>; items: readonly DeskItem[]; head: number | null; newer: boolean; actions: Actions; line: ConversationOpens["line"]; held: (item: DeskItem) => ReactNode }): { lines: MessageLines; dialog: ReactNode } {
+function useMessageLines({ botId, conversation, started, threads, titles, items, head, more, newer, actions, line, held: heldCards }: { botId: string; conversation: number | null; started: StartedThreads; threads: RoomThreads; titles: ReadonlyMap<number, string>; items: readonly DeskItem[]; head: number | null; more: boolean; newer: boolean; actions: Actions; line: ConversationOpens["line"]; held: (item: DeskItem) => ReactNode }): { lines: MessageLines; dialog: ReactNode } {
   const open = useUiStore((s) => s.deskRoom.thread);
   const start = useUiStore((s) => s.deskRoom.start);
   const cards = useShellStore((s) => s.deskJobs?.jobs ?? NO_JOBS);
@@ -141,32 +160,34 @@ function useMessageLines({ botId, conversation, started, titles, items, head, ne
   const { onCancel, onRetry, onMenu, failure } = presses;
   const lineActions = useMemo<ThreadLineActions>(() => ({ ...line, onOpen: (thread) => actions.openDeskThread(thread, botId), onCancel, onRetry, onMenu }), [line, actions, botId, onCancel, onRetry, onMenu]);
 
+  const bots = useTalkBots(useMemo(() => ({ device_bots: [...calledDeviceBots(started)] }), [started]));
   const lines = useMemo<MessageLines>(() => {
+    const linesOf = (rows: readonly DeskThreadRow[], draft: ThreadStart | null) => (
+      <ThreadLines
+        rows={rows} draft={draft} open={open} openDraft={draft !== null && start !== null && start.item === draft.item && start.conversation === conversation} arrived={arrived} jobs={jobs} failure={failure} actions={lineActions}
+        onDraft={(one) => actions.openDeskStart(one)} onClearDraft={(one) => clearStart(one, actions)}
+      />
+    );
+    const called = calledLines({ threads, items, head: more ? null : head, jobs, names: (_, bot) => bots.find((one) => one.id === bot)?.name ?? "", size: "desktop", line: (row) => linesOf([row], null) });
     const draw = (item: number) => {
-      const rows = started.get(item) ?? [];
+      const rows = threads.under.get(item) ?? [];
       const draft = conversation !== null && drafts.has(item) ? { conversation, item } : null;
       const message = items.find((one) => one.id === item);
       const held = message ? heldCards(message) : null;
-      if (rows.length === 0 && draft === null) return held;
-      return (
-        <>
-          {held}
-          <ThreadLines
-            rows={rows} draft={draft} open={open} openDraft={start !== null && start.item === item && start.conversation === conversation} arrived={arrived} jobs={jobs} failure={failure} actions={lineActions}
-            onDraft={(one) => actions.openDeskStart(one)} onClearDraft={(one) => clearStart(one, actions)}
-          />
-        </>
-      );
+      const answered = called.under(item);
+      if (rows.length === 0 && draft === null && answered === null) return held;
+      return <>{held}{answered}{rows.length > 0 || draft !== null ? linesOf(rows, draft) : null}</>;
     };
     const last = items.at(-1)?.id ?? head;
-    const coming = newer || last === null ? [] : [...started.keys()].filter((item) => item > last && !items.some((one) => one.id === item)).sort((a, b) => a - b);
+    const coming = newer || last === null ? [] : [...threads.under.keys()].filter((item) => item > last && !items.some((one) => one.id === item)).sort((a, b) => a - b);
     const over = (item: number) => {
       const message = items.find((one) => one.id === item);
+      if (calledThread(message) !== null) return called.over(item);
       const told = message?.kind === "reply" ? (message.automation_threads ?? []) : [];
       return told.length > 0 ? <ResultHead threads={told} titles={titles} onOpen={lineActions.onOpen} /> : null;
     };
-    return { over, under: draw, tail: coming.length > 0 ? coming.map((item) => <div key={item}>{draw(item)}</div>) : null };
-  }, [started, titles, drafts, conversation, open, start, arrived, jobs, failure, lineActions, actions, items, head, newer, heldCards]);
+    return { over, under: draw, after: called.after, tail: coming.length > 0 ? coming.map((item) => <div key={item}>{draw(item)}</div>) : null, bots: calledDeviceBots(started) };
+  }, [started, threads, bots, titles, drafts, conversation, open, start, arrived, jobs, failure, lineActions, actions, items, head, more, newer, heldCards]);
   return { lines, dialog: presses.dialog };
 }
 

@@ -18,11 +18,13 @@ import type { DeskBot, DeskDeviceBot, DeskSection, DeskThreadAsk, DeskThreadPage
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { AGENTS } from "./deskSceneData";
+import { CALLED_SCENES, calledMoment, isCalledScene } from "./calledBotData";
 import { BUILD, deviceMoment } from "./deviceBotData";
 
 export const BOT_TO_BOT_SCENES = [
   { state: "at-menu", label: "1 · @ in Hide's room: the 봇 group first, each bot's face, name and its role's first sentence, then the threads and projects" },
   { state: "at-menu-many", label: "1 · The same menu with 9 bots, 9 sessions, 18 threads and 12 projects: three of each, `n개 모두 보기` on each title, the bot called last first" },
+  ...CALLED_SCENES,
   { state: "after-send", label: "2 · My @마케팅 message with 마케팅's thread under it: its line and head wear 마케팅's face, `마케팅이 답해요`, its box says who gets my next words" },
   { state: "bot-calls-bot", label: "3 · Hide called 마케팅: `받으면 끝` and `주고받기 3 / 6`, each message `@로 깨움 · n` under its bot's face, the conclusion and where it went" },
   { state: "marketing-room", label: "4 · 마케팅's room: the thread it was called into is not listed; its answer links to Hide's thread" },
@@ -103,6 +105,11 @@ function drawn(state: SceneState, now: number): Drawn {
   const release = [me(1, at(20), "다음 주 1.6 나가는 거 바뀐 점 정리해 줘."), says(2, at(19), "세 가지예요. 받아쓰기가 두 배 빨라졌고, 봇이 다른 봇을 부를 수 있고, 파일 탭 탐색기를 접을 수 있어요.")];
   const together = [me(1, at(20), "1.6 출시 준비 같이 해 줘. 공지는 마케팅이랑 맞추고."), says(2, at(18), "변경 내역은 제가 정리할게요. 공지 문구는 마케팅에게, 출시 전 점검은 개발에게 물어볼게요.")];
   const asks: DeskThreadAsk[] = [];
+  if (isCalledScene(state)) {
+    const { items, rows, devices } = calledMoment(state, now, TALK[HIDE]!, (number, title, moved, extra) => row(number, HIDE, title, moved, null, extra));
+    if (state === "called-asking") asks.push({ id: "desk:144:9", thread: 144, bot: HIDE, asker: MK, title: "공지 한 줄", since_unix_ms: at(7), ask: { kind: "bot", line: "누구 보라고 쓸까요?" }, menu: { replies: 0, unread: false, running: 0 } });
+    return { bot: HIDE, talk: { [HIDE]: items }, rows, asks, sides: {}, room: enterBox(room, "centre"), boxes: {}, devices };
+  }
   switch (state) {
     case "at-menu":
       return { bot: HIDE, talk: { [HIDE]: release }, rows: [row(143, HIDE, "1.6 변경 내역 정리", at(19), 2, { summary: "바뀐 점 세 가지를 정리했어요", unread: true, mark: "done" })], asks, sides: {}, room: enterBox(room, "centre"), boxes: { [botBox(HIDE)]: written("@") } };

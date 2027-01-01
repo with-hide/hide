@@ -7,6 +7,7 @@ import type { Catalog, Catalogs } from "../schema";
 export const deskEnglish = {
   "desk.name": "Hide",
   "desk.talk.to": "Talk to {{name}}",
+  "desk.talk.toOrCall": "Talk to {{name}} · @ calls another bot",
   "desk.talk.toThread": "Reply in #{{number}} {{title}}",
   "desk.talk.toThreadTitle": "Reply in {{title}}",
   "desk.talk.toNew": "Send to a new thread",
@@ -659,6 +660,7 @@ export const deskEnglish = {
 const ko: Catalog<typeof deskEnglish> = {
   "desk.name": "Hide",
   "desk.talk.to": "{{name}}에게 말하기",
+  "desk.talk.toOrCall": "{{name}}에게 말하기 · @로 다른 봇 부르기",
   "desk.talk.toThread": "#{{number}} {{title}}에 답하기",
   "desk.talk.toThreadTitle": "{{title}}에 답하기",
   "desk.talk.toNew": "새 스레드로 보내기",
@@ -1311,6 +1313,7 @@ const ko: Catalog<typeof deskEnglish> = {
 const zh: Catalog<typeof deskEnglish> = {
   "desk.name": "Hide",
   "desk.talk.to": "对 {{name}} 说",
+  "desk.talk.toOrCall": "对 {{name}} 说 · 用 @ 叫其他机器人",
   "desk.talk.toThread": "回复 #{{number}} {{title}}",
   "desk.talk.toThreadTitle": "回复 {{title}}",
   "desk.talk.toNew": "发送到新线程",
@@ -1963,6 +1966,7 @@ const zh: Catalog<typeof deskEnglish> = {
 const ja: Catalog<typeof deskEnglish> = {
   "desk.name": "Hide",
   "desk.talk.to": "{{name}} に話す",
+  "desk.talk.toOrCall": "{{name}} に話す · @ で他のボットを呼ぶ",
   "desk.talk.toThread": "#{{number}} {{title}} に返信",
   "desk.talk.toThreadTitle": "{{title}} に返信",
   "desk.talk.toNew": "新しいスレッドに送る",

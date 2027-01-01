@@ -127,7 +127,7 @@ const BLOCKED = {
  * not installed), what it asks, read or not, its agent's turn or its wait for a seat, that its answer did not finish,
  * else Hide AI's line about its last reply. `ask` is its 내 차례 line, `resting` the same one once read.
  */
-export function lineWords(row: DeskThreadRow, at: { ask: LineAsk | null; resting: LineAsk | null; live: LiveTurnFacts | null; agent: string; /** The usage limit it stopped at, in words (`useLimitWords`). */ limit?: string; jobs: Readonly<Record<string, DeskJob>>; /** The bots' names and the language, for a thread more than its room's bot takes part in (PRD bot-to-bot-talk 3). */ talk?: { names: BotNames; language: string } }, t: TFunction<"translation">): LineWords {
+export function lineWords(row: DeskThreadRow, at: { ask: LineAsk | null; resting: LineAsk | null; live: LiveTurnFacts | null; agent: string; /** The usage limit it stopped at, in words (`useLimitWords`). */ limit?: string; jobs: Readonly<Record<string, DeskJob>>; /** Its last reply stands right over the line, as a called bot's answer in its room, so the line says nothing of it again. */ said?: boolean; /** The bots' names and the language, for a thread more than its room's bot takes part in (PRD bot-to-bot-talk 3). */ talk?: { names: BotNames; language: string } }, t: TFunction<"translation">): LineWords {
   const own = ownLineWords(row, at, t);
   if (!at.talk) return own;
   if (heldUp(row) === null) {
@@ -162,6 +162,7 @@ function ownLineWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1], t
   if (turn) return { tone: "quiet", text: null, turn, ...(row.state === "waiting" ? {} : YIELDS) };
   if (at.resting) return { tone: "quiet", text: deskAskLine(at.resting, t), turn: null, ...(at.resting.ask.kind === "mission" || at.resting.ask.kind === "session" ? { yields: "ask" as const } : {}) };
   if (row.state === "stopped" && !row.stop_settled) return { tone: "stop", text: at.limit ?? t("desk.notice.turn_failed"), turn: null };
+  if (at.said) return { tone: "quiet", text: null, turn: null, ...YIELDS };
   const text = previewText(row, at.jobs, t)?.text ?? null;
   return row.mark === "done" ? { tone: "read", text, turn: null } : { tone: "quiet", text, turn: null, ...YIELDS };
 }
