@@ -27,8 +27,9 @@ pub(crate) struct InRoom {
     /// Its replies that stand there, the newest last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<RoomAnswer>,
-    /// The last reply judged with the work at rest, whether it went there or
-    /// not: nothing of it is owed any more.
+    /// The last reply judged with the thread at rest, whether it went there or
+    /// not. What comes after it is owed only while the line still reports
+    /// (`ThreadLine::reporting`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settled: Option<u64>,
 }

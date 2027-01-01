@@ -419,12 +419,17 @@ impl Runtime {
         if !self.desk_said_in_thread(line, reply) && !self.desk_answer_in_room(thread, reply) {
             return false;
         }
-        let unanswered = self.desk.threads.line(thread).and_then(|line| {
-            let facts = self.desk_thread_facts_of(thread);
-            self.desk_unanswered(line, &facts)
-        });
+        // What its agent left running comes back as a turn of its own, whose
+        // reply is the finished result, as the work a question holds up is.
+        let facts = self.desk_thread_facts_of(thread);
+        let goes_on = self.desk_left_running(thread, &facts)
+            || self
+                .desk
+                .threads
+                .line(thread)
+                .is_some_and(|line| self.desk_unanswered(line, &facts).is_some());
         if let Some(line) = self.desk.threads.line_mut(thread) {
-            line.reporting = unanswered.is_some();
+            line.reporting = goes_on;
             if let Some(room) = &mut line.in_room {
                 room.settled = Some(reply);
             }

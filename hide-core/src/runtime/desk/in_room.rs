@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 
 use serde_json::json;
 
+use super::threads::Facts;
 use crate::desk::carry::SUMMARY_BYTES;
 use crate::desk::thread_store::{ThreadLine, first_line};
 use crate::desk::{MAX_CARRIED_BYTES, ThreadResult, cut_text};
@@ -101,6 +102,22 @@ impl Runtime {
         body.conversation
             .answered_by(reply)
             .is_some_and(|asked| !asked.iter().any(|item| room.asks.contains(item)))
+    }
+
+    /// Whether the agent of thread `thread` left work running after its turn,
+    /// here or on the device it works on. A server left up for good counts as
+    /// well: it holds nothing up, since the answer stands in the room already.
+    pub(super) fn desk_left_running(&self, thread: u64, facts: &Facts) -> bool {
+        facts.behind
+            || self
+                .desk
+                .seats
+                .of(thread)
+                .and_then(|seat| self.desk.seats.get(seat))
+                .is_some_and(|seat| {
+                    !seat.running.subagent_rows.is_empty()
+                        || !seat.running.background_rows.is_empty()
+                })
     }
 
     /// A turn of thread `thread` ended done: the answer it left to what was

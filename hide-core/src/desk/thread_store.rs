@@ -1547,7 +1547,13 @@ impl ThreadLine {
     /// runtime's `has_work` adds what its seat and sessions hold; at a start,
     /// before any seat, this is the whole rule.
     pub(crate) fn has_own_work(&self) -> bool {
-        (self.reporting && self.last_reply.is_some())
+        // One whose bot answers in the room owes nothing once its last reply
+        // was judged, though work it left running may still come back.
+        let owed = self
+            .in_room
+            .as_ref()
+            .is_none_or(|room| room.settled != self.last_reply);
+        (self.reporting && self.last_reply.is_some() && owed)
             || self.queued > 0
             || self.stopped.is_some()
             || self.line_since_ms.is_some()

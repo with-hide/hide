@@ -211,6 +211,57 @@ fn the_first_answer_and_the_finished_result_come_and_the_thread_s_own_talk_stays
     nobody_goes(&received);
 }
 
+/// The seat's record says `count` commands its agent left running run now.
+fn runs_behind(runtime: &mut Runtime, seat: usize, count: u32) {
+    let grant = runtime.desk.seats.get(seat).unwrap().grant.unwrap();
+    runtime.desk_report(Report::Seat(
+        seat,
+        SeatReport::Running {
+            grant,
+            work: crate::model::DeskRunningWork {
+                background: count,
+                background_rows: (0..count)
+                    .map(|n| crate::model::SubagentRowSnapshot {
+                        id: format!("bg:{n}"),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+            idle: false,
+        },
+    ));
+}
+
+/// D4, found with a real agent: a command left running outlives its turn, so
+/// the thread is judged at rest long before the command ends, and ends with no
+/// turn for a moment. Its agent's own turn then tells the finished result,
+/// which comes to the room, and the work after that does not.
+#[test]
+fn the_result_of_a_command_left_running_comes_after_the_first_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let (_, turn, seat) = called(&mut runtime, &received, "@개발 시험 돌려 줘");
+    said(&mut runtime, seat, turn.tag, "시작했어요.");
+    runs_behind(&mut runtime, seat, 1);
+    assert!(runtime.tick_desk_results(u64::MAX));
+    assert!(!runtime.tick_desk_results(u64::MAX), "judged once");
+    assert_eq!(answers(&runtime).len(), 1);
+    runs_behind(&mut runtime, seat, 0);
+    runtime.tick_desk_results(u64::MAX);
+    wakes(&mut runtime, seat, 900);
+    said(&mut runtime, seat, 900, "모두 통과했어요.");
+    assert!(runtime.tick_desk_results(u64::MAX));
+    let said_there = answers(&runtime);
+    assert_eq!(said_there.len(), 2);
+    assert_eq!(said_there[1].2, "모두 통과했어요.");
+    wakes(&mut runtime, seat, 901);
+    said(&mut runtime, seat, 901, "하나 더 봤어요.");
+    runtime.tick_desk_results(u64::MAX);
+    assert_eq!(answers(&runtime).len(), 2, "the ask is over");
+    nobody_goes(&received);
+}
+
 /// D10: the answer is the thread's one reply to read, and no reply of the
 /// room's own; the open room reads it in the thread too, once, so a thread
 /// marked unread after that stays unread beside the room.

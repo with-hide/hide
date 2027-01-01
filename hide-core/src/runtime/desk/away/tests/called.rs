@@ -35,6 +35,11 @@ fn a_bot_of_another_device_answers_in_the_room_and_again_when_its_work_is_done()
         answers(&pair),
         [(Some(build()), "원인을 찾아 고칠게요.".into())]
     );
+    // The MacBook judges the thread at rest while the work goes on there.
+    pair.mac.with(|runtime| {
+        runtime.compose_desk();
+        runtime.tick_desk_results(u64::MAX)
+    });
     pair.mini.wakes(seat, 900);
     pair.mini.runs_behind(seat, 0);
     pair.mini
