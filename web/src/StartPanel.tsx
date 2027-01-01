@@ -1,5 +1,5 @@
 import { CheckIcon, ChevronDownIcon, FolderIcon, GitBranchIcon, PlusIcon, XIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Actions } from "./actions";
 import { launchToSend, rememberedSelection, selectKind, type AgentSelection } from "./agentPicker";
@@ -292,6 +292,7 @@ function BranchPicker({ project, target, currentKey, disabled, onPick }: { proje
 function StartPanel({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const text = useStartPanel((s) => s.text);
+  const setText = useStartPanel((s) => s.setText);
   const chosen = useStartPanel((s) => s.target);
   const request = useStartPanel((s) => s.request);
   const failure = useStartPanel((s) => s.failure);
@@ -360,21 +361,12 @@ function StartPanel({ actions }: { actions: Actions }) {
   const previous = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const working = request !== null;
   const [caret, setCaret] = useState(0);
-  const picked = useStartPanel((s) => s.paths);
-  const highlights = useMemo(() => picked.filter((path) => path.target === target?.key), [picked, target?.key]);
-  const backdrop = useRef<HTMLDivElement>(null);
-  const alignPaths = () => {
-    if (backdrop.current && field.current) backdrop.current.scrollTop = field.current.scrollTop;
-  };
-  useLayoutEffect(alignPaths, [text, highlights]);
-  const write = useComposerWrite(field, text, caret, (value, next, start) => {
-    useStartPanel.getState().setText(value, next, start !== undefined && target ? { start, target: target.key } : undefined);
-  }, setCaret);
+  const write = useComposerWrite(field, text, caret, setText, setCaret);
   // A new worktree does not exist yet. Its primary checkout can differ from the chosen base.
   const place = target && !target.disabled && (!chosen || chosen === target.key) && !working
     ? { device: target.deviceId, root: target.kind === "checkout" ? target.checkoutPath : target.repositoryRoot }
     : null;
-  const at = place && !highlights.some((path) => path.start < caret && caret <= path.end) ? startMentionAt(text, caret) : null;
+  const at = place ? startMentionAt(text, caret) : null;
   const index = useMentionAnswer(place, at?.search ?? null, true);
   const files = useMemo(() => index?.files.filter(isStartPath) ?? [], [index]);
   const paths = useComposerMenus({
@@ -389,7 +381,7 @@ function StartPanel({ actions }: { actions: Actions }) {
     },
     onCommand: () => {},
     onMention: () => {},
-    onFile: (word, file) => write(pickWords(text, word, fileWords(file)), word.start),
+    onFile: (word, file) => write(pickWords(text, word, fileWords(file))),
   });
   useRequestMentionIndex(actions.requestFileIndex, place, paths.menuOpen && at ? at.search : null, index, true);
 
@@ -495,56 +487,38 @@ function StartPanel({ actions }: { actions: Actions }) {
         </div>
         {target?.kind === "worktree" && worktreeBranch && branchProblem(worktreeBranch) ? <p role="alert" className="px-md pt-xs text-caption text-destructive">{t(branchProblem(worktreeBranch)!)}</p> : null}
         {target?.kind === "worktree" && initialBase?.missing ? <p className="px-md pt-xs text-caption text-warning">{t("projectSettings.branchMissing", { branch: initialBase.missing, fallback: initialBase.branch })}</p> : null}
-        <div className="relative isolate">
-          {highlights.length ? (
-            <div
-              ref={backdrop}
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 -z-10 overflow-y-auto px-md pt-xs pb-sm text-body whitespace-pre-wrap wrap-break-word text-transparent select-none [scrollbar-color:transparent_transparent]"
-            >
-              {highlights.map(({ start, end }, i) => (
-                <span key={start}>
-                  {text.slice(highlights[i - 1]?.end ?? 0, start)}
-                  <span className="rounded-xs bg-mention-session/25 box-decoration-clone" data-start-path="true">{text.slice(start, end)}</span>
-                </span>
-              ))}
-              {text.slice(highlights.at(-1)!.end)}<br />
-            </div>
-          ) : null}
-          <Textarea
-            ref={field}
-            bare
-            rows={1}
-            value={text}
-            autoComplete="off"
-            spellCheck={false}
-            aria-label={t("shell.firstInstruction")}
-            placeholder={t("shell.instructionPrompt")}
-            data-start-text="true"
-            className="field-sizing-content max-h-(--size-start-text-max) min-h-(--size-control-lg) overflow-y-auto px-md pt-xs pb-sm"
-            aria-autocomplete={paths.menuIds ? "list" : undefined}
-            aria-controls={paths.menuIds?.list}
-            aria-activedescendant={paths.menuIds?.option ?? undefined}
-            onScroll={alignPaths}
-            onBlur={(event) => {
-              // Leaving the field for a target picker ends this search, including an Escape dismissal.
-              if (surface.current?.contains(event.relatedTarget)) setCaret(0);
-            }}
-            onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-            onChange={(event) => {
-              setCaret(event.currentTarget.selectionStart);
-              useStartPanel.getState().setText(event.target.value, event.target.selectionStart);
-            }}
-            onKeyDown={(event) => {
-              if (composingKey(event)) return;
-              paths.onKeyDown(event);
-              if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey) return;
-              event.preventDefault();
-              // A pending or empty search still owns Enter. Holding a pick must not start an agent.
-              if (!paths.menuOpen && !event.repeat) start();
-            }}
-          />
-        </div>
+        <Textarea
+          ref={field}
+          bare
+          rows={1}
+          value={text}
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={t("shell.firstInstruction")}
+          placeholder={t("shell.instructionPrompt")}
+          data-start-text="true"
+          className="field-sizing-content max-h-(--size-start-text-max) min-h-(--size-control-lg) overflow-y-auto px-md pt-xs pb-sm"
+          aria-autocomplete={paths.menuIds ? "list" : undefined}
+          aria-controls={paths.menuIds?.list}
+          aria-activedescendant={paths.menuIds?.option ?? undefined}
+          onBlur={(event) => {
+            // Leaving the field for a target picker ends this search, including an Escape dismissal.
+            if (surface.current?.contains(event.relatedTarget)) setCaret(0);
+          }}
+          onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+          onChange={(event) => {
+            setCaret(event.currentTarget.selectionStart);
+            setText(event.currentTarget.value);
+          }}
+          onKeyDown={(event) => {
+            if (composingKey(event)) return;
+            paths.onKeyDown(event);
+            if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey) return;
+            event.preventDefault();
+            // A pending or empty search still owns Enter. Holding a pick must not start an agent.
+            if (!paths.menuOpen && !event.repeat) start();
+          }}
+        />
         <Popover open={paths.menuOpen} onOpenChange={paths.onMenuOpenChange}>
           <PopoverAnchor virtualRef={surface} />
           {paths.menu ? (

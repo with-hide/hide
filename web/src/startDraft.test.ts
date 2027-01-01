@@ -2,33 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { agentFailure, endedSentence, startFailure, startRefusal, useStartPanel } from "./startDraft";
 
 describe("the start panel's draft", () => {
-  beforeEach(() => useStartPanel.setState({ isOpen: false, text: "", paths: [], sentPaths: [], target: null, overSettings: false, request: null, failure: null, sent: "", spent: null }));
-
-  it("keeps only intact picked paths highlighted through edits, a failed start and a returned handoff", () => {
-    const draft = useStartPanel.getState();
-    const marks = () => {
-      const { paths, text } = useStartPanel.getState();
-      return paths.map(({ start, end }) => text.slice(start, end));
-    };
-    draft.setText("me@host @src/ ");
-    expect(marks()).toEqual([]);
-    draft.setText("me@host @src/ @src/ ", 20, { start: 14, target: "repo" });
-    draft.setText("@a me@host @src/ @src/ ", 3, { start: 0, target: "repo" });
-    expect(marks()).toEqual(["@a", "@src/"]);
-    draft.setText("@b me@host @src/ @src/ ", 2);
-    expect(marks()).toEqual(["@src/"]);
-    draft.begin("start-1");
-    draft.finish(1);
-    expect(marks()).toEqual([]);
-    draft.restore({ message: "failed" });
-    expect(marks()).toEqual(["@src/"]);
-    draft.handOff("next", "target", "other");
-    expect(marks()).toEqual([]);
-    draft.takeBack({ message: "offline" });
-    expect(marks()).toEqual(["@src/"]);
-    draft.setText("@b me@host @src/ ", 17);
-    expect(marks()).toEqual([]);
-  });
+  beforeEach(() => useStartPanel.setState({ isOpen: false, text: "", target: null, overSettings: false, request: null, failure: null, sent: "", spent: null }));
 
   it("is spent by a start and comes back with the reason when the agent then fails to start", () => {
     const panel = useStartPanel.getState();

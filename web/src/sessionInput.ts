@@ -145,7 +145,7 @@ export function useRequestMentionIndex(requestFileIndex: (root: string, query: s
 }
 
 /** Restore the caret after React writes the new text. Refocusing scrolls a long draft to the pick. */
-export function useComposerWrite(box: RefObject<HTMLTextAreaElement | null>, text: string, caret: number, setText: (value: string, caret: number, picked?: number) => void, setCaret: (caret: number) => void) {
+export function useComposerWrite(box: RefObject<HTMLTextAreaElement | null>, text: string, caret: number, setText: (value: string) => void, setCaret: (caret: number) => void) {
   const placed = useRef<number | null>(null);
   useLayoutEffect(() => {
     const at = placed.current;
@@ -155,9 +155,9 @@ export function useComposerWrite(box: RefObject<HTMLTextAreaElement | null>, tex
     box.current?.setSelectionRange(at, at);
     box.current?.focus();
   }, [box, text, caret]);
-  return (next: { text: string; caret: number }, picked?: number) => {
+  return (next: { text: string; caret: number }) => {
     placed.current = next.caret;
-    setText(next.text, next.caret, picked);
+    setText(next.text);
     setCaret(next.caret);
   };
 }

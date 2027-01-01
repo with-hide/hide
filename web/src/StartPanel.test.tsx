@@ -156,7 +156,7 @@ it("stops requesting matches for a dismissed word even while typing continues", 
   });
 });
 
-it("keeps a pick as text but highlights it only on its own target", async () => {
+it("keeps a picked path as plain text when the target changes", async () => {
   await withPanel(async ({ render, q }) => {
     await render(targetSnapshot(true), "w-hide");
     const field = q("[data-start-text]") as HTMLTextAreaElement;
@@ -168,10 +168,11 @@ it("keeps a pick as text but highlights it only on its own target", async () => 
       useShellStore.getState().applyFrame({ type: "file_index_result", payload: { browse: true, device_id: "core", root_path: "/hide", query: "", files: [{ relative_path: "src/", path: "/hide/src" }] } });
     });
     await act(async () => q('[data-desk-mention-file="src/"]')!.click());
-    expect(q("[data-start-path]")?.textContent).toBe("@src/");
+    expect(field.value).toBe("@src/ ");
+    expect(q("[data-desk-mention-menu]")).toBeNull();
     await act(async () => draft.setTarget(checkoutKey("mini", "/srv/app")));
     expect(field.value).toBe("@src/ ");
-    expect(q("[data-start-path]")).toBeNull();
+    expect(q("[data-desk-mention-menu]")).toBeNull();
   });
 });
 

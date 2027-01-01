@@ -180,7 +180,6 @@ test("the first instruction picks checkout paths, keeps its draft and starts onl
     const field = page.locator("[data-start-text]");
     const menu = page.locator("[data-desk-mention-menu]");
     const row = (name: string) => page.locator(`[data-desk-mention-file="${name}"]`);
-    const marks = page.locator("[data-start-path]");
     await composeKorean(page, [["ㅎ", "하", "한"]]);
     for (const event of [{ isComposing: true }, { keyCode: 229 }]) await field.dispatchEvent("keydown", { key: "Enter", ...event });
     await expect(field).toHaveValue("한");
@@ -211,7 +210,11 @@ test("the first instruction picks checkout paths, keeps its draft and starts onl
     await page.keyboard.insertText("@src");
     await row("src/").click();
     await expect(field).toBeFocused();
-    await expect(marks).toHaveText(['@"src/login form.ts"', "@src/"]);
+    // Returning to a picked folder works just like returning to a typed path.
+    await field.press("ArrowLeft");
+    await expect(row("src/other.ts")).toBeVisible();
+    await field.press("ArrowRight");
+    await expect(menu).toHaveCount(0);
     await page.keyboard.insertText("@no-match");
     await field.press("Enter");
     await expect(menu).toContainText("Nothing matches");
@@ -225,7 +228,6 @@ test("the first instruction picks checkout paths, keeps its draft and starts onl
     await expect(field).toHaveCount(0);
     await openFromPalette(page);
     await expect(field).toHaveValue(prompt);
-    await expect(marks).toHaveText(['@"src/login form.ts"', "@src/"]);
     for (const raw of ["@../", "@~/", "@/tmp", "/help", "me@host"]) {
       await field.fill(raw);
       await expect(menu).toHaveCount(0);
