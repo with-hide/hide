@@ -764,7 +764,7 @@ impl Engine {
             match self.store.checkpoint(&device, agent, path) {
                 Ok(saved) => {
                     if saved.as_ref().is_some_and(|(stamp, checkpoint)| {
-                        stamp == &candidate && checkpoint.is_finished()
+                        stamp == &candidate && checkpoint.is_finished(agent)
                     }) {
                         work.progress.files_done += 1;
                         if work.queue.is_empty() {

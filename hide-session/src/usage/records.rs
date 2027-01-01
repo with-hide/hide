@@ -34,6 +34,7 @@ struct Record {
     // agy's transcript steps.
     step_index: Option<u64>,
     created_at: Option<String>,
+    model: Option<String>,
     input_tokens: Option<u64>,
     cache_read_tokens: Option<u64>,
     output_tokens: Option<u64>,
@@ -355,7 +356,8 @@ pub(super) fn parse(
         }
         Agent::Antigravity => {
             // Each model call is one planner step that carries its tokens;
-            // the input count leaves out what was read from the cache.
+            // the input count leaves out what was read from the cache. agy
+            // 1.5.19 and later name the model that made it.
             if record.kind != "PLANNER_RESPONSE" {
                 return Ok(None);
             }
@@ -375,7 +377,8 @@ pub(super) fn parse(
                     .and_then(crate::parse_rfc3339)
                     .and_then(|s| s.checked_mul(1000))
                     .ok_or("timestamp_invalid")?,
-                model: super::UNNAMED_MODEL.to_owned(),
+                model: bounded(record.model, 128)?
+                    .unwrap_or_else(|| super::UNNAMED_MODEL.to_owned()),
                 tokens: tokens(&usage, false)?,
                 recorded_cost_micro_usd: None,
                 session,
