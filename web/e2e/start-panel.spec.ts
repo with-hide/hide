@@ -150,7 +150,7 @@ test("⌘K Start an agent… starts an agent in the checkout in front with the c
 
 // Only the browser sees the window's Escape owner, the native textarea and the portalled menu together.
 // @platform: the index must skip directory junctions on Windows and symbolic links on Unix.
-test("the first instruction picks checkout paths, keeps its draft and starts only after the menu closes", { tag: "@platform" }, async ({ page }) => {
+test("the first instruction keeps picked paths in the draft and starts on an unmatched @ word", { tag: "@platform" }, async ({ page }) => {
   const fixture = await startFixture({ agents: false });
   let daemon: Daemon | null = null;
   try {
@@ -216,13 +216,10 @@ test("the first instruction picks checkout paths, keeps its draft and starts onl
     await field.press("ArrowRight");
     await expect(menu).toHaveCount(0);
     await page.keyboard.insertText("@no-match");
-    await field.press("Enter");
     await expect(menu).toContainText("Nothing matches");
-    await field.press("Enter");
     await field.press("Escape");
     await expect(menu).toHaveCount(0);
     const prompt = '한\n@"src/login form.ts" @src/ @no-match';
-    await expect(field).toHaveValue(prompt);
     expect(last.has("agent_start_in_checkout")).toBe(false);
     await field.press("Escape");
     await expect(field).toHaveCount(0);
@@ -261,9 +258,12 @@ test("the first instruction picks checkout paths, keeps its draft and starts onl
     await field.press("Enter");
     await expect(field).toHaveValue('검토 @"src/login form.ts" 부탁');
     await page.locator("[data-start-cancel-new-branch]").click();
+    await field.press("End");
+    await page.keyboard.insertText(" @types/node");
+    await expect(menu).toContainText("Nothing matches");
     await field.press("Enter");
     await expect(field).toHaveCount(0);
-    expect(last.get("agent_start_in_checkout")).toMatchObject({ prompt: '검토 @"src/login form.ts" 부탁' });
+    expect(last.get("agent_start_in_checkout")).toMatchObject({ prompt: '검토 @"src/login form.ts" 부탁 @types/node' });
   } finally {
     daemon?.stop();
     fixture.stop();

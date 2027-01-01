@@ -368,6 +368,7 @@ function StartPanel({ actions }: { actions: Actions }) {
     : null;
   const at = place ? startMentionAt(text, caret) : null;
   const index = useMentionAnswer(place, at?.search ?? null, true);
+  const searchPending = !index || (index.indexing && !index.unavailable);
   const files = useMemo(() => index?.files.filter(isStartPath) ?? [], [index]);
   const paths = useComposerMenus({
     text, caret, projects: false, commands: null, mentions: null,
@@ -376,7 +377,7 @@ function StartPanel({ actions }: { actions: Actions }) {
       at,
       heading: index?.truncated ? t("startPanel.partialPaths") : t("startPanel.paths"),
       empty: index?.unavailable ? t("documents.filesUnavailable", { reason: readFailureText(index.unavailable, t) })
-        : !index || index.indexing ? t("common.loading") : index.truncated ? t("startPanel.partialPaths") : t("startPanel.noMatch"),
+        : searchPending ? t("common.loading") : index.truncated ? t("startPanel.partialPaths") : t("startPanel.noMatch"),
       enter: (folder) => { if (at) write(enterFolder(text, at, folder)); },
     },
     onCommand: () => {},
@@ -515,8 +516,8 @@ function StartPanel({ actions }: { actions: Actions }) {
             paths.onKeyDown(event);
             if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey) return;
             event.preventDefault();
-            // A pending or empty search still owns Enter. Holding a pick must not start an agent.
-            if (!paths.menuOpen && !event.repeat) start();
+            // An empty menu can still be waiting for its first reply. A failed search is finished.
+            if (!event.repeat && (!paths.menuOpen || (paths.menuEmpty && !searchPending))) start();
           }}
         />
         <Popover open={paths.menuOpen} onOpenChange={paths.onMenuOpenChange}>

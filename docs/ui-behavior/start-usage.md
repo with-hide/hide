@@ -11,7 +11,7 @@ The start panel starts an agent supported by the shared adapter with a first ins
 It remains independent of the inline group/draft start: a successful start makes its own tab in the target checkout's selected group rather than consuming the draft whose form happens to be open.
 ⌘N opens it in the desktop app, where it is also File › Start agent; in a browser tab ⌘N stays the browser's and `에이전트 시작…` in ⌘K, found by typing, opens it, on every screen; the `새 에이전트` half of the sidebar's top line opens it in both.
 It floats at the ⌘P palette's place and width with no backdrop, and the keyboard lands in its text box, `에이전트에게 무엇을 요청할까요?`, which grows with what is written to about six lines and then scrolls.
-Enter starts with the path menu closed. Shift+Enter adds a line and keys during input method composition stay with the input method.
+Enter starts the agent when the path menu is closed. Shift+Enter adds a line and keys during input method composition stay with the input method.
 
 At a word boundary in the first instruction, `@` offers files and folders at the root of the selected checkout on its own device.
 Type a name to search throughout that checkout, or a path such as `@src/` or `@src/lo` to list or filter that folder's immediate children.
@@ -19,7 +19,7 @@ The menu shares the [session box](session-thread/waiting-line.md)'s file index. 
 The menu stays open while typing a dotfile name such as `@.gitignore`, but never enters `@./`, `@../` or `@.git/`. It offers no skills, sessions, commands or paths outside the checkout. Changing targets keeps the draft and shows results only for the new device and checkout. An unavailable target has no fallback.
 Until a new worktree exists the menu searches the project's primary checkout, which can differ from the base branch.
 
-↑ and ↓ move the highlight, Tab enters a folder and Enter or a click picks the row. While the menu is open Enter never starts an agent, even while waiting or with no match. Escape closes just the menu and stops searching the current word. Tab leaves a folder with spaces in matching quotes, so typing a space can end the search.
+↑ and ↓ move the highlight, Tab enters a folder and Enter or a click picks the row. With no row to pick, Enter keeps the panel open while the search is pending. Once the search finishes with no matches or fails, Enter starts the agent with the text as written, including a word like `@types/node`. Holding Enter after a pick never starts the agent. Escape closes just the menu and stops searching the current word. Tab leaves a folder with spaces in matching quotes, so typing a space can end the search.
 A pick replaces the search at the caret with a relative path and a space, as in `@src/` or `@"src/login form.ts"`. A picked path is plain text, so moving the caret back to the end of `@src/` opens the folder menu again. Hide sends only the text, with no file contents attached.
 
 Opened while Settings is up, it takes Settings' place: Settings closes and the target is the front device's most recently used project.

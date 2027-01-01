@@ -133,6 +133,43 @@ it("searches only the selected device and checkout and stops when the device goe
   });
 });
 
+it.each([
+  { outcome: "nothing matches", unavailable: null },
+  { outcome: "the checkout cannot be read", unavailable: "path.outside_checkout" },
+])("holds Enter while searching, then starts with the literal text when $outcome", async ({ unavailable }) => {
+  await withPanel(async ({ render, events, q }) => {
+    await render(targetSnapshot(true), "w-hide");
+    const field = q("[data-start-text]") as HTMLTextAreaElement;
+    const prompt = "설치 @types/node";
+    const starts = () => events.filter((event) => event.kind === "agent_start_in_checkout").map((event) => event.payload);
+    const enter = (repeat = false) => act(async () => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat, bubbles: true, cancelable: true }));
+    });
+    const reply = (indexing: boolean) => act(async () => {
+      useShellStore.getState().applyFrame({
+        type: "file_index_result",
+        payload: { browse: true, device_id: "core", root_path: "/hide", query: "types/node", files: [], indexing, unavailable: indexing ? null : unavailable },
+      });
+    });
+    await act(async () => {
+      useStartPanel.getState().setTarget(checkoutKey("core", "/hide"));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, prompt);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(q("[data-desk-mention-menu]")).not.toBeNull();
+    await enter();
+    expect(starts()).toHaveLength(0);
+    await reply(true);
+    await enter();
+    expect(starts()).toHaveLength(0);
+    await reply(false);
+    await enter(true);
+    expect(starts()).toHaveLength(0);
+    await enter();
+    expect(starts()).toMatchObject([{ prompt }]);
+  });
+});
+
 it("stops requesting matches for a dismissed word even while typing continues", async () => {
   await withPanel(async ({ render, events, q }) => {
     await render(targetSnapshot(true), "w-hide");
