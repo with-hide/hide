@@ -93,7 +93,8 @@ test("a to-do added with hide todo is handed over on the board, and its agent en
     await expect(page.locator('[data-board-place="hand-over"]')).toBeVisible();
     await page.locator("[data-board-words]").fill("The bright ones");
     await page.locator("[data-board-words]").press("Enter");
-    const card = page.locator('[data-board-cards="working"] [data-board-task]');
+    // The stand-in rests once it is started, so its to-do is the operator's turn.
+    const card = page.locator('[data-board-cards="turn"] [data-board-task]');
     await expect(card).toHaveText([/Change the photo/], { timeout: 30_000 }); // wait-ok: a folder is made and an agent started in it
     const run = asAgent((await card.getAttribute("data-board-task"))!);
     // The agent asks with no id: its to-do is the one it was handed.
