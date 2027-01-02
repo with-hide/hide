@@ -794,7 +794,11 @@ mod tests {
                 .update(Some("macbook"), "/p", 2, &rewritten("renamed", ""), 5)
                 .unwrap()
         );
-        assert!(store.update(None, "/p", 2, &rewritten("renamed", ""), 5).is_err());
+        assert!(
+            store
+                .update(None, "/p", 2, &rewritten("renamed", ""), 5)
+                .is_err()
+        );
         assert_eq!(store.projects.len(), 1);
         assert_eq!(store.devices["macbook"].len(), 1);
 

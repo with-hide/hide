@@ -1062,12 +1062,13 @@ impl Runtime {
         if payload.workspace_id == todos::NO_PROJECT_ID {
             let own = crate::tasks::parse_local_key(&payload.task_key)
                 .is_some_and(|(path, _)| path == crate::local_issues::NO_PROJECT);
-            return own && self.read_local_issue_detail(
-                None,
-                payload.workspace_id,
-                self.node.as_str().to_owned(),
-                payload.task_key,
-            );
+            return own
+                && self.read_local_issue_detail(
+                    None,
+                    payload.workspace_id,
+                    self.node.as_str().to_owned(),
+                    payload.task_key,
+                );
         }
         let Some((node, workspace)) = self.issue_project(&payload.workspace_id) else {
             return false;
