@@ -372,6 +372,24 @@
       ]
     },
     {
+      "name": "task-board",
+      "title": "The task board",
+      "code": [
+        "web/src/TaskBoard.tsx",
+        "web/src/boardModel.ts",
+        "web/src/BoardPlace.tsx",
+        "web/src/todos.ts",
+        "web/src/todoEdits.ts",
+        "web/src/components/board-card.tsx",
+        "web/src/TaskLens.tsx",
+        "hide-core/src/local_issues.rs",
+        "hide-core/src/tasks.rs",
+        "hide-core/src/runtime/todos.rs",
+        "hide-core/src/runtime/issues.rs"
+      ],
+      "sections": []
+    },
+    {
       "name": "files",
       "title": "Explorer, editor preview and file documents",
       "code": [
@@ -579,6 +597,17 @@
         "Mission",
         "Hide AI"
       ]
+    },
+    {
+      "name": "settings-labs",
+      "title": "Settings: Labs",
+      "code": [
+        "web/src/settings/LabsTab.tsx",
+        "web/src/settings.ts",
+        "web/src/askHotkey.ts",
+        "desktop/src/main/ask/hotkey.ts"
+      ],
+      "sections": []
     },
     {
       "name": "settings-language-devices-agents",
