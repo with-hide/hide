@@ -300,6 +300,37 @@ const HERMES_UPDATES: &[UpdateRoute] = &[
 
 /// The supported order is also the stable Settings order, the three most used
 /// first (operator, 2026-12-30).
+/// The composer of a program of Pi's family that draws a box for it and not
+/// Pi's two rules, read where those rules are not on the screen (Gajae-Code
+/// 0.24.1, `tests/fixtures/composer/gjc-*.ansi`).
+const PI_FAMILY_BOX: Composer = Composer {
+    region: Region::Box {
+        open: '╭',
+        close: '╰',
+        side: '│',
+    },
+    marker: &[">"],
+    under: None,
+    // Its hint, `Type your message...` and the keys after it, whole in one
+    // colour of its theme; typed text is in the terminal's own. A pane too
+    // narrow for those words shows them cut with `…`, which is not read as
+    // the hint: there the composer reads as held.
+    empty: &[Placeholder {
+        text: "Type your message...",
+        style: Style::OneColour,
+        cut: false,
+        suggests: false,
+    }],
+    // (`tests/fixtures/composer/gjc-3-pasted.ansi`)
+    pasted: Some(PasteMark {
+        words: "[paste #{n} +{count} lines]",
+        count: LineCount::Parts,
+    }),
+    unmarked_suggestion: false,
+    pickers_measured: true,
+    other: None,
+};
+
 pub const ADAPTERS: &[AgentAdapter] = &[
     AgentAdapter {
         key: AgentId::ClaudeCode,
@@ -372,6 +403,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             }),
             unmarked_suggestion: false,
             pickers_measured: true,
+            other: None,
         }),
         // Claude Code's messaging socket is not a rung: Claude Code holds a
         // message for a session that bypasses permission prompts unless its
@@ -474,6 +506,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             pasted: None,
             unmarked_suggestion: false,
             pickers_measured: true,
+            other: None,
         }),
         input: &[
             InputRung::AgentApi(AgentApi::LaunchPrompt),
@@ -593,6 +626,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             }),
             unmarked_suggestion: false,
             pickers_measured: false,
+            other: None,
         }),
         // Typed, never launched: agy 1.5.19 runs an `-i` prompt behind its
         // folder trust question instead of holding it, so the conversation
@@ -713,6 +747,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             }),
             unmarked_suggestion: false,
             pickers_measured: false,
+            other: None,
         }),
         // Grok 1.0.70 holds `-- <prompt>` through its folder trust question,
         // and 1.0.52 shows none (measured 2026-11-02).
@@ -825,6 +860,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             }),
             unmarked_suggestion: false,
             pickers_measured: true,
+            other: Some(&PI_FAMILY_BOX),
         }),
         // Pi 1.0.4 holds `-- <prompt>` through its folder trust question,
         // but reads one that starts with `@` as a file and exits when there
@@ -942,6 +978,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             // it holds cannot be told.
             unmarked_suggestion: true,
             pickers_measured: true,
+            other: None,
         }),
         // omp 18.7.0 holds `-- <prompt>` through its first-run setup and its
         // update notice (measured 2026-11-02).
@@ -1065,6 +1102,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             pasted: None,
             unmarked_suggestion: false,
             pickers_measured: true,
+            other: None,
         }),
         // Hermes 0.23.4 and 1.1.1 hold `--query=<prompt>` through the
         // questions they ask before the chat and send it once those are
@@ -1183,6 +1221,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             // Its pickers do leave the empty prompt on show; the plugin says
             // that the agent waits meanwhile, and no composer is read then.
             pickers_measured: true,
+            other: None,
         }),
         // OpenCode 2.1.0 and 2.6.7 hold `--prompt=<prompt>` until their models
         // are there and send it as typed (measured 2026-12-28); one typed
