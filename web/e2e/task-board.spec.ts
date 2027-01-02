@@ -4,7 +4,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { startFixture } from "./engine-fixture";
+import { installAgentRunner } from "./agent-pane";
+import { startCaller, startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot } from "./wire";
 
@@ -63,6 +64,49 @@ test("a to-do written on the board is edited, ended and brought back, outlives a
     await turnBoard(page, false);
     await expect(page.locator("[data-task-board]")).toHaveCount(0);
     await expect(widen).toHaveCount(0);
+  } finally {
+    daemon?.stop();
+    fixture.stop();
+  }
+});
+
+// The command line, the page, the core and the agent's own pane each hold a part of one run: only together do they show that
+// the to-do an agent ends is the one the operator handed over, and that the board follows a command as it follows a press.
+test("a to-do added with hide todo is handed over on the board, and its agent ends it by the criterion it was given", async ({ page }) => {
+  const fixture = await startCaller();
+  let daemon: Daemon | null = null;
+  try {
+    daemon = await startHided(fixture, "task-board-run");
+    await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+    await enterWorkspace(page, "fixture");
+    await turnBoard(page, true);
+    await page.locator("[data-task-board-toggle]").click();
+
+    const todo = async (run: (args: string[]) => Promise<{ status: number; out: string }>, ...args: string[]) => JSON.parse((await run(["todo", ...args])).out) as { ok: boolean; value?: { todo: { id: string; column: string } }; error?: { code: string } };
+    const other = fixture.runAs(fixture.pane);
+    const added = await todo(other, "add", "Change the photo", "--work", "Pick three", "--criterion", "All three fit");
+    expect(added).toMatchObject({ ok: true, value: { todo: { id: "fixture:L-1", column: "todo" } } });
+    await expect(cards(page, "todo")).toHaveText([/Change the photo/]);
+
+    const asAgent = installAgentRunner(fixture, daemon.stateDir);
+    await cards(page, "todo").dragTo(page.locator('[data-board-column-box="working"]'));
+    await expect(page.locator('[data-board-place="hand-over"]')).toBeVisible();
+    await page.locator("[data-board-words]").fill("The bright ones");
+    await page.locator("[data-board-words]").press("Enter");
+    const card = page.locator('[data-board-cards="working"] [data-board-task]');
+    await expect(card).toHaveText([/Change the photo/], { timeout: 30_000 }); // wait-ok: a folder is made and an agent started in it
+    const run = asAgent((await card.getAttribute("data-board-task"))!);
+    // The agent asks with no id: its to-do is the one it was handed.
+    expect(await todo(run, "show")).toMatchObject({ ok: true, value: { todo: { id: "fixture:L-1", criterion: { kind: "said", text: "All three fit" } } } });
+    expect(await todo(other, "edit", "fixture:L-1", "--work", "Pick four")).toMatchObject({ ok: true });
+    await expect(page.locator("[data-board-spec-changed]")).toBeVisible();
+    expect(await todo(run, "done", "--because", "They fit")).toMatchObject({ ok: false, error: { code: "todo_spec_changed" } });
+    expect(await todo(run, "show")).toMatchObject({ ok: true });
+    expect(await todo(run, "done", "--because", "All four fit")).toMatchObject({ ok: true });
+    await expect(page.locator("[data-board-ended]")).toContainText("All four fit");
+    await screenshot(page, "task-board-run-ended");
+    expect(await todo(other, "reopen", "fixture:L-1")).toMatchObject({ ok: true });
+    await expect(page.locator("[data-board-ended]")).toHaveCount(0);
   } finally {
     daemon?.stop();
     fixture.stop();
