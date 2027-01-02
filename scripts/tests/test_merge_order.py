@@ -193,5 +193,16 @@ class Placement(Fixture):
         self.assertTrue(answer["do"].startswith("Stay as you are"))
 
 
+class LatestVerify(unittest.TestCase):
+    def test_a_draft_s_skipped_run_decides_nothing(self):
+        def run(number, conclusion):
+            return {"id": number, "name": "verify", "created_at": f"2027-01-03T00:0{number}:00Z", "conclusion": conclusion}
+
+        green, draft, started = run(1, "success"), run(2, "skipped"), run(3, None)
+        self.assertIsNone(merge_order.latest_verify([draft]))
+        self.assertEqual(merge_order.latest_verify([green, draft]), green)
+        self.assertEqual(merge_order.latest_verify([green, draft, started]), started)
+
+
 if __name__ == "__main__":
     unittest.main()

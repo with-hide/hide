@@ -58,6 +58,9 @@ def verify_runs(head):
 
 
 def latest_verify(runs):
-    """The latest `verify` run among a head's runs, which alone decides; None before one starts."""
-    runs = [run for run in runs if run["name"] == "verify"]
+    """The latest `verify` run among a head's runs, which alone decides; None before one starts.
+
+    A draft's run is skipped whole and checked nothing, so it decides nothing.
+    """
+    runs = [run for run in runs if run["name"] == "verify" and run["conclusion"] != "skipped"]
     return max(runs, key=lambda run: (run["created_at"], run["id"])) if runs else None

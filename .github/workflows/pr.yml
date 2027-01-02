@@ -22,13 +22,13 @@
 # the `ci-plan` artifact, which is why it reads actions; a lookup, fetch or
 # comparison that fails plans as usual.
 #
-# A draft pull request runs the `plan` job and `verify` only: the lanes wait
-# for the pull request to be marked ready for review, and `verify` fails with
-# "draft: lanes not run" until then. It must fail rather than be skipped: a
-# skipped required check counts as passed, and `verify` waits on the lanes, so
-# right after the pull request is marked ready the draft run's skipped `verify`
-# would be the only check on that commit and the pull request could merge before
-# the ready run's lanes start. A failed `verify` blocks it until that run ends.
+# A draft pull request runs no job: the lanes wait for it to be marked ready
+# for review. Nothing was checked, so nothing says failed, and nothing may say
+# passed either: a skipped job reports its check as passed, and one named
+# `verify` would let the pull request merge before the ready run's lanes start.
+# The job therefore goes by another name on a draft (GitHub shows a skipped
+# job's name unevaluated, which is another name too), and the required `verify`
+# stays unreported, so GitHub blocks the merge until a run reports it.
 #
 # Each gate here has a local command in CONTRIBUTING.md under "CI gates".
 #
@@ -150,6 +150,8 @@ concurrency:
 jobs:
   plan:
     name: plan
+    # Every lane needs this job, so a draft's run skips them all with it.
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -224,12 +226,12 @@ jobs:
         # The crate graph comes from `cargo metadata`, which needs no build.
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci-plan.py plan --event "$GITHUB_EVENT_NAME" --draft "${{ github.event.pull_request.draft || false }}" --body-edit "${{ github.event.action == 'edited' }}" --nightly-agent-checks "${{ inputs.nightly-agent-checks || false }}" --branch-commit "${{ github.event_name == 'workflow_dispatch' && github.workflow == 'verify' }}" --record ci-plan.json
+        run: python3 scripts/ci-plan.py plan --event "$GITHUB_EVENT_NAME" --body-edit "${{ github.event.action == 'edited' }}" --nightly-agent-checks "${{ inputs.nightly-agent-checks || false }}" --branch-commit "${{ github.event_name == 'workflow_dispatch' && github.workflow == 'verify' }}" --record ci-plan.json
       # The commits this run's lanes checked, for the pull request's next run.
       # Without it the next run plans its lanes as usual, so a failed upload
       # leaves this run's plan standing.
       - name: Keep the plan record
-        if: github.event_name == 'pull_request' && steps.plan.outputs.draft != 'true'
+        if: github.event_name == 'pull_request'
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/upload-artifact@v7
@@ -653,8 +655,10 @@ jobs:
     # `web-build` is skipped for a change that plans no web lane, and a
     # changed unit or Rust test is repeated all the same. A failed count or
     # build skips this lane, and `verify` fails a planned lane that was skipped.
+    # The count is asked about first: a draft skips `plan`, which then has no
+    # lanes to read.
     needs: [plan, web-build, repeat-count]
-    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.lanes), 'repeat') && needs.repeat-count.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.web-build.result) }}
+    if: ${{ !cancelled() && needs.repeat-count.result == 'success' && contains(fromJSON(needs.plan.outputs.lanes), 'repeat') && contains(fromJSON('["success","skipped"]'), needs.web-build.result) }}
     uses: ./.github/workflows/repeat-run.yml
     permissions:
       contents: read
@@ -945,12 +949,13 @@ jobs:
       include-windows: ${{ contains(fromJSON(needs.plan.outputs.windows-legs), 'relay-protocol') }}
 
   verify:
-    name: verify
+    # A draft's run never reports `verify` (above, "A draft pull request").
+    name: ${{ github.event.pull_request.draft && 'draft, not verified' || 'verify' }}
     permissions:
       contents: read
       actions: read
     needs: [plan, policy, rust, checks, android, docs, relay-protocol, os-contract, os-contract-macos, vt, holder-restart, agy-contract, omp-contract, agent-journey, agent-journey-fake, agent-clis, windows-check, windows-e2e, windows-desktop, windows-wsl, web-e2e, remote-mailbox, remote-mailbox-arm, repeat, desktop-e2e, package, merge-rust, merge-web]
-    if: always()
+    if: ${{ always() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
