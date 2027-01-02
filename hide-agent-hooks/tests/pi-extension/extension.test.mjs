@@ -27,7 +27,9 @@ const ANSWERS = process.env.HIDE_EXTENSION_HELPER_ANSWERS;
 const PANE = { HIDE_PANE_ID: "w1:p1" };
 // A Hide Bot seat's agent names no pane and carries the reference the core handed the seat (ADR 0068).
 const SEAT = { HIDE_CAP_REF: "/state/pane-capabilities/seat.json" };
-const NESTED = ["OMPCODE", "PI_SESSION_ID"];
+const NESTED = ["OMPCODE", "PI_SESSION_ID", "GJCCODE"];
+// A host of the family that gives no `ctx.mode` (Gajae-Code 0.24.1): its contexts and how its runs end, as captured.
+const MODELESS = JSON.parse(readFileSync(new URL("../fixtures/pi-extension/gjc-0.24.1.json", import.meta.url), "utf8"));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The global instruction guard's corpus, which the helper's guard is run on too (`src/global_guard.rs`), with
 // `{state}` as this account's state folder.
@@ -176,7 +178,7 @@ async function unplanned(host) {
 
 test("outside a pane or in another agent's shell the extension only guards, and with its helper gone it registers nothing", async () => {
   answer({});
-  const outside = [{}, { HIDE_PANE_ID: "" }, { ...PANE, OMPCODE: "1" }, { ...PANE, PI_SESSION_ID: "abc" }];
+  const outside = [{}, { HIDE_PANE_ID: "" }, { ...PANE, OMPCODE: "1" }, { ...PANE, PI_SESSION_ID: "abc" }, { ...PANE, GJCCODE: "1" }];
   for (const env of outside) {
     const host = await extension(env);
     assert.deepEqual(host.names, ["tool_call", "session_shutdown"], JSON.stringify(env));
@@ -239,7 +241,7 @@ test("in a managed pane it registers the handlers it works through, and starts n
   const host = await extension();
   assert.deepEqual(
     [...host.names].sort(),
-    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "tool_call", "tool_result", "ui_prompt_end", "ui_prompt_start", "tool_approval_requested", "tool_approval_resolved", "plan_review_requested", "plan_review_resolved"].sort(),
+    ["agent_end", "agent_settled", "agent_start", "before_agent_start", "before_subagent_spawn", "message_end", "session_shutdown", "session_start", "session_switch", "session_branch", "session_context_clear", "tool_call", "tool_result", "ui_prompt_end", "ui_prompt_start", "tool_approval_requested", "tool_approval_resolved", "plan_review_requested", "plan_review_resolved"].sort(),
   );
   // No session has started, so the barrier is the only call.
   await settled(host);
@@ -345,7 +347,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 23 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 24 });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -583,6 +585,95 @@ test("the pane's session reports its turn: working from a run's start, done once
   // The second run's start may wait behind the first run's end and be replaced by its abort before it is sent.
   assert.deepEqual(turns.slice(0, 2).map((call) => call.input.turn), ["working", "done"]);
   assert.equal(turns.at(-1).input.turn, "idle");
+});
+
+/** A context of the host with no `mode`, as captured: the pane's own session (`main`) or a subagent's (`sub`). */
+function modeless(kind = "main", overrides = {}) {
+  const { sessionFile, sessionId, ...facts } = structuredClone(MODELESS.contexts[kind]);
+  const file = overrides.sessionFile ?? sessionFile;
+  return { ...facts, ...overrides, cwd: "/checkouts/fixture", sessionManager: { getSessionFile: () => file, getSessionId: () => sessionId } };
+}
+
+test("a host with no mode is the pane's own in its terminal screen alone: it reports its session and takes the guidance and the letters", async () => {
+  const host = await extension();
+  answer({ start: { context: "HIDE-GUIDANCE" }, session: { reported: true }, prompt: { context: "Hide letters: one", letters: ["letter-1"] } });
+  const ctx = modeless();
+  assert.equal("mode" in ctx || "agent" in ctx, false);
+  await host.emit("session_start", { type: "session_start" }, ctx);
+  await until("session", 1, (input) => input.session_id === MODELESS.contexts.main.sessionFile);
+  await until("start");
+  const result = await prompt(host, "Fix the failing parser test", ctx);
+  assert.equal(result.message.customType, "hide");
+  assert.match(result.message.content, /HIDE-GUIDANCE[^]*Hide letters: one/);
+  // Its print run and a session its ACP mode hosts have no UI, and its subagent says so itself: none is the pane's.
+  for (const other of [modeless("main", { hasUI: false }), modeless("sub"), modeless("sub", { hasUI: true })]) {
+    const quiet = await extension();
+    await quiet.emit("session_start", { type: "session_start" }, other);
+    assert.equal(await prompt(quiet, "Fix the failing parser test", other), undefined);
+    await quiet.emit("agent_start", { type: "agent_start" }, other);
+    await quiet.emit("agent_end", MODELESS.ends.well, other);
+    await settled(quiet);
+    assert.deepEqual(calls().filter((call) => call.operation !== "tool"), [], JSON.stringify(other.sessionMetadata));
+  }
+});
+
+test("a host with no mode ends its turn with its run, since it settles nothing: done, failed with the provider's words, idle after Escape", async () => {
+  const host = await extension();
+  const ctx = modeless();
+  answer({ session: { reported: true }, turn: { reported: true } });
+  await host.emit("session_start", { type: "session_start" }, ctx);
+  // Each run is awaited to the report of its own end: a newer turn replaces one still waiting.
+  const run = async (end, turn, failed) => {
+    await host.emit("agent_start", { type: "agent_start" }, ctx);
+    await host.emit("agent_end", end, ctx);
+    await until("turn", 1, (input) => input.turn === turn && JSON.stringify(input.failed) === JSON.stringify(failed));
+  };
+  await run(MODELESS.ends.well, "done", undefined);
+  for (const end of [MODELESS.ends.refused, MODELESS.ends.failed]) {
+    await run(end, "done", { message: end.messages.at(-1).errorMessage });
+  }
+  await run(MODELESS.ends.stopped, "idle", undefined);
+  assert.equal(made("turn").some((call) => call.input.session_id !== MODELESS.contexts.main.sessionFile), false);
+});
+
+test("a fork made in the pane is told as a session start by a host with no mode, and by no host that gives one", async () => {
+  const host = await extension();
+  answer({ session: { reported: true } });
+  const forked = "/fixture-home/.gjc/agent/sessions/v2-fixture/forked.jsonl";
+  await host.emit("session_start", { type: "session_start" }, modeless());
+  await until("session", 1);
+  await host.emit("session_branch", { type: "session_branch" }, modeless("main", { sessionFile: forked }));
+  await until("session", 1, (input) => input.session_id === forked);
+  // omp sends an event of that name too: what it reports is what it reported before there was a handler for it.
+  const moded = await extension();
+  await moded.emit("session_start", sample("session_start").event, context("session_start"));
+  await until("session", 1);
+  await until("start");
+  const own = () => calls().filter((call) => call.input.command !== BARRIER).length;
+  const before = own();
+  await moded.emit("session_branch", { type: "session_branch" }, context("session_start", { sessionFile: forked }));
+  await settled(moded);
+  assert.equal(own(), before);
+});
+
+test("a context the host cleared is given the guidance and Memory's index again with its next prompt", async () => {
+  const host = await extension();
+  const ctx = modeless();
+  answer({ start: { context: "HIDE-GUIDANCE" }, prompt: { context: "MEMORY-INDEX", letters: [], memory_start: true } });
+  await host.emit("session_start", { type: "session_start" }, ctx);
+  await until("start");
+  const first = await prompt(host, "one", ctx);
+  await host.emit("message_end", { type: "message_end", message: { role: "custom", ...first.message } }, ctx);
+  answer({ prompt: { context: "", letters: [] } });
+  assert.equal(await prompt(host, "two", ctx), undefined);
+  assert.deepEqual(made("prompt").at(-1).input.first, false);
+  await host.emit("session_context_clear", MODELESS.events.session_context_clear, ctx);
+  answer({ prompt: { context: "MEMORY-INDEX", letters: [], memory_start: true } });
+  const again = await prompt(host, "three", ctx);
+  assert.match(again.message.content, /HIDE-GUIDANCE[^]*MEMORY-INDEX/);
+  const asked = made("prompt").at(-1).input;
+  assert.deepEqual([asked.first, asked.memory_first], [true, true]);
+  assert.equal(made("start").length, 2, JSON.stringify(calls().map((call) => call.operation)));
 });
 
 // Pi 1.9.1 and omp 19.4.11 end a refused run with the provider's words in its last answer (2026-12-30).
@@ -894,7 +985,7 @@ test("a shell call that hands a result to the system opener is refused with the 
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
   const native_session = sample("session_start").ctx.sessionId;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: 23 });
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", native_session, version: 24 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -921,7 +1012,7 @@ test("while a project has a protection on, file and shell calls ask the helper w
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
     const native_session = sample("session_start").ctx.sessionId;
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: 23 });
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", native_session, version: 24 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).

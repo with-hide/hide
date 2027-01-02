@@ -1,6 +1,7 @@
-// Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
+// Hide's extension for Pi and omp, and for a program of their family that loads it from its own folder, written by
+// Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
-// Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
+// Outside a Herdr pane, in an agent started from another such host's shell, or when its helper is gone, it does
 // nothing; inside one it acts for the pane's own TUI session, and its opener guard for every session in it.
 // @ts-nocheck
 
@@ -55,9 +56,9 @@ function managed(env) {
   // A pane Hide manages names itself HIDE_PANE_ID (`hide_agent_hooks::pane`, the rule the helper and the CLI share);
   // a Hide Bot seat's agent is answered as a pane's is.
   if (!env.HIDE_PANE_ID && !seat(env)) return false;
-  // omp marks every shell it starts with OMPCODE=1 and Pi with PI_SESSION_ID: an agent started there is not
-  // the pane's agent, and its prompts must not take the pane's letters.
-  if (env.OMPCODE === "1" || env.PI_SESSION_ID) return false;
+  // omp marks every shell it starts with OMPCODE=1, Pi with PI_SESSION_ID and Gajae-Code with GJCCODE=1: an agent
+  // started there is not the pane's agent, and its prompts must not take the pane's letters.
+  if (env.OMPCODE === "1" || env.GJCCODE === "1" || env.PI_SESSION_ID) return false;
   return helperPresent();
 }
 
@@ -67,9 +68,18 @@ function helper(state, operation, input, budgetMs) {
   return askHelper(state, AGENT, operation, input, budgetMs);
 }
 
-/** Whether `ctx` is one of omp's subagent sessions. */
+/**
+ * Whether the host says who asks in other words than Pi and omp, which give every context a `mode`: a program of
+ * their family that gives none says it in `ctx.hasUI` and `ctx.sessionMetadata`, ends a turn with its run, since it
+ * sends no `agent_settled`, and tells a fork made in the pane by `session_branch` (Gajae-Code 0.24.1).
+ */
+function modeless(ctx) {
+  return ctx != null && ctx.mode === undefined;
+}
+
+/** Whether `ctx` is a subagent's session: omp's, or one a host with no `mode` marks so. */
 function subagent(ctx) {
-  return ctx?.agent?.kind === "sub";
+  return ctx?.agent?.kind === "sub" || (modeless(ctx) && ctx.sessionMetadata?.kind === "sub");
 }
 
 /**
@@ -77,8 +87,11 @@ function subagent(ctx) {
  * report a UI too but draw nothing there, and another program in the pane may start one.
  */
 function root(ctx) {
+  if (subagent(ctx)) return false;
   // A seat's agent runs in its host's RPC or ACP mode, with no other program beside it to start one.
-  return !subagent(ctx) && (ctx?.mode === "tui" || SEAT);
+  if (ctx?.mode === "tui" || SEAT) return true;
+  // A host with no `mode` has a UI only in its own terminal screen, and names the session drawn there `main`.
+  return modeless(ctx) && ctx.hasUI === true && ctx.sessionMetadata?.kind === "main";
 }
 
 /**
@@ -490,7 +503,7 @@ function startGuidance(state, ctx) {
 
 function onSessionStart(state, ctx) {
   if (subagent(ctx)) {
-    setChild(ctx.agent.id, true);
+    setChild(ctx.agent?.id, true);
     return;
   }
   if (!root(ctx)) return;
@@ -514,6 +527,14 @@ function onSessionStart(state, ctx) {
     shared.publish = (force) => publishCounts(state, force);
     void publishCounts(state, true);
   }
+}
+
+/** The model forgot what the session's prompts gave it: the guidance and Memory's index ride the next prompt again. */
+function onCleared(state, ctx) {
+  const session = sessionFile(ctx);
+  state.guided.delete(session);
+  state.memoryStarted.delete(session);
+  state.guidance = null;
 }
 
 /** Runs `handler` so that nothing it throws or rejects with reaches the host. */
@@ -571,9 +592,18 @@ export default function hide(pi) {
   on("session_start", (_event, ctx) => onSessionStart(state, ctx));
   // omp reports a session the operator switched to with its own event.
   on("session_switch", (_event, ctx) => onSessionStart(state, ctx));
+  // A host with no `mode` goes on in a file of its own after a fork made in the pane, and says so with this event;
+  // omp's own event of that name is left as it was, untold.
+  on("session_branch", (_event, ctx) => {
+    if (modeless(ctx)) onSessionStart(state, ctx);
+  });
+  // Such a host can empty what the model knows and keep the session (`/clear`): what Hide gave it is given again.
+  on("session_context_clear", (_event, ctx) => {
+    if (root(ctx)) onCleared(state, ctx);
+  });
   // Past the budget the prompt goes on unchanged, and letters it would have carried stay pending in Hide.
   on("before_agent_start", async (event, ctx) => {
-    if (subagent(ctx)) takeAsked(ctx.agent.id, event?.prompt);
+    if (subagent(ctx)) takeAsked(ctx.agent?.id, event?.prompt);
     return (await withBudget(onPrompt(state, event, ctx), BUDGETS.prompt)) ?? undefined;
   });
   on("message_end", (event, ctx) => onMessageEnd(state, event, ctx));
@@ -589,12 +619,12 @@ export default function hide(pi) {
     return reason ? { block: true, reason } : undefined;
   });
   on("agent_start", (_event, ctx) => {
-    if (subagent(ctx)) setChild(ctx.agent.id, true, ctx.agent.name);
+    if (subagent(ctx)) setChild(ctx.agent?.id, true, ctx.agent?.name);
     else if (root(ctx)) setTurn(state, ctx, "working");
   });
   on("agent_end", (event, ctx) => {
     if (subagent(ctx)) {
-      setChild(ctx.agent.id, false);
+      setChild(ctx.agent?.id, false);
       return;
     }
     if (!root(ctx)) return;
@@ -604,9 +634,10 @@ export default function hide(pi) {
     // No call of a run that is over still asks, whatever word of its answer was lost.
     for (const id of state.waits) if (id.startsWith("call ")) state.waits.delete(id);
     // An aborted run rests without being announced as finished. Pi may still retry, compact or take a queued
-    // message after `agent_end`, so its turn ends at `agent_settled`; omp has no such event and ends it here.
+    // message after `agent_end`, so its turn ends at `agent_settled`; omp has no such event and ends it here, and so
+    // does a host with no `mode`.
     if (aborted(event)) setTurn(state, ctx, "idle");
-    else if (AGENT === "omp") setTurn(state, ctx, "done");
+    else if (AGENT === "omp" || modeless(ctx)) setTurn(state, ctx, "done");
     // Each turn's end reports the counts again, as Claude Code's Stop does.
     if (AGENT === "omp") void publishCounts(state, true);
   });
@@ -646,7 +677,7 @@ export default function hide(pi) {
   });
   on("session_shutdown", (_event, ctx) => {
     if (subagent(ctx)) {
-      setChild(ctx.agent.id, false);
+      setChild(ctx.agent?.id, false);
       return;
     }
     if (!state.root) return;

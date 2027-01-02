@@ -1,0 +1,119 @@
+{
+  "host": "gjc 0.24.1",
+  "captured": "2026-12-29 and 2026-12-30, macOS, a private HOME, a scripted OpenAI-compatible model, a capture extension",
+  "note": "What a host of Pi's family that gives no `ctx.mode` and no `ctx.agent` hands an extension. `contexts` are the pane's own session and a subagent's, as captured. `ends` are the `agent_end` of four runs: answered well, refused by the provider with 429 and failed by it with 500 (each after gjc's own retries), and stopped with Escape; gjc sends no `agent_settled`. Each message keeps its role, and the last one what it says of the end; content is left out.",
+  "contexts": {
+    "main": {
+      "hasUI": true,
+      "sessionMetadata": {
+        "kind": "main",
+        "taskDepth": 0
+      },
+      "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl",
+      "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+    },
+    "sub": {
+      "hasUI": false,
+      "sessionMetadata": {
+        "kind": "sub",
+        "taskDepth": 1,
+        "parentTaskPrefix": "0-Look",
+        "currentAgentType": "executor"
+      },
+      "sessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb/0-Look.jsonl",
+      "sessionId": "01a2bf6f-adb1-73e6-a65f-6056da44459f"
+    }
+  },
+  "events": {
+    "session_context_clear": {
+      "type": "session_context_clear",
+      "sessionId": "01a2bf6f-91f8-7668-bab1-ec7d8839e8fb"
+    },
+    "session_switch": {
+      "type": "session_switch",
+      "reason": "new",
+      "previousSessionFile": "/fixture-home/.gjc/agent/sessions/v2-davpjhe7kq6gubdyhcmtorlizf2qxck2vcl4ub6ob4ocf4pzegta/2026-12-29T01-34-49-848Z_01a2bf6f-91f8-7668-bab1-ec7d8839e8fb.jsonl"
+    }
+  },
+  "ends": {
+    "well": {
+      "type": "agent_end",
+      "stopReason": "completed",
+      "messages": [
+        {
+          "role": "custom",
+          "content": []
+        },
+        {
+          "role": "user",
+          "content": []
+        },
+        {
+          "role": "assistant",
+          "stopReason": "stop",
+          "content": []
+        }
+      ]
+    },
+    "refused": {
+      "type": "agent_end",
+      "stopReason": "completed",
+      "messages": [
+        {
+          "role": "custom",
+          "content": []
+        },
+        {
+          "role": "user",
+          "content": []
+        },
+        {
+          "role": "assistant",
+          "stopReason": "error",
+          "errorMessage": "429 scripted\nscripted (type=x)",
+          "content": []
+        }
+      ]
+    },
+    "failed": {
+      "type": "agent_end",
+      "stopReason": "completed",
+      "messages": [
+        {
+          "role": "custom",
+          "content": []
+        },
+        {
+          "role": "user",
+          "content": []
+        },
+        {
+          "role": "assistant",
+          "stopReason": "error",
+          "errorMessage": "500 scripted\nscripted (type=x)",
+          "content": []
+        }
+      ]
+    },
+    "stopped": {
+      "type": "agent_end",
+      "stopReason": "cancelled",
+      "messages": [
+        {
+          "role": "custom",
+          "content": []
+        },
+        {
+          "role": "user",
+          "content": []
+        },
+        {
+          "role": "assistant",
+          "stopReason": "aborted",
+          "errorMessage": "Operation aborted",
+          "content": []
+        }
+      ]
+    }
+  }
+}
