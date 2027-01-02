@@ -932,6 +932,7 @@ pub(super) fn workspace(
         repo_name: label.to_owned(),
         is_git: false,
         default_branch: None,
+        start_base: None,
         branches: Vec::new(),
         registered: true,
         temporary: false,

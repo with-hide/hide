@@ -252,7 +252,7 @@ Previously linked issues and recorded issue, pull-request and session addresses 
 Working style chooses the initial location for project-scoped New work: an existing checkout or a new worktree.
 A new-worktree start asks for its branch and actual base before starting and preserves the task, agent and model on failure.
 An explicit checkout, issue or pull-request start, CLI target, resume, wake, fork and running agent keep their existing behavior.
-The base branch is also the project's existing Git comparison and merge base; an absent saved branch falls back to an existing branch with a reason.
+The base branch is also the project's existing Git comparison and merge base; an absent saved branch falls back with a reason, a new folder's to the default branch and then to the one the project's own folder stands on (`start_base`), never to another by its name.
 Plain folders cannot select worktree creation or a Git base.
 Check the remote in the background (원격 자동 확인) is on for every Git project, including one whose record predates it; turned off, Hide stops fetching that project and its header detail falls back to the operator's last fetch, and turned on again it fetches within the minute (PRD git-freshness B9).
 A plain folder shows it off and unavailable with the existing Git project reason.

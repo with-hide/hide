@@ -30,6 +30,43 @@ fn change(runtime: &mut Runtime, request: &str, patch: serde_json::Value) -> boo
     })).unwrap())
 }
 
+/// A new folder starts from the branch chosen for the project, else its
+/// default, else the one its own folder stands on; one that is gone falls to
+/// the next, and none of them is never the first by name.
+#[test]
+fn a_new_folder_starts_from_the_chosen_then_the_default_then_the_branch_it_stands_on() {
+    let mut runtime = fixture();
+    let base = |chosen: Option<&str>, default: Option<&str>, own: Option<&str>| {
+        let mut project = fixture().snapshot.navigator.workspaces.remove(0);
+        project.branches = ["another", "develop", "main", "own"]
+            .map(str::to_owned)
+            .to_vec();
+        project.default_branch = default.map(str::to_owned);
+        project.checkouts[0].is_primary = true;
+        project.checkouts[0].branch = own.map(str::to_owned);
+        let chosen = chosen.map(|branch| (project.path.clone(), branch.to_owned()));
+        let mut projects = [project];
+        crate::project_settings::apply_start_bases(
+            &Default::default(),
+            &chosen.into_iter().collect(),
+            &mut projects,
+        );
+        projects[0].start_base.clone()
+    };
+    let (main, own) = (Some("main"), Some("own"));
+    assert_eq!(base(Some("develop"), main, own).as_deref(), Some("develop"));
+    assert_eq!(base(Some("gone"), main, own).as_deref(), main);
+    assert_eq!(base(None, None, own).as_deref(), own);
+    assert_eq!(base(None, Some("gone"), own).as_deref(), own);
+    assert_eq!(base(None, None, None), None);
+
+    // Chosen in the project's settings, it is the base in the same frame.
+    let patch = serde_json::json!({"base_branch": {"mode": "branch", "branch": "develop"}});
+    assert!(change(&mut runtime, "base", patch));
+    let project = &runtime.snapshot.navigator.workspaces[0];
+    assert_eq!(project.start_base.as_deref(), Some("develop"));
+}
+
 #[test]
 fn project_settings_save_survives_restart_and_omitted_fields() {
     let mut runtime = fixture();

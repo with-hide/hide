@@ -2505,6 +2505,11 @@ impl Runtime {
             &snapshot.ui_state.project_settings,
             &mut snapshot.navigator.workspaces,
         );
+        crate::project_settings::apply_start_bases(
+            &snapshot.ui_state.project_settings,
+            &snapshot.ui_state.project_base_branches,
+            &mut snapshot.navigator.workspaces,
+        );
         let diagnostics: Vec<(&str, &str)> = match &disposition {
             persistence::LoadDisposition::Loaded => Vec::new(),
             persistence::LoadDisposition::Unrecognized(fields) => fields

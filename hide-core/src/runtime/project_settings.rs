@@ -430,6 +430,17 @@ impl Runtime {
         if before.and_then(|record| record.name.as_ref()) != after.name.as_ref() {
             self.rename_project(&after.device_id, &after.root);
         }
+        if base_changed {
+            if after.device_id == self.node.as_str() {
+                crate::project_settings::apply_start_bases(
+                    &self.snapshot.ui_state.project_settings,
+                    &self.snapshot.ui_state.project_base_branches,
+                    &mut self.snapshot.navigator.workspaces,
+                );
+            } else {
+                self.refresh_device_catalog(&after.device_id);
+            }
+        }
         // The header says whether the remote time is Hide's fetch or the
         // operator's own; a switch turned on is fetched on the pump's next
         // pass, since the repository has no fetch record while it is off.

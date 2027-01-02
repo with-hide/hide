@@ -133,7 +133,7 @@ export function StartIssueDialog({ actions, workspace, task, onClose }: { action
   const requestId = useMemo(() => JSON.stringify([workspace.device_id, workspace.id, task.key, remoteRequestId()]), [workspace.device_id, workspace.id, task.key]);
   const [name, setName] = useState(() => defaultWorktreeName(task));
   const [edited, setEdited] = useState(false);
-  const [base, setBase] = useState(workspace.default_branch && branches.includes(workspace.default_branch) ? workspace.default_branch : (branches[0] ?? ""));
+  const [base, setBase] = useState(workspace.start_base ?? "");
   const [agent, setAgent] = useState<AgentSelection>(() => rememberedSelection(useShellStore.getState().rest?.ui_state?.agent_start));
   const catalog = useStartCatalog(agent.kind, workspace);
   const [prompt, setPrompt] = useState(() => firstPrompt(task, null, settings.closes_instruction, t));

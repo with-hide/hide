@@ -2663,6 +2663,10 @@
           },
           "description": "Every ask a Needs You row stands for, each as a key that stays the\nsame for as long as that ask stands, whatever the row's read or group\ndoes meanwhile (`ask_keys`): the row is announced only for an ask it\nhas not stood with (`push::TurnRow::asks`). A Done row stands for the\nturn that finished, by its number, so each turn is announced once.\nEmpty elsewhere."
         },
+        "quiet": {
+          "type": "boolean",
+          "description": "In Needs You and no news, so no notice follows it: a to-do its agent\nhanded back (`handed_back`) that the operator has read, or whose agent\nfinished no turn, as in a session they opened again or cleared."
+        },
         "tree_rank": {
           "type": "integer",
           "format": "uint8",
@@ -43300,6 +43304,10 @@
             "string",
             "null"
           ]
+        },
+        "start_base": {
+          "type": "string",
+          "description": "The branch a new working folder starts from when the operator picks\nnone (`project_settings::start_base`), for every surface that starts\none; none for a project with no branch."
         },
         "branches": {
           "type": "array",

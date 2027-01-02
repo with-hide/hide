@@ -4477,6 +4477,7 @@ pub(crate) mod tests {
             repo_name: "fixture".into(),
             is_git: false,
             default_branch: None,
+            start_base: None,
             branches: Vec::new(),
             registered: true,
             temporary: false,

@@ -297,6 +297,34 @@ pub(crate) fn apply_names(
     tell_apart(projects, &given);
 }
 
+/// Gives each project the branch its new working folders start from.
+pub(crate) fn apply_start_bases(
+    records: &BTreeMap<String, ProjectSettings>,
+    legacy: &BTreeMap<String, String>,
+    projects: &mut [crate::model::WorkspaceSnapshot],
+) {
+    for project in projects {
+        let chosen = base_choice(records, legacy, &project.device_id, &project.path);
+        project.start_base = start_base(chosen, project);
+    }
+}
+
+/// The base the operator chose for the project, else its default branch, else
+/// the one its own folder stands on, each only while it is there. Never the
+/// first by name, which another piece of work's own branch can be.
+fn start_base(chosen: Option<&str>, project: &crate::model::WorkspaceSnapshot) -> Option<String> {
+    let own = project
+        .checkouts
+        .iter()
+        .find(|checkout| checkout.is_primary)
+        .and_then(|checkout| checkout.branch.as_deref());
+    [chosen, project.default_branch.as_deref(), own]
+        .into_iter()
+        .flatten()
+        .find(|base| project.branches.iter().any(|branch| branch == base))
+        .map(str::to_owned)
+}
+
 /// The names of `path` from its last back, `/` between names on every
 /// system.
 fn names_of(path: &str) -> Vec<&str> {

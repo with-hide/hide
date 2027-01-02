@@ -576,6 +576,7 @@ mod tests {
             repo_name: id.to_owned(),
             is_git: true,
             default_branch: None,
+            start_base: None,
             branches: Vec::new(),
             registered: true,
             temporary: false,

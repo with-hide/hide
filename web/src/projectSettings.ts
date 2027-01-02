@@ -99,13 +99,12 @@ export function projectIssueSource(rest: SnapshotRest | null, workspace: Workspa
   return projectSettings(rest, settingsTarget(workspace)).record?.issue_source ?? rest?.ui_state?.project_issue_sources?.[workspace.path];
 }
 
-/** New worktrees use the same confirmed override as Git comparison; a deleted branch falls back visibly. */
+/** The branch a new working folder starts from, the core's pick (`start_base`), with the chosen one when it is gone, so the fall is seen. */
 export function projectBaseBranch(rest: SnapshotRest | null, workspace: Workspace): { branch: string; missing: string | null } {
   const record = projectSettings(rest, settingsTarget(workspace)).record;
   const choice = record?.base_branch;
   const legacy = rest?.ui_state?.project_base_branches?.[workspace.path];
   const wanted = choice?.mode === "branch" ? choice.branch : choice?.mode === "auto" ? null : legacy;
   const branches = workspace.branches ?? [];
-  const fallback = workspace.default_branch && branches.includes(workspace.default_branch) ? workspace.default_branch : branches[0] ?? "";
-  return { branch: wanted && branches.includes(wanted) ? wanted : fallback, missing: wanted && !branches.includes(wanted) ? wanted : null };
+  return { branch: workspace.start_base ?? "", missing: wanted && !branches.includes(wanted) ? wanted : null };
 }

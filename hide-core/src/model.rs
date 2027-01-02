@@ -3639,6 +3639,11 @@ pub struct WorkspaceSnapshot {
     pub repo_name: String,
     pub is_git: bool,
     pub default_branch: Option<String>,
+    /// The branch a new working folder starts from when the operator picks
+    /// none (`project_settings::start_base`), for every surface that starts
+    /// one; none for a project with no branch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_base: Option<String>,
     /// Local branch refs available as a base for a new worktree. This is not
     /// derived from checkout rows because a valid base need not be checked
     /// out anywhere.

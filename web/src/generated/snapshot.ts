@@ -6141,6 +6141,12 @@ export interface AgentState {
    */
   ask_keys?: string[];
   /**
+   * In Needs You and no news, so no notice follows it: a to-do its agent
+   * handed back (`handed_back`) that the operator has read, or whose agent
+   * finished no turn, as in a session they opened again or cleared.
+   */
+  quiet?: boolean;
+  /**
    * Where the row stands among its siblings in a tree (PRD B11): asking or
    * raised (itself or below it), working, finished unread, then the rest.
    */
@@ -16644,6 +16650,12 @@ export interface Workspace {
   repo_name: string;
   is_git: boolean;
   default_branch: string | null;
+  /**
+   * The branch a new working folder starts from when the operator picks
+   * none (`project_settings::start_base`), for every surface that starts
+   * one; none for a project with no branch.
+   */
+  start_base?: string;
   /**
    * Local branch refs available as a base for a new worktree. This is not
    * derived from checkout rows because a valid base need not be checked
