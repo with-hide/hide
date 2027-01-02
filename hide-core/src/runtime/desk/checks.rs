@@ -601,7 +601,7 @@ impl Runtime {
                     state: DeskReplyState::Done,
                     ..
                 }
-            )
+            ) && !one.called_answer()
         });
         // Answered, the message is not what the stop cut: what waits goes on,
         // and the results that turn was telling are told again. An automation's
@@ -676,6 +676,7 @@ impl Runtime {
                     let first = body.queued.remove(at);
                     body.queued.insert(0, first);
                 }
+                self.desk_room_asked_again(thread, again, sent);
                 if anew {
                     self.desk_talk_spoke(thread, sent, false);
                 }

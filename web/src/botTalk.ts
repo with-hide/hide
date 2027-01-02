@@ -122,6 +122,11 @@ export function mentionBots(desk: { bots?: readonly ListedBot[]; device_bots?: r
     .map((bot) => ({ bot, dimmed: barred(bot) ?? (taking.length >= 2 && !takes(bot) ? "full" : null) }));
 }
 
+/** Whether a person can call another bot from bot `room`'s conversation, which its box then says. */
+export function canCallBots(desk: Parameters<typeof mentionBots>[0], room: string): boolean {
+  return mentionBots(desk, { room }, "").length > 0;
+}
+
 /**
  * What a thread's box says before its words (PRD 3; frames 2, 3, 5, 7): who an `@`-less message goes to. Its question
  * once a talk used its count up, `끼어들기` while bots talk, the lead with its guest's `@`, the lead that is not its room's

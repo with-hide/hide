@@ -3916,6 +3916,7 @@ export interface SnapshotTypes {
   DeskReplyEnd?: DeskReplyEnd;
   DeskReplyFile?: DeskReplyFile;
   DeskReplyState?: DeskReplyState;
+  DeskRoomAnswer?: DeskRoomAnswer;
   DeskSection?: DeskSection;
   DeskSelection?: DeskSelection;
   DeskSessionChip?: DeskSessionChip;
@@ -3935,6 +3936,7 @@ export interface SnapshotTypes {
   DeskThreadEndingSession?: DeskThreadEndingSession;
   DeskThreadHead?: DeskThreadHead;
   DeskThreadHit?: DeskThreadHit;
+  DeskThreadInRoom?: DeskThreadInRoom;
   DeskThreadListPage?: DeskThreadListPage;
   DeskThreadMade?: DeskThreadMade;
   DeskThreadOpenedBy?: DeskThreadOpenedBy;
@@ -10429,6 +10431,13 @@ export interface DeskThreadRow {
    */
   lead?: string;
   /**
+   * The operator called its lead with `@` in the room's conversation,
+   * where that bot answers under its own name: a screen draws the thread
+   * under that bot's message there, not under the operator's. Absent on
+   * every other thread, and from a core before it.
+   */
+  in_room?: DeskThreadInRoom;
+  /**
    * The bots taking part in it, its lead first, while more than its
    * room's own bot alone does: at most two (PRD 3). Absent otherwise.
    */
@@ -10667,6 +10676,29 @@ export interface DeskThreadChildSession {
    * When its thread started it.
    */
   started_at_unix_ms: number;
+}
+/**
+ * What a thread answered in its room's conversation
+ * ([`DeskThreadRow::in_room`]).
+ */
+export interface DeskThreadInRoom {
+  /**
+   * Its answers there, the newest last; absent until one came.
+   */
+  answers?: DeskRoomAnswer[];
+  /**
+   * Its last reply is that answer, so a line under it has nothing new to
+   * say of a reply.
+   */
+  current?: boolean;
+}
+/**
+ * Item `item` of a room's conversation is a copy of reply `reply` of the
+ * thread.
+ */
+export interface DeskRoomAnswer {
+  item: number;
+  reply: number;
 }
 /**
  * A bot taking part in a thread (PRD bot-to-bot-talk 3, 4).

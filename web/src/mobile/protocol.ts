@@ -903,8 +903,8 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   Pick<DeskThreadRow, "lead" | "participants" | "talk"> &
   /** The work its agent runs in the background, the desktop row's counts and names, which the tray's 도는 중 lists; absent while none and from a Mac that predates it. */
   Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> &
-  /** The bot leading it when not its room's, the bots taking part and its talk between bots (PRD bot-to-bot-talk 3); absent otherwise and from an older computer. */
-  Pick<DeskThreadRow, "lead" | "participants" | "talk"> &
+  /** Its lead answers in the room's conversation, as the desktop's row (`in_room`); absent otherwise and from an older computer, whose lines stand under the operator's message. */
+  Pick<DeskThreadRow, "in_room"> &
   /** The bots of other devices it names and the device it waits for to connect again, as the desktop's row (PRD bot-other-device); absent otherwise and from an older computer. */
   Pick<DeskThreadRow, "device_bots" | "reconnecting"> & {
   bot: string;

@@ -309,7 +309,7 @@ impl Runtime {
         };
         let results = body.conversation.results.iter();
         results
-            .filter(|receipt| !receipt.call && turn.kept.read.results.contains(&receipt.item))
+            .filter(|receipt| receipt.is_result() && turn.kept.read.results.contains(&receipt.item))
             .map(|receipt| (receipt.thread, receipt.reply))
             .collect()
     }
@@ -338,7 +338,7 @@ impl Runtime {
             .body(room)
             .into_iter()
             .flat_map(|body| &body.conversation.results)
-            .filter(|receipt| receipt.thread == of && !receipt.call && receipt.attempted)
+            .filter(|receipt| receipt.thread == of && receipt.is_result() && receipt.attempted)
             .map(|receipt| receipt.reply)
             .max()
             .ok_or("invalid_request")?;

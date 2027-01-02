@@ -341,6 +341,9 @@ impl Runtime {
             self.desk.threads.line_changed(thread);
             changed = true;
         }
+        if !running {
+            changed |= self.desk_room_judged(thread);
+        }
         if let (Some((reply, end)), Some((host, copied))) = (label.reply, copy)
             && copied.reply == reply
         {

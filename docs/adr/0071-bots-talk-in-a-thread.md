@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-20
-- Code: `hide-core/src/desk/thread_store/talk.rs`, `hide-core/src/runtime/desk/talk.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/desk/delegate.rs`, `hide-core/src/runtime/desk/results.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/carry.rs`, `hide-core/src/model/desk.rs`, `hide-desk/src/lib.rs`, `hided/src/thread_cli.rs`, `hided/src/cli_contract.rs`, `hided/assets/guide.md`
+- Code: `hide-core/src/desk/thread_store/talk.rs`, `hide-core/src/runtime/desk/talk.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/desk/delegate.rs`, `hide-core/src/runtime/desk/results.rs`, `hide-core/src/runtime/desk/in_room.rs`, `hide-core/src/desk/thread_store/in_room.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/carry.rs`, `hide-core/src/model/desk.rs`, `hide-desk/src/lib.rs`, `hided/src/thread_cli.rs`, `hided/src/cli_contract.rs`, `hided/assets/guide.md`
 
 ## Context
 
@@ -39,6 +39,30 @@ From a `3번 더` on, every bot the talk wakes is told calls are open again with
 A count of zero refuses every call in that room's talks (`desk_talk_off`); a person's `@` still goes.
 An automation run is a talk's start, so a run whose count ran out waits on its last question as a run that asks does ([ADR 0070](0070-one-thread-per-bot-automation.md)).
 
+### Called from the room
+
+A bot the operator calls with `@` in a room's box leads a thread of that room and answers in the room's conversation (operator decision 2027-01-02, mission-194), instead of the room's bot telling its result: two bots had said one answer, the second in its own words, and the operator read it a press away.
+The thread's line says so (`ThreadLine::in_room`), set as the post is placed for a lead the operator picked and for nothing else, so a bot's call, an automation, talk from outside, a thread opened from a message and every thread from before it return their results as above.
+It keeps which of the thread's messages were said in the room (`InRoom::asks`: the post, an answer given over the room's box, one of those sent again, and the answer to a question put up before anything was answered there), and which replies stand there (`InRoom::answers`, the newest 16).
+
+What comes to the room is decided in two places alone.
+The end of a turn that answered one of those messages puts its reply there at once, whatever goes on after it (`desk_room_answered`), unless it only put up a question (`Conversation::only_asked`), was stopped or failed.
+The result return's own judgement that the work is at rest puts the thread's last reply there as its finished result, unless it answers what the operator typed in the thread (`desk_settle_in_room`); nothing else judges it finished.
+The return counts a thread at rest while its agent's background command still runs, so a thread that left work running goes on owing (`desk_left_running`), and its agent's own turn that tells how it ended is the finished result.
+What such a turn says while more of that work still runs (`Facts::left_running`) is a step and stays in the thread; only Hide AI's reading of it as finished brings it (`desk_room_judged`), since what runs then is a server left up for good, and with Hide AI off it stays there.
+
+An answer is a copy in the room's conversation: the reply's own item under the bot that wrote it, `told_threads` naming the thread, with its words, what they name, its files and the automations it changed, while the steps of its turn and a draft card stay in the thread, which registers it.
+A copy, not a reference, so the room reads, pages and hands over as it always did with the thread's words away or the thread gone, and deleting the thread leaves what the operator read.
+No new kind of item was made for it: an older Hide and an older phone draw it as the room's bot's reply, under the thread's name.
+Everything a conversation reads of its own replies, its unread reply, its preview, a turn's end, the questions of its last turn and Hide AI's judgement, goes by `DeskItem::is_own_reply`, which leaves the copies out; the thread holds the reply that is counted, judged, read and found.
+A receipt beside it (`ThreadResult::answered`) makes placing it again after a stop find the one there.
+
+The same receipt hands the answer to the room's bot with its next turn and wakes none (`desk_with_answers`), a message given to a running turn included: whole up to 8 KiB, the size of a topic's summary, and past that cut with the cut said and the command that reads the rest.
+Each goes once: a message given to a running turn leaves out what that turn was handed, and a turn that ends done ends the receipts it took.
+Nothing makes the room's bot take a turn, so the receipts together hold 64 KiB, one prompt's worth: an older answer's words are let go as a newer one comes, and the prompt names its thread, 16 at most.
+A thread whose answer waits so is left out of the passive changes line, a new session is handed the conversation itself, and a new topic lets the answers before it go.
+Seeing an answer in the room reads the thread through the reply it is of, once (`RoomAnswer::shown`).
+
 ### The command and the roster
 
 A bot calls by id with `hide thread call <bot> --body <text> --intent <key>`: from its conversation it opens a thread that bot leads through `thread open`'s path and caps, or with `--thread` speaks in one that room opened; from a thread it speaks there.
@@ -48,10 +72,11 @@ A bot of another device, which the roster names too, takes part and is called by
 
 ### On the wire
 
-Every field is optional and written only where used, so an older Hide reads the thread files and the bot book as its room bot's threads, and an older phone (protocol 6) or Mac reads the snapshot: a row's `lead`, `participants` and `talk`, an item's `call` and writer `bot`, a bot's `role` and `talk_limit`, an ask's `asker`, `in_thread` and `more`, and the notices `guest_joined`, `guest_left` and `seats_full`.
+Every field is optional and written only where used, so an older Hide reads the thread files and the bot book as its room bot's threads, and an older phone (protocol 6) or Mac reads the snapshot: a row's `lead`, `in_room`, `participants` and `talk`, an item's `call` and writer `bot`, a bot's `role` and `talk_limit`, an ask's `asker`, `in_thread` and `more`, and the notices `guest_joined`, `guest_left` and `seats_full`.
 
 ## Consequences
 
 ADR 0066's thread of one agent holds for a thread no bot called in; the sentences on a thread's agent and its result return read with this record.
+A called bot's answer is kept twice, in its thread and in the room, each under its own conversation's caps.
 A guest's seat is one more line in the index, kept within the 1,000 threads by going with its host.
 The diagnostic log names talks by thread and bot ids and never carries a message's words.

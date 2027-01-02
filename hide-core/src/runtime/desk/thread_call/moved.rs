@@ -641,6 +641,8 @@ impl Walk<'_> {
             };
             for item in part[..end].iter().rev() {
                 let (text, time) = match item {
+                    // Its thread, searched too, holds the same words.
+                    item if item.called_answer() => continue,
                     DeskItem::User { text, at_ms, .. } | DeskItem::Reply { text, at_ms, .. } => {
                         (text, *at_ms)
                     }

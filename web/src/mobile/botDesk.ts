@@ -8,7 +8,8 @@ import { useMemo } from "react";
 import type { DeskItem, DeskJob, DeskTurnLine } from "../desk";
 import { withDeviceBots, type TalkBotFace } from "../deviceBots";
 import { usePhone } from "./store";
-import type { StartMessage } from "../components/desk/origin-quote";
+import type { BotNames } from "../botTalk";
+import { replyWriter, type StartMessage } from "../components/desk/origin-quote";
 import type { DeskAttachment, DeskThreadOpener, DeskThreadRow } from "../snapshot";
 import type { PhoneBot, PhoneFileWire, PhoneItem, PhoneThreadPage, PhoneThreadRow } from "./protocol";
 
@@ -91,6 +92,7 @@ export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
     ...(row.limit ? { limit: row.limit } : {}),
     ...(row.stop_settled ? { stop_settled: true } : {}),
     ...(row.lead ? { lead: row.lead } : {}),
+    ...(row.in_room ? { in_room: row.in_room } : {}),
     ...(row.participants ? { participants: row.participants } : {}),
     ...(row.talk ? { talk: row.talk } : {}),
     ...(row.device_bots ? { device_bots: row.device_bots } : {}),
@@ -185,11 +187,11 @@ export function startOf(page: PhoneThreadPage): StartMessage | null {
 }
 
 /** The conversation's item `item` as the message a new thread starts from; null while the phone does not hold it. */
-export function startFrom(items: readonly DeskItem[], first: FirstPost | null, item: number, bot: PhoneBot): StartMessage | null {
+export function startFrom(items: readonly DeskItem[], first: FirstPost | null, item: number, bot: PhoneBot, names: BotNames): StartMessage | null {
   if (first?.item === item) return { item, author: first.author, text: first.text, mentions: [], attachments: first.attachments, at_unix_ms: first.at_ms };
   const held = items.find((one) => one.id === item);
   if (held?.kind === "user") return { item, author: held.author ?? { kind: "operator" }, text: held.text, mentions: held.mentions, attachments: held.attachments ?? [], at_unix_ms: held.at_ms };
-  return held?.kind === "reply" ? { item, author: { kind: "bot", id: bot.id, name: bot.name }, text: held.text, mentions: [], attachments: [], at_unix_ms: held.at_ms } : null;
+  return held?.kind === "reply" ? { item, author: { kind: "bot", ...replyWriter(held, bot, names) }, text: held.text, mentions: [], attachments: [], at_unix_ms: held.at_ms } : null;
 }
 
 /**

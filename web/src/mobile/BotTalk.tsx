@@ -11,7 +11,7 @@ import { DeskChat, DeskUserMessage, ReplyChips, TalkSpeakingTurn, type DeskChatA
 import type { MentionedAutomation } from "../components/desk/glance-automations";
 import { outputTrayViews } from "../components/desk/output-shelf";
 import { AuthorFace, authorKey, authorMine, postName } from "../components/desk/post-author";
-import type { QuotedPost } from "../components/desk/post-menu";
+import type { PostAction, QuotedPost } from "../components/desk/post-menu";
 import { threadRunningWork } from "../components/desk/running-work";
 import { ROW_FACE, ThreadAsks } from "../components/desk/thread-asks";
 import { useThreadTray } from "../components/desk/thread-tray";
@@ -136,7 +136,7 @@ const NO_WORDS_YET: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: []
  * `row` its row as the computer's frames carry it, whose state moves without a page read. `lasting`: the bot's one conversation,
  * whose days are named, and whose messages start threads (`onStart`, contract B6).
  */
-export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKey, lead = null, empty = null, lines, foot = null, main = false, checks = null, asked, placeholder, label, onStart, onFindClose }: {
+export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKey, lead = null, empty = null, lines, foot = null, main = false, checks = null, asked, placeholder, label, onStart, onCalled, onFindClose }: {
   bot: PhoneBot;
   thread: number | null;
   row: PhoneThreadRow | null;
@@ -158,6 +158,8 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKe
   placeholder: string;
   label: string;
   onStart?: (item: number) => void;
+  /** A message's action taken where the message's own talk goes on, as a called bot's answer's is in its thread; whether it was. */
+  onCalled?: (post: QuotedPost, action: PostAction) => boolean;
   /** Closes the find bar over its messages, which stands while this is given. */
   onFindClose?: (() => void) | null;
 }) {
@@ -252,6 +254,8 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKe
         return opened ? <><LookCards rows={opened} onPress={(row) => pressThreadLook(thread, row, drawn)} />{own}</> : own;
       },
       tail: lines?.tail ?? null,
+      ...(lines?.after ? { after: lines.after } : {}),
+      ...(lines?.bots ? { bots: lines.bots } : {}),
     };
   }, [underReply, lines, thread]);
 
@@ -330,7 +334,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, scrollKe
         context={contextShown(held?.context ?? null, lasting)} blocked={blocked} limit={blocked === null && bot.conversation !== undefined ? fresh?.limit : undefined} agents={agents} waiting={(held?.queued.length ?? 0) > 0} busy={answering}
         onStop={stops && turns && thread !== null ? () => stopBot(thread) : undefined} stopping={thread !== null && stopping}
       />
-      <MessageSheet post={raised} box={key} onStart={onStart} onLift={setLift} onClose={() => setRaised(null)} />
+      <MessageSheet post={raised} box={key} onStart={onStart} onCalled={onCalled} onLift={setLift} onClose={() => setRaised(null)} />
     </>
   );
 }
@@ -415,7 +419,10 @@ function Messages({ said, waits, bot, thread, row, page, items: paged, jobs, fir
   // Bots talking to bots (PRD bot-to-bot-talk 3), as the desktop's thread reads them; `3번 더` to a computer that takes it.
   const talkOn = usePhone((s) => s.botTalks);
   const deskRow = useMemo(() => deskRowOf(row), [row]);
-  const talk = useChatTalk(deskRow, items, thread, talkOn ? talkMoreFromPhone : null);
+  // The answers of bots called in a room wear the faces their threads name them by, as on the desktop.
+  const calledBots = lines?.bots;
+  const talkRow = useMemo(() => (calledBots?.length ? { ...deskRow, device_bots: [...(deskRow.device_bots ?? []), ...calledBots] } : deskRow), [deskRow, calledBots]);
+  const talk = useChatTalk(talkRow, items, thread, talkOn ? talkMoreFromPhone : null);
   const botWords = useBotWords(talkOn, row);
   const actions: DeskChatActions = {
     // A computer before `ask_fold` keeps no fold, so its cards show no `×`.

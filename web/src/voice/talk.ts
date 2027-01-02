@@ -13,6 +13,7 @@ import { create } from "zustand";
 import { useEffect, useRef } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
+import { ownReply } from "../calledAnswers";
 import type { DeskItem } from "../snapshot";
 import { closeTalkVoice, hookTalk, pressVoice, resetLiveWords, stopTalkTurn, useVoiceStore, type Said, type VoiceSession } from "./dictation";
 import { isEcho } from "./echo";
@@ -345,7 +346,7 @@ export function useTalkAnswers(box: string | null | undefined, items: readonly D
       return;
     }
     for (const item of items) {
-      if (item.kind !== "reply" || seen.has(item.id)) continue;
+      if (!ownReply(item) || seen.has(item.id)) continue;
       seen.add(item.id);
       if (item.at_ms >= floor) talkAnswered(box, { id: item.id, text: item.text.trim() });
     }

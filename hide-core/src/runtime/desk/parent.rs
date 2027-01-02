@@ -424,6 +424,7 @@ impl Runtime {
                     .and_then(|number| self.desk.threads.line(number))
                     .is_some_and(|line| {
                         line.reporting
+                            && line.in_room.is_none()
                             && super::conversation::number(line.bot.as_deref()).ok() == thread
                     });
                 format!(
