@@ -124,10 +124,16 @@ const inRoom = (room: Locator) => room.locator("[data-desk-message]:not([data-de
 
 const CLEANS: SeatTurn = { run: "rm -rf nightly/build-12-10", options: [{ optionId: "always", name: "Yes, and don't ask again", kind: "allow_always" }, { optionId: "once", name: "Yes", kind: "allow_once" }, { optionId: "no", name: "No", kind: "reject_once" }] };
 
+/** Sends what the thread's box holds: the box takes no message until the one before it is kept. */
+const sendBox = async (page: Page, side: Locator) => {
+  await expect(side.locator('[data-desk-composer-send="true"], [data-desk-composer-send="waits"]')).toBeEnabled();
+  await page.keyboard.press("Enter");
+};
+
 const say = async (page: Page, side: Locator, words: string) => {
   await side.locator("[data-desk-composer-input]").click();
   await page.keyboard.type(words);
-  await page.keyboard.press("Enter");
+  await sendBox(page, side);
 };
 
 test("@ calls another device's bot, and its answer, its card and its question come back and are answered here", async ({ page }) => {
@@ -256,7 +262,7 @@ test("a message to a bot whose device is away waits for it and goes once, while 
       await page.keyboard.press("Enter");
       await expect(box.locator('[data-mention-chip="bot"]')).toHaveCount(1);
       await page.keyboard.type("그동안 변경 내역 정리해 줘");
-      await page.keyboard.press("Enter");
+      await sendBox(page, side);
       await expect.poll(() => answers((id) => id !== build.id), { timeout: 30_000 }).toBe(1); // wait-ok: this computer's seat answers
       expect(await fromBuild(), "nothing reached the stopped device").toBe(1);
       await screenshot(page, "device-bot-4-own-bot");
@@ -306,7 +312,7 @@ test("a guest whose device is away is still picked with @, and what it is told g
         await page.keyboard.press("Enter");
         await expect(box.locator('[data-mention-chip="bot"]')).toHaveCount(1);
         await page.keyboard.type(words);
-        await page.keyboard.press("Enter");
+        await sendBox(page, side);
         await expect(box).toHaveText("");
       } };
     };
