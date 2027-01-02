@@ -512,7 +512,7 @@ impl Runtime {
             return false;
         }
         crate::diagnostic!(serde_json::json!({
-            "component": "todos", "kind": "todo.ended", "task": id.key(), "by": by,
+            "component": "todos", "kind": "todo.ended", "todo": crate::local_issues::display_id(id.number), "by": serde_json::json!(by)["kind"],
         }));
         self.persist_local_issues();
         self.refresh_issue_rows(id.machine.as_deref());
@@ -531,7 +531,7 @@ impl Runtime {
             None => Err("local_issue.missing".into()),
         };
         if let Err(code) = pressed {
-            self.set_error(code.clone(), format!("{}: {code}", payload.task_key), false);
+            self.set_error(code.clone(), format!("A to-do's press: {code}"), false);
         }
         true
     }
@@ -929,14 +929,15 @@ impl Runtime {
     /// again with why.
     fn todo_untold(&mut self, id: &TodoId, spec: &str, code: &str) {
         crate::diagnostic!(serde_json::json!({
-            "component": "todos", "kind": "todo.tell_failed", "task": id.key(), "code": code,
+            "component": "todos", "kind": "todo.tell_failed", "todo": crate::local_issues::display_id(id.number), "code": code,
         }));
         if let Some(run) = self.todo_mut(id).and_then(LocalIssue::run_mut)
             && run.told.as_deref() == Some(spec)
         {
             run.told = None;
         }
-        self.set_error("todo_unavailable", format!("{}: {code}", id.key()), true);
+        let todo = crate::local_issues::display_id(id.number);
+        self.set_error("todo_unavailable", format!("{todo}: {code}"), true);
         self.persist_local_issues();
         self.refresh_todos();
     }
