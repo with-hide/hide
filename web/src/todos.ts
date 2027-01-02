@@ -1,16 +1,18 @@
 // The operator's to-dos as the task board and the sidebar's `할 일` line read
-// them: a project's memos among its tasks and the ones of no project beside
-// them (`navigator.own_todos`). The core says which column each stands in
-// (`column`, there only while the board is on); this joins each to its
-// project and puts the newest first across projects.
+// them: the core's one list (`navigator.task_board`, there only while the
+// board is on), which says each one's column and stands them in order. This
+// joins each to its project and leaves out another device's; nothing here
+// orders them.
 
-import { localDeviceId, type SnapshotRest, type Task, type TodoColumn, type TodoCriterion, type Workspace } from "./snapshot";
+import { type SnapshotRest, type TodoColumn, type TodoCriterion, type TodoSnapshot, type Workspace } from "./snapshot";
 
-/** What an event names a to-do of no project's project with. */
+/** What an event names a to-do of no project's project with, and the folder such a to-do has. */
 export const NO_PROJECT = "";
 
 /** A to-do with its project; none for `내 일`. */
-export type Todo = { task: Task; project: Workspace | null; column: TodoColumn };
+export type Todo = { task: TodoSnapshot; project: Workspace | null; column: TodoColumn };
+
+const NONE: readonly Todo[] = [];
 
 /** The `workspace_id` an event names a to-do by. */
 export function todoWorkspace(todo: Pick<Todo, "project">): string {
@@ -22,20 +24,19 @@ export function taskBoardOn(rest: SnapshotRest | null): boolean {
   return rest?.ui_state?.task_board === true;
 }
 
-/** When a to-do stands by: written for an open one, ended for the rest, whose older ends no store recorded. */
-export function todoSince({ task, column }: Pick<Todo, "task" | "column">): number | null {
-  return (column === "todo" ? task.created_at_unix_ms : task.closed_at_unix_ms) ?? null;
-}
-
 /**
- * The to-dos of the device in front, newest first: its projects', and on the core's own machine the ones of no project.
- * `projects` are the projects the list draws.
+ * The to-dos of `deviceId` in the board's order: its projects', and on the core's own machine the ones of no project.
+ * `projects` are the projects the list draws; one the list no longer has keeps its to-dos to itself.
  */
-export function deviceTodos(rest: SnapshotRest | null, projects: readonly Workspace[], deviceId: string): Todo[] {
-  const stands = (task: Task, project: Workspace | null): Todo[] => (task.column ? [{ task, project, column: task.column }] : []);
-  const own = deviceId === localDeviceId(rest) ? (rest?.navigator?.own_todos ?? []).flatMap((task) => stands(task, null)) : [];
-  return [...own, ...projects.filter((project) => project.device_id === deviceId).flatMap((project) => (project.tasks?.tasks ?? []).flatMap((task) => stands(task, project)))]
-    .sort((a, b) => (todoSince(b) ?? 0) - (todoSince(a) ?? 0));
+export function deviceTodos(rest: SnapshotRest | null, projects: readonly Workspace[], deviceId: string): readonly Todo[] {
+  const board = rest?.navigator?.task_board;
+  if (!board) return NONE;
+  const byPath = new Map(projects.filter((project) => project.device_id === deviceId).map((project) => [project.path, project]));
+  return board.todos.flatMap((task) => {
+    if (task.device_id !== deviceId) return [];
+    const project = task.project_path === NO_PROJECT ? null : byPath.get(task.project_path);
+    return project === undefined ? [] : [{ task, project, column: task.column }];
+  });
 }
 
 /** The to-do `key` names, wherever it stands now. */
@@ -48,15 +49,14 @@ export function todoProjects(projects: readonly Workspace[], deviceId: string): 
   return projects.filter((project) => project.device_id === deviceId && project.tasks?.sources.some((source) => source.kind === "local"));
 }
 
-/** Where the next to-do goes when the operator picks nothing: where the last one written went, else to no project. */
+/** Where the next to-do goes when the operator picks nothing: where the newest open one stands, else to no project. */
 export function lastTodoProject(todos: readonly Todo[]): Workspace | null {
-  const at = (todo: Todo) => todo.task.created_at_unix_ms ?? 0;
-  return todos.reduce<Todo | null>((last, todo) => (last === null || at(todo) > at(last) ? todo : last), null)?.project ?? null;
+  return todos.find((todo) => todo.column === "todo")?.project ?? null;
 }
 
 /** Whether the file the to-dos are kept in could not be read, so their absence says nothing. */
-export function todosUnread(projects: readonly Workspace[], deviceId: string): boolean {
-  return projects.some((project) => project.device_id === deviceId && project.tasks?.sources.some((source) => source.kind === "local" && source.failure !== null));
+export function todosUnread(rest: SnapshotRest | null): boolean {
+  return rest?.navigator?.task_board?.unread === true;
 }
 
 /** A criterion as its field shows it, with the two fixed ones in `words`; empty while none is written. */

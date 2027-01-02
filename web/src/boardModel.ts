@@ -4,7 +4,7 @@
 // own order; 할 일 and 오늘 끝남 are the operator's to-dos, each in the column
 // the core stands it in. Nothing here decides where a card stands.
 
-import type { PeerMachine } from "./guestWork";
+import { peerCount, type PeerMachine } from "./guestWork";
 import { ownAskProject } from "./ownAsks";
 import type { TaskGroup } from "./agentScope";
 import type { SnapshotRest, Workspace } from "./snapshot";
@@ -29,7 +29,7 @@ export type Board = {
 
 /** How many cards a group counts, as the list's head counts its rows. */
 export function groupCount({ rows, peers }: BoardGroup): number {
-  return rows.length + peers.reduce((sum, { count }) => sum + count, 0);
+  return rows.length + peerCount(peers);
 }
 
 function rowProject(row: BandRow): string | null {

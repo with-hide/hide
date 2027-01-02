@@ -23,7 +23,7 @@ import { MISSED_FOLD, openMissedWork, workKey } from "./sessionWork";
 import type { BacklogItem, SessionWorkSummary, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { IssueLabelDot, IssueLabelView } from "./issueMarks";
-import { useIssueDetail } from "./issueDetails";
+import { issueDetailOf, useIssueDetail } from "./issueDetails";
 import { MarkdownText } from "./MarkdownText";
 import { toggledFold, useUiStore, type OverviewPanel } from "./ui";
 import { issueSourceName } from "./settings";
@@ -252,7 +252,7 @@ export function BacklogItemPanel({ panel, projects, actions }: { panel: Extract<
   const { t, i18n } = useInterfaceTranslation();
   const project = projects.find(({ workspace }) => workspace.id === panel.workspaceId)?.workspace ?? null;
   const task = project?.tasks?.tasks.find((row) => row.key === panel.taskKey) ?? null;
-  const detail = useIssueDetail(actions, project, panel.taskKey);
+  const { detail } = useIssueDetail(actions, project, panel.taskKey, task?.updated_at_unix_ms ?? null);
   const origin = useShellStore((s) => originOf(s.rest, project, panel.taskKey));
   const undo = useShellStore((s) => {
     const result = s.rest?.issue_work?.undo;
@@ -262,6 +262,11 @@ export function BacklogItemPanel({ panel, projects, actions }: { panel: Extract<
   const madeByHide = useShellStore((s) => s.rest?.issue_work?.made_keys?.some((key) => key.toLowerCase() === panel.taskKey.toLowerCase()) ?? false);
   const language = requireInterfaceLanguage(i18n.language);
   useBacklogOrigin(actions, project, panel.taskKey);
+  // The core goes on from the page its slot holds; with another item read there since, this one is read again first.
+  const moreComments = () => {
+    const slot = issueDetailOf(useShellStore.getState().rest?.issue_work?.detail, project, panel.taskKey);
+    actions.requestIssueDetail(panel.workspaceId, panel.taskKey, slot?.comments_cursor ?? undefined);
+  };
   useEffect(() => { if (undo?.phase === "done") useUiStore.getState().setOverview({ panel: null }); }, [undo?.phase]);
   const close = () => useUiStore.getState().setOverview({ panel: null });
   const head = <div className="flex shrink-0 items-center border-b border-border px-lg py-sm"><Button variant="ghost" size="sm" onClick={close} data-item-close="true"><ArrowLeftIcon />{t("backlogView.back")}</Button></div>;
@@ -287,7 +292,7 @@ export function BacklogItemPanel({ panel, projects, actions }: { panel: Extract<
           <section className="border-t border-border pt-md" aria-label={t("backlogView.body")}>
             {!detail || detail.phase === "reading" ? <p role="status" className="text-muted-foreground">{t("backlogView.reading")}</p> : detail.phase === "failed" ? <p role="status" className="flex flex-wrap items-center gap-xs text-warning"><span>{t("backlogView.readFailed")}</span><Button size="sm" variant="ghost" onClick={() => actions.requestIssueDetail(project.id, task.key)}>{t("common.retry")}</Button></p> : detail.body ? <MarkdownText text={detail.body} /> : <p className="text-muted-foreground">{t("backlogView.noBody")}</p>}
           </section>
-          {!local && detail?.phase === "ready" ? <section className="mt-lg border-t border-border pt-md" aria-label={t("backlogView.activity")} data-item-activity="true"><h3 className="mb-md flex flex-wrap items-center gap-sm font-semibold">{t("backlogView.activity")}<span className="font-normal text-micro text-muted-foreground">{t("backlogView.comments", { shown: detail.comments.length, total: detail.comment_count ?? 0 })}</span></h3>{detail.comments.length ? detail.comments.map((comment, index) => <article key={index} className="mb-xl border-b border-border pb-xl"><p className="mb-sm flex flex-wrap items-center gap-sm text-micro text-muted-foreground"><span className="font-medium text-subtle-foreground">{comment.author ?? t("backlogView.unavailable")}</span>{comment.created_at_unix_ms !== null ? <time>{issueDate(comment.created_at_unix_ms, language)}</time> : null}</p><MarkdownText text={comment.body} /></article>) : <p className="text-muted-foreground">{t("backlogView.noComments")}</p>}{detail.failure ? <p role="status" className="my-sm text-warning">{t("backlogView.commentsFailed")}</p> : null}{detail.comments_has_more && detail.comments_cursor ? <Button variant="ghost" size="sm" disabled={detail.comments_loading} data-item-more-comments="true" onClick={() => actions.requestIssueDetail(project.id, task.key, detail.comments_cursor ?? undefined)}>{t(detail.comments_loading ? "backlogView.reading" : "backlogView.moreComments")}</Button> : null}{detail.comments_limited ? <p role="status" className="mt-sm text-micro text-muted-foreground">{t("backlogView.commentLimit")}</p> : null}</section> : null}
+          {!local && detail?.phase === "ready" ? <section className="mt-lg border-t border-border pt-md" aria-label={t("backlogView.activity")} data-item-activity="true"><h3 className="mb-md flex flex-wrap items-center gap-sm font-semibold">{t("backlogView.activity")}<span className="font-normal text-micro text-muted-foreground">{t("backlogView.comments", { shown: detail.comments.length, total: detail.comment_count ?? 0 })}</span></h3>{detail.comments.length ? detail.comments.map((comment, index) => <article key={index} className="mb-xl border-b border-border pb-xl"><p className="mb-sm flex flex-wrap items-center gap-sm text-micro text-muted-foreground"><span className="font-medium text-subtle-foreground">{comment.author ?? t("backlogView.unavailable")}</span>{comment.created_at_unix_ms !== null ? <time>{issueDate(comment.created_at_unix_ms, language)}</time> : null}</p><MarkdownText text={comment.body} /></article>) : <p className="text-muted-foreground">{t("backlogView.noComments")}</p>}{detail.failure ? <p role="status" className="my-sm text-warning">{t("backlogView.commentsFailed")}</p> : null}{detail.comments_has_more && detail.comments_cursor ? <Button variant="ghost" size="sm" disabled={detail.comments_loading} data-item-more-comments="true" onClick={moreComments}>{t(detail.comments_loading ? "backlogView.reading" : "backlogView.moreComments")}</Button> : null}{detail.comments_limited ? <p role="status" className="mt-sm text-micro text-muted-foreground">{t("backlogView.commentLimit")}</p> : null}</section> : null}
         {origin && (origin.phase !== "ready" || origin.session || origin.thread) ? (
           <section className="pt-sm" data-item-origin={origin.phase}>
             <h3 className="mb-xs font-medium text-subtle-foreground">{t("backlog.panel.origin")}</h3>

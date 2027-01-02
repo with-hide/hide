@@ -70,7 +70,7 @@ it("keeps a refused edit's words with the reason until they change, and drops th
   expect(waiting()).toEqual({});
 });
 
-it("waits for a title's first letter rather than sending an empty one", () => {
+it("keeps nothing of an emptied title, and sends the next one", () => {
   editTodo("", "a", { title: " " });
   vi.runAllTimers();
   expect(sent).toEqual([]);
@@ -81,4 +81,13 @@ it("waits for a title's first letter rather than sending an empty one", () => {
   editTodo("", "a", { title: "새 이름" });
   vi.runAllTimers();
   expect(sent[1]!.parts).toEqual({ title: "새 이름" });
+});
+
+it("sends every waiting edit as the page goes", () => {
+  editTodo("shop", "a", { work: "세 장 고르기" });
+  flushTodoEdits();
+  editTodo("shop", "b", { title: "새 이름" });
+  editTodo("", "c", { body: "어두운 것은 빼기" });
+  window.dispatchEvent(new Event("pagehide"));
+  expect(sent.slice(1).map(({ parts }) => parts)).toEqual([{ work: "세 장 고르기" }, { title: "새 이름" }, { body: "어두운 것은 빼기" }]);
 });

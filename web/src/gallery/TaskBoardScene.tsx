@@ -17,7 +17,7 @@ import { InterfaceLanguageBoundary } from "../i18n/client";
 import type { TaskCardScope } from "../agentScope";
 import type { DispatchFn } from "../ws";
 import { Sidebar } from "../sidebar";
-import type { AgentRow, IssueDetail, SessionThreadSection, SnapshotRest, Task, TodoColumn, TodoCriterion, Workspace } from "../snapshot";
+import type { AgentRow, IssueDetail, SessionThreadSection, SnapshotRest, TodoColumn, TodoCriterion, TodoSnapshot, Workspace } from "../snapshot";
 import { useShellStore } from "../store";
 import { installKeyboard } from "../keyboard";
 import { TaskBoard } from "../TaskBoard";
@@ -45,13 +45,12 @@ export function taskBoardSceneParams(params: URLSearchParams): TaskBoardParams {
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
-/** What the scene's core keeps of a to-do beside its task row. */
-type Kept = { task: Task; work: string; body: string; criterion: TodoCriterion | null };
+/** What the scene's core keeps of a to-do beside its place on the board. */
+type Kept = { task: TodoSnapshot; work: string; body: string; criterion: TodoCriterion | null };
 
 function todo(project: string, number: number, title: string, column: TodoColumn, at: number, parts: Partial<Omit<Kept, "task">> = {}): Kept {
-  const open = column === "todo";
   return {
-    task: { key: `local:${project}#${number}`, source: "local", id: `L-${number}`, url: null, title, open, updated_at_unix_ms: at, created_at_unix_ms: open ? at : at - HOUR, closed_at_unix_ms: open ? null : at, blocked_by: [], sub_issues: null, author: null, assignees: [], column },
+    task: { device_id: "local", project_path: project, key: `local:${project}#${number}`, title, column, since_unix_ms: at, updated_at_unix_ms: at },
     work: "", body: "", criterion: null, ...parts,
   };
 }
@@ -109,20 +108,22 @@ function talk(paneId: string): SessionThreadSection {
   return { generation: 1, state: "ready", pane_id: paneId, machine: "local", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: { record: "r1", start: 0, updates, parts: {}, sessions: {} } as unknown as SessionThreadSection["tail"], input: null, queue: null, choice: { model: { value: "Opus 5.6", from: "replied" }, effort: { value: "high", from: "replied" } } as SessionThreadSection["choice"], newer: "loading", leftover: null };
 }
 
+const COLUMNS: readonly TodoColumn[] = ["todo", "ended_today", "past"];
 const source = { kind: "local", label: "Local", name: null, reading: false, failure: null, last_read_at_unix_ms: null, chosen: false };
 
 /** The scene's snapshot from what its core keeps. */
 function snapshot(kept: Record<string, Kept[]>, rows: AgentRow[], { state, lang, board, lens, now }: { state: BoardState; lang: string; board: boolean; lens: "projects" | "tasks"; now: number }): SnapshotRest {
-  const tasksOf = (path: string) => [...(kept[path] ?? [])].sort((a, b) => (b.task.created_at_unix_ms ?? 0) - (a.task.created_at_unix_ms ?? 0)).map(({ task }) => task);
+  // The core's order (`tasks::task_board`).
+  const todos = Object.values(kept).flat().map(({ task }) => task).sort((a, b) => COLUMNS.indexOf(a.column) - COLUMNS.indexOf(b.column) || (b.since_unix_ms ?? 0) - (a.since_unix_ms ?? 0));
   const project = (id: string, label: string, panes: string[]): Workspace => {
     const main = checkout({ id: `${id}:main`, workspace: id, branch: "main", primary: true, age: 300, panes }, now / 1000);
-    return { ...blankWorkspace(), id, label, path: `/work/${id}`, device_id: "local", is_git: true, registered: true, checkouts: [main], tasks: { source: null, sources: [source], tasks: tasksOf(`/work/${id}`), overflow: false } } as Workspace;
+    return { ...blankWorkspace(), id, label, path: `/work/${id}`, device_id: "local", is_git: true, registered: true, checkouts: [main], tasks: { source: null, sources: [source], tasks: [], overflow: false } } as Workspace;
   };
   const cards = rows.map((row) => card(row.pane_id, row.group === "working" ? "working" : row.group === "done" ? "done" : "needs_you", row.status_code === "error" ? "blocked" : row.group === "working" ? "working" : row.group === "done" ? "done" : "needs_you", "shop:main", row.state.request_since ?? now));
   const scope = { ...emptyScope(), ...(state === "loading" ? {} : { tasks: { cards, needs_you: cards.filter((one) => one.group === "needs_you").length, recency: "" } }) };
   return {
     navigator: {
-      agent_scope: scope, own_todos: tasksOf(""), workspaces: state === "empty" ? [project("shop", "쇼핑몰", [])] : [project("shop", "쇼핑몰", rows.map((row) => row.pane_id)), project("course", "강의", [])], agents: rows, focused_device_id: "local",
+      agent_scope: scope, task_board: board ? { todos, unread: false } : null, workspaces: state === "empty" ? [project("shop", "쇼핑몰", [])] : [project("shop", "쇼핑몰", rows.map((row) => row.pane_id)), project("course", "강의", [])], agents: rows, focused_device_id: "local",
       devices: [{ ...blankDevice(), id: "local", kind: "local", agent_scope: scope }], siblings_shown: 5, notices: { items: [], tiles: {}, app_icon: 0 },
     } as unknown as SnapshotRest["navigator"],
     status: { remote: [] }, missions: { items: [] },
@@ -163,14 +164,14 @@ export function TaskBoardScene({ theme, scale, state, lang, window, todos, long 
       if (event.kind === "issue_detail_request") return draw({ issue_work: { ...work!, detail: detailOf(payload) } });
       if (event.kind === "backlog_add") {
         const path = pathOf(payload.workspace_id);
-        const number = Math.max(0, ...(kept[path] ?? []).map(({ task }) => Number(task.id?.slice(2)))) + 1;
+        const number = Math.max(0, ...(kept[path] ?? []).map(({ task }) => Number(task.key.split("#").at(-1)))) + 1;
         kept[path] = [...(kept[path] ?? []), todo(path, number, String(payload.title), "todo", Date.now())];
         return draw();
       }
       if (!one) return;
       if (event.kind === "issue_set_open") {
         const open = payload.open === true;
-        one.task = { ...one.task, open, column: open ? "todo" : "ended_today", closed_at_unix_ms: open ? null : Date.now() };
+        one.task = { ...one.task, column: open ? "todo" : "ended_today", since_unix_ms: Date.now(), updated_at_unix_ms: Date.now() };
         return draw();
       }
       if (event.kind === "local_issue_update") {

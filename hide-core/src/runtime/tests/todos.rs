@@ -85,9 +85,7 @@ fn the_board_shows_the_memos_kept_before_it_and_nothing_while_it_is_off() {
             serde_json::json!({"intent": intent, "workspace_id": "", "title": "Book the dentist"}),
         );
         let store = crate::local_issues::load(&file).unwrap();
-        store
-            .issue(None, "", 1)
-            .map(|issue| issue.title.clone())
+        store.issue(None, "", 1).map(|issue| issue.title.clone())
     };
     assert_eq!(runtime.snapshot.navigator.task_board, None);
     assert_eq!(add(&mut runtime, "a"), None, "the core refuses it");
@@ -147,10 +145,7 @@ fn a_to_do_of_no_project_is_edited_ended_and_brought_back_across_a_restart() {
     }
     assert_eq!(
         own(&runtime),
-        [
-            ("Second", TodoColumn::Todo),
-            ("First", TodoColumn::Todo)
-        ],
+        [("Second", TodoColumn::Todo), ("First", TodoColumn::Todo)],
         "the newest stands first"
     );
     let key = "local:#1".to_owned();
@@ -272,9 +267,7 @@ fn a_to_do_past_the_projects_cap_is_refused_with_why() {
     let mut store = crate::local_issues::LocalIssueStore::default();
     let cap = crate::local_issues::ISSUES_PER_PROJECT;
     for at in 0..cap {
-        store
-            .create(None, "/notes", "Kept", "", at as u64)
-            .unwrap();
+        store.create(None, "/notes", "Kept", "", at as u64).unwrap();
     }
     crate::local_issues::save(&file, &store).unwrap();
     let mut runtime = board_runtime(&file);
@@ -310,10 +303,7 @@ fn what_ended_today_is_past_once_the_day_turns() {
         "issue_set_open",
         serde_json::json!({"workspace_id": "n", "task_key": "local:/notes#1", "open": false}),
     );
-    assert_eq!(
-        notes(&runtime),
-        [("Old memo", TodoColumn::EndedToday)]
-    );
+    assert_eq!(notes(&runtime), [("Old memo", TodoColumn::EndedToday)]);
     let now = unix_milliseconds();
     runtime.tick_work_clock(now + 2 * DAY_MS);
     assert_eq!(notes(&runtime), [("Old memo", TodoColumn::Past)]);

@@ -47,30 +47,30 @@ function put(key: string, edit: TodoEdit | null): void {
   useUiStore.setState({ todoEdits: next });
 }
 
-/** Takes a change; it is sent once the typing rests. */
+/** Takes a change; it is sent once the typing rests. An emptied title is no title: nothing waits for it, and the to-do keeps the one it has. */
 export function editTodo(workspaceId: string, key: string, parts: TodoParts): void {
-  put(key, { workspaceId, parts: { ...edits()[key]?.parts, ...parts }, failure: null });
+  const { title, ...others } = { ...edits()[key]?.parts, ...parts };
+  const waiting: TodoParts = title?.trim() ? { title, ...others } : others;
+  put(key, Object.keys(waiting).length > 0 ? { workspaceId, parts: waiting, failure: null } : null);
   window.clearTimeout(timer);
   timer = window.setTimeout(flushTodoEdits, REST_MS);
 }
 
-/** What of an edit can go: an empty title is no title yet, so it waits for its next letter rather than being refused. */
-function sendable({ parts: { title, ...parts }, failure }: TodoEdit): TodoParts | null {
-  const ready = title?.trim() ? { title, ...parts } : parts;
-  return failure === null && Object.keys(ready).length > 0 ? ready : null;
-}
-
-/** Sends what waits now: a field left, the place closed, or the page going. */
+/** Sends what waits now: a field left, or the place closed. */
 export function flushTodoEdits(): void {
   window.clearTimeout(timer);
   if (sent) return;
-  for (const [key, edit] of Object.entries(edits())) {
-    const parts = sendable(edit);
-    if (!parts) continue;
-    const request = crypto.randomUUID();
-    if (send(request, edit.workspaceId, key, parts)) sent = { request, key, parts };
-    return;
-  }
+  const next = Object.entries(edits()).find(([, { failure }]) => failure === null);
+  if (!next) return;
+  const [key, { workspaceId, parts }] = next;
+  const request = crypto.randomUUID();
+  if (send(request, workspaceId, key, parts)) sent = { request, key, parts };
+}
+
+/** Sends every edit that waits as the page goes: no answer comes back to send the next one after. */
+function sendAllTodoEdits(): void {
+  window.clearTimeout(timer);
+  for (const [key, { workspaceId, parts, failure }] of Object.entries(edits())) if (failure === null) send(crypto.randomUUID(), workspaceId, key, parts);
 }
 
 function settle(failure: CodedFailure | null): void {
@@ -101,4 +101,4 @@ useShellStore.subscribe((state, previous) => {
   flushTodoEdits();
 });
 
-if (typeof window !== "undefined") window.addEventListener("pagehide", flushTodoEdits);
+if (typeof window !== "undefined") window.addEventListener("pagehide", sendAllTodoEdits);

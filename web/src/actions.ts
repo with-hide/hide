@@ -1116,9 +1116,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
   /**
    * Where a link is pressed now: the screen and its Views; in a bot's room the desk the press lands on (`tabFor`), the
-   * conversation's for one pressed in the room (`from`), whatever thread stands in 스레드.
+   * conversation's for one pressed in the room (`from`), whatever thread stands in 스레드. Beside the task board, where
+   * an agent's conversation stands with no Views, they are the ones its pane has (`conversation`).
    */
-  const linkPlace = (from?: PressPlace): LinkPlace => {
+  const linkPlace = (from?: PressPlace, conversation?: string): LinkPlace => {
+    const beside = ui().screen?.kind === "board" && conversation !== undefined ? checkoutOfPane(rest(), conversation) : null;
+    if (beside) return { screen: { kind: "workspace" }, front: { device_id: beside.device, path: beside.checkout.path }, desk: null };
     const view = workspaceViewOf(rest());
     const front = view ? { device_id: view.device_id, path: view.path } : null;
     const thread = from === "room" ? deskThread({ ...ui().deskRoom, thread: null }, useShellStore.getState().deskThreads) : deskThreadNow();
@@ -1126,7 +1129,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   };
 
   /** Where a link pressed now opens (`linkWhere`): the one decision every link open asks. */
-  const linkHere = (pressed: LinkPressed, external: boolean, from?: PressPlace): LinkWhere => linkWhere(pressed, external, linkPlace(from));
+  const linkHere = (pressed: LinkPressed, external: boolean, from?: PressPlace, conversation?: string): LinkWhere => linkWhere(pressed, external, linkPlace(from, conversation));
 
   /** The frame an action acts on, or null with a diagnostic naming the action. */
   const frameFor = (action: string): ViewFrame | null => {
@@ -5420,9 +5423,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * mission). The default browser is reached the way a page's own link is:
      * the desktop host routes `window.open` to the system, and a browser tab
      * opens a tab. `openerPane` is the pane whose terminal or conversation
-     * holds the link.
+     * holds the link; beside the task board that pane comes forward first, as
+     * a page opens in its Workspace (`linkPlace`).
      */
     openLink(url: string, external: boolean, openerPane?: string, from?: PressPlace) {
+      const page = (workspace: ViewWorkspace) => {
+        if (openerPane !== undefined && ui().screen?.kind === "board") openAgent(openerPane);
+        this.openBrowser(url, workspace, undefined, undefined, openerPane);
+      };
       // A device's local-network link opens beside its pane, through the
       // device, just as a host's local link opens inside its paired screen.
       // A public modified click keeps the showing computer's browser.
@@ -5433,13 +5441,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // machine's browser or loopback.
       const onDevice = openerPane !== undefined && remoteTargetOfPane(rest(), openerPane) !== null;
       if ((isRemoteView() || onDevice) && localNetworkLink(url)) {
-        const there = linkHere("page", false);
+        const there = linkHere("page", false, undefined, openerPane);
         if (there.to !== "workspace") return diagnostic("open link: another machine's local address with no Workspace in front");
-        this.openBrowser(url, there.workspace, undefined, undefined, openerPane);
-        return;
+        return page(there.workspace);
       }
-      const where = linkHere(isMailAddress(url) ? "mail" : "page", external, from);
-      if (where.to === "workspace") return this.openBrowser(url, where.workspace, undefined, undefined, openerPane);
+      const where = linkHere(isMailAddress(url) ? "mail" : "page", external, from, openerPane);
+      if (where.to === "workspace") return page(where.workspace);
       if (where.to === "desk") {
         // Pressed in the room, the page lands in 파일 (`tabFor`), a thread in 스레드 set aside.
         if (from !== undefined) ui().setDeskRoom((room) => showDesk(room, from));

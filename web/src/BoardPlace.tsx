@@ -35,8 +35,18 @@ import { pageLooked, subscribeKeyboardOwner } from "./viewFocus";
 function Place({ over, title, label, children, onClose, ...data }: { /** `쇼핑몰 · 할 일`. */ over: string; title: ReactNode; label: string; children: ReactNode; onClose: () => void } & Record<`data-${string}`, string | undefined>) {
   const { t } = useInterfaceTranslation();
   useEscapeLayer(true, onClose, false, true);
+  const box = useRef<HTMLElement>(null);
+  // The press that opened it gives it the keyboard, unless a part of it took it already, and gets it back when it closes.
+  useEffect(() => {
+    const from = document.activeElement;
+    if (!box.current?.contains(from)) box.current?.focus({ preventScroll: true });
+    return () => {
+      const at = document.activeElement;
+      if (from instanceof HTMLElement && from.isConnected && (at === null || at === document.body || !at.isConnected)) from.focus({ preventScroll: true });
+    };
+  }, []);
   return (
-    <aside className="absolute inset-y-0 right-0 z-30 flex w-(--size-panel-ideal) max-w-full shrink-0 flex-col border-l border-border bg-background shadow-overlay board-wide:static board-wide:shadow-none" aria-label={label} {...data}>
+    <aside ref={box} tabIndex={-1} className="absolute inset-y-0 right-0 z-30 flex w-(--size-panel-ideal) max-w-full shrink-0 flex-col border-l border-border bg-background shadow-overlay outline-none board-wide:static board-wide:shadow-none" aria-label={label} {...data}>
       <div className="flex shrink-0 flex-col gap-xs px-lg pt-lg pb-md">
         <div className="flex min-w-0 items-center gap-sm">
           <p className="min-w-0 flex-1 truncate text-caption text-muted-foreground" data-board-place-over="true">{over}</p>
@@ -60,7 +70,7 @@ const WORD = "shrink-0 text-caption text-foreground underline underline-offset-4
 /** A to-do's parts as its fields show them: what was typed and waits, over what the core keeps. */
 function useParts(todo: Todo, actions: Actions) {
   const project = useMemo(() => ({ id: todoWorkspace(todo), device_id: todo.project?.device_id ?? localDeviceId(useShellStore.getState().rest) }), [todo.project?.id, todo.project?.device_id]);
-  const detail = useIssueDetail(actions, project, todo.task.key);
+  const { detail, current } = useIssueDetail(actions, project, todo.task.key, todo.task.updated_at_unix_ms);
   const edit = useUiStore((s) => s.todoEdits[todo.task.key]);
   const ready = detail?.phase === "ready";
   return {
@@ -70,17 +80,18 @@ function useParts(todo: Todo, actions: Actions) {
     work: edit?.parts.work ?? (ready ? (detail.work ?? "") : ""),
     body: edit?.parts.body ?? (ready ? (detail.body ?? "") : ""),
     criterion: edit?.parts.criterion ?? (ready ? (detail.criterion ?? null) : null),
-    ready,
+    /** The kept words are here as they are now, so typing goes on from them and never over words this window has not read. */
+    ready: ready && current,
   };
 }
 
-/** A field that keeps what is typed in it while the keyboard is there, and shows what is kept otherwise. */
-function useTyped(value: string, onChange: (value: string) => void, onLeave: (value: string) => void = () => undefined) {
+/** A field that keeps what is typed in it until the keyboard leaves, and shows what is kept otherwise. It takes no typing before it is `ready`, but for words already being typed. */
+function useTyped(value: string, ready: boolean, onChange: (value: string) => void) {
   const [typed, setTyped] = useState<string | null>(null);
   return {
     value: typed ?? value,
-    onFocus: () => setTyped(value),
-    onBlur: () => { onLeave(typed ?? value); setTyped(null); flushTodoEdits(); },
+    readOnly: !ready && typed === null,
+    onBlur: () => { setTyped(null); flushTodoEdits(); },
     onChange: (event: { target: { value: string } }) => { setTyped(event.target.value); onChange(event.target.value); },
   };
 }
@@ -114,8 +125,7 @@ export function TodoPlace({ todo, actions, onClose }: { todo: Todo; actions: Act
   const [editing, setEditing] = useState(false);
   const write = (change: TodoParts) => editTodo(workspace, key, change);
   const column = t(todo.column === "todo" ? "taskBoard.column.todo" : todo.column === "ended_today" ? "taskBoard.column.ended" : "taskBoard.past");
-  // A title left empty is the one it had.
-  const title = useTyped(parts.title, (next) => write({ title: next.replace(/[\r\n]+/g, " ") }), (left) => { if (!left.trim()) write({ title: todo.task.title }); });
+  const title = useTyped(parts.title, true, (next) => write({ title: next.replace(/[\r\n]+/g, " ") }));
   const live = useShellStore((s) => s.connection === "live");
   const refused = parts.edit?.failure ? (issueFailureText(parts.edit.failure, t) ?? t("taskBoard.notSaved")) : parts.edit && !live ? t("taskBoard.notSaved") : null;
   const setOpen = (open: boolean) => {
@@ -163,9 +173,9 @@ function useCriterionWords() {
 function SpecFields({ parts, write }: { parts: Parts; write: (change: TodoParts) => void }) {
   const { t } = useInterfaceTranslation();
   const words = useCriterionWords();
-  const work = useTyped(parts.work, (next) => write({ work: next }));
-  const body = useTyped(parts.body, (next) => write({ body: next }));
-  const criterion = useTyped(criterionText(parts.criterion, words), (next) => write({ criterion: criterionOf(next, words) }));
+  const work = useTyped(parts.work, parts.ready, (next) => write({ work: next }));
+  const body = useTyped(parts.body, parts.ready, (next) => write({ body: next }));
+  const criterion = useTyped(criterionText(parts.criterion, words), parts.ready, (next) => write({ criterion: criterionOf(next, words) }));
   const pick = (kind: "confirm" | "merge") => (pressed: boolean) => write({ criterion: pressed ? { kind } : { kind: "said", text: "" } });
   return (
     <>
@@ -176,7 +186,7 @@ function SpecFields({ parts, write }: { parts: Parts; write: (change: TodoParts)
         <Part label={t("taskBoard.criterion")}><Input aria-label={t("taskBoard.criterion")} maxLength={256} className="h-xxxl rounded-md px-md" {...criterion} data-board-part="criterion" /></Part>
       </section>
       <div className="flex flex-wrap gap-xs" role="group" aria-label={t("taskBoard.criterion")}>
-        {(["merge", "confirm"] as const).map((kind) => <ToggleChip key={kind} variant="tint" size="default" className="font-normal" pressed={parts.criterion?.kind === kind} onPressedChange={pick(kind)} data-board-criterion={kind}>{words[kind]}</ToggleChip>)}
+        {(["merge", "confirm"] as const).map((kind) => <ToggleChip key={kind} variant="tint" size="default" className="font-normal" disabled={!parts.ready} pressed={parts.criterion?.kind === kind} onPressedChange={pick(kind)} data-board-criterion={kind}>{words[kind]}</ToggleChip>)}
       </div>
     </>
   );

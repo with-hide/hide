@@ -1775,7 +1775,9 @@ impl Runtime {
             // The edit's answer carries the parts as they are kept now, so a
             // field shows them from the moment the edit stops waiting, also
             // when another item had been read since.
-            let device_id = node.clone().unwrap_or_else(|| self.node.as_str().to_owned());
+            let device_id = node
+                .clone()
+                .unwrap_or_else(|| self.node.as_str().to_owned());
             self.read_local_issue_detail(
                 node.as_deref(),
                 payload.workspace_id,
@@ -2337,11 +2339,8 @@ fn project_tasks(
         Err(reason) => crate::tasks::LocalRead::Failed(reason),
         Ok(store) => crate::tasks::LocalRead::Ready(store.project(node, &workspace.path)),
     };
-    let mut tasks = crate::tasks::local_tasks(
-        &workspace.path,
-        read,
-        choice == Some(crate::tasks::LOCAL),
-    );
+    let mut tasks =
+        crate::tasks::local_tasks(&workspace.path, read, choice == Some(crate::tasks::LOCAL));
     if store.is_err() {
         tasks.tasks.extend(
             workspace

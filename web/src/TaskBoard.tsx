@@ -12,6 +12,7 @@ import { deviceConnected, frontDeviceId, tileDevices } from "./devices";
 import { frontTasks } from "./frontTasks";
 import { PeerWorkRows, usePeerMachines } from "./GuestWorkRows";
 import { useInterfaceTranslation } from "./i18n/client";
+import { issueFailureText } from "./issueFailure";
 import { composingKey } from "./keys";
 import { cn } from "./lib/utils";
 import { backlogTitle } from "./overviewBacklog";
@@ -82,7 +83,7 @@ export function TaskBoard({ actions }: { actions: Actions }) {
           </Column>
           <Column name={t("taskBoard.column.todo")} id="todo" count={reading ? null : board.todo.length}
             head={<AddTodo key={deviceId} chip={chip} todos={todos} projects={todoProjects(projects, deviceId)} own={deviceId === localDeviceId(rest)} connected={connected} first={todos.length === 0 && turnCount === 0 && groupCount(board.working) === 0} actions={actions} />}>
-            {reading ? <Skeleton /> : todosUnread(projects, deviceId) ? [<li key="unread" role="status" className="px-xs text-caption text-warning" data-board-unread="true">{t("taskBoard.unread")}</li>, ...board.todo.map(todoCard)] : board.todo.map(todoCard)}
+            {reading ? <Skeleton /> : todosUnread(rest) ? [<li key="unread" role="status" className="px-xs text-caption text-warning" data-board-unread="true">{t("taskBoard.unread")}</li>, ...board.todo.map(todoCard)] : board.todo.map(todoCard)}
           </Column>
           <Column name={t("taskLens.group.working")} id="working" count={reading ? null : groupCount(board.working)}>
             {reading ? <Skeleton /> : group(board.working)}
@@ -169,7 +170,7 @@ function Skeleton() {
   return <>{[0, 1].map((key) => <li key={key} aria-hidden="true" className="h-xxxl rounded-lg bg-card" data-board-card="loading" />)}</>;
 }
 
-/** Where the line's to-do goes: a chip at the top decides it, else the last choice of this window, else where the last one written went. */
+/** Where the line's to-do goes: a chip at the top decides it, else the last choice of this window, else where the newest open one stands. */
 function destination(chip: BoardChip, chosen: string | null, todos: readonly Todo[], projects: readonly Workspace[], own: boolean): { id: string; fixed: boolean } | null {
   const takes = (id: string) => (id === NO_PROJECT ? own : projects.some((project) => project.id === id));
   const asked = chip.kind === "own" ? NO_PROJECT : chip.kind === "project" ? chip.id : null;
@@ -230,7 +231,7 @@ function AddTodo({ chip, todos, projects, own, connected, first, actions }: { /*
           )}
         </div>
       ) : null}
-      {failed ? <p role="alert" className="px-xs text-caption text-destructive" data-board-add-failure={failed.failure ?? "refused"}>{t(`backlog.failure.${failed.failure ?? "refused"}`)}</p> : null}
+      {failed ? <p role="alert" className="px-xs text-caption text-destructive" data-board-add-failure={failed.failure ?? "refused"}>{issueFailureText(failed.reason, t) ?? t(`backlog.failure.${failed.failure ?? "refused"}`)}</p> : null}
     </div>
   );
 }

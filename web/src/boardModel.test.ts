@@ -4,7 +4,7 @@ import { legacyAgentRow } from "../test/legacyAgentRow";
 import type { TaskCardScope, TaskGroup } from "./agentScope";
 import { ALL_CARDS, boardChips, boardOf, groupCount } from "./boardModel";
 import type { OwnAsk } from "./ownAsks";
-import type { Task, TodoColumn, Workspace } from "./snapshot";
+import type { TodoColumn, TodoSnapshot, Workspace } from "./snapshot";
 import { taskList } from "./taskList";
 import type { Todo } from "./todos";
 
@@ -17,7 +17,7 @@ const COURSE = project("course");
 const card = (root: string, group: TaskGroup, home: Workspace = SHOP): TaskCardScope => ({ root, group, state: group, members: [root], checkouts: [`${home.id}-main`], recency: "" });
 const own = (kind: OwnAsk["kind"], group: "needs_you" | "done" | "working", at: number): OwnAsk =>
   ({ kind, group, ask: { mission: { id: "m1", workspace_id: "course", device_id: "local" }, automation: { id: `${kind}-1` }, thread: at, peer: "mini", device_id: "local", since_unix_ms: at } }) as unknown as OwnAsk;
-const todo = (title: string, column: TodoColumn, home: Workspace | null): Todo => ({ column, project: home, task: { key: title, title, column } as Task });
+const todo = (title: string, column: TodoColumn, home: Workspace | null): Todo => ({ column, project: home, task: { key: title, title, column } as TodoSnapshot });
 
 const cards = [card("ask", "needs_you"), card("read", "done"), card("star", "revisit"), card("works", "working", COURSE), card("rest", "resting"), card("clean", "cleanup")];
 const items = [own("mission", "needs_you", 9), own("automation", "needs_you", 8), own("desk", "needs_you", 7), own("peer_update", "needs_you", 6), own("automation_look", "done", 5), own("desk_thread", "done", 4), own("desk_thread", "working", 3)];

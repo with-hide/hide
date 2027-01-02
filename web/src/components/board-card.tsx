@@ -27,7 +27,7 @@ import { machineName } from "../screenMachine";
 import { useShellStore } from "../store";
 import type { TaskEntry } from "../taskList";
 import { groupLabel, heldWords, useTaskLines, waitedSince } from "../TaskLens";
-import { todoSince, type Todo } from "../todos";
+import type { Todo } from "../todos";
 import { AskPlace } from "./desk/bot-talk";
 import { ThreadBotFace } from "./desk/thread-face";
 import { AutomationMark } from "./automation-mark";
@@ -79,6 +79,11 @@ function BoardCard({ mark, title, line, place, time, chips, label, selected = fa
   );
 }
 
+/** What ended well leads its line with it: an agent's turn, a thread's, and an automation's run with its answer. */
+function Finished() {
+  return <CircleCheckIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-success" data-board-finished="true" />;
+}
+
 /** `30분 전`, counted on the window's clock. */
 function useAgoOrNone(at: number | null | undefined): string | null {
   const { t, i18n } = useInterfaceTranslation();
@@ -96,7 +101,7 @@ function useLasting(since: number | null | undefined): string | null {
 /** A to-do's end as its card says it: the clock today, the date before. */
 export function useEndedAt(todo: Pick<Todo, "task" | "column">): string | null {
   const { i18n } = useInterfaceTranslation();
-  const at = todoSince(todo);
+  const at = todo.task.since_unix_ms;
   if (at === null) return null;
   return formatDateTime(requireInterfaceLanguage(i18n.language), at, todo.column === "ended_today" ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } : { month: "long", day: "numeric" });
 }
@@ -132,7 +137,7 @@ export function TaskCard({ entry, selected, actions, onOpen }: { entry: TaskEntr
   const ago = useAgoOrNone(working ? null : since);
   const lasting = useLasting(working ? since : null);
   const state = card.state === "blocked" ? <CircleXIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-destructive" data-board-stopped="true" />
-    : card.state === "done" ? <CircleCheckIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-success" data-board-finished="true" /> : null;
+    : card.state === "done" ? <Finished /> : null;
   // A row at work draws no second line, and a card always says why it stands here: what it does now, or its group's own word.
   const said = lines.detail ?? <span className="min-w-0 truncate text-subtle-foreground">{heldWords(t, agent).split("\n")[0] || groupLabel(card.group === "done" ? "done" : working ? "working" : "needs_you", t)}</span>;
   return (
@@ -168,7 +173,7 @@ export function OwnCard({ own, actions }: { own: OwnAsk; actions: Actions }) {
       return <BoardCard {...shared} mark={<AutomationMark />} title={own.ask.automation.name} line={<AutomationAskLine ask={own.ask} />} />;
     case "automation_look":
     case "automation_rest":
-      return <BoardCard {...shared} mark={<AgentRowMark kind={own.ask.automation.agent.kind} automation />} title={own.ask.automation.name} line={own.ask.run?.answer?.trim() ? <AutomationLookAnswer look={own.ask} /> : <LookLine run={own.ask.run} once={isOnce(own.ask.automation)} />} />;
+      return <BoardCard {...shared} mark={<AgentRowMark kind={own.ask.automation.agent.kind} automation />} title={own.ask.automation.name} line={own.ask.run?.answer?.trim() ? <span className="flex min-w-0 flex-1 items-center gap-xs"><Finished /><AutomationLookAnswer look={own.ask} /></span> : <LookLine run={own.ask.run} once={isOnce(own.ask.automation)} />} />;
     case "desk":
       return <ThreadAskCard ask={own.ask} {...shared} />;
     case "desk_thread":
@@ -206,7 +211,7 @@ function ThreadCard({ line, work, ...shared }: { line: DeskThreadLine; work: boo
       mark={<ThreadBotFace thread={line.thread} bot={bot ?? HIDE_FACE} />}
       title={threadRowName(row)}
       line={<span className="flex min-w-0 flex-1 items-center gap-xs">
-        {work ? null : <CircleCheckIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-success" />}
+        {work ? null : <Finished />}
         <span className="min-w-0 truncate text-subtle-foreground">{said || groupLabel(work ? "working" : "done", t)}</span>
       </span>}
       place={bot ? <RowPlace>{bot.name}</RowPlace> : null}

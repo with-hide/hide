@@ -206,7 +206,7 @@ A GitHub create is made only in the repository the project was connected to when
 
 Open unstarted items are the initial view; status filters can include started and closed items without changing their identity or Start eligibility.
 A GitHub row is `#N`, the title, a flag when it came from missed work, its labels, its age, `↗` (GitHub) and `▷ 시작`; a memo row is `L-N`, the title, the flag, its age and `▷ 시작` (B27).
-A memo is also a to-do on [the task board](task-board.md#what-a-to-do-is), where its parts are edited; its detail here shows every word of them as its body, and its row, its flag and `▷ 시작` are the same record's.
+A memo is also a to-do on [the task board](task-board.md#what-a-to-do-is), where its parts are edited; its detail here shows its `메모` alone, and `▷ 시작` hands the agent that alone too, not `할 것` or `완료 기준`.
 Memo flags belong to the memo's device and path/number; GitHub flags remain shared by repository/number.
 When one source cannot be read, its last known rows and failure remain beside the other source's usable rows; an unreadable source is never an empty successful result.
 On a device the core dials every section is the one line `이 기기에서는 <project> 프로젝트의 이슈를 읽지 않아요`, with no input and no `▷ 시작` (B36).
