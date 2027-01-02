@@ -52,16 +52,23 @@ export function editTodo(workspaceId: string, key: string, parts: TodoParts): vo
   timer = window.setTimeout(flushTodoEdits, REST_MS);
 }
 
+/** What of an edit can go: an empty title is no title yet, so it waits for its next letter rather than being refused. */
+function sendable({ parts: { title, ...parts }, failure }: TodoEdit): TodoParts | null {
+  const ready = title?.trim() ? { title, ...parts } : parts;
+  return failure === null && Object.keys(ready).length > 0 ? ready : null;
+}
+
 /** Sends what waits now: a field left, the place closed, or the page going. */
 export function flushTodoEdits(): void {
   window.clearTimeout(timer);
   if (sent) return;
-  // An empty title is no title yet: it waits for its next letter rather than being refused.
-  const next = Object.entries(edits()).find(([, edit]) => edit.failure === null && edit.parts.title?.trim() !== "");
-  if (!next) return;
-  const [key, { workspaceId, parts }] = next;
-  const request = crypto.randomUUID();
-  if (send(request, workspaceId, key, parts)) sent = { request, key, parts };
+  for (const [key, edit] of Object.entries(edits())) {
+    const parts = sendable(edit);
+    if (!parts) continue;
+    const request = crypto.randomUUID();
+    if (send(request, edit.workspaceId, key, parts)) sent = { request, key, parts };
+    return;
+  }
 }
 
 function settle(failure: CodedFailure | null): void {

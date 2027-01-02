@@ -75,12 +75,12 @@ function useParts(todo: Todo, actions: Actions) {
 }
 
 /** A field that keeps what is typed in it while the keyboard is there, and shows what is kept otherwise. */
-function useTyped(value: string, onChange: (value: string) => void) {
+function useTyped(value: string, onChange: (value: string) => void, onLeave: (value: string) => void = () => undefined) {
   const [typed, setTyped] = useState<string | null>(null);
   return {
     value: typed ?? value,
     onFocus: () => setTyped(value),
-    onBlur: () => { setTyped(null); flushTodoEdits(); },
+    onBlur: () => { onLeave(typed ?? value); setTyped(null); flushTodoEdits(); },
     onChange: (event: { target: { value: string } }) => { setTyped(event.target.value); onChange(event.target.value); },
   };
 }
@@ -114,7 +114,8 @@ export function TodoPlace({ todo, actions, onClose }: { todo: Todo; actions: Act
   const [editing, setEditing] = useState(false);
   const write = (change: TodoParts) => editTodo(workspace, key, change);
   const column = t(todo.column === "todo" ? "taskBoard.column.todo" : todo.column === "ended_today" ? "taskBoard.column.ended" : "taskBoard.past");
-  const title = useTyped(parts.title, (next) => write({ title: next.replace(/[\r\n]+/g, " ") }));
+  // A title left empty is the one it had.
+  const title = useTyped(parts.title, (next) => write({ title: next.replace(/[\r\n]+/g, " ") }), (left) => { if (!left.trim()) write({ title: todo.task.title }); });
   const live = useShellStore((s) => s.connection === "live");
   const refused = parts.edit?.failure ? (issueFailureText(parts.edit.failure, t) ?? t("taskBoard.notSaved")) : parts.edit && !live ? t("taskBoard.notSaved") : null;
   const setOpen = (open: boolean) => {
