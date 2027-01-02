@@ -912,8 +912,13 @@ fn a_finished_turn_opened_beside_the_board_is_read_and_an_ask_is_not() {
     assert_eq!(runtime.snapshot.navigator.agents[0].group, "seen");
     assert!(!runtime.dispatch_json(&event("session_read")));
 
-    let mut runtime = with_status("blocked");
+    let mut runtime = with_status("idle");
     runtime.refresh_pane_read_state();
+    let row = &mut runtime.snapshot.navigator.agents[0];
+    row.demand = "question".into();
+    row.changed_at_unix_ms = Some(5);
+    runtime.refresh_pane_read_state();
+    runtime.sync_session_state();
     assert_eq!(runtime.snapshot.navigator.agents[0].group, "needs_you");
     assert!(!runtime.dispatch_json(&event("session_read")));
     assert_eq!(runtime.snapshot.navigator.agents[0].group, "needs_you");
