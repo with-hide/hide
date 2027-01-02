@@ -53,7 +53,12 @@ impl Runtime {
             self.tasks_scope_input = input;
             self.publish_project_tasks()
         };
-        merged | scopes | tasks | self.stand_followed_todos() | self.refresh_pane_headers() | self.refresh_overview_graph_sessions()
+        merged
+            | scopes
+            | tasks
+            | self.stand_followed_todos()
+            | self.refresh_pane_headers()
+            | self.refresh_overview_graph_sessions()
     }
 
     /// Has the checkout an agent stops working in measured again, so changes

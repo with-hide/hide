@@ -16,7 +16,8 @@ use crate::env::Env;
 pub const USAGE: &str = "hide todo list [--repo <path> | --no-repo] [--json]\nhide todo show [<id>] [--json]\nhide todo add <title> [--repo <path> | --no-repo] [--work <text>] [--memo <text>] [--criterion <when>] [--json]\nhide todo edit <id> [--title <text>] [--repo <path> | --no-repo] [--work <text>] [--memo <text>] [--criterion <when>] [--json]\nhide todo start <id> [--kind <kind>] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text>] [--no-worktree] [--json]\nhide todo tell <id> [--json]\nhide todo criterion <line> [--json]\nhide todo done [<id>] [--because <text>] [--json]\nhide todo reopen <id> [--json]";
 
 /// What the usage alone does not say, under the topic's commands.
-pub const NOTE: &str = "An <id> is what hide todo list prints, such as shop:L-3, or own:L-3 for one of no project.
+pub const NOTE: &str =
+    "An <id> is what hide todo list prints, such as shop:L-3, or own:L-3 for one of no project.
 Without one, show, criterion and done mean the to-do this agent was handed.
 <when> is confirm (the operator looks at it), merge (its pull request merges) or a sentence.
 Add, edit, start, end or reopen a to-do when the operator asks you to; never change what
@@ -216,9 +217,8 @@ pub fn run(env: &Env, command: &TodoCommand) -> Result<(), String> {
         crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
         Err(reason.to_owned())
     };
-    let answer = crate::workspace_cli::Credential::acquire(env).and_then(|mut credential| {
-        crate::workspace_cli::request_todo(&mut credential, command)
-    });
+    let answer = crate::workspace_cli::Credential::acquire(env)
+        .and_then(|mut credential| crate::workspace_cli::request_todo(&mut credential, command));
     match answer {
         Ok(answer) if answer["ok"] == true => {
             crate::cli_answer::print(&json!({"ok":true,"result":answer["result"]}));

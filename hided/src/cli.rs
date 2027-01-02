@@ -411,7 +411,10 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         word: "todo",
-        shown: Shown::Row("Missions", "the operator's to-dos, and the one you were handed"),
+        shown: Shown::Row(
+            "Missions",
+            "the operator's to-dos, and the one you were handed",
+        ),
         usage: || {
             format!(
                 "{}\n{}",

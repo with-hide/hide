@@ -181,19 +181,17 @@ impl Runtime {
     }
 
     pub(super) fn todo(&self, id: &TodoId) -> Option<&LocalIssue> {
-        self.local_issues.as_ref().ok()?.issue(
-            id.machine.as_deref(),
-            &id.path,
-            id.number,
-        )
+        self.local_issues
+            .as_ref()
+            .ok()?
+            .issue(id.machine.as_deref(), &id.path, id.number)
     }
 
     pub(super) fn todo_mut(&mut self, id: &TodoId) -> Option<&mut LocalIssue> {
-        self.local_issues.as_mut().ok()?.issue_mut(
-            id.machine.as_deref(),
-            &id.path,
-            id.number,
-        )
+        self.local_issues
+            .as_mut()
+            .ok()?
+            .issue_mut(id.machine.as_deref(), &id.path, id.number)
     }
 
     fn todo_device(&self, id: &TodoId) -> String {
@@ -278,7 +276,8 @@ impl Runtime {
             };
             let row = &mut rows[index];
             let asks = row.demand != "none" || row.declared_human_turn.is_some();
-            let begun = run.begun || crate::agent_state::is_running(row) || row.turn.ended.is_some();
+            let begun =
+                run.begun || crate::agent_state::is_running(row) || row.turn.ended.is_some();
             // Words given after it spoke started another turn, which takes
             // its word back.
             let said = run
@@ -557,9 +556,12 @@ impl Runtime {
             ),
         };
         // A start that failed on the spot answered the slot already.
-        let answered = self.snapshot.issue_work.start.as_ref().is_some_and(|last| {
-            last.request_id == payload.request_id && started.is_ok()
-        });
+        let answered = self
+            .snapshot
+            .issue_work
+            .start
+            .as_ref()
+            .is_some_and(|last| last.request_id == payload.request_id && started.is_ok());
         if !answered {
             self.snapshot.issue_work.start = Some(TodoStartSnapshot {
                 request_id: payload.request_id,
@@ -579,11 +581,7 @@ impl Runtime {
     /// first words, in a new folder of the to-do's own or in the project's.
     /// `Err` names why, with nothing made; what fails after this is the run's
     /// (`settle_todo_start`).
-    pub(super) fn hand_todo_over(
-        &mut self,
-        id: &TodoId,
-        hand: HandOver,
-    ) -> Result<(), String> {
+    pub(super) fn hand_todo_over(&mut self, id: &TodoId, hand: HandOver) -> Result<(), String> {
         if self.todo_day.is_none() {
             return Err(BOARD_OFF.to_owned());
         }
@@ -618,7 +616,10 @@ impl Runtime {
         let folder = if hand.worktree && project.is_git {
             left.map(|checkout| checkout.path.clone())
         } else {
-            let own = project.checkouts.iter().find(|checkout| checkout.is_primary);
+            let own = project
+                .checkouts
+                .iter()
+                .find(|checkout| checkout.is_primary);
             Some(own.map_or_else(|| project.path.clone(), |checkout| checkout.path.clone()))
         };
         let before = self.snapshot.task_operation.as_ref().map(|task| task.id);
@@ -734,7 +735,11 @@ impl Runtime {
         let Some(id) = task_key.and_then(|key| self.todo_of(device, key)) else {
             return;
         };
-        let Some(read) = self.todo(&id).filter(|todo| todo.open).map(LocalIssue::spec) else {
+        let Some(read) = self
+            .todo(&id)
+            .filter(|todo| todo.open)
+            .map(LocalIssue::spec)
+        else {
             return;
         };
         let run = Run {

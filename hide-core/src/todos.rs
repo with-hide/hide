@@ -39,14 +39,18 @@ pub enum TodoCommand {
         parts: TodoParts,
     },
     /// The agent's own line for a criterion the operator left blank.
-    Criterion { line: String },
+    Criterion {
+        line: String,
+    },
     Done {
         #[serde(default)]
         id: Option<String>,
         #[serde(default)]
         because: Option<String>,
     },
-    Reopen { id: String },
+    Reopen {
+        id: String,
+    },
     Start {
         id: String,
         #[serde(default)]
@@ -64,7 +68,9 @@ pub enum TodoCommand {
         worktree: bool,
     },
     /// Tells its agent at once that the to-do changed.
-    Tell { id: String },
+    Tell {
+        id: String,
+    },
 }
 
 /// Where a to-do is: a project, by a folder in it, or none (`내 일`).
@@ -145,15 +151,11 @@ pub fn next_action(code: &str) -> &'static str {
         "todo_project_unknown" => {
             "Name a folder of a project Hide lists with --repo, or --no-repo for none"
         }
-        "todo_project_needed" => {
-            "Give it a project first: hide todo edit <id> --repo <path>"
-        }
+        "todo_project_needed" => "Give it a project first: hide todo edit <id> --repo <path>",
         "todo_operators_words" => {
             "What the operator wrote in the to-do you work on is theirs to change; say in your answer what you would change"
         }
-        "todo_criterion_written" => {
-            "Its criterion is written already; hide todo show prints it"
-        }
+        "todo_criterion_written" => "Its criterion is written already; hide todo show prints it",
         "todo_criterion_needed" => {
             "Write when it is done first, in one line: hide todo criterion \"<one line>\""
         }
@@ -164,9 +166,7 @@ pub fn next_action(code: &str) -> &'static str {
         "todo_waits_for_merge" => {
             "It ends by itself once its pull request merges; open the pull request and say so in your answer"
         }
-        "todo_operators_to_end" => {
-            "Only the operator ends this one; tell them what to look at"
-        }
+        "todo_operators_to_end" => "Only the operator ends this one; tell them what to look at",
         "todo_ended" => "It ended already; hide todo reopen <id> brings it back",
         "todo_open" => "It is open and in nobody's hands already",
         "todo_kind_needed" => "Name the agent with --kind, such as --kind claude",
@@ -187,11 +187,15 @@ pub fn next_action(code: &str) -> &'static str {
         "todo_body_too_long" => "Keep each part under 64 KiB",
         "todo_criterion_invalid" => "Give the criterion as one line of at most 256 characters",
         "todo_words_too_long" => "Keep the words under 8 KiB",
-        "todo_issues_full" => "The project holds 2,000 to-dos; end is not enough, remove some in the Overview",
+        "todo_issues_full" => {
+            "The project holds 2,000 to-dos; end is not enough, remove some in the Overview"
+        }
         "todo_projects_full" => "Hide keeps to-dos for at most 500 projects",
         "todo_unavailable" => "Retry; the reason is in Hide's diagnostic log",
         // A start's own refusal, in the words its code has.
-        _ => "The start was refused and nothing was made; hide todo show <id> says why, and hide todo start <id> tries again",
+        _ => {
+            "The start was refused and nothing was made; hide todo show <id> says why, and hide todo start <id> tries again"
+        }
     }
 }
 
@@ -266,7 +270,10 @@ mod tests {
         let said = Criterion::Said {
             text: "세 장이 다 들어가면".into(),
         };
-        let words = with_end(&brief(&todo(Some(said.clone())), "오늘은 한 장만"), &todo(Some(said)));
+        let words = with_end(
+            &brief(&todo(Some(said.clone())), "오늘은 한 장만"),
+            &todo(Some(said)),
+        );
         for text in [
             "첫 화면 사진 바꾸기",
             "겨울 사진 세 장 고르기\n휴대폰에서 안 잘리는지 보기",

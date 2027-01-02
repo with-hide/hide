@@ -143,7 +143,13 @@ fn agent(runtime: &mut Runtime, pane: &str, status: &str, session: &str) {
 
 /// The one to-do's column and why it stands there.
 fn stands(runtime: &Runtime) -> (TodoColumn, Option<TodoWhy>) {
-    let todos = &runtime.snapshot.navigator.task_board.as_ref().unwrap().todos;
+    let todos = &runtime
+        .snapshot
+        .navigator
+        .task_board
+        .as_ref()
+        .unwrap()
+        .todos;
     (todos[0].column, todos[0].why.clone())
 }
 
@@ -339,10 +345,7 @@ fn what_an_agents_done_does_is_the_criterions() {
     );
 
     let (mut runtime, _folder) = handed(Some("merge"));
-    assert_eq!(
-        done(&mut runtime, PANE),
-        Err("todo_waits_for_merge".into())
-    );
+    assert_eq!(done(&mut runtime, PANE), Err("todo_waits_for_merge".into()));
 
     let (mut runtime, _folder) = handed(None);
     assert_eq!(
@@ -382,7 +385,10 @@ fn what_an_agents_done_does_is_the_criterions() {
     agent(&mut runtime, PANE, "done", "one");
     assert_eq!(stands(&runtime), look);
     let row = &runtime.snapshot.navigator.agents[0];
-    assert_eq!(row.state.ask_keys, rang, "one turn's word and its end ring once");
+    assert_eq!(
+        row.state.ask_keys, rang,
+        "one turn's word and its end ring once"
+    );
     assert_eq!(row.state.session.line.as_deref(), Some("All three fit"));
     // The operator's words start another turn, which takes the word back.
     agent(&mut runtime, PANE, "working", "one");
@@ -535,8 +541,18 @@ fn a_to_do_is_brought_back_to_its_agent_or_taken_from_it() {
     };
     open(&mut runtime, false);
     assert_eq!(stands(&runtime), ended(Ender::Operator, None));
-    assert_eq!(group(&runtime), "seen", "its agent rests, asked for nothing");
-    let todos = &runtime.snapshot.navigator.task_board.as_ref().unwrap().todos;
+    assert_eq!(
+        group(&runtime),
+        "seen",
+        "its agent rests, asked for nothing"
+    );
+    let todos = &runtime
+        .snapshot
+        .navigator
+        .task_board
+        .as_ref()
+        .unwrap()
+        .todos;
     assert_eq!(todos[0].pane_id.as_deref(), Some(PANE));
     open(&mut runtime, true);
     assert_eq!(stands(&runtime), (TodoColumn::Turn, None));

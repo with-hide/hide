@@ -565,7 +565,10 @@ impl LocalIssueStore {
         for part in [&edit.work, &edit.body].into_iter().flatten() {
             validated_body(part)?;
         }
-        edit.criterion.as_ref().map(validated_criterion).transpose()?;
+        edit.criterion
+            .as_ref()
+            .map(validated_criterion)
+            .transpose()?;
         Ok(())
     }
 

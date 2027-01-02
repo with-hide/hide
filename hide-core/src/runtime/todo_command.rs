@@ -20,8 +20,13 @@ const OWN: &str = "own";
 enum Asker {
     /// The operator, at a terminal of their own.
     Operator,
-    Agent { pane: String, agent: String },
-    Bot { name: String },
+    Agent {
+        pane: String,
+        agent: String,
+    },
+    Bot {
+        name: String,
+    },
 }
 
 impl Asker {
@@ -160,7 +165,8 @@ impl Runtime {
                 let hand = self.todo_hand(
                     &id, request_id, kind, profile, model, effort, brief, worktree,
                 )?;
-                self.hand_todo_over(&id, hand).map_err(|refused| code(&refused))?;
+                self.hand_todo_over(&id, hand)
+                    .map_err(|refused| code(&refused))?;
                 id
             }
             TodoCommand::Tell { id } => {
@@ -258,7 +264,9 @@ impl Runtime {
                 places
             }
         };
-        let number = name.rsplit_once(':').map_or(name.as_str(), |(_, number)| number);
+        let number = name
+            .rsplit_once(':')
+            .map_or(name.as_str(), |(_, number)| number);
         let number = crate::local_issues::parse_id(number).ok_or("todo_unknown")?;
         let mut named = places
             .into_iter()
@@ -484,7 +492,9 @@ impl Runtime {
         worktree: bool,
     ) -> Result<HandOver, String> {
         let last = &self.snapshot.ui_state.agent_start;
-        let kind = kind.or_else(|| last.kind.clone()).ok_or("todo_kind_needed")?;
+        let kind = kind
+            .or_else(|| last.kind.clone())
+            .ok_or("todo_kind_needed")?;
         let kind = hide_agent_adapter::start_kind(&kind).ok_or("todo_kind_unknown")?;
         let machine = id.machine.as_deref().unwrap_or(self.node.as_str());
         let profile = profile
