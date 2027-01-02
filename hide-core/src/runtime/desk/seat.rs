@@ -190,6 +190,10 @@ pub(super) enum SeatReport {
         steers: bool,
         grant: u64,
     },
+    Choices {
+        grant: u64,
+        choices: Choices,
+    },
     /// What became of a message given to the turn under way.
     Handed {
         grant: u64,
@@ -735,6 +739,7 @@ impl SeatReport {
             SeatReport::Permission { grant, .. }
             | SeatReport::Measured { grant, .. }
             | SeatReport::Usage { grant, .. }
+            | SeatReport::Choices { grant, .. }
             | SeatReport::Choice { grant, .. }
             | SeatReport::Running { grant, .. }
             | SeatReport::OwnTurn { grant, .. }
@@ -1703,8 +1708,8 @@ impl SeatWorker {
             config_id,
             value,
         ) {
-            Ok(choices) => self.reporter.report(Report::Choices {
-                adapter: running.adapter,
+            Ok(choices) => self.tell(SeatReport::Choices {
+                grant: running.grant,
                 choices,
             }),
             Err(error) => crate::diagnostic!(json!({
@@ -1783,9 +1788,7 @@ impl SeatWorker {
                             self.tell(SeatReport::Thought { tag, text });
                         }
                     }
-                    Update::Choices(choices) => {
-                        self.reporter.report(Report::Choices { adapter, choices })
-                    }
+                    Update::Choices(choices) => self.tell(SeatReport::Choices { grant, choices }),
                     Update::Commands(update) => self.reporter.report(Report::Commands {
                         adapter,
                         commands: hide_desk::commands::read(adapter, &update),

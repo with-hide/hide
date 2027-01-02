@@ -561,6 +561,12 @@ impl Runtime {
         // that had not read the conversation yet sends none, and it goes on
         // what its bar would have shown: the conversation's own choice, or
         // the bot's for its first.
+        // The new conversation shows the bot box's pick until its first
+        // send. Use that same pick for admission, the post and its preload.
+        // An existing conversation and other sources keep their own picks.
+        let first_room = surface.is_some()
+            && source == Some(DeskThreadSource::Conversation)
+            && send.thread.is_none();
         let pick = send
             .pick
             .take()
@@ -569,7 +575,12 @@ impl Runtime {
                 send.thread
                     .and_then(|thread| self.desk.threads.line(thread)?.next.clone())
             })
-            .filter(|pick| hotkey && pick.agent.is_some());
+            .filter(|pick| hotkey && pick.agent.is_some())
+            .or_else(|| {
+                let bot = send.bot.as_deref().filter(|_| first_room)?;
+                let shown = self.desk_selection(bot);
+                shown.agent.map(|_| shown.clone())
+            });
         // A message for a bot of another device runs on no agent of this
         // machine: that bot is reached, or the message waits for it.
         let away = match send.thread {
@@ -808,11 +819,12 @@ impl Runtime {
                 super::preload::DeskBox::Post(bot)
             }
         };
-        // A source message is not the room box's: the seat the box opened
-        // ahead stays the box's next post's (review S3). The hotkey
-        // conversation's own box, its thread's, hands over the seat its
-        // small window opened while it was written in.
-        if surface.is_some() && (source.is_none() || (hotkey && send.thread.is_some())) {
+        // Only the box that was written in hands over its seat. A first
+        // conversation uses the post box and a hotkey reply uses its thread.
+        // Other sources leave the post box ready for its next message.
+        if surface.is_some()
+            && (source.is_none() || first_room || (hotkey && send.thread.is_some()))
+        {
             self.desk_preload_sent(from, thread);
         }
         self.desk_kept_files(&send.kept, false)?;

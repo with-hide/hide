@@ -440,6 +440,9 @@ fn desk_choice_snapshot() -> DeskChoiceSnapshot {
 
 fn desk_agent_profile_snapshot() -> DeskAgentProfileSnapshot {
     DeskAgentProfileSnapshot {
+        model_list: Some(crate::model::DeskModelList::Loading),
+        models: vec![desk_choice_snapshot()],
+        efforts: vec![desk_choice_snapshot()],
         signed_in: Default::default(),
         id: text("id"),
         name: text("name"),
@@ -452,6 +455,7 @@ fn desk_agent_profile_snapshot() -> DeskAgentProfileSnapshot {
 
 fn desk_agent_snapshot() -> DeskAgentSnapshot {
     DeskAgentSnapshot {
+        model_list: Some(crate::model::DeskModelList::Idle),
         id: AdapterId::CLAUDE,
         label: text("label"),
         state: DeskAgentState::Checking,

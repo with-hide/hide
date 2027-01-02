@@ -10,7 +10,7 @@ The headings after the table keep every section name and anchor this file had, s
 | Piece | Code |
 | --- | --- |
 | [Desk's room, its conversation, its desk and 개요](desk/room.md) | `web/src/DeskScreen.tsx`, `web/src/desk.ts`, `web/src/deskRoom.ts`, `web/src/botWeek.ts`, `web/src/components/desk/`, `hide-core/src/runtime/desk/`, `hide-core/src/runtime/bot_week.rs`, `hide-desk/` |
-| [Desk's box, its menus and what its agent asks](desk/box.md) | `web/src/components/desk/desk-composer.tsx`, `web/src/components/desk/desk-menu.tsx`, `web/src/components/desk/desk-command-menu.tsx`, `web/src/components/desk/desk-mention-menu.tsx`, `web/src/components/desk/mention-input.tsx`, `web/src/components/desk/queue-group.tsx`, `web/src/deskComposer.ts`, `hide-desk/src/permission.rs` |
+| [Desk's box, its menus and what its agent asks](desk/box.md) | `web/src/components/desk/desk-composer.tsx`, `web/src/components/desk/bot-settings.tsx`, `web/src/threadChoice.ts`, `hide-core/src/runtime/desk/models.rs`, `web/src/components/desk/desk-menu.tsx`, `web/src/components/desk/desk-command-menu.tsx`, `web/src/components/desk/desk-mention-menu.tsx`, `web/src/components/desk/mention-input.tsx`, `web/src/components/desk/queue-group.tsx`, `web/src/deskComposer.ts`, `hide-desk/src/permission.rs` |
 
 ## Desk
 

@@ -20,7 +20,7 @@ use hide_desk::AdapterId;
 use hide_desk::adapter::{self, Paths};
 use hide_desk::install::{self, InstallError};
 use hide_desk::read_ahead::Unread;
-use hide_desk::session::{Choices, OpenError};
+use hide_desk::session::OpenError;
 use hide_platform::programs;
 use serde_json::json;
 
@@ -91,10 +91,6 @@ pub(super) enum Report {
     Installing {
         adapter: AdapterId,
         asked: bool,
-    },
-    Choices {
-        adapter: AdapterId,
-        choices: Choices,
     },
     /// The agent's commands, the whole list again: from a seat's session,
     /// or read ahead with what the read depended on (`read`).
@@ -775,7 +771,9 @@ fn install_state(
             (adapter, DeskAgentState::NodeMissing, Some(version.clone()))
         }
         InstallError::NpmMissing => (adapter, DeskAgentState::NodeMissing, Some("npm".into())),
-        InstallError::Busy => (adapter, DeskAgentState::Preparing, None),
+        // A lock held by another process ends this attempt. This worker
+        // receives no completion from it, so let the operator retry.
+        InstallError::Busy => (adapter, DeskAgentState::InstallFailed, None),
         InstallError::Failed(detail) => {
             (adapter, DeskAgentState::InstallFailed, Some(detail.clone()))
         }
@@ -787,6 +785,12 @@ fn install_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_installers_lock_leaves_the_adapter_retryable() {
+        let (_, state, _) = install_state(AdapterId::CLAUDE, &InstallError::Busy);
+        assert_eq!(state, DeskAgentState::InstallFailed);
+    }
 
     /// Each seat's runner is a thread of its own: an end held in one seat
     /// holds no other seat's, an order for a seat past the cap or one that

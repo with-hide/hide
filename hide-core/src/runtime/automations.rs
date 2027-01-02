@@ -4775,7 +4775,7 @@ impl Runtime {
                 .agent
                 .map(|agent| agent.as_str().to_owned())
                 .unwrap_or_default(),
-            profile: None,
+            profile: picked.profile,
             model: picked.model,
             effort: picked.effort,
         }

@@ -161,6 +161,7 @@ export function BotSettingsPanel({ open, actions, onClose, standing, back }: { o
       rename={open?.rename === true}
       draft={draft}
       agents={desk.agents}
+      onLoadModels={(agent, profile) => actions.deskModels(agent, profile, bot?.id)}
       projects={projects}
       busy={busy}
       error={error}

@@ -766,7 +766,7 @@ function DeskStartView({ start, botId, look, actions, room }: { start: ThreadSta
         box={box}
         actions={actions}
         room={opens}
-        bar={desk ? <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} pickFirst={sends === null} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} /> : null}
+        bar={desk ? <DeskAgentBar agents={desk.agents} onLoadModels={(agent, profile) => actions.deskModels(agent, profile, botId)} selection={selection} usage={usage} pickFirst={sends === null} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} /> : null}
       />
     </div>
   );

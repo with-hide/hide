@@ -1262,6 +1262,22 @@ pub struct DeskSelection {
     pub profile: Option<String>,
 }
 
+/// The model menu's explicit ACP read, scoped to one account. Absent on
+/// computers that do not support the request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DeskModelList {
+    Idle,
+    Loading,
+    SignIn,
+    InstallFailed,
+    NodeMissing,
+    Unavailable,
+    Failed,
+    Empty,
+}
+
 /// One profile of an agent as a bot's box lists it (mission-132): what the
 /// start panel's agent menu lists for a pane, with why a bot's session
 /// cannot open in it now.
@@ -1272,6 +1288,12 @@ pub struct DeskAgentProfileSnapshot {
     /// profile state. Neither prevents a pick in the box.
     #[serde(skip)]
     pub(crate) signed_in: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_list: Option<DeskModelList>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<DeskChoiceSnapshot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<DeskChoiceSnapshot>,
     pub id: String,
     pub name: String,
     /// Why it cannot be picked for a bot now; none when it can.
@@ -1328,6 +1350,8 @@ impl DeskProfileRefusal {
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "DeskAgent"))]
 pub struct DeskAgentSnapshot {
     pub id: AdapterId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_list: Option<DeskModelList>,
     /// The catalog's name for it (`Claude Code`, `omp`), or the name its
     /// definition file gives an agent that file adds.
     pub label: String,

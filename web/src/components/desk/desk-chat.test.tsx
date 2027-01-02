@@ -89,7 +89,7 @@ it("draws in the small ask window the rows the room draws, steps included", asyn
   const call = (id: string, title: string, status: "completed" | "in_progress" = "completed") => ({ kind: "tool" as const, at: 0, call: { sessionUpdate: "tool_call" as const, toolCallId: id, title, status } });
   const items: DeskItem[] = [
     { kind: "user", id: 1, text: "창 읽어 줘", at_ms: 1, mentions: [] },
-    { kind: "model", id: 2, model: "opus", effort: null },
+    { kind: "model", id: 2, model: "gateway-1", effort: "depth-2" },
     { kind: "reply", id: 3, agent: "claude", text: "읽었어요.", at_ms: 3, state: "done", thought_ms: 900, mentions: [], missions: [], lines: [call("a", "Read"), { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "게시물을 보는 중" } } }, call("b", "Scroll")], steps: {} },
   ];
   const live = { text: "", lines: [call("c", "Press", "in_progress")], cut: 0, mentions: [], missions: [] };
@@ -103,16 +103,21 @@ it("draws in the small ask window the rows the room draws, steps included", asyn
     vi.unstubAllGlobals();
   });
   const noop = () => undefined;
+  const account = { id: "work", name: "Work", refused: null, models: [{ id: "gateway-1", label: "Team model" }], efforts: [{ id: "depth-2", label: "Deep" }] };
+  const agents = [{ id: "claude", label: "Claude Code", state: "ready" as const, detail: null, signed_in: true, login_command: "", models: [], efforts: [], profiles: [account] }];
   const drawn = async (size: "desktop" | "window") => {
     await act(async () => root.render(
       <TooltipProvider>
-        <DeskChat size={size} items={items} live={live} working={{ phase: "files", since: null }} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+        <DeskChat size={size} items={items} live={live} working={{ phase: "files", since: null }} jobs={{}} agents={agents} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
       </TooltipProvider>,
     ));
     return Array.from(container.querySelectorAll("[data-thread-row], [data-desk-item], [data-working-line]"), (one) => one.getAttribute("data-thread-row") ?? one.getAttribute("data-desk-item") ?? `working:${one.getAttribute("data-working-line")}`);
   };
   const room = await drawn("desktop");
   expect(room).toContain("model");
+  const line = container.querySelector("[data-desk-item=model]")?.textContent;
+  expect(line).toContain("Team model");
+  expect(line).toContain("Deep");
   expect(room).toContain("working:files");
   expect(await drawn("window")).toEqual(room);
 });

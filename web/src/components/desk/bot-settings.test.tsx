@@ -79,3 +79,36 @@ it("holds the default sentence for sentence in every interface language", () => 
     expect(answerStyle[language].every((line) => line.trim() === line && line !== "" && !line.includes("\n")), language).toBe(true);
   }
 });
+
+it("loads models for the unsaved profile without editing or saving the draft", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  mounted.push(root);
+  const draft = { ...botDraft(null, { agent: "claude", model: null, effort: null, answerStyle: "" }), name: "Review", words: "Keep me", profile: "p-work" };
+  const onLoadModels = vi.fn();
+  const onDraft = vi.fn();
+  const onSave = vi.fn();
+  const draw = (models: { id: string; label: string }[]) => act(async () => root.render(
+    <TooltipProvider>
+      <BotSettings bot={null} draft={draft} agents={[{
+        id: "claude", label: "Claude Code", state: "ready", signed_in: true, detail: null, login_command: "", models: [], efforts: [],
+        profiles: [{ id: "p-work", name: "Work", refused: null, model_list: "idle", models }],
+      }]} projects={[]} busy={false} error={null} onDraft={onDraft} onSave={onSave} onLoadModels={onLoadModels} onPhoto={() => {}} onDelete={() => {}} />
+    </TooltipProvider>,
+  ));
+  await draw([]);
+  // A new bot focuses its name on the first frame. Open the menu once that focus has landed.
+  await vi.waitFor(() => expect(document.activeElement).toBe(at("name")));
+  const menu = at("agent")!.querySelector<HTMLElement>("[data-desk-bar=model]")!;
+  await act(async () => { menu.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true, cancelable: true })); });
+  expect(onLoadModels).not.toHaveBeenCalled();
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-model-list] [role=menuitem]")!.click());
+  expect(onLoadModels.mock.calls).toEqual([["claude", "p-work"]]);
+  await draw([{ id: "pro", label: "Pro" }]);
+  expect(at<HTMLTextAreaElement>("words")!.value).toBe("Keep me");
+  expect(onDraft).not.toHaveBeenCalled();
+  await act(async () => document.querySelector<HTMLElement>("[data-bar-choice=pro]")!.click());
+  expect(onDraft.mock.calls).toEqual([[{ model: "pro" }]]);
+  expect(onSave).not.toHaveBeenCalled();
+});

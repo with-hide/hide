@@ -174,16 +174,17 @@ it("offers 봇 while Hide Bot is on and swaps the agent's fields for the bot's",
   document.body.append(container);
   const root = createRoot(container);
   const saved = useShellStore.getState();
+  const events: unknown[] = [];
   const desk = {
     settings: { enabled: true },
     selection: { agent: "claude", model: null, effort: null },
-    agents: [{ id: "claude", label: "Claude", models: [], efforts: [] }],
+    agents: [{ id: "claude", label: "Claude", state: "ready", model_list: "idle", models: [], efforts: [] }],
     bots: [{ id: "b1", name: "아침 정리", agent: null, model: null, effort: null, project: null }],
   };
   try {
     await act(async () => {
       useShellStore.setState({ connection: "live", rest: {}, desk } as never);
-      root.render(<TooltipProvider><AutomationForm section={{ items: [], unseen: 0 }} automation={null} actions={createActions(() => true)} /></TooltipProvider>);
+      root.render(<TooltipProvider><AutomationForm section={{ items: [], unseen: 0 }} automation={null} actions={createActions((event) => { events.push(event); return true; })} /></TooltipProvider>);
     });
     await answer();
     expect(container.querySelector('[data-automation-field="agent"]')).not.toBeNull();
@@ -191,6 +192,22 @@ it("offers 봇 while Hide Bot is on and swaps the agent's fields for the bot's",
     expect(container.querySelector('[data-automation-runner="bot"]')?.getAttribute("aria-checked")).toBe("true");
     expect(container.querySelector('[data-automation-field="bot"]')?.textContent).toContain("아침 정리");
     expect(container.querySelector('[data-automation-field="agent"]')).toBeNull();
+    const model = container.querySelector<HTMLElement>("[data-desk-bar=model]")!;
+    await act(async () => { model.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    const loads = () => events.filter((event) => (event as { kind: string }).kind === "desk_models");
+    expect(loads()).toEqual([]);
+    await act(async () => document.querySelector<HTMLElement>("[data-desk-model-list] [role=menuitem]")!.click());
+    expect(loads()).toEqual([{ schema_version: 2, kind: "desk_models", payload: { bot: "b1", agent: "claude", profile: null } }]);
+    const work = { id: "work", name: "Work", refused: null, models: [{ id: "opus", label: "Work model" }] };
+    const updated = {
+      ...desk,
+      bots: [{ ...desk.bots[0], agent: "claude", profile: "work", model: "opus" }],
+      agents: [{ ...desk.agents[0], models: [{ id: "opus", label: "Personal model" }], profiles: [work] }],
+    };
+    await act(async () => { useShellStore.setState({ desk: updated } as never); });
+    const own = container.querySelector("[data-automation-bot-note]")?.textContent;
+    expect(own).toContain("Work model");
+    expect(own).not.toContain("Personal model");
   } finally {
     await act(async () => root.unmount());
     useShellStore.setState(saved, true);

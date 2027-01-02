@@ -692,6 +692,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
                 <DeskAgentBar agents={desk.agents} selection={{ agent: started, model: page?.model ?? null, effort: page?.effort ?? null }} still={t("deviceBot.bar.still", { name: lead.name, device: lead.device })} onAgent={noPick} onModel={noPick} onEffort={noPick} />
               ) : agent && desk && thread !== null ? (
                 <SwitchAgentBar
+                  onLoadModels={(agent, profile) => actions.deskModels(agent, profile, bot)}
                   agents={desk.agents}
                   current={{ agent: started, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }}
                   waiting={page?.switch ?? null}

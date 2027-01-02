@@ -1,9 +1,9 @@
-import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, LoaderCircleIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, DownloadIcon, LoaderCircleIcon, RotateCwIcon, SquareIcon, XIcon } from "lucide-react";
 import { useUnableAgents } from "../../addedAgents";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskSelection } from "../../desk";
-import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
+import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey, deskTakesMessage } from "../../desk";
 import { PROVIDER_KINDS, type ProviderKind } from "../../agentPicker";
 import { itemName } from "../../agentProfiles";
 import type { AgentUsage } from "../../generated/hided-ws";
@@ -25,7 +25,7 @@ import { AttachFiles, pasteFiles } from "./attach-files";
 import { FileMark } from "../file-mark";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import type { DeskMenuIds } from "./desk-menu";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "../ui/sheet";
@@ -715,7 +715,7 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
  * its `size`, a finger's height, and a computer that takes no pick from the
  * phone shows each value with why it changes only there (`still`).
  */
-export function DeskAgentBar({ agents, unable: given, selection, choice, usage = null, open = null, fixed = false, fixedHint, pickFirst = false, size = "desktop", still = null, onAgent, onModel, onEffort }: {
+export function DeskAgentBar({ agents, unable: given, selection, choice, usage = null, open = null, fixed = false, fixedHint, pickFirst = false, size = "desktop", still = null, onLoadModels, onAgent, onModel, onEffort }: {
   agents: readonly DeskAgent[];
   /**
    * The agents definition files add that cannot talk here, each with why (mission-164, `unableAgents`): listed after
@@ -740,6 +740,7 @@ export function DeskAgentBar({ agents, unable: given, selection, choice, usage =
   size?: "desktop" | "phone";
   /** Why nothing here changes: every slot shows its value and says this on a rest. */
   still?: string | null;
+  onLoadModels?: (agent: DeskAgentId, profile: string | null) => void;
   onAgent: (agent: DeskAgentId, profile: string) => void;
   onModel: (model: string) => void;
   onEffort: (effort: string) => void;
@@ -769,10 +770,14 @@ export function DeskAgentBar({ agents, unable: given, selection, choice, usage =
   const chosenRefused = chosenProfile === null || agent?.profiles === undefined ? null : !chosenListed ? "gone" : (chosenListed.refused ?? (chosenListed.login_blocked ? "signed_out" : null));
   const label = (one: DeskAgent) => <AgentItemLabel kind={one.id} label={one.label} profile={chosenName} badge={chosenBadge} className="truncate" />;
   const fixedOnly = fixed && agent && lines.length === 1;
+  const state = chosenProfile === null ? agent?.model_list : chosenListed?.model_list;
+  const load = agent && state && onLoadModels && still === null && !model?.choices.length ? (
+    <ModelListRequest agent={agent} state={state} size={size} onLoad={() => onLoadModels(agent.id, chosenProfile)} />
+  ) : null;
   if (size === "phone") {
     return (
       <PhoneAgentBar
-        agent={agent} chosenName={chosenName} chosenBadge={chosenBadge} chosenKey={agent ? deskLineKey(agent.id, chosenProfile) : null} lines={lines} listed={listed} showLeft={showLeft} unable={fixed ? [] : unable}
+        load={load} agent={agent} chosenName={chosenName} chosenBadge={chosenBadge} chosenKey={agent ? deskLineKey(agent.id, chosenProfile) : null} lines={lines} listed={listed} showLeft={showLeft} unable={fixed ? [] : unable}
         pick={pick} model={model} effort={effort} fixedHint={fixedOnly ? (fixedHint ?? t("desk.panel.agentFixed")) : null} still={still} open={open !== null}
         word={chosenRefused ? <span className="min-w-0 truncate text-caption text-warning" data-desk-agent-bar-refused={chosenRefused}>{t(PROFILE_REFUSED[chosenRefused].word)}</span> : chosenWord && chosenWord !== "signed_in" && (chosenProfile === null || agent?.state !== "ready") ? <AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /> : null}
         onAgent={onAgent} onModel={onModel} onEffort={onEffort}
@@ -831,15 +836,52 @@ export function DeskAgentBar({ agents, unable: given, selection, choice, usage =
       )}
       {agent && model && effort ? (
         <>
-          <BarMenu first name={t("desk.bar.model")} hint={slotHint(t("desk.bar.model"), model)} value={model.label ?? t("desk.bar.model")} open={open === "model" ? true : undefined} data-desk-bar="model">
-            <ChoiceRows choices={model.choices} slot={model} onPick={(id) => onModel(model.sends(id))} />
+          <BarMenu first wide={!!load} disabled={!load && !model.choices.length} name={t("desk.bar.model")} hint={slotHint(t("desk.bar.model"), model)} value={model.label ?? t("desk.bar.model")} open={open === "model" ? true : undefined} data-desk-bar="model">
+            {load ?? <ChoiceRows choices={model.choices} slot={model} onPick={(id) => onModel(model.sends(id))} />}
           </BarMenu>
           {/* The effort's words are short and kept whole (`Xhigh`); a long model gives way first. */}
-          <BarMenu whole name={t("desk.bar.effort")} hint={slotHint(t("desk.bar.effort"), effort)} value={effort.label ?? t("desk.bar.effort")} open={open === "effort" ? true : undefined} data-desk-bar="effort">
+          <BarMenu whole disabled={!effort.choices.length} name={t("desk.bar.effort")} hint={slotHint(t("desk.bar.effort"), effort)} value={effort.label ?? t("desk.bar.effort")} open={open === "effort" ? true : undefined} data-desk-bar="effort">
             <ChoiceRows choices={effort.choices} slot={effort} onPick={(id) => onEffort(effort.sends(id))} />
           </BarMenu>
         </>
       ) : null}
+    </div>
+  );
+}
+
+/** Nothing runs until the menu action is pressed. Keep the menu open for
+ * the account's answer, including when its rows replace this action. */
+function ModelListRequest({ agent, state, size, onLoad }: {
+  agent: DeskAgent;
+  state: NonNullable<DeskAgent["model_list"]>;
+  size: "desktop" | "phone";
+  onLoad: () => void;
+}) {
+  const { t } = useInterfaceTranslation();
+  if (state === "loading") return <BarListState missing="loading" agent={agent.label} command={null} signIn={null} />;
+  const reason = {
+    idle: "desk.bar.loadAdapter",
+    empty: "desk.bar.noModels",
+    sign_in: "desk.bar.listSignIn",
+    install_failed: "desk.bar.modelInstallFailed",
+    node_missing: "desk.bar.modelNode",
+    unavailable: "desk.bar.modelUnavailable",
+    failed: "desk.bar.modelFailed",
+  } as const;
+  const ready = deskTakesMessage(agent.state);
+  const label = t(state === "idle" ? "desk.bar.loadModels" : "desk.action.retry");
+  const Icon = state === "idle" ? DownloadIcon : RotateCwIcon;
+  const action = <><Icon aria-hidden="true" className="size-(--size-icon-sm)" />{label}</>;
+  return (
+    <div className="flex shrink-0 flex-col gap-xs p-xs" data-desk-model-list={state}>
+      <span role="status" className="whitespace-pre-line break-keep px-xs py-xxs text-caption text-muted-foreground">
+        {t(ready ? reason[state] : reason.unavailable, { agent: agent.label })}
+      </span>
+      {size === "phone" ? (
+        <Button variant="secondary" disabled={!ready} onClick={onLoad}>{action}</Button>
+      ) : (
+        <DropdownMenuItem disabled={!ready} onSelect={(event) => { event.preventDefault(); onLoad(); }}>{action}</DropdownMenuItem>
+      )}
     </div>
   );
 }
@@ -853,8 +895,9 @@ const slotHint = (name: string, slot: ShownChoice) => (slot.label === null ? nam
  * efforts, each a finger's height. A press applies at once and the sheet stays, as the start sheet's page does; why a line cannot be
  * picked is said under it, since a finger has no rest to read a hint by. With `still` the chip only says them, with why in its name.
  */
-function PhoneAgentBar({ agent, chosenName, chosenBadge, chosenKey, lines, listed, showLeft, unable, pick, model, effort, fixedHint, still, open, word, onAgent, onModel, onEffort }: {
+function PhoneAgentBar({ agent, load, chosenName, chosenBadge, chosenKey, lines, listed, showLeft, unable, pick, model, effort, fixedHint, still, open, word, onAgent, onModel, onEffort }: {
   agent: DeskAgent | null;
+  load: ReactNode;
   chosenName: string | null;
   chosenBadge: string | null;
   chosenKey: string | null;
@@ -927,6 +970,7 @@ function PhoneAgentBar({ agent, chosenName, chosenBadge, chosenKey, lines, liste
                   ))}
                 </div>
               )}
+              {load}
               {agent && model && model.choices.length > 0 ? (
                 <div role="radiogroup" aria-label={t("desk.bar.model")} className="shrink-0" data-desk-agent-sheet-part="model">
                   <ChoiceHead>{t("desk.bar.model")}</ChoiceHead>

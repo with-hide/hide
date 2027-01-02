@@ -1171,6 +1171,26 @@ fn a_prompt_is_not_sent_again_for_a_note_that_was_never_written() {
     assert_eq!(next.room.heard(Some("session/prompt")).len(), 2);
 }
 
+#[test]
+fn a_model_read_does_not_wait_for_a_room_left_without_a_session() {
+    let first = First::works("build it");
+    let bare = RoomNote {
+        session: None,
+        ..note(first.send.thread, first.grant)
+    };
+    first.room.rooms().note("r1", &bare.written()).unwrap();
+    drop((first.runtime, first.received));
+    let (mut rt, rx) = started(first.folder.path());
+    rt.desk.stored.settings.threads_cap = Some(2);
+    rt.desk_take_over();
+    assert!(rt.desk_taking_over(0));
+    assert!(event(&mut rt, "desk_models", json!({"agent":"claude"})));
+    assert!(
+        rx.try_iter()
+            .any(|order| matches!(order, Order::Seat(_, SeatOrder::Open(_))))
+    );
+}
+
 /// Its agent woke by itself under one Hide and again with none there: each
 /// turn is told once, and what the second asks is asked.
 #[test]

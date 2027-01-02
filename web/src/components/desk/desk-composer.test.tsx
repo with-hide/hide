@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { deskCatalogs } from "../../i18n/resources/desk";
 import { createActions } from "../../actions";
 import { ESCAPE_PLACE } from "../../escapeStops";
 import { installKeyboard } from "../../keyboard";
@@ -393,5 +394,65 @@ it("says a chosen profile needs a sign-in only once the core holds it, the profi
   unmount = await threadBar({ agents: [agent(true)], selection: chosen, open: "agent" });
   expect(said()).toBe("signed_out");
   expect(document.body.querySelector('[data-desk-agent-line="claude/p-work"]')?.hasAttribute("data-desk-agent-line-refused")).toBe(false);
+  await unmount();
+});
+
+it("asks only when pressed and uses the selected account's ACP lists", async () => {
+  const onLoadModels = vi.fn();
+  const profile = { id: "p-work", name: "Work", refused: null, model_list: "idle" as const };
+  const props = { onLoadModels, selection: { agent: "claude" as const, profile: profile.id, model: null, effort: null }, open: "model" as const };
+  const draw = (account: NonNullable<DeskAgent["profiles"]>[number]) => threadBar({
+    ...props, agents: [{ ...CLAUDE, model_list: "idle", profiles: [account] }],
+  });
+  let unmount = await draw(profile);
+  expect(row("opus")).toBeNull();
+  expect(onLoadModels).not.toHaveBeenCalled();
+  const load = () => document.querySelector<HTMLElement>("[data-desk-model-list] [role=menuitem]");
+  await act(async () => load()!.click());
+  expect(onLoadModels.mock.calls).toEqual([["claude", "p-work"]]);
+  await unmount();
+  unmount = await draw({ ...profile, model_list: "loading" });
+  expect(load()).toBeNull();
+  expect(document.querySelector("[data-session-bar-list=loading]")).not.toBeNull();
+  await unmount();
+  unmount = await draw({ ...profile, models: [{ id: "team", label: "Team" }] });
+  expect(load()).toBeNull();
+  expect(row("team")?.textContent).toBe("Team");
+  expect(row("opus")).toBeNull();
+  await unmount();
+  unmount = await threadBar({ ...props, agents: [{ ...CLAUDE, model_list: "idle", profiles: [] }] });
+  expect(row("opus")).toBeNull();
+  expect(load()).toBeNull();
+  await unmount();
+  unmount = await threadBar({ ...props, agents: [{ ...CLAUDE, profiles: [{ id: profile.id, name: profile.name, refused: null }] }] });
+  expect(row("opus")).not.toBeNull();
+  expect(load()).toBeNull();
+  await unmount();
+});
+
+it.each(["empty", "failed", "node_missing", "install_failed", "sign_in", "unavailable"] as const)("keeps the %s reason and a retry in the empty model menu", async (model_list) => {
+  const onLoadModels = vi.fn();
+  const unmount = await threadBar({ open: "model", agents: [{ ...AGENTS[0]!, model_list }], onLoadModels });
+  const note = document.querySelector(`[data-desk-model-list='${model_list}'] [role=status]`)!;
+  expect(note.textContent).toBeTruthy();
+  if (model_list === "failed" || model_list === "empty") {
+    const key = model_list === "failed" ? "desk.bar.modelFailed" : "desk.bar.noModels";
+    expect(note.classList.contains("whitespace-pre-line")).toBe(true);
+    expect(note.textContent).toBe(deskCatalogs.en[key].replace("{{agent}}", "Claude Code"));
+    for (const catalog of Object.values(deskCatalogs)) expect(catalog[key].split("\n")).toHaveLength(2);
+  }
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-model-list] [role=menuitem]")!.click());
+  expect(onLoadModels.mock.calls).toEqual([["claude", null]]);
+  await unmount();
+});
+
+it("leaves a saved list available without a fetch, including a pick beyond the list", async () => {
+  const onLoadModels = vi.fn();
+  const unmount = await threadBar({ agents: [{ ...CLAUDE, model_list: "idle" }], open: "model", onLoadModels, selection: { agent: "claude", model: "model-65", effort: null } });
+  expect(bar("model")).toBe("model-65");
+  expect(row("model-65")).toBeNull();
+  expect(row("opus")).not.toBeNull();
+  expect(document.querySelector("[data-desk-model-list]")).toBeNull();
+  expect(onLoadModels).not.toHaveBeenCalled();
   await unmount();
 });

@@ -153,19 +153,24 @@ impl Runtime {
     /// fit, so it never closes a seat a message is about to use.
     pub(in crate::runtime::desk) fn desk_preload_sent(&mut self, of: DeskBox, thread: u64) {
         self.desk.writing.hold_back(&of);
-        let seat = match &of {
-            DeskBox::Thread(number) => self.desk.seats.of(*number),
-            DeskBox::Post(bot) => self.desk.seats.of_post(bot),
-        };
-        let Some(seat) = seat else {
-            return;
-        };
         let pick = self.desk.threads.line(thread).map(|line| DeskSelection {
             agent: line.agent,
             model: line.model.clone(),
             effort: line.effort.clone(),
             profile: line.profile.clone(),
         });
+        let seat = match &of {
+            DeskBox::Thread(number) => self.desk.seats.of(*number),
+            DeskBox::Post(bot) => self.desk.seats.of_post(bot, pick.as_ref()).or_else(|| {
+                let other = self.desk.seats.of_post(bot, None)?;
+                (!self
+                    .desk
+                    .model_reads
+                    .owns(self.desk.seats.get(other)?.opening))
+                .then_some(other)
+            }),
+        };
+        let Some(seat) = seat else { return };
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
         };
@@ -244,6 +249,9 @@ impl Runtime {
             .filter(|(_, held)| held.turn.is_none())
             .filter_map(|(seat, held)| {
                 let preload = held.preload.as_ref()?;
+                if self.desk.model_reads.owns(held.opening) {
+                    return None;
+                }
                 if !self.desk.writing.wants(&preload.for_box) {
                     return Some((seat, Close::Abandoned));
                 }
@@ -299,16 +307,16 @@ impl Runtime {
             .collect();
         let mut opened = false;
         for of in boxes {
+            let Some(wanted) = self.desk_preload_wanted(&of) else {
+                continue;
+            };
             let seated = match &of {
                 DeskBox::Thread(thread) => self.desk.seats.of(*thread).is_some(),
-                DeskBox::Post(bot) => self.desk.seats.of_post(bot).is_some(),
+                DeskBox::Post(bot) => self.desk.seats.of_post(bot, Some(&wanted.pick)).is_some(),
             };
             if seated {
                 continue;
             }
-            let Some(wanted) = self.desk_preload_wanted(&of) else {
-                continue;
-            };
             let cap = self.desk.stored.settings.threads_cap;
             let Some(seat) = self
                 .desk
@@ -423,6 +431,18 @@ impl Runtime {
         same && preload.bot == self.desk_box_bot(&preload.for_box)
     }
 
+    /// A menu read has no thread. Its seat can still become a matching
+    /// post's seat while opening, just as one opened by typing can.
+    pub(super) fn desk_model_preload(&mut self, bot: String, pick: DeskSelection) -> Option<u64> {
+        let cap = self.desk.stored.settings.threads_cap;
+        let seat = self
+            .desk
+            .seats
+            .box_room(cap, false, |n| self.desk.threads.exempt(n))?;
+        self.desk_preload_start(seat, DeskBox::Post(bot), Wanted { thread: None, pick });
+        self.desk.seats.get(seat)?.opening
+    }
+
     /// Opens box `of`'s process in empty seat `seat`, as its first message's
     /// turn would open it (`desk_opening`), with no words sent.
     fn desk_preload_start(&mut self, seat: usize, of: DeskBox, wanted: Wanted) {
@@ -433,7 +453,9 @@ impl Runtime {
         let opening = self.desk_opening(&of, agent, pick.profile.as_deref());
         let tag = self.desk_next_tag();
         let node = self.own_node();
+        let version = self.desk_profile_version(agent, pick.profile.as_deref());
         let held = self.desk.seats.opened(seat);
+        held.profile_version = version;
         held.thread = thread;
         held.profile = pick.profile.clone();
         held.preload = Some(Preload {
@@ -485,7 +507,9 @@ impl Runtime {
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
         };
-        held.opening = None;
+        if let Some(tag) = held.opening.take() {
+            self.desk.model_reads.ended(tag, None);
+        }
         if held.turn.is_some() {
             return;
         }
@@ -564,7 +588,7 @@ impl Runtime {
             let Some(preload) = &held.preload else {
                 continue;
             };
-            if held.turn.is_some() || held.host.open {
+            if held.turn.is_some() || held.host.open || self.desk.model_reads.owns(held.opening) {
                 continue;
             }
             match &preload.for_box {
@@ -593,6 +617,498 @@ mod tests {
     use hide_desk::session::{Choice, Choices};
 
     const HOUR: u64 = 60 * 60 * 1000;
+
+    fn request(runtime: &mut Runtime, profile: Option<&str>) -> bool {
+        event(
+            runtime,
+            "desk_models",
+            json!({"agent":"claude","profile":profile,"bot":"hide"}),
+        )
+    }
+
+    #[test]
+    fn only_a_request_fetches_and_retries_an_adapter_without_posting_or_selecting() {
+        use crate::model::{DeskAgentState as Agent, DeskModelList as State};
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 1);
+        let agent = AdapterId::CLAUDE;
+        let status = |rt: &Runtime| rt.desk.model_reads.state(agent, None);
+        let availability = |rt: &mut Runtime, state| {
+            rt.desk_report(Report::Availability(vec![(agent, state, None)]))
+        };
+        availability(&mut rt, Agent::NotFetched);
+        event(
+            &mut rt,
+            "desk_select",
+            json!({"model":"kept","effort":"medium"}),
+        );
+        let before = rt.desk_selection("hide").clone();
+        typing(&mut rt, json!({}), true);
+        typing(&mut rt, json!({}), false);
+        rt.compose_desk();
+        assert!(
+            !rx.try_iter()
+                .any(|o| matches!(o, Order::Install { .. } | Order::Seat(..)))
+        );
+        for failed in [Agent::NodeMissing, Agent::InstallFailed, Agent::Ready] {
+            assert!(request(&mut rt, None));
+            assert!(!request(&mut rt, None));
+            assert_eq!(status(&rt), State::Loading);
+            assert_eq!(
+                rx.try_iter()
+                    .filter(|o| matches!(o,Order::Install{adapter,..} if *adapter == agent))
+                    .count(),
+                1
+            );
+            availability(&mut rt, failed);
+            match failed {
+                Agent::NodeMissing => assert_eq!(status(&rt), State::NodeMissing),
+                Agent::InstallFailed => assert_eq!(status(&rt), State::InstallFailed),
+                _ => assert_eq!(status(&rt), State::Loading),
+            }
+        }
+        let sent = orders(&rx);
+        let [(seat, SeatOrder::Open(open))] = &sent[..] else {
+            panic!("one open without a prompt")
+        };
+        assert!(open.thread.is_none());
+        assert!(!request(&mut rt, None));
+        opened_with(&mut rt, *seat, open.tag, "read", 903, told("opus", "high"));
+        assert_eq!(rt.desk_selection("hide"), &before);
+        assert_eq!(status(&rt), State::Idle);
+        assert_eq!(rt.desk.seats.occupied(), 0);
+        assert_eq!(rt.desk.threads.lines().count(), 0);
+        assert!(!request(&mut rt, None));
+        assert!(!rx.try_iter().any(|o| matches!(
+            o,
+            Order::Install { .. } | Order::Seat(_, SeatOrder::Open(_) | SeatOrder::Send(_))
+        )));
+        assert_eq!(rt.known_choices(agent, None).unwrap().efforts.len(), 2);
+    }
+
+    #[test]
+    fn a_message_during_the_fetch_opens_once_and_answers_the_menu_too() {
+        use crate::model::{DeskAgentState as Agent, DeskModelList as State};
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 1);
+        let agent = AdapterId::CLAUDE;
+        rt.desk_report(Report::Availability(vec![(agent, Agent::NotFetched, None)]));
+        assert!(request(&mut rt, None));
+        let thread = post(&mut rt, "hello");
+        let pending: Vec<_> = rx.try_iter().collect();
+        assert_eq!(
+            pending
+                .iter()
+                .filter(|o| matches!(o, Order::Install { .. }))
+                .count(),
+            1
+        );
+        assert!(!pending.iter().any(|o| matches!(o, Order::Seat(..))));
+        rt.desk_report(Report::Availability(vec![(agent, Agent::Ready, None)]));
+        let sent = orders(&rx);
+        let [(seat, SeatOrder::Send(send))] = &sent[..] else {
+            panic!("the post alone opens the session")
+        };
+        assert_eq!(send.thread, thread);
+        assert_eq!(rt.desk.model_reads.state(agent, None), State::Loading);
+        opened_with(&mut rt, *seat, send.tag, "sent", 506, told("opus", "high"));
+        assert_eq!(rt.desk.model_reads.state(agent, None), State::Idle);
+        assert_eq!(rt.known_choices(agent, None).unwrap().models.len(), 2);
+        assert!(opens(&orders(&rx)).is_empty());
+    }
+
+    #[test]
+    fn a_model_read_can_retry_when_the_turn_loses_its_files_before_opening() {
+        use crate::model::DeskModelList as State;
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 2);
+        let thread = post(&mut rt, "see attached");
+        let seat = rt.desk.seats.of(thread).unwrap();
+        let tag = rt.desk_turn_tag(seat).unwrap();
+        assert!(request(&mut rt, None));
+        assert!(opens(&orders(&rx)).is_empty());
+
+        // The runner checks the files before opening the session.
+        report(&mut rt, seat, SeatReport::AttachmentsGone { tag });
+        report(
+            &mut rt,
+            seat,
+            SeatReport::TurnEnded {
+                tag,
+                outcome: TurnOutcome::Cancelled,
+            },
+        );
+        assert_eq!(
+            rt.desk.model_reads.state(AdapterId::CLAUDE, None),
+            State::Failed
+        );
+        assert!(request(&mut rt, None));
+        assert_eq!(opens(&orders(&rx)).len(), 1);
+    }
+
+    #[test]
+    fn a_timeout_or_process_exit_before_the_answer_allows_a_retry() {
+        use crate::model::DeskModelList as State;
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 1);
+        let agent = AdapterId::CLAUDE;
+        for timeout in [true, false] {
+            assert!(request(&mut rt, None));
+            let sent = orders(&rx);
+            let (seat, open) = opens(&sent)[0];
+            let tag = open.tag;
+            if timeout {
+                report(
+                    &mut rt,
+                    seat,
+                    SeatReport::OpenFailed {
+                        adapter: agent,
+                        error: hide_desk::session::OpenError::Failed(
+                            "session/new: unanswered".into(),
+                        ),
+                        turn: tag,
+                    },
+                );
+            } else {
+                report(&mut rt, seat, SeatReport::Bound { tag, grant: 507 });
+                report(
+                    &mut rt,
+                    seat,
+                    SeatReport::Ended {
+                        grant: 507,
+                        cause: EndCause::Crashed,
+                        detail: None,
+                        turn: None,
+                    },
+                );
+            }
+            assert_eq!(rt.desk.model_reads.state(agent, None), State::Failed);
+            assert_eq!(rt.desk.seats.occupied(), 0);
+        }
+        assert!(request(&mut rt, None));
+        assert_eq!(opens(&orders(&rx)).len(), 1);
+    }
+
+    #[test]
+    fn every_listed_acp_agent_reads_its_own_choices_and_reuses_them() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 1);
+        let before = rt.desk_selection("hide").clone();
+        for agent in AdapterId::all() {
+            let ask = |rt: &mut Runtime| event(rt, "desk_models", json!({"agent":agent}));
+            assert!(ask(&mut rt), "{agent:?}");
+            let sent = orders(&rx);
+            let (seat, open) = opens(&sent)[0];
+            assert_eq!(open.adapter, agent);
+            assert!(!sent.iter().any(|(_, o)| matches!(o, SeatOrder::Send(_))));
+            let mut choices = told("opus", "high");
+            choices.model.as_mut().unwrap().values[0].0 = agent.as_str().into();
+            report(
+                &mut rt,
+                seat,
+                SeatReport::Opened {
+                    tag: open.tag,
+                    adapter: agent,
+                    session_id: "only".into(),
+                    resume_failed: false,
+                    choices,
+                    steers: false,
+                    grant: open.tag,
+                },
+            );
+            assert!(!ask(&mut rt));
+            assert_eq!(
+                rt.known_choices(agent, None).unwrap().models[0].id,
+                agent.as_str()
+            );
+        }
+        assert_eq!(rt.desk.threads.lines().count(), 0);
+        assert_eq!(rt.desk_selection("hide"), &before);
+    }
+
+    #[test]
+    fn profiles_read_independently_and_late_answers_cannot_finish_a_retry() {
+        use super::super::profiles::tests::{listed, profile};
+        use crate::model::DeskModelList as State;
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 3);
+        let agent = AdapterId::CLAUDE;
+        listed(
+            &mut rt,
+            vec![
+                profile(agent, "work", "Work"),
+                profile(agent, "other", "Other"),
+            ],
+        );
+        let status = |rt: &Runtime, id: &str| rt.desk.model_reads.state(agent, Some(id));
+        let start = |rt: &mut Runtime, id: &str| {
+            assert!(request(rt, Some(id)));
+            let sent = orders(&rx);
+            let (seat, open) = opens(&sent)[0];
+            (seat, open.tag)
+        };
+        let (seat, old) = start(&mut rt, "work");
+        report(
+            &mut rt,
+            seat,
+            SeatReport::OpenFailed {
+                adapter: agent,
+                error: hide_desk::session::OpenError::Login,
+                turn: old,
+            },
+        );
+        assert_eq!(status(&rt, "work"), State::SignIn);
+        let (retry, tag) = start(&mut rt, "work");
+        opened_with(&mut rt, seat, old, "late", 501, told("opus", "high"));
+        report(
+            &mut rt,
+            retry,
+            SeatReport::Opened {
+                tag,
+                adapter: AdapterId::CODEX,
+                session_id: "mismatched".into(),
+                resume_failed: false,
+                choices: told("wrong", "high"),
+                steers: false,
+                grant: 555,
+            },
+        );
+        assert!(rt.known_choices(AdapterId::CODEX, Some("work")).is_none());
+        assert_eq!(status(&rt, "work"), State::Loading);
+        assert!(rt.known_choices(agent, Some("work")).is_none());
+        let (other, second) = start(&mut rt, "other");
+        opened(&mut rt, other, second, "empty", 502);
+        assert_eq!(status(&rt, "other"), State::Empty);
+        opened_with(&mut rt, retry, tag, "work", 503, told("opus", "high"));
+        assert_eq!(
+            rt.known_choices(agent, Some("work")).unwrap().models.len(),
+            2
+        );
+        assert!(!request(&mut rt, Some("work")));
+        assert!(rt.known_choices(agent, None).is_none());
+        assert!(
+            rt.known_choices(agent, Some("other"))
+                .unwrap()
+                .models
+                .is_empty()
+        );
+        assert_eq!(rt.desk_selection("hide").model, None);
+        assert_eq!(rt.desk.threads.lines().count(), 0);
+    }
+
+    #[test]
+    fn changing_the_profile_discards_cached_choices_and_old_process_answers() {
+        use super::super::profiles::tests::{listed, profile};
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 2);
+        let agent = AdapterId::CLAUDE;
+        let set_version = |rt: &mut Runtime, version| {
+            let mut work = profile(agent, "work", "Work");
+            work.version = version;
+            listed(rt, vec![work]);
+        };
+        let start = |rt: &mut Runtime| {
+            assert!(request(rt, Some("work")));
+            let sent = orders(&rx);
+            let (seat, open) = opens(&sent)[0];
+            (seat, open.tag)
+        };
+        set_version(&mut rt, 1);
+        let (seat, tag) = start(&mut rt);
+        opened_with(&mut rt, seat, tag, "v1", 508, told("opus", "high"));
+        assert!(!request(&mut rt, Some("work")));
+        set_version(&mut rt, 2);
+        assert!(rt.known_choices(agent, Some("work")).is_none());
+        let (seat, tag) = start(&mut rt);
+        set_version(&mut rt, 3);
+        opened_with(&mut rt, seat, tag, "v2", 509, told("opus", "high"));
+        assert!(rt.known_choices(agent, Some("work")).is_none());
+        let (seat, tag) = start(&mut rt);
+        opened_with(&mut rt, seat, tag, "v3", 510, told("opus", "high"));
+        assert_eq!(
+            rt.known_choices(agent, Some("work"))
+                .unwrap()
+                .profile_version,
+            Some(3)
+        );
+        listed(&mut rt, vec![]);
+        assert!(rt.desk.stored.profile_choices.is_empty());
+    }
+
+    #[test]
+    fn switching_profiles_before_send_releases_the_old_read_and_keeps_the_new_one() {
+        use super::super::profiles::tests::{listed, profile};
+        use crate::model::DeskModelList as State;
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 2);
+        let agent = AdapterId::CLAUDE;
+        let mut other = profile(agent, "other", "Other");
+        other.version = 2;
+        listed(&mut rt, vec![profile(agent, "work", "Work"), other]);
+        let state = |rt: &Runtime, id: &str| rt.desk.model_reads.state(agent, Some(id));
+        let thread = post(&mut rt, "a");
+        answered_and_closed(&mut rt, &rx, thread);
+        let select = |rt: &mut Runtime, id: &str| {
+            event(rt, "desk_select", json!({"thread": thread, "profile": id}));
+        };
+        select(&mut rt, "work");
+        typing(&mut rt, json!({"thread": thread}), true);
+        let sent = orders(&rx);
+        let (seat, open) = opens(&sent)[0];
+        let tag = open.tag;
+        assert_eq!(open.profile.target.profile.0, "work");
+        assert!(request(&mut rt, Some("work")));
+        assert!(opens(&orders(&rx)).is_empty());
+        assert_eq!(state(&rt, "work"), State::Loading);
+
+        select(&mut rt, "other");
+        reply(&mut rt, thread, "b");
+        let next = rt
+            .desk_turn_tag(seat)
+            .expect("the reply goes in the same seat");
+        assert_eq!(state(&rt, "work"), State::Unavailable);
+        assert!(request(&mut rt, Some("other")));
+        assert!(opens(&orders(&rx)).is_empty());
+
+        // The runner finishes opening the old profile before it starts the reply.
+        report(&mut rt, seat, SeatReport::Bound { tag, grant: 601 });
+        opened_with(&mut rt, seat, tag, "work-s", 601, told("opus", "high"));
+        report(
+            &mut rt,
+            seat,
+            SeatReport::Ended {
+                grant: 601,
+                cause: EndCause::Asked,
+                detail: None,
+                turn: None,
+            },
+        );
+        assert_eq!(state(&rt, "other"), State::Loading);
+        assert!(rt.known_choices(agent, Some("other")).is_none());
+        report(
+            &mut rt,
+            seat,
+            SeatReport::Bound {
+                tag: next,
+                grant: 602,
+            },
+        );
+        opened_with(&mut rt, seat, next, "other-s", 602, told("opus", "high"));
+        done(&mut rt, seat);
+        typing(&mut rt, json!({"thread": thread}), false);
+        assert_eq!(state(&rt, "other"), State::Idle);
+        assert_eq!(
+            rt.known_choices(agent, Some("other"))
+                .unwrap()
+                .profile_version,
+            Some(2)
+        );
+        assert!(request(&mut rt, Some("work")));
+        assert_eq!(opens(&orders(&rx)).len(), 1);
+    }
+
+    #[test]
+    fn taking_the_last_seat_for_a_post_reports_unavailability_in_the_menu() {
+        use super::super::profiles::tests::{listed, profile};
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 1);
+        let agent = AdapterId::CLAUDE;
+        listed(&mut rt, vec![profile(agent, "work", "Work")]);
+        assert!(request(&mut rt, Some("work")));
+        let sent = orders(&rx);
+        let (seat, _) = opens(&sent)[0];
+        post(&mut rt, "default account");
+        assert_eq!(ends(&orders(&rx)), vec![seat]);
+        assert_eq!(
+            rt.desk.model_reads.state(agent, Some("work")),
+            crate::model::DeskModelList::Unavailable
+        );
+    }
+
+    #[test]
+    fn writing_another_profile_at_capacity_displaces_the_oldest_write() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, _) = seated(root.path(), 1);
+        let agent = AdapterId::CLAUDE;
+        let cap = crate::desk::MAX_AGENTS_KEPT;
+        for n in (0..cap).chain([0, cap]) {
+            rt.learn_choices(agent, Some(n.to_string()), &told("opus", "high"), false);
+        }
+        assert_eq!(rt.desk.stored.profile_choices.len(), cap);
+        assert!(rt.known_choices(agent, Some("1")).is_none());
+        assert!(rt.known_choices(agent, Some("0")).is_some());
+        assert!(rt.known_choices(agent, Some(&cap.to_string())).is_some());
+    }
+
+    #[test]
+    fn the_first_room_send_uses_its_box_and_an_open_in_progress_once() {
+        use super::super::profiles::tests::{listed, profile};
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 2);
+        listed(&mut rt, vec![profile(AdapterId::CLAUDE, "work", "Work")]);
+        call(
+            &mut rt,
+            json!({"bot_edit":{"id":"hide","agent":"codex","model":"saved"}}),
+        )
+        .unwrap();
+        event(
+            &mut rt,
+            "desk_select",
+            json!({"agent":"claude","profile":"work","model":"opus","effort":"high"}),
+        );
+        assert!(request(&mut rt, Some("work")));
+        let before = orders(&rx);
+        let (seat, open) = opens(&before)[0];
+        typing(&mut rt, json!({}), true);
+        call(
+            &mut rt,
+            json!({"send":{"text":"hello","source":"conversation","check":true}}),
+        )
+        .unwrap();
+        let answer = call(
+            &mut rt,
+            json!({"send":{"text":"hello","source":"conversation"}}),
+        )
+        .unwrap();
+        let thread = answer["thread"].as_u64().unwrap();
+        assert_eq!(
+            rt.desk.threads.line(thread).unwrap().profile.as_deref(),
+            Some("work")
+        );
+        let after = orders(&rx);
+        assert!(opens(&after).is_empty());
+        assert!(ends(&after).is_empty());
+        let sends: Vec<_> = after
+            .iter()
+            .filter_map(|(id, o)| {
+                if let SeatOrder::Send(send) = o {
+                    Some((*id, send))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(sends.len(), 1);
+        let (used, send) = sends[0];
+        assert_eq!(used, seat);
+        assert_eq!(send.adapter, open.adapter);
+        assert_eq!(send.model.as_deref(), Some("opus"));
+        assert_eq!(send.effort.as_deref(), Some("high"));
+        opened_with(
+            &mut rt,
+            seat,
+            open.tag,
+            "adopted",
+            504,
+            told("default", "medium"),
+        );
+        assert_eq!(rt.desk_selection("hide"), &rt.desk_bot_own("hide"));
+        assert_eq!(rt.desk_bot_own("hide").model.as_deref(), Some("saved"));
+        assert_eq!(
+            rt.desk.threads.line(thread).unwrap().model.as_deref(),
+            Some("opus")
+        );
+    }
 
     /// A Desk with `cap` seats, on Claude.
     fn seated(root: &std::path::Path, cap: u8) -> (Runtime, Receiver<Order>) {
@@ -1019,10 +1535,13 @@ mod tests {
             Some("default"),
             "the box learned it"
         );
-        runtime.desk_report(Report::Choices {
-            adapter: AdapterId::CLAUDE,
-            choices: told("default", "medium"),
-        });
+        runtime.desk_report(Report::Seat(
+            seat,
+            SeatReport::Choices {
+                grant: 504,
+                choices: told("default", "medium"),
+            },
+        ));
         assert_eq!(
             runtime.desk_selection("hide").effort.as_deref(),
             Some("medium")
@@ -1642,7 +2161,7 @@ mod tests {
         runtime.snapshot.ui_state.agent_sleep_after_hours = Some(1);
         assert!(runtime.desk_sleep_seats(since + 48 * HOUR));
         assert_eq!(ends(&orders(&received)), vec![seat], "let go: it sleeps");
-        assert_eq!(runtime.desk.seats.of_post("hide"), Some(preload));
+        assert_eq!(runtime.desk.seats.of_post("hide", None), Some(preload));
     }
 
     /// Seat `seat`'s record says its agent runs `pieces` of work in the

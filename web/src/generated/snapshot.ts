@@ -1165,6 +1165,12 @@ export type StoreSource =
   | {
       kind: "pasted";
     };
+/**
+ * The model menu's explicit ACP read, scoped to one account. Absent on
+ * computers that do not support the request.
+ */
+export type DeskModelList =
+  "idle" | "loading" | "sign_in" | "install_failed" | "node_missing" | "unavailable" | "failed" | "empty";
 export type DeskAgentState =
   "install_failed" | "checking" | "ready" | "not_fetched" | "preparing" | "node_missing" | "cli_missing" | "off";
 /**
@@ -3962,6 +3968,7 @@ export interface SnapshotTypes {
   DeskMentions?: DeskMentions;
   DeskMission?: DeskMission;
   DeskMissionMention?: DeskMissionMention;
+  DeskModelList?: DeskModelList;
   DeskMoved?: DeskMoved;
   DeskNotice?: DeskNotice;
   DeskOpenedCounts?: DeskOpenedCounts;
@@ -9873,6 +9880,7 @@ export interface DeliveryWatch {
  */
 export interface DeskAgent {
   id: string;
+  model_list?: DeskModelList;
   /**
    * The catalog's name for it (`Claude Code`, `omp`), or the name its
    * definition file gives an agent that file adds.
@@ -9947,6 +9955,9 @@ export interface DeskChoice {
  * cannot open in it now.
  */
 export interface DeskAgentProfile {
+  model_list?: DeskModelList;
+  models?: DeskChoice[];
+  efforts?: DeskChoice[];
   id: string;
   name: string;
   /**

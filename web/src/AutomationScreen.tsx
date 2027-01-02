@@ -425,7 +425,7 @@ function useRunner(automation: Automation): RunnerView | null {
     const face = desk?.bots?.find((one) => one.id === bot.id) ?? null;
     // What its next post takes, as the core reads it for the post itself (`automation.agent`).
     const next = automation.agent.kind ? automation.agent : null;
-    const agent = desk && next ? deskAgentText(desk.agents, next.kind, next.model ?? null) : null;
+    const agent = desk && next ? deskAgentText(desk.agents, next.kind, next.model ?? null, next.profile ?? null) : null;
     return { id: bot.id, name: face?.name ?? t("automationScreen.botGone"), face, agent, off: !deskOn(desk) };
   }, [automation.bot, automation.agent, desk, t]);
 }

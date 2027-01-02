@@ -35,13 +35,14 @@ const NO_PROJECT = "none";
  * the one primary action. A refusal is said under the fields; they stay until the core takes the save. Drawn from
  * props: the caller owns the core calls (`BotSettingsPanel`).
  */
-export function BotSettings({ bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onBack, back }: {
+export function BotSettings({ bot, rename = false, draft, agents, projects, busy, error, onLoadModels, onDraft, onPhoto, onSave, onDelete, onBack, back }: {
   /** The bot whose settings these are; null makes a new one. */
   bot: DeskBot | null;
   /** `이름 바꾸기`: the name field takes the keyboard with its words selected. */
   rename?: boolean;
   draft: BotDraft;
   agents: readonly DeskAgent[];
+  onLoadModels?: Parameters<typeof DeskAgentBar>[0]["onLoadModels"];
   /** The registered projects of this machine, a bot's working project among them, each with its folder. */
   projects: readonly { id: string; name: string; path: string }[];
   busy: boolean;
@@ -136,7 +137,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
           <section className="flex flex-col gap-xs">
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.agent")}</span>
             <div className="flex h-(--size-form-control) items-center rounded-sm border border-border px-xs" data-bot-settings-agent="true">
-              <DeskAgentBar agents={agents} selection={selection} usage={usage}
+              <DeskAgentBar agents={agents} onLoadModels={onLoadModels} selection={selection} usage={usage}
                 onAgent={(agent: DeskAgentId, profile: string) => onDraft(agent === draft.agent ? { profile: keptProfile(profile) } : { agent, profile: keptProfile(profile), model: null, effort: null })}
                 onModel={(model) => onDraft({ model })}
                 onEffort={(effort) => onDraft({ effort })} />

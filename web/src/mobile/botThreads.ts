@@ -780,6 +780,10 @@ export function selectBot(select: BotSelect): void {
   sendMessage({ type: "bot_select", select });
 }
 
+export function loadBotModels(agent: string, profile: string | null, bot?: string): void {
+  sendMessage({ type: "bot_models", models: { agent, profile, bot } });
+}
+
 /** To a computer that reads no open thread: a thread's replies shown up to item `through`, read here and on the desktop. */
 export function seeThread(thread: number, through: number): void {
   sendMessage({ type: "bot_seen", thread, through });

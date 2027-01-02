@@ -799,6 +799,7 @@ export type PhoneMessage =
   | { type: "session_ask_fold"; device_id: string; pane_id: string; id: string; status: "open" | "dismissed" }
   /** The box's agent bar picked for a bot's next post or a thread: the desktop's own `desk_select` (mission-135). */
   | { type: "bot_select"; select: BotSelect }
+  | { type: "bot_models"; models: { agent: DeskAgentId; profile: string | null; bot?: string } }
   /** The Hide Bot thread whose page the phone shows, or none: the computer reads it as it reads an open agent. */
   | { type: "bot_viewing"; thread: number | null }
   /** Answered by a `start_result`, like `start_agent`; the agent starts where the desktop would start it and the desktop's screen stays. */

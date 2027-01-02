@@ -422,6 +422,9 @@ function BotBarDefaults() {
   ];
   return (
     <div className="flex min-w-0 flex-1 flex-col items-end gap-md p-xl" data-desk-scene-bot-bar-default="true">
+      {(["idle", "loading", "failed", "empty"] as const).map((model_list) => (
+        <DeskAgentBar key={model_list} agents={[{ ...CLAUDE_BOT, models: [], efforts: [], model_list }]} selection={selection} onLoadModels={noop} onAgent={noop} onModel={noop} onEffort={noop} />
+      ))}
       {cases.map(({ key, choice, picked, narrow, open }) => (
         <div key={key} className={cn("flex min-w-0 flex-col rounded-xl border border-border px-md py-sm", narrow ? "w-(--size-picker-popover)" : "w-full", open ? "mt-(--size-picker-popover)" : null)} data-desk-scene-bot-bar-default-case={key}>
           <DeskAgentBar fixed agents={[CLAUDE_BOT]} selection={{ ...selection, model: picked ?? null }} choice={choice} open={open ?? null} onAgent={noop} onModel={noop} onEffort={noop} />

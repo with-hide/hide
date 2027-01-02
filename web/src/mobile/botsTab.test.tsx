@@ -2976,3 +2976,33 @@ it("draws the first words said to a bot where its first tasks stood, and brings 
     expect([mineOf(all), q("[data-phone-bot-said]")?.dataset.phoneBotSaid]).toEqual([[["Hello", "true", false]], "top"]);
   } finally { await unmount(); }
 });
+
+it("loads a phone bot's list on demand only on a supporting computer", async () => {
+  const { q, serve, click, unmount } = await connect();
+  try {
+    const agents = [{ ...DESK_AGENTS[0]!, models: [], efforts: [] }];
+    const frame = (model_list?: DeskAgent["model_list"]) => ({ ...PICKING, agents: [{ ...agents[0], model_list }] }) as ServerFrame;
+    const requests = () => FakeSocket.instances.flatMap((socket) => socket.sent).filter((message) => message.type === "bot_models");
+    await serve(frame());
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=deploy] button");
+    const { sheet } = await openAgentSheet(q('[data-phone-bot-box="bot:deploy"] [data-desk-bar="agent"]')!);
+    const load = () => sheet.querySelector<HTMLElement>("[data-desk-model-list] button");
+    expect(load()).toBeNull();
+    await serve(frame("idle"));
+    expect(requests()).toEqual([]);
+    await act(async () => load()!.click());
+    expect(requests()).toEqual([{ type: "bot_models", models: { bot: "deploy", agent: "claude", profile: null } }]);
+    expect(selects()).toEqual([]);
+    await serve(frame("loading"));
+    expect(load()).toBeNull();
+    expect(sheet.querySelector("[data-session-bar-list=loading]")).not.toBeNull();
+    await serve(frame("failed"));
+    expect(load()).not.toBeNull();
+    await serve(PICKING);
+    expect(load()).toBeNull();
+    expect(sheet.querySelector("[data-bar-choice=opus]")).not.toBeNull();
+  } finally {
+    await unmount();
+  }
+});

@@ -13,6 +13,37 @@ import type { DeskAgent, DeskChoice, ThreadChoice, ThreadChoiceValue } from "./s
  */
 export type ShownChoice = { value: string | null; label: string | null; byDefault: string | null };
 
+type ChoiceLists = Pick<DeskAgent, "models" | "efforts" | "profiles" | "model_list">;
+
+function accountLists(agent: ChoiceLists, profile: string | null) {
+  const other = profile === null ? null : agent.profiles?.find((one) => one.id === profile);
+  // Computers before per-profile ACP reads only send the agent's lists.
+  const separate = profile !== null && (agent.model_list !== undefined || other?.model_list !== undefined);
+  const models = separate ? (other?.models ?? []) : agent.models;
+  const efforts = separate ? (other?.efforts ?? []) : agent.efforts;
+  return { models, efforts, other };
+}
+
+/** An automation names its account. Historical model lines carry only ids,
+ * so they can use a label from any saved list without offering its choices. */
+export function deskChoiceLabel(agents: readonly DeskAgent[], field: "models" | "efforts", id: string | null, profile?: string | null): string | null {
+  if (id === null) return null;
+  const label = (list?: readonly DeskChoice[]) => list?.find((one) => one.id === id)?.label;
+  for (const agent of agents) {
+    const own = label(accountLists(agent, profile ?? null)[field]);
+    if (own !== undefined) return own;
+  }
+  if (profile === undefined) {
+    for (const agent of agents) {
+      for (const account of agent.profiles ?? []) {
+        const name = label(account[field]);
+        if (name !== undefined) return name;
+      }
+    }
+  }
+  return id;
+}
+
 /** An entry of a list a bar offers, and the model a session started with it records where that is not its id (`runs`). */
 type Listed = { readonly id: string; readonly runs?: string };
 
@@ -65,14 +96,14 @@ function boxSlot(listed: readonly DeskChoice[], choice: ThreadChoiceValue | unde
  * what the agent's CLI says of the account the box runs in: the built-in
  * one's stand on the lists' own rows, another profile's on that profile.
  */
-export function boxSlots(agent: Pick<DeskAgent, "models" | "efforts" | "profiles">, choice: ThreadChoice, profile: string | null): { model: BoxSlot; effort: BoxSlot } {
-  const other = profile === null ? null : agent.profiles?.find((one) => one.id === profile);
-  const said = other === null ? agent.models.find((one) => one.cli_default)?.id : other?.cli_default_model;
-  const model = boxSlot(agent.models, choice.model, offered(agent.models, said));
+export function boxSlots(agent: ChoiceLists, choice: ThreadChoice, profile: string | null): { model: BoxSlot; effort: BoxSlot } {
+  const { models, efforts, other } = accountLists(agent, profile);
+  const said = other === null ? models.find((one) => one.cli_default)?.id : other?.cli_default_model;
+  const model = boxSlot(models, choice.model, offered(models, said));
   // A slot that names no model yet has none picked, so the default runs, at that model's own effort.
   const runs = model.value ?? model.byDefault;
   const effort = runs === null ? undefined : other === null ? agent.models.find((one) => one.id === runs)?.default_effort : other?.default_efforts?.[runs];
-  return { model, effort: boxSlot(agent.efforts, choice.effort, offered(agent.efforts, effort)) };
+  return { model, effort: boxSlot(efforts, choice.effort, offered(efforts, effort)) };
 }
 
 /** `said` where the list holds a row for it, which the agent's own entry for its default is not. */

@@ -535,7 +535,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
           held={held ? { words: t(`desk.talk.blocked.${held.blocked}`, { agent: held.agent }), onOpen: () => void openHide(row?.number ?? null) } : null}
           hint={pending ? t("ask.waiting") : !live ? t("ask.connecting") : null}
           lead={<AttachButton picking={picking} onPress={() => bridge?.pick()} />}
-          bar={<AskAgentBar shown={hotkeyPick.shown} onChoose={hotkeyPick.choose} />}
+          bar={<AskAgentBar onLoadModels={actions.deskModels} shown={hotkeyPick.shown} onChoose={hotkeyPick.choose} />}
           onChange={(words) => {
             edits.current += 1;
             setDraft(words);
@@ -818,13 +818,14 @@ function useHotkeyPick(row: DeskThreadRow | null, visible: boolean, live: boolea
 }
 
 /** The bot room's own agent bar over the hotkey conversation's pick (`useHotkeyPick`). */
-function AskAgentBar({ shown, onChoose }: { shown: AskPick; onChoose: (pick: AskPick) => void }) {
+function AskAgentBar({ shown, onChoose, onLoadModels }: { onLoadModels: Parameters<typeof DeskAgentBar>[0]["onLoadModels"]; shown: AskPick; onChoose: (pick: AskPick) => void }) {
   const desk = useShellStore((s) => s.desk);
   const usage = useShellStore((s) => s.usage);
   if (!desk) return null;
   return (
     <DeskAgentBar
       agents={desk.agents}
+      onLoadModels={onLoadModels}
       selection={{ ...shown, profile: shown.profile ?? null }}
       usage={usage}
       pickFirst={shown.agent === null}
