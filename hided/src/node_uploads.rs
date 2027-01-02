@@ -11,6 +11,9 @@
 //! - any other pane: the stages are sent to the core as the screen sent
 //!   them, followed by the commit, and this machine keeps no copy; the bytes
 //!   cross to the core once, as they did before.
+//!
+//! The files of a start (`start_words`) go to the core the same way, which
+//! stages them where the agent starts.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -21,6 +24,7 @@ use tokio_tungstenite::tungstenite;
 
 use crate::attachments::Attachments;
 use crate::screen_event::Kind;
+use crate::server::staged_ids;
 use crate::state_file::SCHEMA_VERSION;
 
 /// The bytes one replayed chunk carries, as the web shell sends them.
@@ -116,6 +120,10 @@ impl ScreenUploads {
                 Handled::Answer(Vec::new())
             }
             Kind::AttachmentCommit => self.commit(event, text).await,
+            Kind::StartWords => {
+                self.send_on(&field("request_id"), text, &staged_ids(event))
+                    .await
+            }
             _ => Handled::NotUpload,
         }
     }
@@ -147,17 +155,7 @@ impl ScreenUploads {
             .pointer("/payload/clipboard")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let stages: Vec<String> = event
-            .pointer("/payload/stages")
-            .and_then(Value::as_array)
-            .map(|stages| {
-                stages
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let stages = staged_ids(event);
         if pane.is_empty() {
             return Handled::Answer(vec![refused(&request_id, "no_pane")]);
         }
@@ -321,6 +319,7 @@ mod tests {
                 Kind::AttachmentStage,
                 Kind::AttachmentCancel,
                 Kind::AttachmentCommit,
+                Kind::StartWords,
                 Kind::Key,
             ];
             match crate::screen_event::read(text, &taken) {
@@ -404,14 +403,30 @@ mod tests {
 
     #[tokio::test]
     async fn a_file_for_another_machines_pane_goes_to_the_core_as_sent_and_no_copy_stays() {
+        let stage_id = format!("{BATCH}-0");
+        goes_to_the_core_as_sent(&commit("local-pane", &[&stage_id], false)).await;
+    }
+
+    /// The core names a start's files where the agent starts, so it needs
+    /// the bytes as it needs another machine's pane's.
+    #[tokio::test]
+    async fn a_start_s_files_go_to_the_core_with_the_ask_for_their_words() {
+        let ask = json!({"schema_version": 2, "kind": "start_words", "payload": {
+            "request_id": BATCH, "device_id": "", "text": "봐 줘", "stages": [format!("{BATCH}-0")],
+        }});
+        goes_to_the_core_as_sent(&ask.to_string()).await;
+    }
+
+    /// `sent`, which names the one file staged here, reaches the core after
+    /// that file's bytes, and no copy stays on this machine.
+    async fn goes_to_the_core_as_sent(sent: &str) {
         let folder = tempfile::tempdir().unwrap();
         let mut uploads = uploads(folder.path());
         let stage_id = format!("{BATCH}-0");
         let bytes = vec![7_u8; CHUNK_BYTES + 10];
         upload(&mut uploads, &stage_id, &bytes, false).await;
         let staged = uploads.store.staged_path(&stage_id).unwrap();
-        let committed = commit("local-pane", &[&stage_id], false);
-        let Handled::Up(frames) = uploads.text(&committed).await else {
+        let Handled::Up(frames) = uploads.text(sent).await else {
             panic!("the commit was not taken");
         };
         // The stage, two chunks, then the commit as the screen sent it.
@@ -434,7 +449,7 @@ mod tests {
                 _ => panic!("an upload frame"),
             }
         }
-        assert_eq!(frames[3], tungstenite::Message::Text(committed.into()));
+        assert_eq!(frames[3], tungstenite::Message::Text(sent.into()));
         let paths = core.commit(std::slice::from_ref(&stage_id), false).unwrap();
         assert_eq!(std::fs::read(&paths[0]).unwrap(), bytes);
         assert!(!staged.exists(), "the copy here was removed");

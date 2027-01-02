@@ -5191,7 +5191,7 @@ fn attachment_refused(request_id: &str, reason: &str) -> Value {
 }
 
 /// The uploads an event names in its `stages`, in its order.
-fn staged_ids(event: &Value) -> Vec<String> {
+pub(crate) fn staged_ids(event: &Value) -> Vec<String> {
     event
         .pointer("/payload/stages")
         .and_then(Value::as_array)
