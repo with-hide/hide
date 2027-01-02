@@ -1075,9 +1075,18 @@ fn folder_branch(todo: &LocalIssue, branches: &[String]) -> String {
             .iter()
             .any(|branch| branch.eq_ignore_ascii_case(name))
     };
+    // A start that made no folder can have left its branch behind, which
+    // `branches` names only once it is read again: its name is passed over.
+    let left = todo
+        .runs
+        .iter()
+        .rev()
+        .take_while(|run| run.failure.is_some())
+        .count();
     std::iter::once(name.clone())
         .chain((2..).map(|next| format!("{name}-{next}")))
-        .find(|name| !taken(name))
+        .filter(|name| !taken(name))
+        .nth(left)
         .expect("a number past every branch is free")
 }
 
@@ -1101,6 +1110,17 @@ mod tests {
         assert_eq!(named("첫 화면 사진 바꾸기", &["main"]), "L-7");
         assert_eq!(named("Fix the login", &["main"]), "L-7-fix-the-login");
         assert_eq!(named("첫 화면", &["main", "l-7", "L-7-2"]), "L-7-3");
+        // Git's list may not name yet what a failed start left.
+        let failed = crate::local_issues::Run {
+            failure: Some("task_operation.failed".into()),
+            ..Default::default()
+        };
+        let todo = LocalIssue {
+            number: 7,
+            runs: vec![Default::default(), failed],
+            ..LocalIssue::default()
+        };
+        assert_eq!(folder_branch(&todo, &["L-7".to_owned()]), "L-7-3");
     }
 
     /// The day is this machine's: two hours after Seoul's midnight it is
