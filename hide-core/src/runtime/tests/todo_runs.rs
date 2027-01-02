@@ -207,9 +207,11 @@ fn a_card_follows_its_agent_at_rest_closed_and_opened_again() {
     agent(&mut runtime, PANE, "done", "one");
     assert_eq!(stands(&runtime), (TodoColumn::Turn, None));
     assert_eq!(group(&runtime), "needs_you");
+    let rings = |runtime: &Runtime| runtime.snapshot.navigator.agents[0].state.ask_keys.clone();
+    let rang = rings(&runtime);
     send(&mut runtime, "session_read", json!({"pane_id": PANE}));
-    let row = &runtime.snapshot.navigator.agents[0];
-    assert!(!row.unread, "read, so it does not ring again");
+    assert!(!runtime.snapshot.navigator.agents[0].unread);
+    assert_eq!(rings(&runtime), rang, "read, so it does not ring again");
     assert_eq!(group(&runtime), "needs_you");
     assert_eq!(stands(&runtime), (TodoColumn::Turn, None));
 
@@ -346,8 +348,12 @@ fn what_an_agents_done_does_is_the_criterions() {
         runtime.snapshot.navigator.agents[0].detail.as_deref(),
         Some("All three fit")
     );
+    let rang = runtime.snapshot.navigator.agents[0].state.ask_keys.clone();
     agent(&mut runtime, PANE, "done", "one");
     assert_eq!(stands(&runtime), look);
+    let row = &runtime.snapshot.navigator.agents[0];
+    assert_eq!(row.state.ask_keys, rang, "one turn's word and its end ring once");
+    assert_eq!(row.state.session.line.as_deref(), Some("All three fit"));
     // The operator's words start another turn, which takes the word back.
     agent(&mut runtime, PANE, "working", "one");
     runtime.snapshot.navigator.agents[0].turn.number = unix_milliseconds() + 1;

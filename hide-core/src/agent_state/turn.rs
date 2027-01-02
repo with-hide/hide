@@ -283,15 +283,28 @@ fn own_key(agent: &SidebarAgentSnapshot, what: &str) -> String {
     }
 }
 
+/// Whether a Needs You row is there for the to-do its agent rests on or handed
+/// back, with nothing of its own asked.
+pub(crate) fn handed_back(agent: &SidebarAgentSnapshot) -> bool {
+    agent.todo.is_some()
+        && agent.group == "needs_you"
+        && demand_of(agent) == AgentDemand::None
+        && agent.raised.is_empty()
+        && agent.human_turn.is_none()
+}
+
 /// The keys of every ask a Needs You row stands for: the one it leads with
 /// (or, with none it words, such as an unread block, its own demand), every
 /// question the core laid on it, every descendant's raise and the person's
 /// turn declared on it, each counted behind the lead or leading.
 fn ask_keys(agent: &SidebarAgentSnapshot, ask: Option<&Ask>) -> Vec<String> {
-    let lead = ask.map_or_else(
-        || own_key(agent, demand_of(agent).name()),
-        |ask| ask.key.clone(),
-    );
+    let lead = match ask {
+        Some(ask) => ask.key.clone(),
+        // A to-do's agent that rests, or hands it back in the turn it then
+        // ends, is news once: by the turn, as a finished one is.
+        None if handed_back(agent) => format!("done:{}", agent.turn.number),
+        None => own_key(agent, demand_of(agent).name()),
+    };
     let mut keys = std::collections::BTreeSet::from([lead]);
     keys.extend(
         agent
@@ -527,7 +540,7 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
                 // What a waiting row waits for stays on its second line while
                 // it waits, read or not (B12).
                 RowLine::new(text, LineMode::Waiting, subtle)
-            } else if agent.unread {
+            } else if agent.unread || handed_back(agent) {
                 RowLine::new(text, LineMode::News, news)
             } else if stopped_unfinished(agent) {
                 // Work left, or a wait nothing proves, stays said once read (B7).

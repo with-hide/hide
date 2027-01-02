@@ -82,7 +82,7 @@ export function HandOverChoices({ draft, project, projects, actions, pill }: { d
         <Badge className={`${pill} border-none bg-selected text-primary`}>{t("taskBoard.thisRun")}</Badge>
         {draft.asLast ? <span className="min-w-0 truncate text-caption text-muted-foreground" data-board-as-last="true">{t("taskBoard.asLast")}</span> : null}
       </div>
-      <div className="rounded-md bg-card px-sm py-xs"><AgentPicker actions={actions} value={draft.agent} catalog={draft.catalog} onChange={draft.setAgent} disabled={draft.starting} variant="ghost" /></div>
+      <div className="rounded-md bg-card px-sm py-xs"><AgentPicker actions={actions} value={draft.agent} catalog={draft.catalog} onChange={draft.setAgent} disabled={draft.starting} variant="ghost" className="flex-wrap" /></div>
       {project ? <Where draft={draft} project={project} /> : <div className="flex min-w-0" data-board-where="needed">{projects}</div>}
       <label className="flex flex-col gap-xs">
         <span className="text-caption font-semibold text-foreground">{t("taskBoard.words")}</span>

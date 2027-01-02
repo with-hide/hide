@@ -149,8 +149,8 @@ function snapshot(kept: Record<string, Kept[]>, rows: AgentRow[], { state, lang,
       agent_scope: scope, task_board: board ? { todos, unread: false } : null, workspaces: state === "empty" ? [project("shop", "쇼핑몰", [])] : [project("shop", "쇼핑몰", rows.map((row) => row.pane_id)), project("course", "강의", [])], agents: rows, focused_device_id: "local",
       devices: [{ ...blankDevice(), id: "local", kind: "local", agent_scope: scope }], siblings_shown: 5, notices: { items: [], tiles: {}, app_icon: 0 },
     } as unknown as SnapshotRest["navigator"],
-    status: { remote: [], background_ai: { providers: [{ agent: "claude", state: "ready", device_id: null, models: ["claude-opus-5-6", "claude-sonnet-5-6"], model_labels: { "claude-opus-5-6": "Opus 5.6", "claude-sonnet-5-6": "Sonnet 5.6" }, efforts: ["low", "medium", "high", "xhigh"] }] } }, missions: { items: [] },
-    ui_state: { interface_language: lang, sidebar_lens: lens, task_view: "status", task_board: board, agent_start: { kind: "claude", models: { claude: "claude-opus-5-6" }, efforts: { claude: "high" } }, device_rail_visible: true, left_sidebar_visible: true, agent_logo_mode: "shown", sidebar_width: 232 },
+    status: { remote: [], background_ai: { providers: [{ agent: "claude", state: "ready", device_id: null, models: ["opus", "sonnet"], model_labels: { opus: "Opus 5.6", sonnet: "Sonnet 5.6" }, efforts: ["low", "medium", "high", "xhigh"] }] } }, missions: { items: [] },
+    ui_state: { interface_language: lang, sidebar_lens: lens, task_view: "status", task_board: board, agent_start: { kind: "claude", models: { claude: "opus" }, efforts: { claude: "high" } }, device_rail_visible: true, left_sidebar_visible: true, agent_logo_mode: "shown", sidebar_width: 232 },
     issue_work: { detail: null, name: null, update: null },
   } as unknown as SnapshotRest;
 }
