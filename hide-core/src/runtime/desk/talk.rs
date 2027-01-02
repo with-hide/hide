@@ -70,7 +70,8 @@ impl Runtime {
                 let theirs = facts.get(&seat.number).copied().unwrap_or_default();
                 states.of_guest(line, &guest.bot, desk_thread_state(seat, &theirs));
                 joined.join(&theirs);
-                joined.guest_waits |= seat.line_since_ms.is_some() || seat.can_go();
+                joined.guest_waits |=
+                    !guest.owed.is_empty() || seat.line_since_ms.is_some() || seat.can_go();
                 joined.guest_calls |= self
                     .desk_thread_ask(seat, &theirs)
                     .is_some_and(|(_, read)| read.is_none());
@@ -629,6 +630,16 @@ impl Runtime {
         self.desk_talk_hand_all();
         self.desk_changed();
         Ok((answer, self.desk.threads.save_index_written()))
+    }
+
+    /// Whether a talk hands words from thread `line`, or to it as a guest's
+    /// seat, which takes the words of both in memory (PRD bot-to-bot-talk 3).
+    pub(super) fn desk_talk_reads(&self, line: &ThreadLine) -> bool {
+        let host = line.host_here();
+        owes(line)
+            || host
+                .and_then(|host| self.desk.threads.line(host))
+                .is_some_and(owes)
     }
 
     /// Hands on all that talks owe: to guests, to rooms' bots and to leads.

@@ -2367,10 +2367,10 @@ impl Runtime {
                 .desk_seats_in(line.number)
                 .filter_map(|seat| self.desk.seats.get(seat))
                 .any(|seat| seat.turn.is_some())
-                || line
-                    .guests()
-                    .filter_map(|guest| self.desk.threads.line(guest.line))
-                    .any(ThreadLine::can_go),
+                || line.guests().any(|guest| {
+                    let seat = self.desk.threads.line(guest.line);
+                    !guest.owed.is_empty() || seat.is_some_and(ThreadLine::can_go)
+                }),
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)
                 .flatten(),

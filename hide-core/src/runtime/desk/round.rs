@@ -25,7 +25,8 @@ const FAILED: &str = "failed";
 pub(super) const STOPPED: &str = "stopped";
 const LEFT: &str = "left";
 const IN_ROOM: &str = "in_room";
-/// Its bot's agent cannot run: signed out, switched off or not installed.
+/// Its bot's agent cannot run: signed out, switched off or not installed, or
+/// with words that cannot be read.
 const HELD: &str = "agent_unavailable";
 const AWAY: &str = "machine_unavailable";
 const NO_SEAT: &str = "seats_full";
@@ -572,7 +573,10 @@ impl Runtime {
         if let Some(since) = seat_line.line_since_ms {
             return Some((NO_SEAT, Some(since)));
         }
-        (seat_line.held() || self.desk_thread_blocked(seat_line).is_some()).then_some((HELD, None))
+        let held = seat_line.held()
+            || self.desk_thread_blocked(seat_line).is_some()
+            || self.desk_words_unreadable(seat);
+        held.then_some((HELD, None))
     }
 
     /// Call `call` of thread `thread` leaves its bot's line with no answer,
@@ -694,7 +698,7 @@ impl Runtime {
             .collect();
         for (bot, _) in &guests {
             if let Some(guest) = line.guest_of_mut(bot) {
-                guest.owed.retain(|item| !calls.contains(item));
+                stopped |= !std::mem::take(&mut guest.owed).is_empty();
             }
         }
         if let Some(body) = self.desk.threads.body_mut(thread) {

@@ -696,6 +696,79 @@ fn a_signed_out_bot_s_call_waits_five_minutes_and_ends() {
     assert!(talk(&runtime, out.thread).ended.is_some());
 }
 
+/// A thread Hide leads in which b1 answered a call, and its seat's number.
+fn rested(runtime: &mut Runtime, received: &Receiver<Order>) -> (u64, u64) {
+    let out = called(runtime, received, &["b1"]);
+    answers(runtime, &out.works[0], "공지 끝.");
+    let told = sent(received);
+    answers(runtime, &told, "다 됐어요.");
+    (out.thread, out.works[0].thread)
+}
+
+/// The operator writes on in thread `thread`, whose lead calls b1 again.
+fn calls_again(runtime: &mut Runtime, received: &Receiver<Order>, thread: u64) {
+    let again = json!({"send": {"thread": thread, "text": "한 번 더 봐 줘"}});
+    call(runtime, again).unwrap();
+    let post = sent(received);
+    assert_eq!(post.thread, thread);
+    let seat = seat_of(runtime, thread);
+    let lead = caller_in(runtime, seat);
+    run(runtime, &lead, &calling("b1", "봐 주세요", "again", None)).unwrap();
+    said(runtime, seat, post.tag, "");
+}
+
+/// A bot's words leave memory while it rests, as at a start. Called then, it
+/// is handed its call once they are read in, and the thread waits meanwhile.
+#[test]
+fn a_bot_called_after_a_start_is_handed_its_call_once_its_words_are_read() {
+    use std::sync::{Arc, Mutex, mpsc};
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let (thread, seat) = rested(&mut runtime, &received);
+    drop((runtime, received));
+    let (runtime, received) = started(root.path());
+    assert!(runtime.desk.threads.body(seat).is_none());
+    let (tell, read) = mpsc::channel();
+    let notifier = crate::handle::ChangeNotifier::announcing(move || {
+        let _ = tell.send(());
+    });
+    let core = Arc::new(Mutex::new(runtime));
+    let lock = || core.lock().unwrap();
+    lock().hand_test_desk(Arc::downgrade(&core), notifier);
+    calls_again(&mut lock(), &received, thread);
+    let work = loop {
+        if let Some(work) = sends(&received).pop() {
+            break work;
+        }
+        assert_ne!(state(&lock(), thread), DeskThreadState::Done);
+        read.recv_timeout(std::time::Duration::from_secs(5))
+            .expect("its words read in");
+    };
+    assert_eq!(work.thread, seat);
+    assert!(work.text.contains("봐 주세요"), "{}", work.text);
+}
+
+/// Where a called bot's words cannot be read, its call ends as one of a bot
+/// whose agent cannot run.
+#[test]
+fn a_bot_whose_words_cannot_be_read_holds_no_one_up() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let (thread, seat) = rested(&mut runtime, &received);
+    runtime.desk.threads.test_saved();
+    runtime.desk.threads.drop_body(seat);
+    calls_again(&mut runtime, &received, thread);
+    runtime.desk_owed_body_read(seat, Err("is broken".into()));
+    assert!(sends(&received).is_empty());
+    runtime.tick_desk_results(1_000);
+    runtime.tick_desk_results(1_000 + crate::runtime::automations::SEAT_WAIT_MS);
+    let told = sends(&received)
+        .into_iter()
+        .find(|send| send.thread == thread);
+    let told = told.expect("the lead goes on without it");
+    assert!(told.text.contains("agent_unavailable"), "{}", told.text);
+}
+
 /// `다시 시도` on a lead that failed on what it was told tells it again.
 #[test]
 fn a_lead_that_failed_on_the_answers_is_told_them_again() {
