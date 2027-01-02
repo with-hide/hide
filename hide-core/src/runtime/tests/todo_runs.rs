@@ -715,6 +715,58 @@ fn a_start_that_fails_says_why_and_leaves_no_half_state() {
     assert_eq!(runs(&runtime).len(), 1);
 }
 
+/// R9: `지금 알리기` is one letter of the operator's the agent takes while it
+/// works, however often it is pressed; one that could not be kept is offered
+/// again.
+#[test]
+fn an_agent_at_work_is_told_of_the_change_by_one_letter() {
+    let (mut runtime, folder) = handed(Some("It fits"));
+    edit(&mut runtime, "terminal", "Not the dark one").unwrap();
+    let node = runtime.node.as_str().to_owned();
+    let seen = serde_json::from_value(json!({"agents": [{
+        "id": PANE, "pane_id": PANE, "agent": "claude", "agent_status": "working",
+        "state_change_seq": 1, "lineage_session": "one"
+    }]}))
+    .unwrap();
+    runtime.observe_delivery_laid(&node, &seen, None, None);
+    let tell = |runtime: &mut Runtime| {
+        let id = "shop:L-1".into();
+        run(runtime, "terminal", TodoCommand::Tell { id }).map(|answer| answer["todo"].clone())
+    };
+    let told = |runtime: &Runtime| {
+        let store = runtime.local_issues.as_ref().unwrap();
+        let run = store.issue(None, "/shop", 1).unwrap().run().cloned();
+        run.unwrap().told.is_some()
+    };
+    assert_eq!(tell(&mut runtime), Err("todo_unavailable".into()));
+    assert!(!told(&runtime), "nothing keeps letters yet");
+
+    let path = folder.path().join("letters.json");
+    crate::delivery::store::save(&path, &Default::default()).unwrap();
+    let runtime = Arc::new(Mutex::new(runtime));
+    let noop = crate::handle::ChangeNotifier::noop;
+    let (_worker, client) =
+        crate::delivery::worker::Worker::store(Arc::downgrade(&runtime), noop(), path).unwrap();
+    {
+        let mut guard = runtime.lock().unwrap();
+        guard.install_delivery_client(client);
+        guard.install_worker_context(Arc::downgrade(&runtime), noop());
+        tell(&mut guard).unwrap();
+        tell(&mut guard).unwrap();
+        assert!(told(&guard));
+    }
+    let letters = || {
+        let guard = runtime.lock().unwrap();
+        let ledger = guard.delivery_state().ok();
+        ledger.map_or_else(Vec::new, |ledger| ledger.letters.clone())
+    };
+    wait_for("the letter kept", || !letters().is_empty());
+    let [letter] = letters().try_into().unwrap();
+    assert!(letter.sender.operator_owned() && letter.immediate && !letter.waiting_answer);
+    assert_eq!(letter.recipient.pane_id, PANE);
+    assert!(letter.body.contains("hide todo show"));
+}
+
 /// C1: off in Labs every command says so and changes nothing, and `list` is
 /// the board's own order and columns.
 #[test]

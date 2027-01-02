@@ -119,7 +119,7 @@ An agent that is closed, or that the operator put away, gives the card back to �
 `할 일로` takes the to-do back from an agent that is there, which goes on as an agent of its own.
 
 A spec that differs from what the agent read shows `명세 바뀜` on the card and at the right, and its `done` is refused until it read the new one (`hide todo show`); edited back to what it read, it is no change.
-`지금 알리기` tells the agent once, as a reply in its conversation goes: at once while it rests, in [the waiting line](session-thread/waiting-line.md#the-waiting-line) while it works.
+`지금 알리기` tells the agent at once, in the middle of its turn too, by one letter of the operator's ([Forced letters](../delivery/intake.md#forced-letters)): with someone's words unsent in its input it takes the letter at its next tool call or rest instead.
 An agent never changes what the operator wrote in the to-do it was handed.
 
 ### Dragging

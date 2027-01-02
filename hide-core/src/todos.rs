@@ -176,7 +176,6 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "todo_no_agent" => "No agent works on it now; hide todo start <id> hands it over",
         "todo_no_change" => "Its agent has read it as it is now",
-        "todo_line_full" => "Its agent has too many lines waiting; try again once it took them",
         "todo_store_unreadable" => {
             "Hide could not read its to-do file; the reason is in Hide's diagnostic log"
         }

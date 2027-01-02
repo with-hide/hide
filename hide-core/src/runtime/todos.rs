@@ -108,6 +108,9 @@ pub(super) struct TodoRuns {
     starting: Option<TodoStarting>,
 }
 
+/// How long the store is given to keep the letter of a `지금 알리기`.
+const TELL_CALL: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// The one reason every door refuses with while the board is off.
 pub(super) const BOARD_OFF: &str = "todo_board_off";
 
@@ -860,9 +863,9 @@ impl Runtime {
         Ok(())
     }
 
-    /// `todo_tell` (`지금 알리기`): the agent is told the to-do changed, as a
-    /// reply in its conversation goes: at once while it rests, in its waiting
-    /// line while it works. Told of one change once.
+    /// `todo_tell` (`지금 알리기`): the operator's letter tells the agent at once
+    /// that the to-do changed, in the middle of its turn too. Told of one
+    /// change once.
     pub(super) fn tell_todo(&mut self, id: &TodoId) -> Result<(), String> {
         let pane = self.todo_seen(id).pane_id.ok_or("todo_no_agent")?;
         let todo = self.todo(id).ok_or("local_issue.missing")?;
@@ -874,22 +877,68 @@ impl Runtime {
         if run.told.as_ref() == Some(&spec) {
             return Ok(());
         }
-        self.queue_input(
-            &pane,
-            crate::todos::CHANGED.to_owned(),
-            Vec::new(),
-            0,
-            String::new(),
-        )
-        .map_err(|reason| match reason {
-            "pane_gone" => "todo_no_agent".to_owned(),
-            _ => "todo_line_full".to_owned(),
-        })?;
+        // One letter, whichever of the two below carries it.
+        let intent = format!("todo-{spec}-{}", unix_milliseconds());
+        let letter = |force: bool| {
+            let command = crate::delivery::Command::Send {
+                target: pane.clone(),
+                intent: intent.clone(),
+                body: crate::todos::CHANGED.to_owned(),
+                // A report asks for no answer and wakes a sleeping agent.
+                kind: "report".into(),
+                now: !force,
+                force,
+            };
+            self.operator_prepare_waking(&pane, command)
+                .map_err(|code| match code.as_str() {
+                    "target_unavailable" => "todo_no_agent",
+                    _ => "todo_unavailable",
+                })
+        };
+        // Typed now, unless a person's words stand in its input or it
+        // sleeps; then it takes the letter at its next tool call or rest.
+        let typed = match self.delivery_engine(&self.todo_device(id)) {
+            Some(engine) => Some(letter(true)?.forced_through(engine)),
+            None => None,
+        };
+        let waits = letter(false)?;
+        let context = self.worker_context.clone().ok_or("todo_unavailable")?;
+        let (told, sent) = (id.clone(), spec.clone());
+        std::thread::Builder::new()
+            .name("hide-todo-tell".into())
+            .spawn(move || {
+                if typed.is_some_and(|letter| letter.run(TELL_CALL).is_ok()) {
+                    return;
+                }
+                if let Err(code) = waits.run(TELL_CALL)
+                    && let Some(runtime) = context.runtime.upgrade()
+                {
+                    crate::recover::lock(&runtime).todo_untold(&told, &sent, &code);
+                    context.notifier.notify();
+                }
+            })
+            .map_err(|_| "todo_unavailable")?;
         if let Some(run) = self.todo_mut(id).and_then(LocalIssue::run_mut) {
             run.told = Some(spec);
         }
         self.persist_local_issues();
         Ok(())
+    }
+
+    /// The letter of a `지금 알리기` was not kept, so the press is offered
+    /// again with why.
+    fn todo_untold(&mut self, id: &TodoId, spec: &str, code: &str) {
+        crate::diagnostic!(serde_json::json!({
+            "component": "todos", "kind": "todo.tell_failed", "task": id.key(), "code": code,
+        }));
+        if let Some(run) = self.todo_mut(id).and_then(LocalIssue::run_mut)
+            && run.told.as_deref() == Some(spec)
+        {
+            run.told = None;
+        }
+        self.set_error("todo_unavailable", format!("{}: {code}", id.key()), true);
+        self.persist_local_issues();
+        self.refresh_todos();
     }
 
     /// Brings an ended to-do back to where it was: with its agent when that
