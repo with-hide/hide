@@ -50,9 +50,9 @@ A program of Pi's family that is added by a definition file ([ADR 0018](../adr/0
 The extension goes by what the context says, never by the program's name; what follows was captured from Gajae-Code 0.24.1 on macOS on 2026-12-29 and 2026-12-30 (`tests/fixtures/pi-extension/gjc-0.24.1.json`).
 
 - A context with no `mode` is the pane's own agent when `ctx.hasUI` is true and `ctx.sessionMetadata.kind` is `main`, which is that host's terminal screen alone; its print run and a session its ACP mode hosts have no UI, and a subagent's context says `kind` `sub`, so they get the guards and nothing else.
-- Such a host sends no `agent_settled`, so its turn ends at `agent_end`, as omp's does: done, done with the provider's words when its last answer's `stopReason` is `error`, and at rest unannounced when it is `aborted`.
+- Such a host sends no `agent_settled`, so its turn ends at `agent_end`, as omp's does: done, done with the provider's words when its last answer's `stopReason` is `error`, and at rest unannounced when it is `aborted` or when the event's own `stopReason` is `cancelled`, which that host sends with no message at all or with an answer that had ended well.
 - `session_branch`, which it sends for a fork made in the pane, is told as a session start, so the pane goes on with the forked file; omp sends an event of that name too, and for a host that gives a `mode` nothing is told, as before there was a handler.
-- `session_context_clear`, which it sends when the person empties what the model knows and keeps the session (`/clear`), forgets that the guidance and Memory's index were given, so the next prompt carries both again.
+- `session_context_clear`, which it sends when the person empties what the model knows and keeps the session (`/clear`), forgets that the guidance and Memory's index were given, so the next prompt carries both again; for a host that gives a `mode` an event of that name changes nothing.
 - Not done for such a host: its subagents are not counted, a session moved to another folder is told only by its next start, a run that ends to make room in the context (`stopReason` `maintenance` on the event) and one that fails before it starts (`agent_failed`) are not read, and its own tools are judged only where they have Pi's names and arguments ([systems.md](../install/systems.md)).
 
 ### The tools the guards judge

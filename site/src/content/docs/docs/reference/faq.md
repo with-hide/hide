@@ -180,10 +180,10 @@ What hide does not do for Gajae-Code yet:
 
 - **hide's protections do not fully hold in Gajae-Code.** hide checks the commands it runs in its shell and the files it reads, writes and edits with the tools Pi has too. Its own tools (`monitor`, `bisect`, `python`, `vim`, `eval` cells, `generate_image`) are not checked, and neither is a `read` with line numbers or with an `@` before the path.
 - **Do not change the effort from hide while Gajae-Code runs.** hide types Pi's `/thinking` command, and Gajae-Code takes it as a prompt. Change it in Gajae-Code itself.
-- **Do not begin the first prompt with `@`.** Gajae-Code reads such a prompt as a file's name and exits when there is no such file.
 - **Start it with a model Gajae-Code knows.** With any other it opens its model list and drops the first prompt.
 - **Leave `GJC_CODING_AGENT_DIR` unset in your shell.** Gajae-Code uses that folder in place of the one hide gives it, so with it set to another folder hide's guidance and letters do not arrive.
-- **You answer Gajae-Code's questions in its pane**, as with omo, and its past sessions and token usage are listed under Pi.
+- **With a `gjc` folder under `$XDG_DATA_HOME`, hide does not find the conversation.** On macOS and Linux Gajae-Code can keep its sessions in `$XDG_DATA_HOME/gjc/sessions` when that folder is already there, in place of the folder hide reads. Then the conversation, its title and waking into the same conversation do not work. This is read from Gajae-Code's program and was not run.
+- **You answer Gajae-Code's questions in its pane**, as with omo, and hide's conversation shows such a question as not answered even after you answered it. Its past sessions and token usage are listed under Pi.
 - **In a pane narrower than about 30 columns a letter waits for your next prompt.** Gajae-Code cuts the hint in its empty prompt there, and hide cannot tell it from a draft.
 - **While a question and its answer are still on the screen, a letter can also wait for your next prompt.**
 - **Its subagents are not counted, and a session you move to another folder inside Gajae-Code is followed only after it is started again.**
