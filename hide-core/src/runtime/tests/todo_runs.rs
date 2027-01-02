@@ -688,7 +688,7 @@ fn a_to_dos_title_names_its_agent() {
     let node = runtime.node.as_str().to_owned();
     let named = |runtime: &Runtime| {
         let mut payload: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
-            "agents": [{"pane_id": PANE, "agent": "claude", "agent_status": "working"}]
+            "agents": [{"pane_id": PANE, "agent": "claude", "agent_status": "working", "state_change_seq": 1}]
         }))
         .unwrap();
         runtime.lay_todo_titles(&node, &mut payload);
