@@ -257,6 +257,20 @@ fn an_agent_put_away_gives_its_to_do_back() {
     assert_eq!(stands(&runtime), (TodoColumn::Todo, None));
     agent(&mut runtime, PANE, "working", "one");
     assert_eq!(stands(&runtime), (TodoColumn::Working, None));
+
+    agent(&mut runtime, PANE, "idle", "one");
+    assert!(runtime.resolve_session(PANE, crate::agent_state::sessions::ResolveSource::Operator));
+    send(
+        &mut runtime,
+        "todo_start",
+        json!({"request_id": "again", "workspace_id": "s", "task_key": "local:/shop#1", "agent_kind": "claude", "worktree": false}),
+    );
+    let store = runtime.local_issues.as_ref().unwrap();
+    assert_eq!(
+        store.issue(None, "/shop", 1).unwrap().runs.len(),
+        2,
+        "nobody holds it, so another start is its own"
+    );
 }
 
 /// `/clear` and a restart Hide makes keep the run: Hide's record of the agent

@@ -1838,7 +1838,7 @@ impl Runtime {
         }
         .filter(|(machine, path)| (machine, path) != (&id.machine, &id.path));
         let seen = self.todo_seen(id);
-        if to.is_some() && (seen.pane_id.is_some() || seen.starting) {
+        if to.is_some() && seen.at_work() {
             return Err(refused("todo_at_work"));
         }
         let store = self.local_issues.as_mut().map_err(|reason| {

@@ -149,6 +149,14 @@ pub(crate) struct TodoRunNow {
     pub group: Option<TaskGroup>,
 }
 
+impl TodoRunNow {
+    /// Somebody works on it: it is not handed over again and stays in its
+    /// project. An agent put away left it in 할 일.
+    pub fn at_work(&self) -> bool {
+        self.starting || (self.pane_id.is_some() && !self.put_away)
+    }
+}
+
 /// The place of the operator's to-do on the task board, in the four columns it
 /// shares with the agents' tasks (`agent_state::tasks::TaskGroup`).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]

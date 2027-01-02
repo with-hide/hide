@@ -594,8 +594,7 @@ impl Runtime {
         if id.path == crate::local_issues::NO_PROJECT {
             return Err("todo_project_needed".into());
         }
-        let now = self.todo_seen(id);
-        if now.starting || now.pane_id.is_some() {
+        if self.todo_seen(id).at_work() {
             return Err("todo_at_work".into());
         }
         let words = crate::local_issues::validated_words(&hand.words)
