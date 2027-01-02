@@ -93,7 +93,7 @@ Enter or `시작` starts it; `취소` or Esc puts the card back, to the to-do's 
 What was edited in the spec is kept either way; the choices of the run are not.
 
 A start is one event (`todo_start`) the core carries through: the folder, the agent with its first words, and the run it keeps on the to-do.
-A start the core refuses made nothing; one that fails on the way leaves the card in 할 일 with why, and the place keeps the choices for another press, which uses the folder the failed one made.
+A start the core refuses made nothing; one that fails on the way leaves the card in 할 일 with why, and the place, which stands until an agent has the to-do, keeps the choices for another press, which uses the folder the failed one made.
 A repeated press starts one agent, and a to-do an agent holds is not handed over again.
 The board stays in front: the started tab takes neither the screen nor the keyboard.
 The new folder's branch is the to-do's number and its title's ASCII words, as the Start dialog names it, the number alone for a title with none, and the next free name for a second run.
@@ -114,7 +114,7 @@ Nothing stores that a run stopped, so a restart or a device that comes back find
 | `내가 확인하면` | the operator's `끝냄`; the agent's `done` brings the card to 내 차례 with what to look at, while its turn still runs too |
 | `PR이 합쳐지면` | Hide, once a pull request its agent's session holds or its folder's branch has merged and none of them is open; the same merge never ends it twice |
 
-An agent that rests without a word leaves the card in 내 차례 with its last line, in the narrow list, the tile and the phone as well, until the operator says something, ends it or takes it back; reading it changes nothing, and one turn rings once.
+An agent that rests without a word leaves the card in 내 차례 with its last line, its turn's summary or else its own last words, in the narrow list, the tile and the phone as well, until the operator says something, ends it or takes it back; reading it changes nothing, and neither a word with the end of its turn nor a restart rings twice.
 An agent that is closed, or that the operator put away, gives the card back to 할 일 with its run kept.
 `할 일로` takes the to-do back from an agent that is there, which goes on as an agent of its own.
 
