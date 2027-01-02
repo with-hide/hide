@@ -198,7 +198,7 @@ function Column({ name, id, count, turn = false, head, foot, drop = null, childr
 type DropTarget = { onDrop: () => void } | null;
 
 /** A column that takes the dragged card. */
-const LIT = "bg-primary/5 ring-1 ring-primary";
+const LIT = "bg-primary/5 ring-1 ring-primary ring-inset";
 
 /** What makes an element take the card that is dragged; nothing where the drop means nothing, so the pointer says so. */
 function dropping(drop: DropTarget) {

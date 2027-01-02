@@ -183,7 +183,6 @@ function PartsPlace({ todo, actions, onClose, menu, onHandOver }: PlaceOf & { on
   const [editing, setEditing] = useState(false);
   const write = (change: TodoParts) => editTodo(workspace, key, change);
   const column = t(ended ? (todo.column === "past" ? "taskBoard.past" : "taskBoard.column.ended") : todo.column === "working" ? "taskLens.group.working" : "taskBoard.column.todo");
-  const title = useTyped(parts.title, true, (next) => write({ title: next.replace(/[\r\n]+/g, " ") }));
   // Reading how it ended reads its agent's last turn, which says the same.
   useReadTurn(ended ? (pane ?? null) : null, actions);
   const setOpen = (open: boolean) => {
@@ -197,11 +196,11 @@ function PartsPlace({ todo, actions, onClose, menu, onHandOver }: PlaceOf & { on
       onClose={onClose}
       data-board-place="todo"
       data-board-place-todo={key}
-      title={ended && !editing ? <h2 className={cn(TITLE, "break-keep")}>{parts.title}</h2> : <GrowingText title rows={1} label={t("taskBoard.name")} field={title} data-board-part="title" />}
+      title={ended && !editing ? <h2 className={cn(TITLE, "break-keep")}>{parts.title}</h2> : <TodoTitle todo={todo} />}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-lg pb-lg">
         {ended ? <Ended why={why} onReopen={() => setOpen(true)} /> : <Stopped why={why} />}
-        <Spec parts={parts} write={write} editing={!ended || editing} onEdit={() => setEditing(true)} />
+        <Spec parts={parts} write={write} editing={!ended || editing} onEdit={ended ? setEditing : undefined} />
       </div>
       {ended || todo.column !== "todo" ? null : (
         <footer className="flex shrink-0 items-center justify-end gap-sm px-lg py-lg">
@@ -211,6 +210,15 @@ function PartsPlace({ todo, actions, onClose, menu, onHandOver }: PlaceOf & { on
       )}
     </Place>
   );
+}
+
+/** The title, edited where it stands as every part is. */
+function TodoTitle({ todo }: { todo: Todo }) {
+  const { t } = useInterfaceTranslation();
+  const { key } = todo.task;
+  const typed = useUiStore((s) => s.todoEdits[key]?.parts.title);
+  const field = useTyped(typed ?? todo.task.title, true, (next) => editTodo(todoWorkspace(todo), key, { title: next.replace(/[\r\n]+/g, " ") }));
+  return <GrowingText title rows={1} label={t("taskBoard.name")} field={field} data-board-part="title" />;
 }
 
 /** Who ended it and what they saw, with the way back. */
@@ -259,7 +267,7 @@ function HandOverPlace({ todo, actions, onClose, menu, onCancel }: PlaceOf & { o
       title={<h2 className={cn(TITLE, "break-keep")}>{parts.title}</h2>}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-lg pb-lg">
-        <Spec parts={parts} write={(change) => editTodo(todoWorkspace(todo), todo.task.key, change)} editing={editing} onEdit={() => setEditing(true)} />
+        <Spec parts={parts} write={(change) => editTodo(todoWorkspace(todo), todo.task.key, change)} editing={editing} onEdit={setEditing} />
         <HandOverChoices draft={draft} project={todo.project} projects={menu} actions={actions} pill={PILL} />
       </div>
       <HandOverFoot draft={draft} onCancel={onCancel} />
@@ -275,22 +283,22 @@ function useCriterionWords() {
 }
 
 /** The spec to read or to edit, with why an edit was not kept. */
-function Spec({ parts, write, editing, onEdit, children }: { parts: Parts; write: (change: TodoParts) => void; editing: boolean; onEdit: () => void; /** What stands over its parts. */ children?: ReactNode }) {
+function Spec({ parts, write, editing, onEdit, children }: { parts: Parts; write: (change: TodoParts) => void; editing: boolean; /** 고치기 and its way back; none where the parts are always open to edit. */ onEdit?: (editing: boolean) => void; /** What stands over its parts. */ children?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const live = useShellStore((s) => s.connection === "live");
   const refused = parts.edit?.failure ? (issueFailureText(parts.edit.failure, t) ?? t("taskBoard.notSaved")) : parts.edit && !live ? t("taskBoard.notSaved") : null;
   return (
     <>
       {parts.detail?.phase === "failed" ? <p role="status" className="text-caption text-warning" data-board-parts-failed="true">{issueFailureText({ code: parts.detail.failure ?? "" }, t) ?? t("taskBoard.unread")}</p>
-        : editing ? <SpecFields parts={parts} write={write}>{children}</SpecFields>
-        : <SpecRead parts={parts} onEdit={onEdit}>{children}</SpecRead>}
+        : editing ? <SpecFields parts={parts} write={write} onDone={onEdit && (() => onEdit(false))}>{children}</SpecFields>
+        : <SpecRead parts={parts} onEdit={() => onEdit?.(true)}>{children}</SpecRead>}
       {refused ? <p role="alert" className="text-caption text-destructive" data-board-refused={parts.edit?.failure?.code ?? "offline"}>{refused}</p> : null}
     </>
   );
 }
 
 /** 할 것, 메모 and 완료 기준, each edited in its place. */
-function SpecFields({ parts, write, children }: { parts: Parts; write: (change: TodoParts) => void; children?: ReactNode }) {
+function SpecFields({ parts, write, onDone, children }: { parts: Parts; write: (change: TodoParts) => void; onDone?: () => void; children?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const words = useCriterionWords();
   const work = useTyped(parts.work, parts.ready, (next) => write({ work: next }));
@@ -300,7 +308,7 @@ function SpecFields({ parts, write, children }: { parts: Parts; write: (change: 
   return (
     <>
       <section className="flex flex-col gap-md rounded-lg bg-card p-lg" aria-busy={!parts.ready} data-board-spec="fields">
-        <Badge className={PILL}>{t("taskBoard.spec")}</Badge>
+        <div className="flex items-center justify-between"><Badge className={PILL}>{t("taskBoard.spec")}</Badge>{onDone ? <Button variant="text" size="inline" className={WORD} onClick={onDone} data-board-edit-done="true">{t("taskBoard.editDone")}</Button> : null}</div>
         {children}
         <Part label={t("taskBoard.work")}><GrowingText rows={2} label={t("taskBoard.work")} field={work} data-board-part="work" /></Part>
         <Part label={t("taskBoard.memo")}><GrowingText rows={2} label={t("taskBoard.memo")} field={body} data-board-part="memo" /></Part>
@@ -379,7 +387,7 @@ export function AgentPlace({ paneId, todo = null, actions, onOpen, onClose }: { 
       data-board-place-agent={paneId}
       data-board-place-todo={todo?.task.key}
       title={<>
-        <h2 className={cn(TITLE, "line-clamp-2 break-keep")} title={todo?.task.title ?? agent.identity_label}>{todo?.task.title ?? agent.identity_label}</h2>
+        {todo ? <TodoTitle todo={todo} /> : <h2 className={cn(TITLE, "line-clamp-2 break-keep")} title={agent.identity_label}>{agent.identity_label}</h2>}
         {spec && !turn ? <div className="flex max-h-[40dvh] flex-col gap-md overflow-y-auto pt-sm">{spec}</div> : null}
         <div className="flex min-w-0 items-center gap-sm pt-sm text-caption text-muted-foreground">
           <Badge className={cn(PILL, "border-none bg-selected text-primary")}>{t("taskBoard.run")}</Badge>
@@ -431,7 +439,7 @@ function RunSpec({ todo, actions }: { todo: Todo; actions: Actions }) {
   return (
     <>
       <Stopped why={why} />
-      <Spec parts={parts} write={(change) => editTodo(workspace, key, change)} editing={editing} onEdit={() => setEditing(true)}>
+      <Spec parts={parts} write={(change) => editTodo(workspace, key, change)} editing={editing} onEdit={setEditing}>
         {changed ? (
           <div className="flex items-center gap-sm rounded-md bg-warning/15 px-md py-sm text-caption" role="status" data-board-spec-changed={told ? "told" : "changed"}>
             <span className="shrink-0 font-semibold text-warning">{t("taskBoard.specChanged")}</span>
