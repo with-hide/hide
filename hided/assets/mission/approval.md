@@ -1,7 +1,7 @@
 ### Showing the plan for approval
 
 - Show the plan in the conversation as one Markdown table outside a code block, one row per node in execution order.
-  Write it in the operator's language, with these columns: the order (the node number, what it waits for and the earliest safe start), the node (its title, with its kind when it is not code: general with its preset, or waiting), the worker (its agent, model and effort), review and verify (each checker by its line and agent, where a verification runs, and 👤 on a node with a gate; none when it has no checker), the result (its pull request or delivery, or a general node's one-line result) and why it is its own node (which of the four reasons in `hide mission help brief`, in a few words).
+  Write it in the operator's language, with these columns: the order (the node number, what it waits for and the earliest safe start), the node (its title, with its kind when it is not code: general with its preset, or waiting), the worker (its agent, model and effort), review and verify (each checker by its line and agent, where a verification runs, and 👤 on a node with a gate; none when it has no checker), the result (its pull request or delivery, or a general node's one-line result) and why it is its own node (which of the five reasons in `hide mission help brief`, in a few words).
   The review and verify cell names who checks, never what: what each checker runs is the node's verification table (below), which goes into the checkers' briefs and is shown only when the operator asks how a node is checked.
   Under the table, one line names the merge order, the check command and any overlap, saying so when there is none.
 
@@ -25,7 +25,7 @@
   The columns are what to check (the behaviour or cell by its name), the evidence (the check that proves it, named as `docs/VERIFICATION.md`, Pick the check by the claim, names it: a unit test, a web or desktop e2e, a real CLI journey, an isolated candidate app, the screen) and who (a checker's agent kind, the worker, or a person); group the rows under their node's key and leave out the `check` and `ci` lines, which Hide adds and judges itself.
   Name the cheapest check that can observe the claim: a flow a user performs is never proved by a unit test alone, and a node that changes what a user runs has a row on the isolated candidate app (`hide mission help checks`).
   The table is the criteria and checks shown, never a second list to keep in step with them, so a node has at most the three rows its criteria allow.
-  Many behaviours to check do not make more nodes or more rows: group them by theme into those rows and name each cell inside its row's words; cut a node only on the usual four lines, never because its table is long.
+  Many behaviours to check do not make more nodes or more rows: group them by theme into those rows and name each cell inside its row's words; cut a node only on the usual five lines, never because its table is long.
   A row whose who is a person is the node's `gate` (one line, at most 80 characters) and not one of its criteria: the operator looks while the agents go on, and it holds the node only as a start gate does; the plan's table marks it 👤.
   A row nothing here can run (no candidate app, no device) is written as not runnable with its reason and put to the operator in the plan's line of what is not checked here, as a `gate` or a decision, never left out, so a gap in the checking is seen at the plan and not after a bug; no checker is given such a row, so it never turns a verification into a failure.
 
