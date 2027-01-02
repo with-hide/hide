@@ -847,7 +847,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     // From the mission screen's `← <pane>` the pane is often the focused one
     // already, so the core moves nothing: the Workspace comes back at once
     // and the terminal takes the keys once it is drawn (PRD mission-screen B14).
-    else if (ui().screen?.kind === "missions" && useShellStore.getState().focusedPaneId === paneId) {
+    // The task board's 터미널로 is the same way back.
+    else if ((ui().screen?.kind === "missions" || ui().screen?.kind === "board") && useShellStore.getState().focusedPaneId === paneId) {
       ui().setScreen({ kind: "workspace" });
       requestAnimationFrame(() => focusTerminal(paneId));
     }
@@ -2484,9 +2485,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "issue_settings_set", payload: patch });
     },
 
-    /** A Local issue's title and body, edited in its panel; answered in `issue_work.update` by `requestId`. The project is named since a key names only a path. */
-    updateLocalIssue(requestId: string, workspaceId: string, taskKey: string, title: string, body: string) {
-      dispatch({ schema_version: 2, kind: "local_issue_update", payload: { request_id: requestId, workspace_id: workspaceId, task_key: taskKey, title, body } });
+    /** The parts of a Local issue edited in their place (`todoEdits.ts`), a part left out staying as it is; answered in `issue_work.update` by `requestId`. The project is named since a key names only a path, and `""` names no project. False when nothing could be sent. */
+    updateLocalIssue(requestId: string, workspaceId: string, taskKey: string, parts: import("./todoEdits").TodoParts): boolean {
+      return dispatch({ schema_version: 2, kind: "local_issue_update", payload: { request_id: requestId, workspace_id: workspaceId, task_key: taskKey, ...parts } }) !== false;
     },
 
     /**
@@ -2590,6 +2591,39 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       leaveDirectDevice();
       ui().setMissions(MISSION_ENTRY);
       ui().setScreen({ kind: "missions" });
+    },
+
+    /** Settings › Labs' switch for the task board; off, nothing of it shows and no to-do is lost. */
+    setTaskBoard(on: boolean) {
+      dispatch({ schema_version: 2, kind: "task_board_set", payload: { on } });
+    },
+
+    /**
+     * The button beside `프로젝트 | 태스크` and ⌘K's entry: the 태스크 list widens into the board over the center, or
+     * narrows back to the screen it was widened over (docs/ui-behavior/task-board.md). It opens on the project the
+     * list is narrowed to, so what was in sight stays in sight.
+     */
+    toggleTaskBoard() {
+      const { screen, overviewOpen } = ui();
+      if (screen?.kind === "board" && !overviewOpen) return ui().restoreScreen(screen.back ?? { kind: "main" });
+      this.openTaskBoard();
+    },
+
+    /** The board in front, with `open` in the place at its right. */
+    openTaskBoard(open: import("./ui").BoardOpen | null = null) {
+      const { screen } = ui();
+      if (sidebarLensOf(rest()?.ui_state?.sidebar_lens) !== "tasks") this.setSidebarLens("tasks");
+      if (screen?.kind === "board") ui().setBoard({ open });
+      else {
+        const narrowed = sidebarProjectOf(rest(), frontDeviceId(rest()));
+        ui().setBoard({ ...BOARD_ENTRY, chip: narrowed ? { kind: "project", id: narrowed.workspace_id } : ALL_CARDS, open });
+      }
+      ui().setScreen({ kind: "board", back: screen?.kind === "board" ? screen.back : screen });
+    },
+
+    /** A finished turn whose conversation the board shows is read, as its pane's focus would read it; the core leaves an ask as it is. */
+    readSession(paneId: string) {
+      dispatch({ schema_version: 2, kind: "session_read", payload: { pane_id: paneId } });
     },
 
     /**

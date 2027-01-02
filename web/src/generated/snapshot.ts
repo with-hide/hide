@@ -2498,6 +2498,21 @@ export type InputRequestState = "pending" | "ready" | "discarded";
  * Explicit interface languages shared by every client of this core.
  */
 export type InterfaceLanguage = "en" | "ko" | "zh-CN" | "ja";
+/**
+ * When a to-do is done (`완료 기준`): once the operator looked at it, once
+ * its pull request merged, or the operator's own sentence.
+ */
+export type TodoCriterion =
+  | {
+      kind: "confirm";
+    }
+  | {
+      kind: "merge";
+    }
+  | {
+      kind: "said";
+      text: string;
+    };
 export type IssueSourceChoice = "auto" | "github" | "local";
 export type LandingProof =
   | {
@@ -3084,6 +3099,11 @@ export type PeerTakes = "auto" | "manual" | "source";
  * Why an SSH route waits for the operator: what they do about it.
  */
 export type PeerSshBlocked = "sign_in" | "check_host_key" | "reopen_hide" | "update_there" | "retry" | "not_saved";
+/**
+ * The place of the operator's to-do on the task board, in its four columns
+ * with the agents' tasks (`agent_state::tasks::TaskGroup`) in the other two.
+ */
+export type TodoColumn = "todo" | "ended_today" | "past";
 export type NewWorkLocation = "checkout" | "worktree";
 /**
  * Which sessions the map lights.
@@ -4629,6 +4649,8 @@ export interface SnapshotTypes {
   ThreadSource?: ThreadSource;
   ThreadUpdate?: ThreadUpdate;
   ThreadViewKind?: ThreadViewKind;
+  TodoColumn?: TodoColumn;
+  TodoCriterion?: TodoCriterion;
   ToolWork?: ToolWork;
   TraySnapshot?: TraySnapshot;
   TurnAnswer?: TurnAnswer;
@@ -13843,6 +13865,11 @@ export interface IssueDetail {
   phase: ReadPhase;
   body: string | null;
   /**
+   * A Local issue's `할 것` and `완료 기준` (`local_issues::LocalIssue`).
+   */
+  work?: string;
+  criterion?: TodoCriterion;
+  /**
    * Why the read failed, as a code the page words: a `local_issue.*`
    * code, or `issue_detail.read_failed` with `gh`'s words in the
    * `issue_detail.failed` diagnostic.
@@ -13875,7 +13902,7 @@ export interface IssueSettings {
   closes_instruction: boolean;
 }
 /**
- * The answer to a Local issue's title and body edit (`local_issue_update`),
+ * The answer to an edit of a Local issue's parts (`local_issue_update`),
  * matched by the web's own request id.
  */
 export interface IssueUpdateSnapshot {
@@ -16134,6 +16161,7 @@ export interface NavigatorSections {
   guest_panes: GuestPanes[];
   peer_work: PeerWork[];
   workspaces: Workspace[];
+  own_todos: Task[];
   inactive_projects: InactiveProjectGroup[];
   agents: AgentRow[];
   hide_ai_checkouts: HideAiCheckout[];
@@ -16720,6 +16748,11 @@ export interface Task {
   labels?: IssueLabel[];
   author: string | null;
   assignees: string[];
+  /**
+   * Where it stands on the task board; only a Local issue's, and only
+   * while the board is turned on (`ui_state.task_board`).
+   */
+  column?: TodoColumn;
 }
 /**
  * Another task, named by its key and by the id this task's source shows for it.
@@ -18424,6 +18457,11 @@ export interface UiState {
    * like `sidebar_project` so it survives a reload.
    */
   task_pr_only: boolean;
+  /**
+   * Whether the 태스크 list widens into the task board (Settings › Labs),
+   * off until the operator turns it on.
+   */
+  task_board: boolean;
   /**
    * Order, folded and hidden state for the sidebar's sections (`바로가기`,
    * `봇`, `목록`), kept per device in `core-state.json` (mission-170).

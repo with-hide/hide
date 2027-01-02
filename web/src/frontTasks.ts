@@ -32,12 +32,12 @@ export type FrontTasks = {
  * machine that runs them, whose core keeps the automations and the threads this window reads, a Hide Bot thread at work
  * stands in 작업 중 as its one row, for itself and the sessions it started (operator decision 2026-12-11), and what the
  * operator looked at or read there rests in 쉬는 중. An automation, a thread and a paired machine's failed update are no
- * project's, so a project that narrows the list leaves it its missions alone.
+ * project's, so a project that narrows the list leaves it its missions alone. The task board passes no project, since its
+ * own chips narrow it.
  */
-export function frontTasks(state: { rest: SnapshotRest | null; automations: AutomationsSection | null; deskThreads: DeskThreadsSection | null }, deviceId: string): FrontTasks {
+export function frontTasks(state: { rest: SnapshotRest | null; automations: AutomationsSection | null; deskThreads: DeskThreadsSection | null }, deviceId: string, project: SidebarProject | null = sidebarProjectOf(state.rest, deviceId)): FrontTasks {
   const { rest, automations, deskThreads } = state;
   const device = deviceScope(rest, deviceId);
-  const project = sidebarProjectOf(rest, deviceId);
   if (project) {
     const scope = catalogWorkspaces(rest).find((row) => row.id === project.workspace_id && row.device_id === deviceId)?.agent_scope ?? null;
     const missions = (rest?.missions?.failed ? null : rest?.missions?.items) ?? [];

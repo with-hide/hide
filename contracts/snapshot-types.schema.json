@@ -18510,6 +18510,17 @@
             "null"
           ]
         },
+        "work": {
+          "type": "string",
+          "description": "A Local issue's `할 것` and `완료 기준` (`local_issues::LocalIssue`)."
+        },
+        "criterion": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/TodoCriterion"
+            }
+          ]
+        },
         "failure": {
           "type": [
             "string",
@@ -18702,7 +18713,7 @@
         "phase",
         "failure"
       ],
-      "description": "The answer to a Local issue's title and body edit (`local_issue_update`),\nmatched by the web's own request id."
+      "description": "The answer to an edit of a Local issue's parts (`local_issue_update`),\nmatched by the web's own request id."
     },
     "IssueWork": {
       "type": "object",
@@ -25648,6 +25659,7 @@
         "guest_panes",
         "peer_work",
         "workspaces",
+        "own_todos",
         "inactive_projects",
         "agents",
         "hide_ai_checkouts",
@@ -25734,6 +25746,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Workspace"
+          }
+        },
+        "own_todos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Task"
           }
         },
         "inactive_projects": {
@@ -39765,6 +39783,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "column": {
+          "description": "Where it stands on the task board; only a Local issue's, and only\nwhile the board is turned on (`ui_state.task_board`).",
+          "allOf": [
+            {
+              "$ref": "#/$defs/TodoColumn"
+            }
+          ]
         }
       },
       "required": [
@@ -40730,6 +40756,71 @@
         "diff"
       ]
     },
+    "TodoColumn": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "todo",
+          "description": "할 일: open."
+        },
+        {
+          "type": "string",
+          "const": "ended_today",
+          "description": "오늘 끝남: ended since this machine's midnight."
+        },
+        {
+          "type": "string",
+          "const": "past",
+          "description": "지난 일: ended before it, or at a time no store recorded."
+        }
+      ],
+      "description": "The place of the operator's to-do on the task board, in its four columns\nwith the agents' tasks (`agent_state::tasks::TaskGroup`) in the other two."
+    },
+    "TodoCriterion": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "confirm"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "merge"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "said"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        }
+      ],
+      "description": "When a to-do is done (`완료 기준`): once the operator looked at it, once\nits pull request merged, or the operator's own sentence."
+    },
     "ToolWork": {
       "type": "object",
       "properties": {
@@ -41202,6 +41293,11 @@
           "description": "Whether the 태스크 list keeps only rows carrying a pull request; kept\nlike `sidebar_project` so it survives a reload.",
           "default": false
         },
+        "task_board": {
+          "type": "boolean",
+          "description": "Whether the 태스크 list widens into the task board (Settings › Labs),\noff until the operator turns it on.",
+          "default": false
+        },
         "sidebar_sections": {
           "default": {
             "order": [
@@ -41646,6 +41742,7 @@
         "task_view",
         "sidebar_project",
         "task_pr_only",
+        "task_board",
         "sidebar_sections",
         "practice",
         "practice_invite_closed",
