@@ -85,7 +85,7 @@ function seed(now: number, more: number, long: boolean): Record<string, Kept[]> 
 
 function agentRow(paneId: string, title: string, group: AgentRow["group"], status: AgentRow["status_code"], since: number, over: Partial<AgentRow> = {}): AgentRow {
   const blank = blankAgentRow();
-  return { ...blank, id: paneId, pane_id: paneId, device_id: "local", device_pane_id: paneId, identity_label: title, agent_kind: "claude", group, status_code: status, turn: turnOf(status), last_prompt_at_unix_ms: since, changed_at_unix_ms: since, thread_capability: "ready", thread_identity: `talk-${paneId}`, session_id: `talk-${paneId}`, mark: status === "question" ? "turn" : status === "working" ? "going" : "done", ...over, state: { ...blank.state, request_since: since, ...over.state } } as AgentRow;
+  return { ...blank, id: paneId, pane_id: paneId, device_id: "local", device_pane_id: paneId, identity_label: title, agent_kind: "claude", group, status_code: status, turn: turnOf(status), last_prompt_at_unix_ms: since, changed_at_unix_ms: since, thread_capability: "ready", thread_identity: `talk-${paneId}`, session_id: `talk-${paneId}`, mark: status === "question" || status === "error" ? "turn" : status === "working" ? "going" : "done", ...over, state: { ...blank.state, request_since: since, ...over.state } } as AgentRow;
 }
 
 const QUESTION = "첫 주문만 할인할까요?";
