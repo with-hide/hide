@@ -122,7 +122,7 @@ pub(super) struct TodoRuns {
     told: Vec<(TodoId, String)>,
 }
 
-/// The starts that may wait in line. Each takes the slot for about a second,
+/// The starts that may wait in line. Each takes the slot for half a second or so,
 /// so a person's presses never reach it and a command's loop is told to wait.
 pub(super) const LINE_LIMIT: usize = 16;
 
