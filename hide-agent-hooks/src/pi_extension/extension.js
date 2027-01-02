@@ -229,8 +229,12 @@ function onDialog(state, ctx, id, open) {
   tellTurn(state, ctx);
 }
 
-/** Whether the run `agent_end` closes was aborted: the host ends it with an assistant message that says so. */
-function aborted(event) {
+/**
+ * Whether the run `agent_end` closes was aborted: the host ends it with an assistant message that says so. A host with
+ * no `mode` may say so on the event itself instead, with no message or with an answer that ended well before it.
+ */
+function aborted(event, ctx) {
+  if (modeless(ctx) && event?.stopReason === "cancelled") return true;
   const messages = Array.isArray(event?.messages) ? event.messages : [];
   return messages.at(-1)?.stopReason === "aborted";
 }
@@ -599,7 +603,7 @@ export default function hide(pi) {
   });
   // Such a host can empty what the model knows and keep the session (`/clear`): what Hide gave it is given again.
   on("session_context_clear", (_event, ctx) => {
-    if (root(ctx)) onCleared(state, ctx);
+    if (modeless(ctx) && root(ctx)) onCleared(state, ctx);
   });
   // Past the budget the prompt goes on unchanged, and letters it would have carried stay pending in Hide.
   on("before_agent_start", async (event, ctx) => {
@@ -636,7 +640,7 @@ export default function hide(pi) {
     // An aborted run rests without being announced as finished. Pi may still retry, compact or take a queued
     // message after `agent_end`, so its turn ends at `agent_settled`; omp has no such event and ends it here, and so
     // does a host with no `mode`.
-    if (aborted(event)) setTurn(state, ctx, "idle");
+    if (aborted(event, ctx)) setTurn(state, ctx, "idle");
     else if (AGENT === "omp" || modeless(ctx)) setTurn(state, ctx, "done");
     // Each turn's end reports the counts again, as Claude Code's Stop does.
     if (AGENT === "omp") void publishCounts(state, true);

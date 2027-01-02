@@ -606,7 +606,12 @@ test("a host with no mode is the pane's own in its terminal screen alone: it rep
   assert.equal(result.message.customType, "hide");
   assert.match(result.message.content, /HIDE-GUIDANCE[^]*Hide letters: one/);
   // Its print run and a session its ACP mode hosts have no UI, and its subagent says so itself: none is the pane's.
-  for (const other of [modeless("main", { hasUI: false }), modeless("sub"), modeless("sub", { hasUI: true })]) {
+  // A context that says neither a mode nor what kind of session it is, is not known to be the pane's, with a UI or without.
+  const unsaid = (hasUI) => {
+    const { sessionMetadata: _, ...rest } = modeless("main", { hasUI });
+    return rest;
+  };
+  for (const other of [modeless("main", { hasUI: false }), modeless("sub"), modeless("sub", { hasUI: true }), unsaid(true), unsaid(false)]) {
     const quiet = await extension();
     await quiet.emit("session_start", { type: "session_start" }, other);
     assert.equal(await prompt(quiet, "Fix the failing parser test", other), undefined);
@@ -623,16 +628,21 @@ test("a host with no mode ends its turn with its run, since it settles nothing: 
   answer({ session: { reported: true }, turn: { reported: true } });
   await host.emit("session_start", { type: "session_start" }, ctx);
   // Each run is awaited to the report of its own end: a newer turn replaces one still waiting.
-  const run = async (end, turn, failed) => {
+  const run = async (end, turn, failed, count = 1) => {
     await host.emit("agent_start", { type: "agent_start" }, ctx);
     await host.emit("agent_end", end, ctx);
-    await until("turn", 1, (input) => input.turn === turn && JSON.stringify(input.failed) === JSON.stringify(failed));
+    await until("turn", count, (input) => input.turn === turn && JSON.stringify(input.failed) === JSON.stringify(failed));
   };
   await run(MODELESS.ends.well, "done", undefined);
   for (const end of [MODELESS.ends.refused, MODELESS.ends.failed]) {
     await run(end, "done", { message: end.messages.at(-1).errorMessage });
   }
   await run(MODELESS.ends.stopped, "idle", undefined);
+  // A run it cancelled may end with no message at all, or with an answer that had ended well: the event says so itself.
+  await run(MODELESS.ends.well, "done", undefined, 2);
+  await run({ type: "agent_end", stopReason: "cancelled", messages: [] }, "idle", undefined, 2);
+  await run(MODELESS.ends.well, "done", undefined, 3);
+  await run({ ...MODELESS.ends.well, stopReason: "cancelled" }, "idle", undefined, 3);
   assert.equal(made("turn").some((call) => call.input.session_id !== MODELESS.contexts.main.sessionFile), false);
 });
 
@@ -674,6 +684,17 @@ test("a context the host cleared is given the guidance and Memory's index again 
   const asked = made("prompt").at(-1).input;
   assert.deepEqual([asked.first, asked.memory_first], [true, true]);
   assert.equal(made("start").length, 2, JSON.stringify(calls().map((call) => call.operation)));
+  // A host that gives a mode has no such event of its own: one of that name changes nothing it is given.
+  const moded = await extension();
+  await started(moded);
+  answer({ prompt: { context: "", letters: [] } });
+  const given = await prompt(moded, "four");
+  await moded.emit("message_end", { type: "message_end", message: { role: "custom", ...given.message } }, context("before_agent_start"));
+  const starts = made("start").length;
+  await moded.emit("session_context_clear", MODELESS.events.session_context_clear, context("session_start"));
+  assert.equal(await prompt(moded, "five"), undefined);
+  assert.equal(made("start").length, starts);
+  assert.equal(made("prompt").at(-1).input.first, false);
 });
 
 // Pi 1.9.1 and omp 19.4.11 end a refused run with the provider's words in its last answer (2026-12-30).
