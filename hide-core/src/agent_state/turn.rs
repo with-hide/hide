@@ -298,12 +298,17 @@ pub(crate) fn handed_back(agent: &SidebarAgentSnapshot) -> bool {
 /// question the core laid on it, every descendant's raise and the person's
 /// turn declared on it, each counted behind the lead or leading.
 fn ask_keys(agent: &SidebarAgentSnapshot, ask: Option<&Ask>) -> Vec<String> {
-    let lead = match ask {
-        Some(ask) => ask.key.clone(),
-        // A to-do's agent that rests, or hands it back in the turn it then
-        // ends, is news once: by the turn, as a finished one is.
-        None if handed_back(agent) => format!("done:{}", agent.turn.number),
-        None => own_key(agent, demand_of(agent).name()),
+    // A to-do handed back in the turn that then ends is news once, by the word
+    // it was handed back with.
+    let said = agent
+        .todo
+        .as_ref()
+        .and_then(|todo| todo.said.as_ref())
+        .filter(|_| handed_back(agent));
+    let lead = match (ask, said) {
+        (Some(ask), _) => ask.key.clone(),
+        (None, Some(said)) => format!("said:{}", said.at_unix_ms),
+        (None, None) => own_key(agent, demand_of(agent).name()),
     };
     let mut keys = std::collections::BTreeSet::from([lead]);
     keys.extend(
@@ -1339,7 +1344,8 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
     let said = agent
         .todo
         .as_ref()
-        .and_then(|todo| todo.said.as_deref())
+        .and_then(|todo| todo.said.as_ref())
+        .map(|said| said.text.as_str())
         .filter(|_| demand == AgentDemand::None);
     let (status_word_visible, detail) = if let Some(declared) = declared {
         (true, first_line_cut(&declared.place))
@@ -1370,6 +1376,12 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
             agent.progress.as_deref(),
         )
     };
+    // A to-do's agent that rests with no summary of its turn says its own
+    // last words.
+    let detail = detail.or_else(|| {
+        let last = agent.row_facts.as_ref()?.replies.last()?;
+        first_line_cut(&last.head).filter(|_| handed_back)
+    });
     agent.status_word_visible = status_word_visible;
     agent.detail = detail;
     // A finished turn's leftover tasks are said on its line (status-marks D-19).

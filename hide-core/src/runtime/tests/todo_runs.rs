@@ -217,6 +217,22 @@ fn a_card_follows_its_agent_at_rest_closed_and_opened_again() {
     agent(&mut runtime, PANE, "done", "one");
     assert_eq!(stands(&runtime), (TodoColumn::Turn, None));
     assert_eq!(group(&runtime), "needs_you");
+    // With no summary of the turn the row says the agent's own last words.
+    let facts = crate::request_view::RowFacts {
+        replies: vec![crate::labels::facts::Reply {
+            request_offset: 1,
+            head: "Which of the three?\nThey differ little.".into(),
+            bytes: 40,
+            more: false,
+            at_unix_ms: 1,
+        }],
+        ..Default::default()
+    };
+    runtime.snapshot.navigator.agents[0].row_facts = Some(facts);
+    runtime.refresh_todos();
+    let row = &runtime.snapshot.navigator.agents[0];
+    assert_eq!(row.detail.as_deref(), Some("Which of the three?"));
+    assert_eq!(row.state.session.line, row.detail);
     let rings = |runtime: &Runtime| runtime.snapshot.navigator.agents[0].state.ask_keys.clone();
     let rang = rings(&runtime);
     send(&mut runtime, "session_read", json!({"pane_id": PANE}));
@@ -251,6 +267,41 @@ fn a_card_follows_its_agent_at_rest_closed_and_opened_again() {
     assert_eq!(stands(&again), (TodoColumn::Turn, None));
     let store = crate::local_issues::load(&folder.path().join("local-issues.json")).unwrap();
     assert_eq!(store.issue(None, "/shop", 1).unwrap().runs.len(), 1);
+}
+
+/// A core that starts again numbers every turn anew: an ended to-do's agent is
+/// still its card alone, a word to look at still stands and does not ring
+/// again, and only a turn that began since is other work.
+#[test]
+fn a_turn_numbered_again_is_no_other_turn() {
+    let (mut runtime, _folder) = handed(Some("confirm"));
+    let held = |runtime: &Runtime| {
+        let board = runtime.snapshot.navigator.task_board.as_ref().unwrap();
+        board.todos[0].pane_id.is_some()
+    };
+    let turn = |runtime: &mut Runtime, began: u64, number: u64| {
+        let row = &mut runtime.snapshot.navigator.agents[0];
+        row.last_prompt_at_unix_ms = Some(began);
+        row.turn.number = number;
+        runtime.refresh_todos();
+    };
+    let now = unix_milliseconds();
+    agent(&mut runtime, PANE, "done", "one");
+    turn(&mut runtime, now - 9, now - 9);
+    done(&mut runtime, PANE).unwrap();
+    let said = stands(&runtime);
+    assert!(matches!(said.1, Some(TodoWhy::Said { .. })));
+    let rang = runtime.snapshot.navigator.agents[0].state.ask_keys.clone();
+    turn(&mut runtime, now - 9, now + 60_000);
+    assert_eq!(stands(&runtime), said);
+    assert_eq!(runtime.snapshot.navigator.agents[0].state.ask_keys, rang);
+
+    done(&mut runtime, "terminal").unwrap();
+    assert!(held(&runtime));
+    turn(&mut runtime, now - 9, now + 120_000);
+    assert!(held(&runtime));
+    turn(&mut runtime, now + 120_000, now + 120_000);
+    assert!(!held(&runtime), "it was given other work");
 }
 
 /// 치우기 on its agent's row puts the work away: the to-do is in 할 일, and the

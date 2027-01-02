@@ -283,8 +283,8 @@ impl Runtime {
             let said = run
                 .said
                 .as_ref()
-                .filter(|said| said.at_unix_ms >= row.turn.number)
-                .map(|said| said.text.clone());
+                .filter(|said| !turned_after(row, said.at_unix_ms))
+                .cloned();
             let starting = todo.open && !begun && !asks && run.failure.is_none();
             // Past its end the agent is this to-do's until it is given other
             // work or asks something.
@@ -292,7 +292,7 @@ impl Runtime {
                 && (asks
                     || todo
                         .closed_at_unix_ms
-                        .is_none_or(|closed| row.turn.number > closed));
+                        .is_none_or(|closed| turned_after(row, closed)));
             if !over {
                 titles
                     .entry(device.clone())
@@ -954,6 +954,18 @@ impl Runtime {
         for machine in machines {
             self.read_machine_again(&machine);
         }
+    }
+}
+
+/// Whether `row`'s agent began another turn after `at`. A core that starts
+/// again gives the turn it finds a new number, and an agent that goes on by
+/// itself starts the turn's clock again, so a turn is another only by both; a
+/// device of an older build numbers none.
+fn turned_after(row: &SidebarAgentSnapshot, at: u64) -> bool {
+    let began = row.last_prompt_at_unix_ms;
+    match row.turn.number {
+        0 => began.is_some_and(|began| began > at),
+        number => number > at && began.is_none_or(|began| began > at),
     }
 }
 

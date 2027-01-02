@@ -7207,7 +7207,7 @@ pub struct PaneReadRecord {
 pub struct TodoHold {
     /// What the agent asked the operator to look at, which waits though its
     /// turn still runs.
-    pub said: Option<String>,
+    pub said: Option<crate::local_issues::Said>,
 }
 
 /// A pane whose last stop finished work, as Hide last saw it. A
