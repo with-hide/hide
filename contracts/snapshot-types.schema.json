@@ -2663,12 +2663,12 @@
           },
           "description": "Every ask a Needs You row stands for, each as a key that stays the\nsame for as long as that ask stands, whatever the row's read or group\ndoes meanwhile (`ask_keys`): the row is announced only for an ask it\nhas not stood with (`push::TurnRow::asks`). A Done row stands for the\nturn that finished, by its number, so each turn is announced once.\nEmpty elsewhere."
         },
-        "hushed_keys": {
+        "rest_keys": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "The row's own asks that are no news beside `ask_keys`: what Hide AI\nreads in the end an open to-do's agent rests on, whose rest rang\n(`rest_key`). Kept as rung, so they do not ring either once the to-do\nleaves the agent."
+          "description": "The names of the one ask a Needs You row's rest is, the rest first and\nthen what Hide AI reads in the end it is of. An open to-do's agent\nstands for the first in `ask_keys` and any other for the rest of them,\nso a rest that rang under one rings under none of the others while a\nto-do comes to its agent or leaves it (`push::Rest`)."
         },
         "quiet": {
           "type": "boolean",

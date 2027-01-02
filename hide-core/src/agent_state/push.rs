@@ -133,9 +133,6 @@ pub struct TurnRow {
     /// and since when, a Hide Bot thread's by its question, an automation's
     /// by when it stopped. The line rings while one of them was never rung.
     pub asks: Vec<String>,
-    /// The asks it stands for that never ring, kept as rung
-    /// (`RowState::hushed_keys`).
-    pub hushed: Vec<String>,
     /// What each of its asks that a person's turn declares says, by ask.
     pub subjects: BTreeMap<String, crate::model::AskSubject>,
     /// Since when it waits, when the core knows.
@@ -178,6 +175,35 @@ impl TurnRow {
     }
 }
 
+/// A root agent's rest, one ask under several names (`RowState::rest_keys`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Rest {
+    /// As an ask of the line is written, the rest's own first.
+    pub names: Vec<String>,
+    /// The line stands for the rest itself, as an open to-do's agent does.
+    todo: bool,
+    /// The operator read it, so it is no news under any name.
+    quiet: bool,
+}
+
+impl Rest {
+    fn of(key: &AgentKey, agent: &PhoneAgent) -> Option<Self> {
+        let rest = agent.rest_keys.first()?;
+        let tag = key.tag();
+        let names = agent.rest_keys.iter();
+        Some(Self {
+            names: names.map(|name| format!("{tag}#{name}")).collect(),
+            todo: agent.ask_keys.contains(rest),
+            quiet: agent.quiet,
+        })
+    }
+
+    /// Whether it was told already, so none of its names rings any more.
+    pub fn told(&self, rung: impl Fn(&str) -> bool) -> bool {
+        self.quiet || rung(&self.names[0]) || self.todo && self.names.iter().any(|name| rung(name))
+    }
+}
+
 /// 내 차례 as one pass reads it: its lines by key, and the agent roots the
 /// projection lists, so an agent line that left the list while its root is
 /// gone from it (a device that dropped) is told apart from one the operator
@@ -186,6 +212,7 @@ impl TurnRow {
 pub struct TurnList {
     rows: BTreeMap<AgentKey, TurnRow>,
     roots: BTreeSet<AgentKey>,
+    rests: Vec<Rest>,
 }
 
 impl TurnList {
@@ -201,6 +228,7 @@ impl TurnList {
                 continue;
             }
             list.roots.insert(key.clone());
+            list.rests.extend(Rest::of(&key, agent));
             if waits(agent) {
                 list.insert(agent_row(key, agent));
             }
@@ -226,6 +254,11 @@ impl TurnList {
 
     pub fn rows(&self) -> impl Iterator<Item = &TurnRow> {
         self.rows.values()
+    }
+
+    /// The rests of its roots, in 내 차례 or read.
+    pub fn rests(&self) -> &[Rest] {
+        &self.rests
     }
 
     pub fn len(&self) -> usize {
@@ -292,11 +325,6 @@ fn agent_row(key: AgentKey, agent: &PhoneAgent) -> TurnRow {
     TurnRow {
         notice: agent_notice(&key, agent),
         asks: asks.into_iter().map(|ask| format!("{tag}#{ask}")).collect(),
-        hushed: agent
-            .hushed_keys
-            .iter()
-            .map(|ask| format!("{tag}#{ask}"))
-            .collect(),
         subjects: agent
             .human_turns
             .iter()
@@ -333,7 +361,6 @@ fn own_row(
             place: String::new(),
         },
         asks: asks.into_iter().map(|ask| format!("{tag}#{ask}")).collect(),
-        hushed: Vec::new(),
         subjects: BTreeMap::new(),
         since_unix_ms,
     }

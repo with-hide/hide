@@ -164,7 +164,7 @@ fn row_state() -> RowState {
         request_since: Some(1),
         ask: Some(ask()),
         ask_keys: vec![text("ask_keys")],
-        hushed_keys: vec![text("hushed_keys")],
+        rest_keys: vec![text("rest_keys")],
         quiet: true,
         tree_rank: 1,
     }

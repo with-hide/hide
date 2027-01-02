@@ -204,12 +204,13 @@ pub struct RowState {
     /// Empty elsewhere.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ask_keys: Vec<String>,
-    /// The row's own asks that are no news beside `ask_keys`: what Hide AI
-    /// reads in the end an open to-do's agent rests on, whose rest rang
-    /// (`rest_key`). Kept as rung, so they do not ring either once the to-do
-    /// leaves the agent.
+    /// The names of the one ask a Needs You row's rest is, the rest first and
+    /// then what Hide AI reads in the end it is of. An open to-do's agent
+    /// stands for the first in `ask_keys` and any other for the rest of them,
+    /// so a rest that rang under one rings under none of the others while a
+    /// to-do comes to its agent or leaves it (`push::Rest`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub hushed_keys: Vec<String>,
+    pub rest_keys: Vec<String>,
     /// In Needs You and no news, so no notice follows it: a to-do its agent
     /// handed back (`handed_back`) that the operator has read, or whose agent
     /// finished no turn, as in a session they opened again or cleared.
@@ -309,13 +310,11 @@ pub(crate) fn handed_back(agent: &SidebarAgentSnapshot) -> bool {
         && agent.human_turn.is_none()
 }
 
-/// The one thing an open to-do's agent is news by, from the rest it came to
-/// through whatever Hide AI then reads in that turn's end: the word it handed
-/// the to-do back with, else the rest itself. None for any other agent, while
-/// a prompt or a question on its screen waits, and where only another's ask
-/// holds the row.
+/// The rest the row's turn ended in, by the word the agent handed its to-do
+/// back with in that turn or by the rest itself: what an open to-do's agent is
+/// news by. None while it works with no such word or a prompt or a question on
+/// its screen waits, and where nothing of its own holds the row.
 fn rest_key(agent: &SidebarAgentSnapshot) -> Option<String> {
-    let todo = agent.todo.as_ref()?;
     let demand = demand_of(agent);
     let on_screen = agent.blocked
         || demand == AgentDemand::Approval
@@ -323,24 +322,43 @@ fn rest_key(agent: &SidebarAgentSnapshot) -> Option<String> {
     if on_screen || demand == AgentDemand::None && !handed_back(agent) {
         return None;
     }
-    match &todo.said {
+    match agent.todo.as_ref().and_then(|todo| todo.said.as_ref()) {
         Some(said) => Some(format!("said:{}", said.at_unix_ms)),
         None => (!is_running(agent)).then(|| dated_key(agent, AgentDemand::None.name())),
     }
 }
 
+/// The names of the one ask a rest is: the rest first, then what Hide AI
+/// reads in the end it is of (`RowState::rest_keys`).
+fn rest_keys(agent: &SidebarAgentSnapshot) -> Vec<String> {
+    let Some(rest) = rest_key(agent) else {
+        return Vec::new();
+    };
+    let own = (agent.laid_lead.is_none()).then(|| own_key(agent, demand_of(agent).name()));
+    let asked = agent.own_asks.iter().map(|id| format!("laid:{id}"));
+    let read: std::collections::BTreeSet<String> = own.into_iter().chain(asked).collect();
+    let read = read.into_iter().filter(|name| *name != rest);
+    std::iter::once(rest.clone()).chain(read).collect()
+}
+
 /// The keys of every ask a Needs You row stands for: the one it leads with
 /// (or, with none it words, such as an unread block, its own demand), every
 /// question the core laid on it, every descendant's raise and the person's
-/// turn declared on it, each counted behind the lead or leading. Beside them
-/// the row's own asks its rest already says (`RowState::hushed_keys`).
-fn ask_keys(agent: &SidebarAgentSnapshot, ask: Option<&Ask>) -> (Vec<String>, Vec<String>) {
-    use std::collections::BTreeSet;
-    let laid = |id: &String| format!("laid:{id}");
-    let own = own_key(agent, demand_of(agent).name());
-    let lead = ask.map_or_else(|| own.clone(), |ask| ask.key.clone());
-    let mut keys = BTreeSet::from([lead]);
-    keys.extend(agent.laid_asks.iter().chain(&agent.own_asks).map(laid));
+/// turn declared on it, each counted behind the lead or leading. An open
+/// to-do's agent stands for its rest in place of what is read in its end.
+fn ask_keys(agent: &SidebarAgentSnapshot, ask: Option<&Ask>, rest_keys: &[String]) -> Vec<String> {
+    let lead = ask.map_or_else(
+        || own_key(agent, demand_of(agent).name()),
+        |ask| ask.key.clone(),
+    );
+    let mut keys = std::collections::BTreeSet::from([lead]);
+    keys.extend(
+        agent
+            .laid_asks
+            .iter()
+            .chain(&agent.own_asks)
+            .map(|id| format!("laid:{id}")),
+    );
     keys.extend(agent.raised.iter().map(raised_key));
     keys.extend(
         agent
@@ -348,17 +366,11 @@ fn ask_keys(agent: &SidebarAgentSnapshot, ask: Option<&Ask>) -> (Vec<String>, Ve
             .iter()
             .map(|declared| human_key(&declared.id)),
     );
-    let Some(rest) = rest_key(agent) else {
-        return (keys.into_iter().collect(), Vec::new());
-    };
-    let mut hushed: BTreeSet<String> = agent.own_asks.iter().map(laid).collect();
-    if agent.laid_lead.is_none() {
-        hushed.insert(own);
+    if let Some(rest) = rest_keys.first().filter(|_| agent.todo.is_some()) {
+        keys.retain(|key| !rest_keys.contains(key));
+        keys.insert(rest.clone());
     }
-    hushed.remove(&rest);
-    keys.retain(|key| !hushed.contains(key));
-    keys.insert(rest);
-    (keys.into_iter().collect(), hushed.into_iter().collect())
+    keys.into_iter().collect()
 }
 
 /// The verb of the row's own demand. A native unanswered question also holds
@@ -526,17 +538,22 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     // A to-do's agent is news by its word while it works and by its finished
     // turn.
     let quiet = handed_back(agent) && !news;
-    let (standing_asks, hushed_keys) = if quiet {
-        Default::default()
+    let rest_keys = if needs_you {
+        rest_keys(agent)
+    } else {
+        Vec::new()
+    };
+    let standing_asks = if quiet {
+        Vec::new()
     } else if needs_you {
-        ask_keys(agent, ask.as_ref())
+        ask_keys(agent, ask.as_ref(), &rest_keys)
     } else if group == "done" && agent.turn.number != 0 {
         // A finished turn is said once: the turn is its key, by its number.
         // A device of an older build numbers no turn; its row is announced
         // on its move, as that build announced it.
-        (vec![format!("done:{}", agent.turn.number)], Vec::new())
+        vec![format!("done:{}", agent.turn.number)]
     } else {
-        Default::default()
+        Vec::new()
     };
     // A raised root waits on its children too, but the raise is the news.
     let waiting = agent.wait.is_some() && agent.raised.is_empty();
@@ -772,7 +789,7 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         },
         ask,
         ask_keys: standing_asks,
-        hushed_keys,
+        rest_keys,
         quiet,
         tree_rank: if asking
             || agent.escalation.is_some()
@@ -1682,9 +1699,9 @@ mod row_tests {
     }
 
     /// One rest of a to-do's agent is one ask, by the word it handed the to-do
-    /// back with or by the rest, whatever Hide AI then reads in its end; that
-    /// is no news either once the to-do leaves the agent. A prompt on the
-    /// screen is an ask of its own, and so is the next rest.
+    /// back with or by the rest, whatever Hide AI then reads in its end, and
+    /// the rest keeps its name once the to-do leaves the agent. A prompt on
+    /// the screen is an ask of its own.
     #[test]
     fn a_to_dos_agent_that_rests_is_one_ask_whatever_is_read_in_its_end() {
         let keys = |said: Option<u64>, question: bool, blocked: bool, held: bool| {
@@ -1709,20 +1726,21 @@ mod row_tests {
             }
             derive_from_axes(&mut agent);
             assert_eq!(agent.group, "needs_you");
-            (agent.state.ask_keys, agent.state.hushed_keys)
+            (agent.state.ask_keys, agent.state.rest_keys)
         };
         let of = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>();
         let (rest, question) = (of(&["own:none@9"]), of(&["laid:missed-1-0"]));
-        assert_eq!(keys(None, false, false, true), (rest.clone(), of(&[])));
-        assert_eq!(keys(None, true, false, true), (rest, question.clone()));
+        let names = of(&["own:none@9", "laid:missed-1-0"]);
+        assert_eq!(keys(None, false, false, true), (rest.clone(), rest.clone()));
+        assert_eq!(keys(None, true, false, true), (rest, names.clone()));
         assert_eq!(keys(Some(5), false, false, true).0, of(&["said:5"]));
         assert_eq!(keys(Some(5), true, false, true).0, of(&["said:5"]));
         assert_eq!(
             keys(None, true, false, false),
-            (question.clone(), of(&[])),
+            (question.clone(), names),
             "an agent of no to-do rings for its question"
         );
-        assert_eq!(keys(None, true, true, true).0, question);
+        assert_eq!(keys(None, true, true, true), (question, of(&[])));
     }
 
     /// PRD automations B15: a View an automation run's agent opened is the

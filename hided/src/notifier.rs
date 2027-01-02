@@ -584,10 +584,12 @@ impl Notifier {
     fn enter(&mut self, list: &TurnList, at: Instant, unix_ms: u64) {
         let latest = Wait::latest(unix_ms);
         let mut entered = 0;
-        for row in list.rows() {
-            if row.hushed.iter().any(|ask| !self.rung.contains(ask)) {
-                self.admit(&row.hushed);
+        for rest in list.rests() {
+            if rest.told(|ask| self.rung.contains(ask)) {
+                self.admit(&rest.names);
             }
+        }
+        for row in list.rows() {
             if !row.rings(|ask| self.rung.contains(ask)) {
                 continue;
             }

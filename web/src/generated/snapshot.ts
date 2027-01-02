@@ -6140,12 +6140,13 @@ export interface AgentState {
    */
   ask_keys?: string[];
   /**
-   * The row's own asks that are no news beside `ask_keys`: what Hide AI
-   * reads in the end an open to-do's agent rests on, whose rest rang
-   * (`rest_key`). Kept as rung, so they do not ring either once the to-do
-   * leaves the agent.
+   * The names of the one ask a Needs You row's rest is, the rest first and
+   * then what Hide AI reads in the end it is of. An open to-do's agent
+   * stands for the first in `ask_keys` and any other for the rest of them,
+   * so a rest that rang under one rings under none of the others while a
+   * to-do comes to its agent or leaves it (`push::Rest`).
    */
-  hushed_keys?: string[];
+  rest_keys?: string[];
   /**
    * In Needs You and no news, so no notice follows it: a to-do its agent
    * handed back (`handed_back`) that the operator has read, or whose agent

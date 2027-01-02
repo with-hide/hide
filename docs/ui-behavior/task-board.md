@@ -127,7 +127,7 @@ One that had merged before the run began is never its end, so a to-do handed ove
 
 An agent that rests without a word leaves the card in 내 차례 with its last line, its turn's summary or else its own last words, in the narrow list, the tile and the phone as well, until the operator says something, ends it or takes it back.
 Its row says it stopped, and one that asks for a look asks for it as a question does; neither says it is done.
-It rings once, when it comes to rest or asks for the look: what Hide AI then reads in that turn's end, such as a question in words, changes its line and rings no more, also once the to-do leaves the agent (`RowState::hushed_keys`); once read it rings no more, and a to-do the operator brings back themselves does not ring.
+It rings once, when it comes to rest or asks for the look: what Hide AI then reads in that turn's end, such as a question in words, changes its line and rings no more, also once the to-do leaves the agent or comes back to it (`RowState::rest_keys`); once read it rings no more, and a to-do the operator brings back themselves does not ring.
 An agent that is closed, or that the operator put away, gives the card back to 할 일 with its run kept; one that closed before its first turn, at its first question too, is closed the same way, and 시작하는 중 stands only while Hide is making its folder and its agent.
 `할 일로` takes the to-do back from an agent that is there, which goes on as an agent of its own.
 

@@ -663,9 +663,12 @@ pub mod phone {
         /// notice transport.
         #[serde(skip)]
         pub ask_keys: Vec<String>,
-        /// The asks it stands for that no notice says (`RowState::hushed_keys`).
+        /// The names of the one ask its rest is (`RowState::rest_keys`), and
+        /// whether it is no news (`RowState::quiet`).
         #[serde(skip)]
-        pub hushed_keys: Vec<String>,
+        pub rest_keys: Vec<String>,
+        #[serde(skip)]
+        pub quiet: bool,
         pub status_code: String,
         pub demand: String,
         /// The agent's turn works (`turn.phase`, the one answer the desktop's
@@ -1477,7 +1480,8 @@ pub mod phone {
                     })
                     .collect(),
                 ask_keys: keys("/state/ask_keys"),
-                hushed_keys: keys("/state/hushed_keys"),
+                rest_keys: keys("/state/rest_keys"),
+                quiet,
                 working: agent.pointer("/turn/phase").and_then(Value::as_str) == Some("working"),
                 status_code: str_of(agent, "status_code").to_owned(),
                 demand: agent
