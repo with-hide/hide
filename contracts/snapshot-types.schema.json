@@ -25659,7 +25659,7 @@
         "guest_panes",
         "peer_work",
         "workspaces",
-        "own_todos",
+        "task_board",
         "inactive_projects",
         "agents",
         "hide_ai_checkouts",
@@ -25748,11 +25748,15 @@
             "$ref": "#/$defs/Workspace"
           }
         },
-        "own_todos": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Task"
-          }
+        "task_board": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskBoardSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "inactive_projects": {
           "type": "array",
@@ -39783,14 +39787,6 @@
           "items": {
             "type": "string"
           }
-        },
-        "column": {
-          "description": "Where it stands on the task board; only a Local issue's, and only\nwhile the board is turned on (`ui_state.task_board`).",
-          "allOf": [
-            {
-              "$ref": "#/$defs/TodoColumn"
-            }
-          ]
         }
       },
       "required": [
@@ -39809,6 +39805,27 @@
         "assignees"
       ],
       "description": "One task. `key` names it across every source and project, so a checkout,\na card and a dependency edge can refer to it without knowing the source's\nown identity scheme."
+    },
+    "TaskBoardSnapshot": {
+      "type": "object",
+      "properties": {
+        "todos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TodoSnapshot"
+          },
+          "description": "The open ones, newest written first, then the ended ones, newest\nended first; whichever project or device each is of."
+        },
+        "unread": {
+          "type": "boolean",
+          "description": "The file they are kept in could not be read, so none here says\nnothing."
+        }
+      },
+      "required": [
+        "todos",
+        "unread"
+      ],
+      "description": "The operator's to-dos as the task board stands them: every Local issue\nthis core keeps, in the board's order. Published only while the board is\non (`ui_state.task_board`)."
     },
     "TaskCardScope": {
       "type": "object",
@@ -40820,6 +40837,53 @@
         }
       ],
       "description": "When a to-do is done (`완료 기준`): once the operator looked at it, once\nits pull request merged, or the operator's own sentence."
+    },
+    "TodoSnapshot": {
+      "type": "object",
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "The machine whose project it is of; the core's own for one of no\nproject."
+        },
+        "project_path": {
+          "type": "string",
+          "description": "Its project's folder, `\"\"` for one of no project (`내 일`)."
+        },
+        "key": {
+          "type": "string",
+          "description": "The key its project's task has (`local_key`)."
+        },
+        "title": {
+          "type": "string"
+        },
+        "column": {
+          "$ref": "#/$defs/TodoColumn"
+        },
+        "since_unix_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "What it stands by in its column: when it was written, or ended. None\nfor one that ended before the store kept when."
+        },
+        "updated_at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "device_id",
+        "project_path",
+        "key",
+        "title",
+        "column",
+        "since_unix_ms",
+        "updated_at_unix_ms"
+      ],
+      "description": "One to-do on the board: a Local issue and where it stands."
     },
     "ToolWork": {
       "type": "object",

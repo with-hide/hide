@@ -327,6 +327,7 @@ impl Runtime {
             phase: BacklogPhase::Failed,
             task_key: None,
             failure: Some(failure),
+            reason: None,
             retry: false,
             missed: payload.missed,
             at_unix_ms: unix_milliseconds(),
@@ -522,6 +523,7 @@ impl Runtime {
             phase: BacklogPhase::Created,
             task_key: None,
             failure: None,
+            reason: None,
             retry: false,
             missed: job.missed.clone(),
             at_unix_ms: unix_milliseconds(),
@@ -535,8 +537,10 @@ impl Runtime {
                     &job.title,
                     unix_milliseconds(),
                 )
-                .map_err(|error| error.to_string()),
-            Err(_) => Err("The memo store is unavailable".to_owned()),
+                .map_err(crate::model::CodedFailure::from),
+            Err(_) => Err(crate::model::CodedFailure::new(
+                "local_issue.store_unreadable",
+            )),
         };
         match made {
             Ok(number) => {
@@ -551,12 +555,13 @@ impl Runtime {
             }
             Err(reason) => {
                 crate::diagnostic!(
-                    serde_json::json!({"component":"backlog","kind":"backlog.memo_failed","intent":intent,"reason":reason})
+                    serde_json::json!({"component":"backlog","kind":"backlog.memo_failed","intent":intent,"reason":reason.code})
                 );
                 // Kept, so `다시 시도` makes it again.
                 self.backlog_work.jobs.insert(intent.clone(), job);
                 row.phase = BacklogPhase::Failed;
                 row.failure = Some(BacklogFailure::Refused);
+                row.reason = Some(reason);
                 row.retry = true;
                 self.set_backlog_row(row);
             }
@@ -659,6 +664,7 @@ impl Runtime {
             phase: BacklogPhase::Waiting,
             task_key: None,
             failure: None,
+            reason: None,
             retry: false,
             missed: job.missed.clone(),
             at_unix_ms: unix_milliseconds(),
@@ -968,6 +974,7 @@ impl Runtime {
                 phase: BacklogPhase::Failed,
                 task_key: None,
                 failure: Some(BacklogFailure::Unconfirmed),
+                reason: None,
                 retry: true,
                 missed: None,
                 at_unix_ms: pending.started_at_unix_ms,

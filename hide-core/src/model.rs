@@ -7378,6 +7378,9 @@ pub struct BacklogItemSnapshot {
     pub task_key: Option<String>,
     /// Why it was not made, on `failed`.
     pub failure: Option<BacklogFailure>,
+    /// The store's own reason a memo was refused, beside `refused`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<CodedFailure>,
     /// Whether `backlog_retry` can make it again: a failed item whose job
     /// is kept and whose failure a retry does not repeat.
     pub retry: bool,

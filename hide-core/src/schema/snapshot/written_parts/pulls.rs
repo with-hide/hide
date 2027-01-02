@@ -464,6 +464,7 @@ fn backlog_item_snapshot() -> BacklogItemSnapshot {
         phase: BacklogPhase::Waiting,
         task_key: Some(text("task_key")),
         failure: Some(BacklogFailure::NotInstalled),
+        reason: Some(CodedFailure::new("local_issue.issues_full")),
         retry: true,
         missed: Some(missed_source()),
         at_unix_ms: 1,

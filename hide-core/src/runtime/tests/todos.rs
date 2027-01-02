@@ -264,6 +264,38 @@ fn an_edit_answers_with_its_own_parts_when_another_item_was_read_since() {
     assert_eq!(detail.device_id, runtime.node.as_str());
 }
 
+/// A to-do its project has no room for says so in the store's own words.
+#[test]
+fn a_to_do_past_the_projects_cap_is_refused_with_why() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("local-issues.json");
+    let mut store = crate::local_issues::LocalIssueStore::default();
+    let cap = crate::local_issues::ISSUES_PER_PROJECT;
+    for at in 0..cap {
+        store
+            .create(None, "/notes", "Kept", "", at as u64)
+            .unwrap();
+    }
+    crate::local_issues::save(&file, &store).unwrap();
+    let mut runtime = board_runtime(&file);
+    switch(&mut runtime, true);
+    send(
+        &mut runtime,
+        "backlog_add",
+        serde_json::json!({"intent": "a", "workspace_id": "n", "title": "One more"}),
+    );
+    let row = runtime.snapshot.issue_work.backlog.last().unwrap();
+    assert_eq!(row.failure, Some(BacklogFailure::Refused));
+    assert_eq!(
+        row.reason,
+        Some(crate::model::CodedFailure {
+            code: "local_issue.issues_full".into(),
+            limit: Some(cap as u64)
+        })
+    );
+    assert_eq!(notes(&runtime).len(), cap);
+}
+
 /// B3: what ended stands in 오늘 끝남 until this machine's midnight, and then
 /// among the past, with no press and no restart.
 #[test]
