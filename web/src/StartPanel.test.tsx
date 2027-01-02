@@ -826,7 +826,7 @@ it("starts with the words that name its files on the target's machine, and keeps
       await press();
       const again = (sent("start_words") as { request_id: string }[])[1]!;
       expect(again.request_id).not.toBe(asked!.request_id);
-      const words = `'/home/me/login form.txt' /home/me/trace.log ${draft.text}`;
+      const words = `"/home/me/login form.txt" "/home/me/trace.log" ${draft.text}`;
       await act(async () => receiveStartWords({ request_id: again.request_id, text: words }));
       expect(sent("agent_start_in_checkout")).toMatchObject([{ device_id: "mini", checkout_path: "/srv/app", prompt: words }]);
       expect(held()).toEqual(draft);

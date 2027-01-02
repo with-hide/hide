@@ -270,7 +270,7 @@ test("the first instruction keeps picked paths in the draft and starts on an unm
     const words = ' 검토 @"src/login form.ts" 부탁 @types/node';
     const sent = String(last.get("agent_start_in_checkout")?.prompt);
     expect(sent.endsWith(words), sent).toBe(true);
-    expect(readFileSync(sent.slice(0, -words.length).replace(/^["']|["']$/g, ""), "utf8")).toBe("boom");
+    expect(fs.readFileSync(sent.slice(1, -words.length - 1), "utf8")).toBe("boom");
   } finally {
     daemon?.stop();
     fixture.stop();
