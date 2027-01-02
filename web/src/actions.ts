@@ -120,7 +120,7 @@ import { useShellStore } from "./store";
 import { stripToClose } from "./stripClose";
 import { ALL_CARDS } from "./boardModel";
 import { sidebarProjectOf } from "./frontTasks";
-import { AUTOMATION_ENTRY, BOARD_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
+import { AUTOMATION_ENTRY, BOARD_ENTRY, MISSION_ENTRY, coveringLayer, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { submitPaneAnswers, submitTakeBack } from "./attachments";
 import { type AnswersOwner, dropReturned, refuseAnswers, sendAnswers, visitAnswersTerminal, type WaitingAnswers } from "./paneAnswers";
 import { visitSessionTerminal } from "./sessionDrafts";
@@ -4781,7 +4781,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const state = ui();
       if (state.overviewOpen) return state.setOverviewOpen(false);
       if (state.overlay !== "none" && (state.overlay !== "search" || state.searchOver !== "none")) return;
-      if (state.workspaceDialog || state.pendingClose || (state.overlay !== "search" && state.escapeLayers.length > 0)) return;
+      // What covers the screen keeps it; a place, a filter or a box inside it does not.
+      if (state.workspaceDialog || state.pendingClose || (state.overlay !== "search" && coveringLayer(state.escapeLayers) !== null)) return;
       if (state.overlay === "search") state.closeOverlay();
       if (state.screen?.kind === "main") {
         if (frontCheckout(rest()) && rest()?.workspace_view) state.setScreen({ kind: "workspace" });

@@ -318,6 +318,18 @@ it("takes the keyboard from the card that opened the place and gives it back", a
   expect(document.activeElement).toBe(at.find("[data-board-card-open]"));
 });
 
+it.each([["a to-do's place", { kind: "todo", workspaceId: "", key: "local:#1" }], ["an agent's place", { kind: "agent", paneId: "ask" }]] as const)("leaves for the Overview and the usage history from %s, as every other way out of the board does", async (_, open) => {
+  const agents = [agent("ask", "needs_you")];
+  const at = await render(snapshot(agents, [card("ask", "needs_you")], [todo("local:#1", "치과 예약", "todo", now)]), agents, { open });
+  const actions = createActions(() => true);
+  for (const leave of [() => actions.toggleOverview(), () => actions.openUsageHistory()]) {
+    expect(at.find("[data-board-place]")).not.toBeNull();
+    await act(async () => leave());
+    expect(useUiStore.getState().screen).toMatchObject({ kind: "main" });
+    await act(async () => useUiStore.setState({ screen: { kind: "board", back: null } }));
+  }
+});
+
 it("opens a web address of a conversation beside its pane, as the same press over the pane does", async () => {
   const agents = [agent("ask", "needs_you")];
   const opened = vi.spyOn(window, "open").mockReturnValue(null);
