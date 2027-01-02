@@ -313,6 +313,7 @@ impl Runtime {
                     initial: Some(Box::new(initial)),
                     bot: &bot,
                     lead: None,
+                    named: vec![],
                     text: brief,
                     mentions: vec![],
                     files: vec![],

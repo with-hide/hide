@@ -4356,6 +4356,7 @@ pub const COMMANDS: &[Spec] = &[
         answers: &[],
         refusals: &[
             "desk_ask_not_bot",
+            "desk_ask_not_lead",
             "desk_pane_not_own",
             "desk_ask_unsaved",
             "desk_ask_full",
@@ -4429,7 +4430,8 @@ pub const COMMANDS: &[Spec] = &[
             "desk_not_running",
             "desk_bot_unknown",
             "desk_call_self",
-            "desk_thread_two_bots",
+            "desk_call_not_lead",
+            "desk_thread_bots_full",
             "desk_talk_off",
             "desk_talk_used_up",
             "desk_talk_none",

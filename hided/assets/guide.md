@@ -380,9 +380,11 @@ hide thread call <bot> [--device <device id>] --body <text> --intent <key> [--th
 - `hide thread answer '#<thread>:<item>:<message>'` passes the operator's own words, those of the message a bot's main conversation answers now, to a question that waits over their message box. Hide names each with the message that may answer it and reads the words itself; quote the name as it stands, since a shell reads a bare `#` as a comment.
 - `hide thread call <bot> --body <text> --intent <key>` wakes another bot by its id from `hide bot list`; the `@name` in words wakes no one.
   A bot of a connected device that runs its own Hide is listed with its `--device <device id>`: give both. It works on its device with that device's files, and its answer comes back to the thread. A call that cannot reach it says why and costs nothing.
-  From your conversation it opens a thread that bot leads, with `--expect <line>` saying what ends the talk; answer in that thread later with `--thread <n>`. From a thread it speaks in that thread, the second bot joining as its guest.
-  Each call costs one from the talk's count; the same `--intent` counts once. End your turn after calling: the answer comes back to you.
-  A turn that calls nobody ends the talk, and its words go back to the bot that called. When the count is used up, sum up both views and ask the operator with `hide thread ask`.
+  From your conversation it opens a thread that bot leads, with `--expect <line>` saying what ends the talk; answer in that thread later with `--thread <n>`. From a thread it speaks in that thread, the bot joining as its guest; five bots take part in a thread at most.
+  One bot leads a thread and answers for it, and it alone calls the others and asks the operator there: call every bot you need in one turn, they work at the same time, and end the turn. You are woken once, when all of them are done, with what each said, or why one gave no answer.
+  Called into a thread another bot leads, give your whole answer in your reply; a question to that bot is a call back to it, and one for the operator goes in your reply.
+  Each call costs one from the talk's count; the same `--intent` counts once.
+  A turn of the lead that calls nobody ends the talk, and its words go back to the bot that called. When the count is used up, sum up the views and ask the operator with `hide thread ask`.
 
 ## Where to go next
 

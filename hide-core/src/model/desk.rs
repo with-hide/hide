@@ -37,6 +37,11 @@ pub struct DeskSnapshot {
     /// `@` (PRD bot-to-bot-talk): a screen sends `DeskThreadSend::to` and
     /// `desk_talk_more` only then, since an older core refuses them.
     pub bot_talk: bool,
+    /// The bots that take part in one thread at most, its lead among them
+    /// ([`DESK_THREAD_BOTS_MAX`]), which a message may name as many of. A
+    /// core from before it says none and takes two in a thread and one in a
+    /// room.
+    pub thread_bots: u8,
     /// The bots of the devices this one opens that run a Hide of their own
     /// (PRD bot-other-device), which the `@` menu lists after this machine's
     /// `bots`: by device, each device's in its own order, those that cannot
@@ -1519,6 +1524,10 @@ pub struct DeskHotkeyAsk {
 /// stopped line at once, each; one more is refused `desk_queued_full`.
 pub const DESK_QUEUED_MAX: usize = 8;
 
+/// The bots that take part in one thread at most, its lead among them; one
+/// more is refused `desk_thread_bots_full` (mission-194, M1).
+pub const DESK_THREAD_BOTS_MAX: u8 = 5;
+
 /// One line of the conversation, kept in Desk's store as it is sent.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(JsonSchema))]
@@ -1896,8 +1905,8 @@ pub enum DeskItem {
         /// command for `login_needed`, the call that was blocked, the
         /// agent's own reason for `turn_failed` when it gave one.
         detail: Option<String>,
-        /// The bot of another device `bot_refused` is about
-        /// (`DeskDeviceBot::id`, PRD bot-other-device); none on every other
+        /// The bot `bot_refused` is about, one of another device by its
+        /// `DeskDeviceBot::id` (PRD bot-other-device); none on every other
         /// notice, and a reader from before it reads past it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
@@ -2345,20 +2354,22 @@ pub enum DeskNotice {
     SwitchFailed,
     /// An older part of this conversation could not be read.
     HistoryGap,
-    /// A bot joined the thread as its guest (PRD bot-to-bot-talk 3, 화면
+    /// A bot joined the thread as a guest (PRD bot-to-bot-talk 3, 화면
     /// 7); the detail is its id. An older reader drops it.
     GuestJoined,
     /// A bot that took part left, deleted (PRD bot-to-bot-talk 5); the
     /// detail is its id, and what it said stays.
     GuestLeft,
-    /// A call to the guest waited five minutes for a seat and was taken
+    /// A call to a guest waited five minutes for a seat and was taken
     /// back, its count returned (PRD bot-to-bot-talk 5); the detail is the
     /// guest's id.
     SeatsFull,
     /// A message never reached `bot`, a bot of another device (PRD
     /// bot-other-device 5): the detail is the code its device, or this one,
     /// refused it with (`desk_bot_unknown`, `desk_off`, `agent_not_ready`,
-    /// `machine_not_permitted`). A call's count went back.
+    /// `machine_not_permitted`), or a call was taken back from `bot`, whose
+    /// device or whose agent here (`agent_unavailable`) was away for five
+    /// minutes. The count of a call that reached no one went back.
     BotRefused,
     /// A notice this build no longer makes or does not know, read from a
     /// store written by another (`blocked` and `no_ask_mode` before D-92):
@@ -3004,9 +3015,10 @@ pub struct DeskThreadRow {
     #[serde(flatten)]
     pub work: DeskRunningWork,
     pub state: DeskThreadState,
-    /// Its seat runs a turn, a card it waits on and its opening included:
-    /// it is in `desk_live`, which a phone is not sent and whose box draws
-    /// ■ by this. Absent otherwise and from a core before it.
+    /// ■ stops something in it on this machine: its seat runs a turn, a card
+    /// it waits on and its opening included, as `desk_live` says, which a
+    /// phone is not sent, or a guest's seat runs one or is about to. Absent
+    /// otherwise and from a core before it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub answering: bool,
     /// Its place in the seat line, from 1, while `waiting`.
@@ -3100,7 +3112,8 @@ pub struct DeskThreadRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_room: Option<DeskThreadInRoom>,
     /// The bots taking part in it, its lead first, while more than its
-    /// room's own bot alone does: at most two (PRD 3). Absent otherwise.
+    /// room's own bot alone does: at most [`DESK_THREAD_BOTS_MAX`]. Absent
+    /// otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub participants: Vec<DeskThreadParticipant>,
     /// Its talk between bots and the count it used (`주고받기 n / N`,
@@ -3181,7 +3194,7 @@ pub struct DeskThreadParticipant {
     pub bot: String,
     pub role: DeskParticipantRole,
     /// What it does there now, its own seat's state; the thread's `state`
-    /// is the two together.
+    /// is all of them together.
     pub state: DeskThreadState,
 }
 
@@ -3190,7 +3203,8 @@ pub struct DeskThreadParticipant {
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeskParticipantRole {
-    /// It takes the person's messages with no `@` in its own seat.
+    /// It takes the person's messages with no `@`, or with several, in its
+    /// own seat, and answers for the thread.
     Lead,
     /// A person's `@` or a bot's call brought it in, in a seat of its own.
     Guest,
@@ -4171,11 +4185,13 @@ pub struct DeskThreadSend {
     pub spoken: bool,
     /// The bots the person picked with `@` in the box, by id, a bot of
     /// another device by its `DeskDeviceBot::id` (PRD bot-to-bot-talk 3, PRD
-    /// bot-other-device): in a room, a new thread led by the first; in a
-    /// thread, each of them, its lead or its guest, or a bot brought in as
-    /// its guest. None is the thread's lead, or the room's own bot. The
-    /// words' `@name` is drawn, never read. A screen sends it only to a core
-    /// whose snapshot says `bot_talk`.
+    /// bot-other-device). One takes the message: in a room it leads a new
+    /// thread, and in a thread it answers there, brought in as a guest when
+    /// it takes no part yet. Several are the thread's lead's to hand the work
+    /// to, the room's own bot in a room. None is the thread's lead, or the
+    /// room's own bot. The words' `@name` is drawn, never read. A screen
+    /// sends it only to a core whose snapshot says `bot_talk`, and as many as
+    /// its `thread_bots`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to: Vec<String>,
     /// hided's alone: once the message is taken, the windows of this

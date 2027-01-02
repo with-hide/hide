@@ -557,6 +557,7 @@ impl Runtime {
         line: &mut ThreadLine,
         body: &mut ThreadBody,
         initial: Initial,
+        hands_out: bool,
     ) -> Result<(), &'static str> {
         let room = number(line.bot.as_deref())?;
         let automation = line.opener.automation().is_some();
@@ -608,7 +609,7 @@ impl Runtime {
                 asked_in: DeskThreadAskedIn::Conversation,
                 opened_by: DeskThreadOpenedBy::Operator,
                 ..
-            }) if line.lead.is_some() => Some(InRoom {
+            }) if line.lead.is_some() || hands_out => Some(InRoom {
                 asks: line.head_item.into_iter().collect(),
                 ..InRoom::default()
             }),

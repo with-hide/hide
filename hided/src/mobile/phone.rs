@@ -1940,6 +1940,9 @@ async fn run(
     // It takes a person's `@` of bots and `3번 더` (`to`, `talk_more`; PRD
     // bot-to-bot-talk), which a computer before it refuses.
     hello["bot_talk"] = json!(true);
+    // How many bots a thread takes, its lead among them, and so a message's
+    // `to`; one before it takes two in a thread and one in a room.
+    hello["thread_bots"] = json!(hide_core::DESK_THREAD_BOTS_MAX);
     // It is told that a thread's question was answered in its bot's main
     // conversation (`bot_thread` `send.from_conversation`), which a computer
     // before it refuses; there the answer goes without it.

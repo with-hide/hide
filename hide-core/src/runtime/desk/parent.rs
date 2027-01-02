@@ -1736,10 +1736,9 @@ impl Runtime {
                     // A thread whose guest's seat has words waiting, which
                     // its reply or its refusal joins.
                     || line
-                        .guest
-                        .as_ref()
-                        .and_then(|guest| self.desk.threads.line(guest.line))
-                        .is_some_and(|seat| seat.queued > 0 || seat.line_since_ms.is_some())
+                        .guests()
+                        .filter_map(|guest| self.desk.threads.line(guest.line))
+                        .any(|seat| seat.queued > 0 || seat.line_since_ms.is_some())
             })
             .map(|line| line.number)
             .collect();

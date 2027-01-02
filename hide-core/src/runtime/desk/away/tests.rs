@@ -31,6 +31,7 @@ mod asks;
 mod called;
 mod ends;
 mod gap;
+mod many;
 
 const MAC: &str = "macbook";
 const MINI: &str = "mac-mini";
@@ -1236,29 +1237,16 @@ fn a_held_call_reaches_the_bot_of_another_device_again_once_three_more_are_added
         "{}",
         last.text
     );
-    let (seat, _) = pair.mini.opened(&last);
+    let (seat, caller) = pair.mini.opened(&last);
+    pair.carry();
+    pair.mini
+        .asks_person(&caller, "어느 안으로 할까요?", &["A안", "B안"], None)
+        .unwrap();
     pair.mini
         .ends(seat, &last, "정하지 못했어요.", TurnOutcome::Done);
     pair.carry();
     let talk = pair.mac.line(thread).talk.unwrap();
     assert!(talk.held.is_some() && talk.ended.is_none());
-    // The person's press, as on a question that waits there.
-    pair.mac.with(|runtime| {
-        let (line, _) = runtime.desk.threads.parts_mut(thread).unwrap();
-        line.ask = Some(crate::desk::thread_store::ThreadAsk {
-            item: 90,
-            at_ms: 1,
-            question: "어느 안으로 할까요?".into(),
-            choices: Vec::new(),
-            session: None,
-            screen: None,
-            screen_host: None,
-            call: None,
-            by: Some(build()),
-            lost: None,
-            automation: None,
-        });
-    });
     pair.mac
         .call(json!({"talk_more": {"thread": thread}}))
         .unwrap();
@@ -1273,8 +1261,8 @@ fn a_held_call_reaches_the_bot_of_another_device_again_once_three_more_are_added
 }
 
 /// PRD 3, 화면 7: in a thread already under way the bot of another device
-/// joins as the guest and reads what was said before it, which points it at
-/// no thread of its own machine; a third bot is refused.
+/// joins as a guest and reads what was said before it, which points it at no
+/// thread of its own machine.
 #[test]
 fn a_bot_of_another_device_joins_a_thread_as_its_guest_with_the_words_before_it() {
     let pair = Pair::start();
@@ -1299,15 +1287,10 @@ fn a_bot_of_another_device_joins_a_thread_as_its_guest_with_the_words_before_it(
     assert!(!turn.text.contains("hide thread read"), "{}", turn.text);
     let line = pair.mac.line(thread);
     assert_eq!(line.lead, None);
-    assert_eq!(line.guest.as_ref().unwrap().bot, build());
+    assert_eq!(line.guests().next().unwrap().bot, build());
     assert!(pair.mac.items(thread).iter().any(|item| matches!(
         item, DeskItem::Notice { notice: DeskNotice::GuestJoined, detail: Some(bot), .. } if *bot == build()
     )));
-    assert_eq!(
-        pair.mac
-            .call(json!({"send": {"thread": thread, "text": "너도 봐 줘", "to": ["b1"]}})),
-        Err("desk_thread_two_bots".into())
-    );
     let (seat, _) = pair.mini.opened(&turn);
     pair.mini
         .ends(seat, &turn, "10분이면 돼요.", TurnOutcome::Done);
@@ -1516,7 +1499,7 @@ fn a_bot_at_work_for_another_device_calls_no_bot_of_a_third() {
         .unwrap();
     assert_eq!(called["thread"], json!(thread));
     let line = pair.mac.line(thread);
-    assert_eq!(line.guest.as_ref().unwrap().bot, away_id(MINI, "b2"));
+    assert_eq!(line.guests().next().unwrap().bot, away_id(MINI, "b2"));
     assert_eq!(line.talk.unwrap().used, 1);
     pair.carry();
     assert_eq!(pair.mini.hidden().len(), 2, "each in a seat of its own");

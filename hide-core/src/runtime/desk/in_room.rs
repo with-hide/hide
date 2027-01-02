@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use serde_json::json;
 
 use crate::desk::carry::SUMMARY_BYTES;
+use crate::desk::thread_store::talk::TalkStart;
 use crate::desk::thread_store::{ThreadLine, first_line};
 use crate::desk::{MAX_CARRIED_BYTES, ThreadResult, cut_text};
 use crate::model::{DeskItem, DeskReplyState, DeskRoomAnswer, DeskThreadInRoom};
@@ -112,14 +113,32 @@ impl Runtime {
         }
     }
 
+    /// The messages reply `reply` of thread `line` answers: those its turn
+    /// was given, and, for the conclusion of its talk, the ones that talk is
+    /// about, whatever its bots said since.
+    fn desk_answered_by(&self, line: &ThreadLine, reply: u64) -> Option<Vec<u64>> {
+        let body = self.desk.threads.body(line.number)?;
+        let given = body.conversation.answered_by(reply);
+        let talk = line.talk.as_ref().filter(|talk| talk.ended == Some(reply));
+        let Some(talk) = talk else {
+            return given;
+        };
+        let began = match talk.start {
+            TalkStart::Message { thread, item } if thread == line.number => Some(item),
+            _ => None,
+        };
+        let mut asked = given.unwrap_or_default();
+        asked.extend(talk.asked.iter().copied().chain(began));
+        Some(asked)
+    }
+
     /// Whether reply `reply` of thread `line` answers what the operator typed
     /// in the thread itself, where it stays.
     pub(super) fn desk_said_in_thread(&self, line: &ThreadLine, reply: u64) -> bool {
-        let (Some(room), Some(body)) = (&line.in_room, self.desk.threads.body(line.number)) else {
+        let Some(room) = &line.in_room else {
             return false;
         };
-        body.conversation
-            .answered_by(reply)
+        self.desk_answered_by(line, reply)
             .is_some_and(|asked| !asked.iter().any(|item| room.asks.contains(item)))
     }
 
@@ -135,9 +154,10 @@ impl Runtime {
             })
     }
 
-    /// A turn of thread `thread` ended done: the answer it left to what was
-    /// said in the room stands there now, whatever work goes on after it. A
-    /// turn that only put up a question left none.
+    /// A turn of thread `thread`'s lead ended done: the answer it left to
+    /// what was said in the room stands there now, whatever work goes on
+    /// after it. A turn that only put up a question left none, and neither
+    /// did one whose talk goes on: its conclusion is the answer.
     pub(super) fn desk_room_answered(&mut self, thread: u64) {
         let Some((line, body)) = self.desk.threads.parts(thread) else {
             return;
@@ -147,10 +167,10 @@ impl Runtime {
         };
         let answers = !line.last_reply_cut
             && !room.holds(reply)
+            && !super::talk::awaits_conclusion(line)
             && !body.conversation.only_asked(reply)
-            && body
-                .conversation
-                .answered_by(reply)
+            && self
+                .desk_answered_by(line, reply)
                 .is_some_and(|asked| asked.iter().any(|item| room.asks.contains(item)));
         if answers {
             self.desk_answer_in_room(thread, reply);

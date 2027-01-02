@@ -60,6 +60,7 @@ What an option covers, `항상 허용` among them, is the agent's to remember wh
 A card gone from the seat's next telling is over here too.
 
 A question of `hide thread ask` stands on the seat's line and crosses the same way, as the thread's one question, with its rules: another that takes its place, `3번 더`, or the answer ends it, and `bot_answer` closes it there and wakes no one.
+One of a bot that does not lead the thread becomes that bot's words there and no card, since only the lead asks the person ([ADR 0071, The lead's calls](0071-bots-talk-in-a-thread.md#the-leads-calls)): it ends the lead's call as a reply does, and is closed on the device (`desk_away_guest_asked`).
 The person's words go to the bot as a message, so they are worded, counted and kept as every message is.
 That its turn finished nothing (`--no-result`) crosses with it (`Question::no_result`); a Hide from before it returns the turn's reply.
 Its question outlives the turn that asked it: with no message under way there the turn is over, and its reply returns while the question stands.
@@ -86,7 +87,9 @@ It tells its bots only once it takes a message for them, a check that always end
 ### Calling, counting and refusing
 
 `Runtime::desk_away_reach` is the one answer to whether a bot of another device can be called now, which the `@` menu, a thread's row, a person's `@` and `hide thread call` read: this machine opens the device, the two are connected, the Hide there names `bot_talk`, and the device told that bot.
-A call that cannot reach its bot is refused with its reason (`machine_unavailable`, `machine_not_permitted`, `update_needed`, `desk_bot_unknown`) before it is counted; one refused after it was sent gives its count back, says so in the thread (`bot_refused`, or `seats_full`) and tells the bot that called.
+A call that cannot reach its bot is refused with its reason (`machine_unavailable`, `machine_not_permitted`, `update_needed`, `desk_bot_unknown`) before it is counted; one refused after it was sent gives its count back, says so in the thread (`bot_refused`, or `seats_full`) and ends the call, which its thread's lead hears with the others.
+A call whose bot's device is away for five minutes ends so too: one its device had not taken is taken back with its count, and one it had is stopped there once the two are connected.
+A person's own message to that bot waits for the device as long as it takes.
 Every call in a thread, whichever device's turn makes it, is admitted, counted, placed and handed by one function (`Runtime::desk_talk_call_in`), so a talk has one count and it is the calling core's.
 A bot at work for another device calls a bot of that device or of its own; one of a third device is refused `desk_call_third_device`, so nothing is passed on through a machine.
 A message to a bot that already takes part is kept while its device is away and goes when it is back, and is refused before it is placed once this machine may not open the device; a new bot is not called until then.

@@ -1110,13 +1110,13 @@ impl Threads {
             .filter(|line| !line.is_conversation() && !works(line))
             .take(over)
             .collect();
-        // A guest's seat is no thread of its own: it goes with the thread it
+        // A guest's seat is no thread of its own: each goes with the thread it
         // takes part in, never alone (PRD bot-to-bot-talk scene 4).
         let gone: Vec<u64> = swept
             .iter()
             .flat_map(|line| {
                 std::iter::once(line.number)
-                    .chain(line.guest.as_ref().and_then(|guest| guest.seat_line()))
+                    .chain(line.guests().filter_map(|guest| guest.seat_line()))
             })
             .collect();
         let stays_over = swept.len() < over;
@@ -1228,22 +1228,22 @@ pub(super) struct Facts {
     pub(super) asks: bool,
     /// Its sessions that still run (`Runtime::desk_running_by_thread`).
     pub(super) running: u32,
-    /// Its bots' own states while two take part (PRD bot-to-bot-talk 5,
-    /// 둘이 동시에 일함): its lead's before its guest's facts joined these,
-    /// its guest's seat's, and the calling room bot's conversation's
+    /// Its bots' own states while several take part (PRD bot-to-bot-talk 5,
+    /// 둘이 동시에 일함): its lead's before its guests' facts joined these,
+    /// each guest's seat's, and the calling room bot's conversation's
     /// (`Runtime::desk_join_participants`).
     pub(super) bots: super::talk::BotStates,
-    /// Its guest's seat waits in the seat line or to go on (PRD
+    /// A guest's seat waits in the seat line or to go on (PRD
     /// bot-to-bot-talk 5): the thread waits while it does.
     pub(super) guest_waits: bool,
-    /// Its guest's seat puts up a 내 차례 line of its own the operator has
+    /// A guest's seat puts up a 내 차례 line of its own the operator has
     /// still to take (a card that waits): the thread's turn as its own line
     /// would be, though the line is named after the guest's seat.
     pub(super) guest_calls: bool,
-    /// Its guest's seat has work, which keeps the thread's words and its
+    /// A guest's seat has work, which keeps the thread's words and its
     /// row as its own work would.
     pub(super) guest_work: bool,
-    /// Its guest's seat stopped with an answer unfinished
+    /// A guest's seat stopped with an answer unfinished
     /// (`ThreadLine::unfinished`).
     pub(super) guest_unfinished: bool,
     /// Work a bot of another device left running after its turn goes on
@@ -2364,11 +2364,13 @@ impl Runtime {
             work: self.desk_thread_running_work(line.number),
             state,
             answering: self
-                .desk
-                .seats
-                .of(line.number)
-                .and_then(|seat| self.desk.seats.get(seat))
-                .is_some_and(|seat| seat.turn.is_some()),
+                .desk_seats_in(line.number)
+                .filter_map(|seat| self.desk.seats.get(seat))
+                .any(|seat| seat.turn.is_some())
+                || line
+                    .guests()
+                    .filter_map(|guest| self.desk.threads.line(guest.line))
+                    .any(ThreadLine::can_go),
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)
                 .flatten(),
@@ -2509,14 +2511,13 @@ impl Runtime {
             }
             // A guest's card stands in the thread it takes part in, with the
             // guest's face, answered on its own seat (PRD bot-to-bot-talk 5).
-            if let Some(seat) = line
-                .guest
-                .as_ref()
-                .and_then(|guest| threads.line(guest.line))
-                && let Some((mut ask, rest)) = self
+            for seat in line.guests().filter_map(|guest| threads.line(guest.line)) {
+                let Some((mut ask, rest)) = self
                     .desk_thread_ask(seat, fact(seat.number))
                     .filter(|_| calls)
-            {
+                else {
+                    continue;
+                };
                 ask.asker = seat.lead.clone();
                 match rest {
                     None => asks.push(ask),
@@ -3373,10 +3374,11 @@ impl Runtime {
             return settled;
         }
         let mut changed = settled | self.desk_preloads_settle();
-        // What a talk between bots owes a guest or a room's bot is handed
-        // before anything goes (PRD bot-to-bot-talk 3).
+        // What a talk between bots owes a guest, a room's bot or the thread's
+        // lead is handed before anything goes (PRD bot-to-bot-talk 3).
         changed |= self.desk_talk_hand_owed();
         changed |= self.desk_talk_hand_rooms();
+        changed |= self.desk_talk_tell();
         // Work of a bot of another device that went is asked about once its
         // thread holds no other question (PRD bot-other-device).
         changed |= self.desk_away_ask_lost();
@@ -4209,6 +4211,7 @@ mod tests {
             ends: Default::default(),
             lead: None,
             guest: None,
+            more_guests: Vec::new(),
             host: None,
             talk: None,
             away: Vec::new(),

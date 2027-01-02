@@ -2,19 +2,27 @@
 //! part beside the room's own, and the talk, the counted chain of calls
 //! that began from one person's message or one automation run.
 //!
-//! A thread holds two bots at most: its lead, whose seat is the line's own,
-//! and a guest, whose seat runs on a line of its own that names this thread
-//! as its host ([`ThreadGuest`]), or else the room's bot that called from
-//! its conversation. A bot wakes another only by a call that names the
-//! other by id (`hide thread call`), never by reading `@name` out of words.
+//! A thread holds [`THREAD_BOTS_MAX`] bots at most: its lead, which owns it
+//! and whose seat is the line's own, the room's bot when it called from its
+//! conversation, and its guests, each with a seat on a line of its own that
+//! names this thread as its host ([`ThreadGuest`]). A bot wakes another only
+//! by a call that names the other by id (`hide thread call`), never by
+//! reading `@name` out of words, and every call has the lead at one end.
 //! Each call costs one from the talk's count; nothing else counts: a
-//! person's `@`, a bot's question to the person and a conclusion's return
-//! are free. A talk always ends: a turn that calls nobody is its
-//! conclusion, and once its count is used up no call goes until a person
-//! adds three more ([`ThreadTalk::more`]).
+//! person's `@`, the lead's question to the person and a conclusion's return
+//! are free. A talk always ends: the lead's calls that are out are one
+//! [`Round`], it hears of them once when the last has ended, and its turn
+//! that calls nobody is the conclusion; once the count is used up no call
+//! goes until a person adds three more ([`ThreadTalk::more`]).
 
 use serde::{Deserialize, Serialize};
 
+/// The bots that take part in one thread at most, its lead among them
+/// (mission-194, M1). One more is refused `desk_thread_bots_full` with
+/// nothing placed; a bot that leaves gives its place up.
+pub(crate) const THREAD_BOTS_MAX: usize = crate::model::DESK_THREAD_BOTS_MAX as usize;
+/// The guests of one thread at most.
+pub(crate) const GUESTS_MAX: usize = THREAD_BOTS_MAX - 1;
 /// The most calls a bot's setting allows in one talk (PRD 7).
 pub(crate) const TALK_LIMIT_MAX: u8 = 20;
 /// A bot's setting when it set none (PRD 7).
@@ -33,11 +41,11 @@ pub(crate) const TALK_EXPECT_CHARS: usize = 120;
 /// other bots' seats and the `@` menu read it (PRD 4, 역할과 봇 목록).
 pub(crate) const ROLE_CHARS: usize = 80;
 
-/// The second bot of a thread, which a person's `@` or a bot's call brought
-/// in (PRD 3, 7): its seat is line `line`, a line of its own bot's folder,
-/// Memory and agent that names this thread as its host
-/// (`ThreadLine::host`), so it opens, waits for a seat and closes as every
-/// other seat does (ADR 0068). An older Hide reads past it.
+/// A bot of a thread that a person's `@` or its lead's call brought in (PRD
+/// 3, 7): its seat is line `line`, a line of its own bot's folder, Memory and
+/// agent that names this thread as its host (`ThreadLine::host`), so it
+/// opens, waits for a seat and closes as every other seat does (ADR 0068).
+/// An older Hide reads past it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ThreadGuest {
     /// The guest bot, by id.
@@ -102,9 +110,74 @@ pub(crate) struct HeldCall {
     pub item: u64,
 }
 
+/// How a call of the lead's ended.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "how", rename_all = "snake_case")]
+pub(crate) enum CallEnd {
+    /// The bot's turn on it is over, its last word item `item` of the
+    /// thread: its reply, or its own call back to the lead.
+    Said { item: u64 },
+    /// No answer comes, and why, as a refusal's code.
+    Nothing { why: String },
+}
+
+/// One call of a [`Round`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RoundCall {
+    /// The bot it woke.
+    pub to: String,
+    /// Its place in its talk.
+    pub n: u32,
+    /// The message it placed in the thread.
+    pub item: u64,
+    /// How it ended; none while it is out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<CallEnd>,
+    /// Since when its bot could not go on with it: its device is away, or
+    /// its agent is held (`Runtime::desk_talk_stuck`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck_ms: Option<u64>,
+}
+
+/// The calls a thread's lead has out (mission-194, M3): the one state that
+/// says whether its talk waits for a bot. Each ends once, and when the last
+/// has, the lead is told of them all in one message
+/// (`Runtime::desk_talk_tell`). A call it makes after that begins the next
+/// round. At most as many as the count lets it make.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Round {
+    pub calls: Vec<RoundCall>,
+    /// The item the lead was told under, the newest of the calls and their
+    /// ends; none until it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<u64>,
+}
+
+impl Round {
+    /// Whether a call of it is still out.
+    pub(crate) fn waits(&self) -> bool {
+        self.calls.iter().any(|call| call.end.is_none())
+    }
+
+    /// The item to tell it under, once every call ended and it was not told.
+    pub(crate) fn to_tell(&self) -> Option<u64> {
+        if self.told.is_some() || self.waits() {
+            return None;
+        }
+        self.calls
+            .iter()
+            .map(|call| match call.end {
+                Some(CallEnd::Said { item }) => item.max(call.item),
+                _ => call.item,
+            })
+            .max()
+    }
+}
+
 /// A thread's talk (PRD 4, 체인과 횟수), kept on its line so a restart or
 /// an update keeps its count. A person's new message in the thread starts
-/// a new one in its place; calls under way finish as they are.
+/// a new one in its place, which the lead's calls still out go on in
+/// ([`ThreadTalk::anew`]).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ThreadTalk {
     pub start: TalkStart,
@@ -146,6 +219,19 @@ pub(crate) struct ThreadTalk {
     /// call receipt (`Runtime::desk_talk_hand_rooms`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub for_room: Vec<u64>,
+    /// The lead's calls that are out, or that it was told of and has not
+    /// answered yet. An older Hide reads past it, and ends the talk at the
+    /// first reply that calls nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<Round>,
+    /// The bots the person named with `@` in the message it began at, for
+    /// the lead to hand the work to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<String>,
+    /// The person's earlier messages in the thread that its conclusion
+    /// answers as well: those whose calls were still out as it began.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asked: Vec<u64>,
 }
 
 /// What a call did to its talk.
@@ -192,7 +278,77 @@ impl ThreadTalk {
             more_at: None,
             ended: None,
             for_room: Vec::new(),
+            round: None,
+            named: Vec::new(),
+            asked: Vec::new(),
         }
+    }
+
+    /// The talk that begins at `start` in the place of `old` in thread
+    /// `here`. What the room is owed of the old one reaches it all the same,
+    /// and with `goes_on` so does its round: the calls still out count in
+    /// the new one, whose conclusion answers the old one's message too.
+    pub(crate) fn anew(
+        old: Option<Self>,
+        goes_on: bool,
+        here: u64,
+        start: TalkStart,
+        total: u32,
+    ) -> Self {
+        let mut talk = Self::new(start, total);
+        let Some(old) = old else {
+            return talk;
+        };
+        talk.for_room = old.for_room;
+        let Some(round) = old.round.filter(|_| goes_on) else {
+            return talk;
+        };
+        talk.asked = old.asked;
+        if let TalkStart::Message { thread, item } = old.start
+            && thread == here
+        {
+            talk.asked.push(item);
+        }
+        let of_round = |call: &TalkCall| round.calls.iter().any(|one| Some(one.item) == call.item);
+        talk.calls = old.calls.into_iter().filter(of_round).collect();
+        talk.used = u32::try_from(round.calls.len()).unwrap_or(u32::MAX);
+        talk.starter = old.starter;
+        talk.round = Some(round);
+        talk
+    }
+
+    /// The lead's call `n` to bot `to`, placed as `item`, is out: of the
+    /// round under way, or the first of the next once the lead was told.
+    pub(crate) fn goes_out(&mut self, to: &str, n: u32, item: u64) {
+        let round = match self.round.take() {
+            Some(round) if round.told.is_none() => round,
+            _ => Round::default(),
+        };
+        self.round.insert(round).calls.push(RoundCall {
+            to: to.to_owned(),
+            n,
+            item,
+            end: None,
+            stuck_ms: None,
+        });
+    }
+
+    /// Whether a call of the lead's is still out.
+    pub(crate) fn waits(&self) -> bool {
+        self.round.as_ref().is_some_and(Round::waits)
+    }
+
+    /// Whether the lead was told of its round under item `item`.
+    pub(crate) fn told(&self, item: u64) -> bool {
+        self.round
+            .as_ref()
+            .is_some_and(|round| round.told == Some(item))
+    }
+
+    /// Whether bots called each other in it and nothing ended it yet: a
+    /// reply that comes meanwhile is no result of the thread's.
+    pub(crate) fn open(&self) -> bool {
+        self.round.is_some() || self.used > 0 && self.ended.is_none()
     }
 
     /// The calls it has left.
@@ -259,6 +415,15 @@ impl ThreadTalk {
             .find(|call| call.from == from && call.intent == intent)
         {
             call.item = Some(item);
+        }
+    }
+
+    /// The call placed as message `item` never reached its bot: its count
+    /// goes back.
+    pub(crate) fn give_back_item(&mut self, item: u64) {
+        let call = self.calls.iter().find(|call| call.item == Some(item));
+        if let Some(TalkCall { from, intent, .. }) = call.cloned() {
+            self.give_back(&from, &intent);
         }
     }
 

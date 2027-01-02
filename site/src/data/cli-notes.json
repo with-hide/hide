@@ -610,7 +610,7 @@
     "example": "hide thread answer '#12:40'"
   },
   "thread call": {
-    "line": "Run by Hide Bot's agent only: wakes another bot by its id with a message. From the bot's conversation it opens a thread that bot leads; from a thread it speaks there, the second bot joining as its guest. Each call costs one from the talk's count; the same intent counts once.",
+    "line": "Run by Hide Bot's agent only: wakes another bot by its id with a message. From the bot's conversation it opens a thread that bot leads; from a thread the bot that leads it calls up to four others, and each of them calls it back. Each call costs one from the talk's count; the same intent counts once.",
     "example": "hide thread call b2 --body \"Write the release note in one line\" --intent note-1 --expect \"one line\""
   },
   "session fold-ask": {

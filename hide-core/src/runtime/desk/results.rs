@@ -125,9 +125,9 @@ impl Runtime {
         if !self.desk.stored.settings.enabled {
             return false;
         }
-        // A call that waited too long for its guest's seat goes back to the
-        // bot that called (PRD bot-to-bot-talk 5).
-        let waited = self.desk_talk_seat_waits(now) | self.desk_asked_settle(now);
+        // A call whose bot could not go on with it for too long ends without
+        // an answer (PRD bot-to-bot-talk 5).
+        let waited = self.desk_talk_stuck(now) | self.desk_asked_settle(now);
         if waited {
             self.desk_changed();
         }

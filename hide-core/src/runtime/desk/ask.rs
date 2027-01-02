@@ -91,9 +91,9 @@ impl Runtime {
     }
 
     /// `hide thread ask` with the thread it stands in (PRD bot-to-bot-talk
-    /// 4): a guest's question stands in the thread it takes part in, and the
-    /// room's bot, on a talk's last turn, asks in the thread it opened
-    /// (`thread`); the answer goes back to the bot that asked. `no_result`
+    /// 4): a thread's lead asks in it, and the room's bot, on a talk's last
+    /// turn, in the thread it opened (`thread`); the answer goes back to the
+    /// bot that asked. `no_result`
     /// says that the turn that asks finished nothing.
     pub(crate) fn desk_thread_ask_in(
         &mut self,
@@ -665,9 +665,11 @@ struct AskPlace<'a> {
 
 impl Runtime {
     /// The thread a seat's question stands in and the bot that asks when it
-    /// is not that thread's lead (PRD bot-to-bot-talk 3, 4): a guest asks in
-    /// the thread it takes part in, and the room's bot in a thread it opened
-    /// that it names; any other seat in its own. A hidden seat's question
+    /// is not that thread's lead (PRD bot-to-bot-talk 3, 4): the room's bot
+    /// in a thread it opened that it names, and a guest, for using the screen
+    /// alone, in the thread it takes part in; any other seat in its own. Any
+    /// other question of a guest's is its lead's to ask, which hears it with
+    /// the guest's reply (`desk_ask_not_lead`). A hidden seat's question
     /// waits on its own line, from which it crosses to the thread it works
     /// for on another device (PRD bot-other-device): refused where that
     /// device's Hide would show none, and for using the screen (`screen`),
@@ -694,9 +696,8 @@ impl Runtime {
         }
         let asker = || self.desk.bots.owner(line.seat_bot()).to_owned();
         match (line.host, named) {
-            // A guest asks in the thread it takes part in, and no other.
-            (Some(host), Some(named)) if named != host => Err("thread_not_found".into()),
-            (Some(host), _) => Ok((host, Some(asker()))),
+            (Some(host), _) if screen => Ok((host, Some(asker()))),
+            (Some(_), _) => Err("desk_ask_not_lead".into()),
             (None, Some(thread)) if line.is_conversation() => {
                 self.own_work(seat_thread, thread)?;
                 Ok((thread, Some(asker())))
