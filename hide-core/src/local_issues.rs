@@ -95,6 +95,15 @@ pub struct RunPlace {
     pub session_id: Option<String>,
 }
 
+/// A `지금 알리기`: the spec it tells of and, once it is kept, the letter that
+/// says so, which is taken back when the agent reads that spec first.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Told {
+    pub spec: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter: Option<String>,
+}
+
 /// What a run's agent asks the operator to look at.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Said {
@@ -117,9 +126,12 @@ pub struct Run {
     pub started_at_unix_ms: u64,
     /// The spec the agent read last ([`LocalIssue::spec`]).
     pub read: String,
-    /// The spec the operator had the agent told of (`지금 알리기`).
+    /// What the operator had the agent told of (`지금 알리기`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub told: Option<String>,
+    pub told: Option<Told>,
+    /// The folder it works in, once it is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// None until its pane is made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<RunPlace>,
@@ -170,9 +182,24 @@ pub struct LocalIssue {
     pub runs: Vec<Run>,
 }
 
+/// The parts of a to-do's spec, by the names the command line gives them.
+const SPEC_PARTS: [&str; 4] = ["title", "work", "memo", "criterion"];
+
+/// The parts in which the spec `now` is not the one that was `read`.
+pub fn changed_parts(read: &str, now: &str) -> Vec<&'static str> {
+    let mut read = read.split('-');
+    SPEC_PARTS
+        .into_iter()
+        .zip(now.split('-'))
+        .filter(|(_, part)| read.next() != Some(part))
+        .map(|(name, _)| name)
+        .collect()
+}
+
 impl LocalIssue {
-    /// The spec as an agent read it, as a digest of its words: an edit that
-    /// puts back what the agent read is no change, and nothing keeps count.
+    /// The spec as an agent read it, as a digest of each part's words in the
+    /// order of [`SPEC_PARTS`]: an edit that puts back what the agent read is
+    /// no change, and nothing keeps count.
     pub fn spec(&self) -> String {
         use sha2::Digest;
         let criterion = match &self.criterion {
@@ -181,15 +208,15 @@ impl LocalIssue {
             Some(Criterion::Merge) => "merge".into(),
             Some(Criterion::Said { text }) => format!("said {text}"),
         };
-        let mut hash = sha2::Sha256::new();
-        for part in [&self.title, &self.work, &self.body, &criterion] {
-            hash.update((part.len() as u64).to_le_bytes());
-            hash.update(part.as_bytes());
-        }
-        hash.finalize()[..8]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        [&self.title, &self.work, &self.body, &criterion]
+            .map(|part| {
+                let digest = sha2::Sha256::digest(part.as_bytes());
+                digest[..8]
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+            })
+            .join("-")
     }
 
     /// The run its agent is followed by: the newest, unless the operator took
@@ -659,6 +686,12 @@ impl LocalIssueStore {
         };
         issue.runs.push(run);
         let over = issue.runs.len().saturating_sub(RUNS_KEPT);
+        if over > 0 {
+            crate::diagnostic!(serde_json::json!({
+                "component": "todos", "kind": "todo.run_dropped",
+                "todo": display_id(number), "dropped": over, "kept": RUNS_KEPT,
+            }));
+        }
         issue.runs.drain(..over);
         true
     }
@@ -760,6 +793,23 @@ mod tests {
             body: Some(body.into()),
             ..IssueEdit::default()
         }
+    }
+
+    /// A to-do handed over again and again keeps its newest runs alone.
+    #[test]
+    fn the_runs_past_ten_go_oldest_first() {
+        let mut store = LocalIssueStore::default();
+        store.create(None, "/shop", "Change it", "", 1).unwrap();
+        for at in 1..=12 {
+            let run = Run {
+                started_at_unix_ms: at,
+                ..Run::default()
+            };
+            assert!(store.begin_run(None, "/shop", 1, run));
+        }
+        let kept = &store.issue(None, "/shop", 1).unwrap().runs;
+        let kept: Vec<u64> = kept.iter().map(|run| run.started_at_unix_ms).collect();
+        assert_eq!(kept, (3..=12).collect::<Vec<u64>>());
     }
 
     /// D14: retrying an add after a restart returns its first memo even

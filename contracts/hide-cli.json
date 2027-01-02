@@ -13454,6 +13454,7 @@
                 "todo_operators_to_end",
                 "todo_ended",
                 "todo_open",
+                "todo_yours",
                 "todo_at_work",
                 "todo_line_full",
                 "todo_no_agent",
@@ -13467,7 +13468,8 @@
                 "todo_words_too_long",
                 "todo_issues_full",
                 "todo_projects_full",
-                "todo_store_unreadable"
+                "todo_store_unreadable",
+                "todo_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -13511,6 +13513,7 @@
                 "todo_operators_to_end",
                 "todo_ended",
                 "todo_open",
+                "todo_yours",
                 "todo_at_work",
                 "todo_line_full",
                 "todo_no_agent",
@@ -13524,7 +13527,8 @@
                 "todo_words_too_long",
                 "todo_issues_full",
                 "todo_projects_full",
-                "todo_store_unreadable"
+                "todo_store_unreadable",
+                "todo_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -13564,6 +13568,9 @@
                     "value": null
                 },
                 {
+                    "conflicts": [
+                        "--work-file"
+                    ],
                     "name": "--work",
                     "required": false,
                     "requires": [],
@@ -13572,11 +13579,36 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--work"
+                    ],
+                    "name": "--work-file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--memo-file"
+                    ],
                     "name": "--memo",
                     "required": false,
                     "requires": [],
                     "value": {
                         "type": "any"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--memo"
+                    ],
+                    "name": "--memo-file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
                     }
                 },
                 {
@@ -13611,6 +13643,7 @@
                 "todo_operators_to_end",
                 "todo_ended",
                 "todo_open",
+                "todo_yours",
                 "todo_at_work",
                 "todo_line_full",
                 "todo_no_agent",
@@ -13624,7 +13657,8 @@
                 "todo_words_too_long",
                 "todo_issues_full",
                 "todo_projects_full",
-                "todo_store_unreadable"
+                "todo_store_unreadable",
+                "todo_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -13647,7 +13681,9 @@
                 "--repo",
                 "--no-repo",
                 "--work",
+                "--work-file",
                 "--memo",
+                "--memo-file",
                 "--criterion"
             ],
             "options": [
@@ -13680,6 +13716,9 @@
                     "value": null
                 },
                 {
+                    "conflicts": [
+                        "--work-file"
+                    ],
                     "name": "--work",
                     "required": false,
                     "requires": [],
@@ -13688,11 +13727,36 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--work"
+                    ],
+                    "name": "--work-file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--memo-file"
+                    ],
                     "name": "--memo",
                     "required": false,
                     "requires": [],
                     "value": {
                         "type": "any"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--memo"
+                    ],
+                    "name": "--memo-file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
                     }
                 },
                 {
@@ -13727,6 +13791,7 @@
                 "todo_operators_to_end",
                 "todo_ended",
                 "todo_open",
+                "todo_yours",
                 "todo_at_work",
                 "todo_line_full",
                 "todo_no_agent",
@@ -13740,7 +13805,8 @@
                 "todo_words_too_long",
                 "todo_issues_full",
                 "todo_projects_full",
-                "todo_store_unreadable"
+                "todo_store_unreadable",
+                "todo_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -13792,11 +13858,25 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--brief-file"
+                    ],
                     "name": "--brief",
                     "required": false,
                     "requires": [],
                     "value": {
                         "type": "body"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--brief"
+                    ],
+                    "name": "--brief-file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
                     }
                 },
                 {
@@ -13829,6 +13909,7 @@
                 "todo_operators_to_end",
                 "todo_ended",
                 "todo_open",
+                "todo_yours",
                 "todo_at_work",
                 "todo_line_full",
                 "todo_no_agent",
@@ -13842,7 +13923,66 @@
                 "todo_words_too_long",
                 "todo_issues_full",
                 "todo_projects_full",
-                "todo_store_unreadable"
+                "todo_store_unreadable",
+                "todo_unavailable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "todo"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "todo stop",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "todo_board_off",
+                "todo_none_yours",
+                "todo_unknown",
+                "todo_ambiguous",
+                "todo_project_unknown",
+                "todo_project_needed",
+                "todo_operators_words",
+                "todo_criterion_written",
+                "todo_criterion_needed",
+                "todo_criterion_invalid",
+                "todo_because_needed",
+                "todo_spec_changed",
+                "todo_waits_for_merge",
+                "todo_operators_to_end",
+                "todo_ended",
+                "todo_open",
+                "todo_yours",
+                "todo_at_work",
+                "todo_line_full",
+                "todo_no_agent",
+                "todo_no_change",
+                "todo_kind_needed",
+                "todo_kind_unknown",
+                "todo_title_empty",
+                "todo_title_multiline",
+                "todo_title_too_long",
+                "todo_body_too_long",
+                "todo_words_too_long",
+                "todo_issues_full",
+                "todo_projects_full",
+                "todo_store_unreadable",
+                "todo_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -13885,6 +14025,7 @@
                 "todo_operators_to_end",
                 "todo_ended",
                 "todo_open",
+                "todo_yours",
                 "todo_at_work",
                 "todo_line_full",
                 "todo_no_agent",
@@ -13898,7 +14039,8 @@
                 "todo_words_too_long",
                 "todo_issues_full",
                 "todo_projects_full",
-                "todo_store_unreadable"
+                "todo_store_unreadable",
+                "todo_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -13941,6 +14083,7 @@
                 "todo_operators_to_end",
                 "todo_ended",
                 "todo_open",
+                "todo_yours",
                 "todo_at_work",
                 "todo_line_full",
                 "todo_no_agent",
@@ -13954,7 +14097,8 @@
                 "todo_words_too_long",
                 "todo_issues_full",
                 "todo_projects_full",
-                "todo_store_unreadable"
+                "todo_store_unreadable",
+                "todo_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -13975,11 +14119,25 @@
             "command": "todo done",
             "options": [
                 {
+                    "conflicts": [
+                        "--because-file"
+                    ],
                     "name": "--because",
                     "required": false,
                     "requires": [],
                     "value": {
                         "type": "body"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--because"
+                    ],
+                    "name": "--because-file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
                     }
                 },
                 {
@@ -14006,6 +14164,7 @@
                 "todo_operators_to_end",
                 "todo_ended",
                 "todo_open",
+                "todo_yours",
                 "todo_at_work",
                 "todo_line_full",
                 "todo_no_agent",
@@ -14019,7 +14178,8 @@
                 "todo_words_too_long",
                 "todo_issues_full",
                 "todo_projects_full",
-                "todo_store_unreadable"
+                "todo_store_unreadable",
+                "todo_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -14062,6 +14222,7 @@
                 "todo_operators_to_end",
                 "todo_ended",
                 "todo_open",
+                "todo_yours",
                 "todo_at_work",
                 "todo_line_full",
                 "todo_no_agent",
@@ -14075,7 +14236,8 @@
                 "todo_words_too_long",
                 "todo_issues_full",
                 "todo_projects_full",
-                "todo_store_unreadable"
+                "todo_store_unreadable",
+                "todo_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -16469,7 +16631,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:51bf0245a8d86747ea40b83b7eb60a9310bbf378a8bfeae0897513071d293239",
+    "digest": "sha256:a70e854d9341a09ef558119a4989ccfb6ecf1cdd7a3a961f22d5a5da8c43a478",
     "envelopes": {
         "access": {
             "answer": "value",

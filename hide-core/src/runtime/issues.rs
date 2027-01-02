@@ -1147,6 +1147,38 @@ impl Runtime {
         true
     }
 
+    /// Puts the parts a Local item has now in the slot a window shows it from
+    /// (`issue_work.detail`), whoever changed them: the operator there or in
+    /// another window, a command, or the agent that works on it.
+    fn follow_shown_issue(&mut self) {
+        let Some(shown) = self
+            .snapshot
+            .issue_work
+            .detail
+            .as_ref()
+            .filter(|shown| shown.phase == crate::model::ReadPhase::Ready)
+        else {
+            return;
+        };
+        let node = (shown.device_id != self.node.as_str()).then(|| shown.device_id.clone());
+        let kept = crate::tasks::parse_local_key(&shown.task_key).is_some_and(|(path, number)| {
+            self.local_issues
+                .as_ref()
+                .is_ok_and(|store| store.issue(node.as_deref(), path, number).is_some())
+        });
+        if !kept {
+            return;
+        }
+        let answer = local_issue_detail(&self.local_issues, node.as_deref(), &shown.task_key);
+        let now = crate::model::IssueDetailSnapshot::answered(
+            shown.workspace_id.clone(),
+            shown.device_id.clone(),
+            shown.task_key.clone(),
+            answer,
+        );
+        self.snapshot.issue_work.detail = Some(now);
+    }
+
     /// A Local issue's parts, answered from the store at once; an older read
     /// still on its way lands in nothing.
     fn read_local_issue_detail(
@@ -1888,8 +1920,10 @@ impl Runtime {
     /// Writes the Local store off the lock: one save thread at a time, and
     /// a change made while it writes is written after it (`write_ui_state`).
     pub(super) fn persist_local_issues(&mut self) {
-        // Every change of the store comes here, so the board follows each.
+        // Every change of the store comes here, so the board follows each, and
+        // so does the item a window shows.
         self.sync_task_board();
+        self.follow_shown_issue();
         let Some(path) = self.local_issues_path.clone() else {
             return;
         };

@@ -84,8 +84,20 @@ impl Runtime {
             }
             TodoCommand::Show { id } => {
                 let id = self.named_todo(device, context, &asker, id)?;
-                let changed = self.hands(&id, &asker) && self.read_todo(&id);
-                return Ok((self.todo_answer(&id)?, changed));
+                let changed = if self.hands(&id, &asker) {
+                    self.read_todo(&id)
+                } else {
+                    Vec::new()
+                };
+                let mut answer = self.todo_answer(&id)?;
+                if !changed.is_empty() {
+                    // The read takes the change up, so the answer says there
+                    // was one.
+                    answer["todo"]["spec_changed"] = json!(true);
+                    answer["todo"]["changed"] = json!(changed);
+                    answer["todo"]["note"] = json!(crate::todos::READ_AGAIN);
+                }
+                return Ok((answer, !changed.is_empty()));
             }
             TodoCommand::Add {
                 title,
@@ -148,8 +160,16 @@ impl Runtime {
             TodoCommand::Reopen { id } => {
                 let id = self.named_todo(device, context, &asker, Some(id))?;
                 if !self.reopen_todo(&id, now) {
-                    self.take_todo_back(&id)?;
+                    return Err("todo_open".into());
                 }
+                id
+            }
+            TodoCommand::Stop { id } => {
+                let id = self.named_todo(device, context, &asker, Some(id))?;
+                if self.hands(&id, &asker) {
+                    return Err("todo_yours".into());
+                }
+                self.take_todo_back(&id)?;
                 id
             }
             TodoCommand::Start {
@@ -162,6 +182,9 @@ impl Runtime {
                 worktree,
             } => {
                 let id = self.named_todo(device, context, &asker, Some(id))?;
+                if self.hands(&id, &asker) {
+                    return Err("todo_yours".into());
+                }
                 let hand = self.todo_hand(
                     &id, request_id, kind, profile, model, effort, brief, worktree,
                 )?;
@@ -353,20 +376,19 @@ impl Runtime {
     }
 
     /// The agent read its to-do: what it goes by is the spec as it is now.
-    fn read_todo(&mut self, id: &TodoId) -> bool {
+    fn read_todo(&mut self, id: &TodoId) -> Vec<&'static str> {
         let Some(spec) = self.todo(id).map(LocalIssue::spec) else {
-            return false;
+            return Vec::new();
         };
         let Some(run) = self.todo_mut(id).and_then(LocalIssue::run_mut) else {
-            return false;
+            return Vec::new();
         };
-        if run.read == spec {
-            return false;
+        let changed = crate::local_issues::changed_parts(&run.read, &spec);
+        if !changed.is_empty() {
+            run.read = spec;
+            self.persist_local_issues();
         }
-        run.read = spec;
-        run.told = None;
-        self.persist_local_issues();
-        true
+        changed
     }
 
     /// The agent's own line for the criterion the operator left blank; one
@@ -425,11 +447,16 @@ impl Runtime {
                     None => return Err("todo_criterion_needed".into()),
                     Some(Criterion::Merge) => return Err("todo_waits_for_merge".into()),
                     Some(Criterion::Confirm) => {
+                        // Said again while it still waits, it is the same ask
+                        // and rings no more.
+                        let stands = self.todo_seen(id).said;
                         if let Some(run) = self.todo_mut(id).and_then(LocalIssue::run_mut) {
-                            run.said = Some(Said {
-                                at_unix_ms: now,
-                                text,
-                            });
+                            let at_unix_ms = run
+                                .said
+                                .as_ref()
+                                .filter(|_| stands)
+                                .map_or(now, |said| said.at_unix_ms);
+                            run.said = Some(Said { at_unix_ms, text });
                         }
                         self.persist_local_issues();
                         return Ok(());

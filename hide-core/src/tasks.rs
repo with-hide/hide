@@ -204,7 +204,9 @@ impl TodoColumn {
             code: run.failure.clone(),
         };
         if now.pane_id.is_none() {
-            let why = if run.begun {
+            // Its pane was made and nobody is there: closed, also at its
+            // first dialog.
+            let why = if run.place.is_some() && run.failure.is_none() {
                 TodoWhy::AgentClosed
             } else {
                 failed()
@@ -570,7 +572,10 @@ fn todo(
         pane_id: seen.pane_id.filter(|_| run.is_some() || !issue.open),
         why,
         spec_changed,
-        told: spec_changed && run.is_some_and(|run| run.told == spec),
+        told: spec_changed
+            && run
+                .and_then(|run| run.told.as_ref())
+                .is_some_and(|told| Some(&told.spec) == spec.as_ref()),
     }
 }
 

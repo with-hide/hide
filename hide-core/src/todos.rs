@@ -51,6 +51,10 @@ pub enum TodoCommand {
     Reopen {
         id: String,
     },
+    /// Takes an open to-do from its agent, or out of the line of starts.
+    Stop {
+        id: String,
+    },
     Start {
         id: String,
         #[serde(default)]
@@ -123,6 +127,7 @@ impl TodoCommand {
             },
             Self::Edit { id, .. }
             | Self::Reopen { id }
+            | Self::Stop { id }
             | Self::Start { id, .. }
             | Self::Tell { id } => id,
         };
@@ -168,11 +173,16 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "todo_operators_to_end" => "Only the operator ends this one; tell them what to look at",
         "todo_ended" => "It ended already; hide todo reopen <id> brings it back",
-        "todo_open" => "It is open and in nobody's hands already",
+        "todo_open" => {
+            "It is open already; hide todo stop <id> takes it from the agent that works on it"
+        }
+        "todo_yours" => {
+            "You were handed it, and only the operator takes it from you; say in your answer why you would leave it"
+        }
         "todo_kind_needed" => "Name the agent with --kind, such as --kind claude",
         "todo_kind_unknown" => "hide agent catalog lists the kinds Hide starts",
         "todo_at_work" => {
-            "An agent works on it already; hide todo show <id> names it, and hide todo reopen <id> takes it back"
+            "An agent works on it already; hide todo show <id> names it, and hide todo stop <id> takes it back"
         }
         "todo_no_agent" => "No agent works on it now; hide todo start <id> hands it over",
         "todo_no_change" => "Its agent has read it as it is now",
@@ -194,9 +204,9 @@ pub fn next_action(code: &str) -> &'static str {
         "todo_line_full" => {
             "Too many starts wait already and nothing was made; run the same command again in a few seconds"
         }
-        // A start's own refusal, in the words its code has.
+        // A start's own refusal, which its code names.
         _ => {
-            "The start was refused and nothing was made; hide todo show <id> says why, and hide todo start <id> tries again"
+            "The start was refused for the reason in the code, and nothing was made; hide agent catalog lists the kinds, profiles, models and efforts to start with"
         }
     }
 }
@@ -245,6 +255,9 @@ pub(crate) fn with_end(prompt: &str, todo: &LocalIssue) -> String {
         "{prompt}\n\n---\nThe operator handed you this to-do in Hide. {end}\nWrite such a line in the to-do's own language. `hide todo show` prints the to-do as it is now."
     )
 }
+
+/// What `show` says to the agent when the to-do is not the one it read last.
+pub(crate) const READ_AGAIN: &str = "The operator changed this to-do after you read it last, in the parts `changed` names. Go by all of it as it is now, above what you were given first; where its parts disagree, ask the operator before you end it.";
 
 /// What `지금 알리기` tells the agent.
 pub(crate) const CHANGED: &str = "The to-do you work on changed. Read it again now with `hide todo show`, and go on by what it says.";

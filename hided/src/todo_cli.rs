@@ -13,12 +13,14 @@ use serde_json::json;
 
 use crate::env::Env;
 
-pub const USAGE: &str = "hide todo list [--repo <path> | --no-repo] [--json]\nhide todo show [<id>] [--json]\nhide todo add <title> [--repo <path> | --no-repo] [--work <text>] [--memo <text>] [--criterion <when>] [--json]\nhide todo edit <id> [--title <text>] [--repo <path> | --no-repo] [--work <text>] [--memo <text>] [--criterion <when>] [--json]\nhide todo start <id> [--kind <kind>] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text>] [--no-worktree] [--json]\nhide todo tell <id> [--json]\nhide todo criterion <line> [--json]\nhide todo done [<id>] [--because <text>] [--json]\nhide todo reopen <id> [--json]";
+pub const USAGE: &str = "hide todo list [--repo <path> | --no-repo] [--json]\nhide todo show [<id>] [--json]\nhide todo add <title> [--repo <path> | --no-repo] [--work <text> | --work-file <path>] [--memo <text> | --memo-file <path>] [--criterion <when>] [--json]\nhide todo edit <id> [--title <text>] [--repo <path> | --no-repo] [--work <text> | --work-file <path>] [--memo <text> | --memo-file <path>] [--criterion <when>] [--json]\nhide todo start <id> [--kind <kind>] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [--no-worktree] [--json]\nhide todo stop <id> [--json]\nhide todo tell <id> [--json]\nhide todo criterion <line> [--json]\nhide todo done [<id>] [--because <text> | --because-file <path>] [--json]\nhide todo reopen <id> [--json]";
 
 /// What the usage alone does not say, under the topic's commands.
 pub const NOTE: &str =
     "An <id> is what hide todo list prints, such as shop:L-3, or own:L-3 for one of no project.
 Without one, show, criterion and done mean the to-do this agent was handed.
+stop takes a to-do from its agent, which goes on as an agent of its own.
+A text with quotes or line breaks goes whole through every shell as a UTF-8 file, by its -file form.
 <when> is confirm (the operator looks at it), merge (its pull request merges) or a sentence.
 Add, edit, start, end or reopen a to-do when the operator asks you to; never change what
 they wrote in the one you were handed.";
@@ -38,6 +40,54 @@ const VALUED: &[&str] = &[
     "--because",
 ];
 
+/// The options that carry the operator's or an agent's own words, whatever
+/// they begin with, and the files that carry them.
+const TEXTS: &[(&str, &str)] = &[
+    ("--work", "--work-file"),
+    ("--memo", "--memo-file"),
+    ("--brief", "--brief-file"),
+    ("--because", "--because-file"),
+];
+
+fn text_of_file(option: &str) -> Option<&'static str> {
+    let named = TEXTS.iter().find(|(_, file)| *file == option);
+    named.map(|(text, _)| *text)
+}
+
+/// A parsed command, and the files the texts it leaves out are read from.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Parsed {
+    pub command: TodoCommand,
+    files: Vec<(&'static str, String)>,
+}
+
+impl Parsed {
+    /// The command with its files' words in it, read in the caller's own
+    /// account.
+    fn read(mut self) -> Result<TodoCommand, String> {
+        for (option, path) in self.files {
+            let text = crate::text_file::read(&path)
+                .map_err(|reason| format!("{option}-file: {reason}"))?;
+            let text = text.trim_end().to_owned();
+            if text.is_empty() && matches!(option, "--brief" | "--because") {
+                return Err(format!("{option}-file: {path} says nothing"));
+            }
+            match (&mut self.command, option) {
+                (TodoCommand::Add { parts, .. } | TodoCommand::Edit { parts, .. }, "--work") => {
+                    parts.work = Some(text)
+                }
+                (TodoCommand::Add { parts, .. } | TodoCommand::Edit { parts, .. }, "--memo") => {
+                    parts.memo = Some(text)
+                }
+                (TodoCommand::Start { brief, .. }, _) => *brief = Some(text),
+                (TodoCommand::Done { because, .. }, _) => *because = Some(text),
+                _ => return Err(format!("{option}-file is not for this command")),
+            }
+        }
+        Ok(self.command)
+    }
+}
+
 struct Words {
     positional: Vec<String>,
     values: BTreeMap<String, String>,
@@ -52,10 +102,11 @@ fn words(args: &[String]) -> Result<Words, String> {
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        if VALUED.contains(&arg.as_str()) {
+        if VALUED.contains(&arg.as_str()) || text_of_file(arg).is_some() {
+            let words = TEXTS.iter().any(|(text, _)| text == arg);
             let value = args
                 .next()
-                .filter(|value| !value.starts_with("--"))
+                .filter(|value| words || !value.starts_with("--"))
                 .ok_or_else(|| format!("{arg} needs a value"))?;
             if read.values.insert(arg.clone(), value.clone()).is_some() {
                 return Err(format!("{arg} is given twice"));
@@ -111,6 +162,20 @@ impl Words {
         }
     }
 
+    /// The files named for the texts of the command, each given one way.
+    fn files(&mut self) -> Result<Vec<(&'static str, String)>, String> {
+        let mut files = Vec::new();
+        for &(text, file) in TEXTS {
+            if let Some(path) = self.line(file)? {
+                if self.values.contains_key(text) {
+                    return Err(format!("give {text} or {file}, not both"));
+                }
+                files.push((text, path));
+            }
+        }
+        Ok(files)
+    }
+
     fn parts(&mut self) -> TodoParts {
         TodoParts {
             work: self.taken("--work"),
@@ -143,9 +208,19 @@ fn says(value: &str) -> bool {
 }
 
 /// Parses the words after `hide todo`.
-pub fn parse(args: &[String]) -> Result<TodoCommand, String> {
+pub fn parse(args: &[String]) -> Result<Parsed, String> {
     let (verb, rest) = args.split_first().ok_or(USAGE)?;
     let mut words = words(rest)?;
+    let files = words.files()?;
+    let takes: &[&str] = match verb.as_str() {
+        "add" | "edit" => &["--work", "--memo"],
+        "start" => &["--brief"],
+        "done" => &["--because"],
+        _ => &[],
+    };
+    if let Some((text, _)) = files.iter().find(|(text, _)| !takes.contains(text)) {
+        return Err(format!("hide todo {verb} does not take {text}-file"));
+    }
     let command = match verb.as_str() {
         "list" => TodoCommand::List {
             place: words.place()?,
@@ -163,7 +238,11 @@ pub fn parse(args: &[String]) -> Result<TodoCommand, String> {
             let title = words.line("--title")?;
             let place = words.place()?;
             let parts = words.parts();
-            if title.is_none() && place.is_none() && parts == TodoParts::default() {
+            if title.is_none()
+                && place.is_none()
+                && parts == TodoParts::default()
+                && files.is_empty()
+            {
                 return Err("say what to change".into());
             }
             TodoCommand::Edit {
@@ -182,6 +261,9 @@ pub fn parse(args: &[String]) -> Result<TodoCommand, String> {
             TodoCommand::Done { id, because }
         }
         "reopen" => TodoCommand::Reopen {
+            id: words.one("the to-do")?,
+        },
+        "stop" => TodoCommand::Stop {
             id: words.one("the to-do")?,
         },
         "start" => TodoCommand::Start {
@@ -208,11 +290,12 @@ pub fn parse(args: &[String]) -> Result<TodoCommand, String> {
     if !command.valid() {
         return Err("the to-do's id is invalid".into());
     }
-    Ok(command)
+    Ok(Parsed { command, files })
 }
 
 /// Runs a parsed `hide todo` command and prints its answer as one JSON line.
-pub fn run(env: &Env, command: &TodoCommand) -> Result<(), String> {
+pub fn run(env: &Env, parsed: Parsed) -> Result<(), String> {
+    let command = &parsed.read()?;
     let refuse = |reason: &str, next: &str| {
         crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
         Err(reason.to_owned())
@@ -248,7 +331,40 @@ mod tests {
 
     fn read(line: &[&str]) -> Result<TodoCommand, String> {
         let line: Vec<String> = line.iter().map(|&word| word.to_owned()).collect();
-        parse(&line)
+        parse(&line).and_then(Parsed::read)
+    }
+
+    /// Windows PowerShell 5.1 starts a program without the double quotes of
+    /// its arguments, so every text goes in a file too.
+    #[test]
+    fn a_text_is_given_on_the_line_or_in_a_file_and_kept_as_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("memo.txt");
+        std::fs::write(&path, "\"밝은\" 것\n--어두운 것은 빼기\n").unwrap();
+        let path = path.to_str().unwrap();
+        let memo = |line: &[&str]| match read(line) {
+            Ok(TodoCommand::Edit { parts, .. }) => parts.memo,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            memo(&["edit", "own:L-3", "--memo-file", path]).as_deref(),
+            Some("\"밝은\" 것\n--어두운 것은 빼기")
+        );
+        assert_eq!(
+            memo(&["edit", "own:L-3", "--memo", "--어두운 것"]).as_deref(),
+            Some("--어두운 것")
+        );
+        assert!(matches!(
+            read(&["done", "--because-file", path]),
+            Ok(TodoCommand::Done { because: Some(text), .. }) if text.contains("밝은")
+        ));
+        for refused in [
+            &["edit", "own:L-3", "--memo", "x", "--memo-file", path][..],
+            &["edit", "own:L-3", "--memo-file", "/nowhere/memo.txt"],
+            &["show", "--memo-file", path],
+        ] {
+            assert!(read(refused).is_err(), "{refused:?}");
+        }
     }
 
     #[test]
@@ -265,6 +381,7 @@ mod tests {
             &["edit"][..],
             &["edit", "shop:L-3"],
             &["reopen"],
+            &["stop"],
             &["start"],
             &["tell"],
             &["criterion"],

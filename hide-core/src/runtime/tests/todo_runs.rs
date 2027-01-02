@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::agent_state::AgentStart;
 use crate::local_issues::{Ender, Ending};
 use crate::model::{PullRequestBadge, RequestPhase};
 use crate::runtime::todos::LINE_LIMIT as LINE;
@@ -95,12 +96,12 @@ fn begin_start(runtime: &mut Runtime) -> u64 {
     task
 }
 
-/// Its pane is made.
-fn make_pane(runtime: &mut Runtime, task: u64) {
+/// Its pane is made, in `folder`.
+fn make_pane(runtime: &mut Runtime, task: u64, folder: &str) {
     runtime.ingest_task_operation_result(
         task,
         Ok(crate::worktree_control::WorktreeTaskOutcome {
-            path: "/shop".into(),
+            path: folder.into(),
             pane_id: PANE.into(),
             created_tab_id: None,
             purpose_error: None,
@@ -111,11 +112,28 @@ fn make_pane(runtime: &mut Runtime, task: u64) {
     );
 }
 
+/// Its agent is listed at rest with no turn of its own, the engine still
+/// holding its start open or not.
+fn up(runtime: &mut Runtime, starting: bool) {
+    agent(runtime, PANE, "idle", "one");
+    let row = &mut runtime.snapshot.navigator.agents[0];
+    row.turn.ended = Some(crate::model::TurnEnd::NeverRan);
+    if starting {
+        row.start = AgentStart::Starting { first_prompt: true };
+    }
+    runtime.refresh_todos();
+}
+
 /// Hands the to-do over as a start carries it: its task, its pane and its
 /// agent, which begins to work.
 fn start(runtime: &mut Runtime) {
+    start_in(runtime, "/shop");
+}
+
+fn start_in(runtime: &mut Runtime, folder: &str) {
+    runtime.snapshot.navigator.agents.clear();
     let task = begin_start(runtime);
-    make_pane(runtime, task);
+    make_pane(runtime, task, folder);
     assert_eq!(
         stands(runtime),
         (TodoColumn::Working, Some(TodoWhy::Starting)),
@@ -125,9 +143,7 @@ fn start(runtime: &mut Runtime) {
         task,
         crate::worktree_control::TaskAgentOutcome::Started(None),
     );
-    agent(runtime, PANE, "idle", "one");
-    runtime.snapshot.navigator.agents[0].turn.ended = Some(crate::model::TurnEnd::NeverRan);
-    runtime.refresh_todos();
+    up(runtime, true);
     assert_eq!(
         stands(runtime),
         (TodoColumn::Working, Some(TodoWhy::Starting)),
@@ -135,6 +151,18 @@ fn start(runtime: &mut Runtime) {
     );
     agent(runtime, PANE, "working", "one");
     assert_eq!(stands(runtime), (TodoColumn::Working, None));
+}
+
+/// The engine lists no agent.
+fn no_agent(runtime: &mut Runtime) {
+    runtime.snapshot.navigator.agents.clear();
+    read(runtime);
+}
+
+/// This machine's agents were read.
+fn read(runtime: &mut Runtime) {
+    runtime.refresh_todos();
+    runtime.todo_agents_read(None);
 }
 
 /// The engine lists one agent, in `pane`, in `status` on the conversation
@@ -158,7 +186,7 @@ fn agent(runtime: &mut Runtime, pane: &str, status: &str, session: &str) {
     rows[0].last_activity = status.to_owned();
     runtime.snapshot.navigator.agents = rows;
     runtime.refresh_pane_read_state();
-    runtime.refresh_todos();
+    read(runtime);
 }
 
 /// The one to-do's column and why it stands there.
@@ -237,6 +265,11 @@ fn a_card_follows_its_agent_at_rest_closed_and_opened_again() {
     agent(&mut runtime, PANE, "done", "one");
     assert_eq!(stands(&runtime), (TodoColumn::Turn, None));
     assert_eq!(group(&runtime), "needs_you");
+    assert_eq!(
+        runtime.snapshot.navigator.agents[0].status_code,
+        AgentStatusCode::Stopped,
+        "it rested without a word, which is not done"
+    );
     // With no summary of the turn the row says the agent's own last words.
     let facts = crate::request_view::RowFacts {
         replies: vec![crate::labels::facts::Reply {
@@ -257,15 +290,15 @@ fn a_card_follows_its_agent_at_rest_closed_and_opened_again() {
     let rang = rings(&runtime);
     send(&mut runtime, "session_read", json!({"pane_id": PANE}));
     assert!(!runtime.snapshot.navigator.agents[0].unread);
-    assert_eq!(rings(&runtime), rang, "read, so it does not ring again");
+    assert!(!rang.is_empty());
+    assert!(rings(&runtime).is_empty(), "read, so it rings for nothing");
     assert_eq!(group(&runtime), "needs_you");
     assert_eq!(stands(&runtime), (TodoColumn::Turn, None));
 
     agent(&mut runtime, PANE, "working", "one");
     assert_eq!(stands(&runtime), (TodoColumn::Working, None));
 
-    runtime.snapshot.navigator.agents.clear();
-    runtime.refresh_todos();
+    no_agent(&mut runtime);
     let closed = (TodoColumn::Todo, Some(TodoWhy::AgentClosed));
     assert_eq!(stands(&runtime), closed);
 
@@ -280,6 +313,10 @@ fn a_card_follows_its_agent_at_rest_closed_and_opened_again() {
 
     agent(&mut runtime, "p9", "idle", "one");
     assert_eq!(stands(&runtime), (TodoColumn::Turn, None));
+
+    // Opened again it rests where it rested, with no turn finished since.
+    let row = &runtime.snapshot.navigator.agents[0];
+    assert!(row.unread && row.state.ask_keys.is_empty());
 
     // A core started again on the file finds it where it was.
     let mut again = board(&folder.path().join("local-issues.json"));
@@ -454,6 +491,7 @@ fn what_an_agents_done_does_is_the_criterions() {
         Some("All three fit")
     );
     let rang = runtime.snapshot.navigator.agents[0].state.ask_keys.clone();
+    assert!(!rang.is_empty());
     agent(&mut runtime, PANE, "done", "one");
     assert_eq!(stands(&runtime), look);
     let row = &runtime.snapshot.navigator.agents[0];
@@ -462,6 +500,24 @@ fn what_an_agents_done_does_is_the_criterions() {
         "one turn's word and its end ring once"
     );
     assert_eq!(row.state.session.line.as_deref(), Some("All three fit"));
+    assert_eq!(row.status_code, AgentStatusCode::Question);
+    // Said again in the same turn, it is the one word.
+    let said_at = |runtime: &Runtime| {
+        let store = runtime.local_issues.as_ref().unwrap();
+        let run = store.issue(None, "/shop", 1).unwrap().run().cloned();
+        run.unwrap().said.unwrap().at_unix_ms
+    };
+    let store = runtime.local_issues.as_mut().unwrap();
+    let todo = store.issue_mut(None, "/shop", 1).unwrap();
+    todo.run_mut().unwrap().said.as_mut().unwrap().at_unix_ms -= 5;
+    let first = said_at(&runtime);
+    done(&mut runtime, PANE).unwrap();
+    assert_eq!(said_at(&runtime), first);
+    // Opened again by the operator, its word stands there and is not news.
+    agent(&mut runtime, "p9", "idle", "one");
+    assert_eq!(stands(&runtime), look);
+    let row = &runtime.snapshot.navigator.agents[0];
+    assert!(row.unread && row.state.ask_keys.is_empty());
     // The operator's words start another turn, which takes the word back.
     agent(&mut runtime, PANE, "working", "one");
     runtime.snapshot.navigator.agents[0].turn.number = unix_milliseconds() + 1;
@@ -540,7 +596,13 @@ fn a_changed_spec_is_read_before_the_done() {
         "the operator reading it is not its agent"
     );
     let shown = run(&mut runtime, PANE, TodoCommand::Show { id: None }).unwrap();
-    assert_eq!(shown["todo"]["memo"], "Not the dark one");
+    let shown = &shown["todo"];
+    assert_eq!(shown["memo"], "Not the dark one");
+    assert_eq!(shown["spec_changed"], true);
+    assert_eq!(shown["changed"], json!(["memo"]));
+    assert!(shown["note"].is_string());
+    let again = run(&mut runtime, PANE, TodoCommand::Show { id: None }).unwrap();
+    assert_eq!(again["todo"]["spec_changed"], false, "read already");
     runtime.refresh_todos();
     assert_eq!(stands(&runtime), (TodoColumn::Working, None));
     assert_eq!(
@@ -556,25 +618,46 @@ fn a_changed_spec_is_read_before_the_done() {
     done(&mut runtime, PANE).unwrap();
 }
 
-/// R6: the run's pull request merging ends it once, also after its agent
-/// closed while its folder stands, and brought back it does not end again by
-/// the same merge.
+/// Folder `path` of this machine's `/shop` shows `pull`.
+fn shows(runtime: &mut Runtime, path: &str, pull: &crate::model::PullRequestSnapshot) {
+    let project = &mut runtime.snapshot.navigator.workspaces[0];
+    let at = project.checkouts.iter().position(|one| one.path == path);
+    let at = at.unwrap_or_else(|| {
+        let folder = checkout("s", path, path, None);
+        project.checkouts.push(crate::model::CheckoutSnapshot {
+            task_key: Some("local:/shop#1".into()),
+            ..folder
+        });
+        project.checkouts.len() - 1
+    });
+    project.checkouts[at].pull_request = Some(pull.clone());
+    runtime.refresh_todos();
+}
+
+/// `number` as it merged `after` the clock's now, in milliseconds.
+fn merged(number: u32, after: i64) -> crate::model::PullRequestSnapshot {
+    let at = unix_milliseconds().checked_add_signed(after).unwrap();
+    crate::model::PullRequestSnapshot {
+        merged_at_unix_ms: Some(at),
+        ..github_reads::pull_request(number, "L-1", PullRequestBadge::Merged)
+    }
+}
+
+/// R6: the pull request of the run's own folder merging ends it once, also
+/// after its agent closed; brought back it does not end again by the same
+/// merge, and handed over again it ends by the next run's own alone.
 #[test]
 fn a_merge_ends_a_to_do_once() {
-    let (mut runtime, _folder) = handed(Some("merge"));
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = board(&folder.path().join("local-issues.json"));
+    add(&mut runtime, "Change the photo", Some("merge"));
+    start_in(&mut runtime, "/shop.worktrees/L-1");
     agent(&mut runtime, PANE, "idle", "one");
-    let mut pull = github_reads::pull_request(12, "L-1", PullRequestBadge::Open);
-    let link = |runtime: &mut Runtime, pull: &crate::model::PullRequestSnapshot| {
-        let checkout = &mut runtime.snapshot.navigator.workspaces[0].checkouts[0];
-        checkout.task_key = Some("local:/shop#1".into());
-        checkout.pull_request = Some(pull.clone());
-        runtime.refresh_todos();
-    };
-    link(&mut runtime, &pull);
+    let open = github_reads::pull_request(12, "L-1", PullRequestBadge::Open);
+    shows(&mut runtime, "/shop.worktrees/L-1", &open);
     assert_eq!(stands(&runtime), (TodoColumn::Turn, None));
-    pull.badge = PullRequestBadge::Merged;
-    runtime.snapshot.navigator.agents.clear();
-    link(&mut runtime, &pull);
+    no_agent(&mut runtime);
+    shows(&mut runtime, "/shop.worktrees/L-1", &merged(12, 1_000));
     assert_eq!(stands(&runtime), ended(Ender::Merge, Some("#12")));
     send(
         &mut runtime,
@@ -596,6 +679,182 @@ fn a_merge_ends_a_to_do_once() {
         }),
         "the run keeps how it ended"
     );
+
+    start_in(&mut runtime, "/shop.worktrees/L-1-2");
+    assert_eq!(
+        stands(&runtime),
+        (TodoColumn::Working, None),
+        "the folder of the run before it shows what merged there still"
+    );
+    shows(&mut runtime, "/shop.worktrees/L-1-2", &merged(13, 1_000));
+    assert_eq!(stands(&runtime), ended(Ender::Merge, Some("#13")));
+}
+
+/// R6: what had merged when a run began is not its end, also in the folder it
+/// was started in from the Start dialog.
+#[test]
+fn a_run_in_a_folder_whose_pull_request_merged_before_it_ends_by_the_next() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = board(&folder.path().join("local-issues.json"));
+    add(&mut runtime, "Change the photo", Some("merge"));
+    shows(&mut runtime, "/shop.worktrees/L-1", &merged(12, -1_000));
+    start_in(&mut runtime, "/shop.worktrees/L-1");
+    assert_eq!(stands(&runtime), (TodoColumn::Working, None));
+    shows(&mut runtime, "/shop.worktrees/L-1", &merged(14, 1_000));
+    assert_eq!(stands(&runtime), ended(Ender::Merge, Some("#14")));
+}
+
+/// R6: a to-do of a connected device ends by the folder there, not by the one
+/// of the same path on this machine.
+#[test]
+fn a_devices_to_do_ends_by_the_folder_on_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = board(&folder.path().join("local-issues.json"));
+    let path = "/shop.worktrees/L-1";
+    let there = workspace("m", "shop", "/shop", vec![checkout("m", "L-1", path, None)]);
+    let there = WorkspaceSnapshot {
+        device_id: "mini".into(),
+        ..there
+    };
+    runtime.snapshot.navigator.workspaces.push(there);
+    let store = runtime.local_issues.as_mut().unwrap();
+    let mini = Some("mini");
+    store.create(mini, "/shop", "Change it", "", 1).unwrap();
+    let merge = crate::local_issues::IssueEdit {
+        criterion: Some(crate::local_issues::Criterion::Merge),
+        ..Default::default()
+    };
+    store.update(mini, "/shop", 1, &merge, 2).unwrap();
+    let run = crate::local_issues::Run {
+        agent: "claude".into(),
+        started_at_unix_ms: unix_milliseconds(),
+        folder: Some(path.into()),
+        ..Default::default()
+    };
+    store.begin_run(mini, "/shop", 1, run);
+    runtime.persist_local_issues();
+    let over = |runtime: &Runtime| {
+        let store = runtime.local_issues.as_ref().unwrap();
+        store.issue(mini, "/shop", 1).unwrap().ended.is_some()
+    };
+    shows(&mut runtime, path, &merged(12, 1_000));
+    assert!(!over(&runtime), "that one merged on this machine");
+    runtime.snapshot.navigator.workspaces[1].checkouts[0].pull_request = Some(merged(12, 1_000));
+    runtime.refresh_todos();
+    assert!(over(&runtime));
+}
+
+/// R7: an agent that closed before its first turn, whether it was listed once
+/// or never, leaves its card in 할 일 and not as one being started, also when
+/// Hide ended while it was being started.
+#[test]
+fn an_agent_gone_before_its_first_turn_is_closed() {
+    let closed = (TodoColumn::Todo, Some(TodoWhy::AgentClosed));
+    for listed in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("local-issues.json");
+        let mut runtime = board(&file);
+        add(&mut runtime, "Change the photo", None);
+        let task = begin_start(&mut runtime);
+        make_pane(&mut runtime, task, "/shop");
+        read(&mut runtime);
+        let starting = (TodoColumn::Working, Some(TodoWhy::Starting));
+        assert_eq!(stands(&runtime), starting, "its start has not answered");
+        assert_eq!(stands(&board(&file)), closed, "nobody starts it any more");
+        runtime.ingest_task_agent_result(
+            task,
+            crate::worktree_control::TaskAgentOutcome::Started(None),
+        );
+        assert_eq!(stands(&runtime), starting, "its agents are not read yet");
+        if listed {
+            up(&mut runtime, true);
+            assert_eq!(stands(&runtime), starting, "it has not taken its words");
+            up(&mut runtime, false);
+            assert_eq!(
+                stands(&runtime),
+                (TodoColumn::Turn, None),
+                "its start settled and it never took them"
+            );
+        }
+        no_agent(&mut runtime);
+        assert_eq!(stands(&runtime), closed);
+    }
+}
+
+/// O1: the agent a to-do was handed to is the one it is handed to, so it
+/// neither lets go of it nor hands it on to be free of what its done needs.
+#[test]
+fn an_agent_never_lets_go_of_its_own_to_do() {
+    let (mut runtime, _folder) = handed(Some("confirm"));
+    let id = || "shop:L-1".to_owned();
+    let start = || TodoCommand::Start {
+        id: id(),
+        kind: Some("claude".into()),
+        profile: None,
+        model: None,
+        effort: None,
+        brief: None,
+        worktree: false,
+    };
+    for (command, refused) in [
+        (TodoCommand::Stop { id: id() }, "todo_yours"),
+        (start(), "todo_yours"),
+        (TodoCommand::Reopen { id: id() }, "todo_open"),
+    ] {
+        assert_eq!(run(&mut runtime, PANE, command), Err(refused.into()));
+    }
+    done(&mut runtime, PANE).unwrap();
+    assert!(matches!(
+        stands(&runtime),
+        (TodoColumn::Turn, Some(TodoWhy::Said { .. }))
+    ));
+    run(&mut runtime, "terminal", TodoCommand::Stop { id: id() }).unwrap();
+    assert_eq!(stands(&runtime), (TodoColumn::Todo, None));
+    assert_eq!(
+        run(&mut runtime, "terminal", TodoCommand::Stop { id: id() }),
+        Err("todo_no_agent".into())
+    );
+}
+
+/// V-S1: the parts a window shows are the store's, whoever wrote them last.
+#[test]
+fn the_to_do_a_window_shows_follows_every_change() {
+    let (mut runtime, _folder) = handed(None);
+    send(
+        &mut runtime,
+        "issue_detail_request",
+        json!({"workspace_id": "s", "task_key": "local:/shop#1"}),
+    );
+    let shown = |runtime: &Runtime| runtime.snapshot.issue_work.detail.clone().unwrap();
+    assert_eq!(shown(&runtime).body.as_deref(), Some(""));
+    edit(&mut runtime, "terminal", "Not the dark one").unwrap();
+    assert_eq!(shown(&runtime).body.as_deref(), Some("Not the dark one"));
+    let line = TodoCommand::Criterion {
+        line: "It opens".into(),
+    };
+    run(&mut runtime, PANE, line).unwrap();
+    let now = shown(&runtime);
+    assert_eq!(
+        now.criterion,
+        Some(crate::local_issues::Criterion::Said {
+            text: "It opens".into()
+        })
+    );
+    assert!(now.criterion_by_agent);
+}
+
+/// Off in Labs a start from another surface keeps no run.
+#[test]
+fn a_start_with_the_board_off_keeps_no_run() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = board(&folder.path().join("local-issues.json"));
+    add(&mut runtime, "Change the photo", None);
+    send(&mut runtime, "task_board_set", json!({"on": false}));
+    let node = runtime.node.as_str().to_owned();
+    let key = Some("local:/shop#1");
+    runtime.record_todo_run(1, Some(&node), key, Some("claude"), &Default::default());
+    let store = runtime.local_issues.as_ref().unwrap();
+    assert!(store.issue(None, "/shop", 1).unwrap().runs.is_empty());
 }
 
 /// T5, R7: ended by hand and brought back it stands with its agent again, and
@@ -628,6 +887,17 @@ fn a_to_do_is_brought_back_to_its_agent_or_taken_from_it() {
     assert_eq!(todos[0].pane_id.as_deref(), Some(PANE));
     open(&mut runtime, true);
     assert_eq!(stands(&runtime), (TodoColumn::Turn, None));
+
+    // Ended with its last turn unread, it comes back quiet all the same.
+    agent(&mut runtime, PANE, "working", "one");
+    agent(&mut runtime, PANE, "done", "one");
+    let row = |runtime: &Runtime| runtime.snapshot.navigator.agents[0].clone();
+    assert!(row(&runtime).unread && !row(&runtime).state.ask_keys.is_empty());
+    open(&mut runtime, false);
+    assert_eq!(group(&runtime), "done");
+    open(&mut runtime, true);
+    assert_eq!(stands(&runtime), (TodoColumn::Turn, None));
+    assert!(!row(&runtime).unread && row(&runtime).state.ask_keys.is_empty());
 
     let refused = run(
         &mut runtime,
@@ -862,7 +1132,7 @@ fn starts_pressed_in_a_row_wait_and_go_in_order() {
     );
 
     // Taken back or ended while it waits, nothing of the start stays.
-    let back = TodoCommand::Reopen {
+    let back = TodoCommand::Stop {
         id: "shop:L-2".into(),
     };
     run(&mut runtime, "terminal", back).unwrap();
@@ -911,7 +1181,7 @@ fn a_start_taken_back_on_its_way_leaves_the_to_do() {
         json!({"workspace_id": "s", "task_key": "local:/shop#1"}),
     );
     assert_eq!(stands(&runtime), (TodoColumn::Todo, None));
-    make_pane(&mut runtime, task);
+    make_pane(&mut runtime, task, "/shop");
     runtime.ingest_task_agent_result(
         task,
         crate::worktree_control::TaskAgentOutcome::Started(None),

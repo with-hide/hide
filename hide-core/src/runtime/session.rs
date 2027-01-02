@@ -504,6 +504,11 @@ impl Runtime {
             &self.snapshot.ui_state.project_settings,
             &mut workspaces,
         );
+        crate::project_settings::apply_start_bases(
+            &self.snapshot.ui_state.project_settings,
+            &self.snapshot.ui_state.project_base_branches,
+            &mut workspaces,
+        );
         let projected_agents = project_agents(payload.clone()).agents;
         let listening_ports = self.listening_ports.entries.clone();
 
@@ -2307,6 +2312,7 @@ impl Runtime {
         changed |= self.advance_tree_closes();
         changed |= self.advance_session_archive();
         changed |= self.advance_reopens();
+        self.todo_agents_read(Some(target_id));
         if changed {
             self.sync_async_operations();
         }
@@ -3172,6 +3178,7 @@ impl Runtime {
         changed |= self.advance_tree_closes();
         changed |= self.advance_session_archive();
         changed |= self.advance_reopens();
+        self.todo_agents_read(None);
         for (tab_id, reason) in &rejected_layouts {
             crate::diagnostic!(serde_json::json!({
                 "component": "session",
@@ -6025,6 +6032,11 @@ impl Runtime {
         );
         crate::project_settings::apply_names(
             &self.snapshot.ui_state.project_settings,
+            &mut workspaces,
+        );
+        crate::project_settings::apply_start_bases(
+            &self.snapshot.ui_state.project_settings,
+            &self.snapshot.ui_state.project_base_branches,
             &mut workspaces,
         );
         crate::agent_state::sync_checkout_agent_summaries(

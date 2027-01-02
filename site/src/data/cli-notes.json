@@ -366,6 +366,10 @@
     "line": "Hands a to-do to an agent, in a new working folder unless told to use the project's own.",
     "example": "hide todo start shop:L-3 --kind claude --brief \"Only the first one today\""
   },
+  "todo stop": {
+    "line": "Takes an open to-do from the agent that works on it, which goes on as an agent of its own, or out of the line of starts.",
+    "example": "hide todo stop shop:L-3"
+  },
   "todo tell": {
     "line": "Tells the agent that works on a to-do that it changed, without waiting for it to look.",
     "example": "hide todo tell shop:L-3"
@@ -379,7 +383,7 @@
     "example": "hide todo done --because \"All three photos fit on a phone\""
   },
   "todo reopen": {
-    "line": "Brings an ended to-do back, or takes an open one back from its agent.",
+    "line": "Brings an ended to-do back to where it was, with its agent when that is still there.",
     "example": "hide todo reopen shop:L-3"
   },
   "wait help": {

@@ -32,7 +32,7 @@ pub enum CommandKind {
     Mission(crate::mission_cli::MissionCli),
     Plan(crate::plan_cli::PlanCli),
     /// `hide todo …`: the operator's to-dos on the task board.
-    Todo(hide_core::todos::TodoCommand),
+    Todo(Box<crate::todo_cli::Parsed>),
     /// `hide wait …`: an agent's own wait (PRD core-wait D-21).
     Wait(crate::wait_cli::WaitCli),
     /// `hide automation …` (PRD automations B9, B10).
@@ -900,7 +900,7 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             crate::cli_contract::admit(&args[1..])
                 .map_err(|refusal| format!("{refusal}\n{}", usage(crate::todo_cli::USAGE)))?;
             crate::todo_cli::parse(&args[2..])
-                .map(CommandKind::Todo)
+                .map(|parsed| CommandKind::Todo(Box::new(parsed)))
                 .map_err(|reason| wrong(reason, crate::todo_cli::USAGE))
         }
         Some("wait") if matches!(args.get(2).map(String::as_str), Some("help" | "--help")) => {
@@ -1519,7 +1519,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
     match kind {
         CommandKind::Mission(command) => crate::mission_cli::run(&env, command),
         CommandKind::Plan(command) => crate::plan_cli::run(&env, command),
-        CommandKind::Todo(command) => crate::todo_cli::run(&env, &command),
+        CommandKind::Todo(parsed) => crate::todo_cli::run(&env, *parsed),
         CommandKind::Wait(command) => crate::wait_cli::run(&env, command),
         CommandKind::Automation(cli) => crate::automation_cli::run(&env, cli),
         CommandKind::AgentCatalog { machine } => crate::mission_cli::run_catalog(&env, machine),

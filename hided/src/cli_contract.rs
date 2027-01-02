@@ -412,6 +412,7 @@ const TODO_REFUSALS: &[&str] = &[
     "todo_operators_to_end",
     "todo_ended",
     "todo_open",
+    "todo_yours",
     "todo_at_work",
     "todo_line_full",
     "todo_no_agent",
@@ -426,6 +427,7 @@ const TODO_REFUSALS: &[&str] = &[
     "todo_issues_full",
     "todo_projects_full",
     "todo_store_unreadable",
+    "todo_unavailable",
 ];
 
 /// An automation named by its id or its exact name.
@@ -4011,8 +4013,10 @@ pub const COMMANDS: &[Spec] = &[
             &[
                 cleared("--repo", Text, &["--no-repo"]),
                 clearing("--no-repo", &["--repo"]),
-                optional("--work", Any),
-                optional("--memo", Any),
+                cleared("--work", Any, &["--work-file"]),
+                cleared("--work-file", Text, &["--work"]),
+                cleared("--memo", Any, &["--memo-file"]),
+                cleared("--memo-file", Text, &["--memo"]),
                 optional("--criterion", Any),
                 switch("--json"),
             ],
@@ -4025,7 +4029,9 @@ pub const COMMANDS: &[Spec] = &[
             "--repo",
             "--no-repo",
             "--work",
+            "--work-file",
             "--memo",
+            "--memo-file",
             "--criterion",
         ],
         refusals: TODO_REFUSALS,
@@ -4036,8 +4042,10 @@ pub const COMMANDS: &[Spec] = &[
                 optional("--title", Text),
                 cleared("--repo", Text, &["--no-repo"]),
                 clearing("--no-repo", &["--repo"]),
-                optional("--work", Any),
-                optional("--memo", Any),
+                cleared("--work", Any, &["--work-file"]),
+                cleared("--work-file", Text, &["--work"]),
+                cleared("--memo", Any, &["--memo-file"]),
+                cleared("--memo-file", Text, &["--memo"]),
                 optional("--criterion", Any),
                 switch("--json"),
             ],
@@ -4054,12 +4062,17 @@ pub const COMMANDS: &[Spec] = &[
                 optional("--profile", Text),
                 optional("--model", Text),
                 optional("--effort", Text),
-                optional("--brief", Body),
+                cleared("--brief", Body, &["--brief-file"]),
+                cleared("--brief-file", Text, &["--brief"]),
                 switch("--no-worktree"),
                 switch("--json"),
             ],
             &["todo"],
         )
+    },
+    Spec {
+        refusals: TODO_REFUSALS,
+        ..spec(&["todo", "stop"], TODO_ID, &[switch("--json")], &["todo"])
     },
     Spec {
         refusals: TODO_REFUSALS,
@@ -4089,7 +4102,11 @@ pub const COMMANDS: &[Spec] = &[
                 required: false,
                 value_with: None,
             }],
-            &[optional("--because", Body), switch("--json")],
+            &[
+                cleared("--because", Body, &["--because-file"]),
+                cleared("--because-file", Text, &["--because"]),
+                switch("--json"),
+            ],
             &["todo"],
         )
     },
@@ -4882,10 +4899,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("release", "end the hold a stale report put on a card"),
     ("remove", "remove a thing from the topic's list"),
     ("rename", "change a thing's name"),
-    (
-        "reopen",
-        "open a closed mission or an ended to-do again, or take a to-do back from its agent",
-    ),
+    ("reopen", "open a closed mission or an ended to-do again"),
     ("reply", "answer a letter, or write on in a Hide Bot thread"),
     ("report", "tell how one run of an automation ended"),
     ("request", "ask to be let in"),
@@ -4923,7 +4937,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "status",
         "show where a connection stands, or every connection",
     ),
-    ("stop", "stop a watch or a thread"),
+    (
+        "stop",
+        "stop a watch or a thread, or take a to-do from its agent",
+    ),
     (
         "switch",
         "move a thing to another of what it runs on: a device to another connection, an agent to another profile",
