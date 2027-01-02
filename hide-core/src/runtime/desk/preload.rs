@@ -718,6 +718,35 @@ mod tests {
     }
 
     #[test]
+    fn a_model_read_can_retry_when_the_turn_loses_its_files_before_opening() {
+        use crate::model::DeskModelList as State;
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 2);
+        let thread = post(&mut rt, "see attached");
+        let seat = rt.desk.seats.of(thread).unwrap();
+        let tag = rt.desk_turn_tag(seat).unwrap();
+        assert!(request(&mut rt, None));
+        assert!(opens(&orders(&rx)).is_empty());
+
+        // The runner checks the files before opening the session.
+        report(&mut rt, seat, SeatReport::AttachmentsGone { tag });
+        report(
+            &mut rt,
+            seat,
+            SeatReport::TurnEnded {
+                tag,
+                outcome: TurnOutcome::Cancelled,
+            },
+        );
+        assert_eq!(
+            rt.desk.model_reads.state(AdapterId::CLAUDE, None),
+            State::Failed
+        );
+        assert!(request(&mut rt, None));
+        assert_eq!(opens(&orders(&rx)).len(), 1);
+    }
+
+    #[test]
     fn a_timeout_or_process_exit_before_the_answer_allows_a_retry() {
         use crate::model::DeskModelList as State;
         let root = tempfile::tempdir().unwrap();
@@ -904,6 +933,78 @@ mod tests {
         );
         listed(&mut rt, vec![]);
         assert!(rt.desk.stored.profile_choices.is_empty());
+    }
+
+    #[test]
+    fn switching_profiles_before_send_releases_the_old_read_and_keeps_the_new_one() {
+        use super::super::profiles::tests::{listed, profile};
+        use crate::model::DeskModelList as State;
+        let root = tempfile::tempdir().unwrap();
+        let (mut rt, rx) = seated(root.path(), 2);
+        let agent = AdapterId::CLAUDE;
+        let mut other = profile(agent, "other", "Other");
+        other.version = 2;
+        listed(&mut rt, vec![profile(agent, "work", "Work"), other]);
+        let state = |rt: &Runtime, id: &str| rt.desk.model_reads.state(agent, Some(id));
+        let thread = post(&mut rt, "a");
+        answered_and_closed(&mut rt, &rx, thread);
+        let select = |rt: &mut Runtime, id: &str| {
+            event(rt, "desk_select", json!({"thread": thread, "profile": id}));
+        };
+        select(&mut rt, "work");
+        typing(&mut rt, json!({"thread": thread}), true);
+        let sent = orders(&rx);
+        let (seat, open) = opens(&sent)[0];
+        let tag = open.tag;
+        assert_eq!(open.profile.target.profile.0, "work");
+        assert!(request(&mut rt, Some("work")));
+        assert!(opens(&orders(&rx)).is_empty());
+        assert_eq!(state(&rt, "work"), State::Loading);
+
+        select(&mut rt, "other");
+        reply(&mut rt, thread, "b");
+        let next = rt
+            .desk_turn_tag(seat)
+            .expect("the reply goes in the same seat");
+        assert_eq!(state(&rt, "work"), State::Unavailable);
+        assert!(request(&mut rt, Some("other")));
+        assert!(opens(&orders(&rx)).is_empty());
+
+        // The runner finishes opening the old profile before it starts the reply.
+        report(&mut rt, seat, SeatReport::Bound { tag, grant: 601 });
+        opened_with(&mut rt, seat, tag, "work-s", 601, told("opus", "high"));
+        report(
+            &mut rt,
+            seat,
+            SeatReport::Ended {
+                grant: 601,
+                cause: EndCause::Asked,
+                detail: None,
+                turn: None,
+            },
+        );
+        assert_eq!(state(&rt, "other"), State::Loading);
+        assert!(rt.known_choices(agent, Some("other")).is_none());
+        report(
+            &mut rt,
+            seat,
+            SeatReport::Bound {
+                tag: next,
+                grant: 602,
+            },
+        );
+        opened_with(&mut rt, seat, next, "other-s", 602, told("opus", "high"));
+        done(&mut rt, seat);
+        typing(&mut rt, json!({"thread": thread}), false);
+        assert_eq!(state(&rt, "other"), State::Idle);
+        assert_eq!(
+            rt.known_choices(agent, Some("other"))
+                .unwrap()
+                .profile_version,
+            Some(2)
+        );
+        assert!(request(&mut rt, Some("work")));
+        assert_eq!(opens(&orders(&rx)).len(), 1);
     }
 
     #[test]

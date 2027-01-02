@@ -3399,6 +3399,7 @@ impl Runtime {
             ..ThreadTurn::default()
         });
         let (resume, retell) = (opening.resume, opening.retell);
+        let switching_agent = switching.is_some();
         let (model, effort) = match switching {
             Some(switch) => (switch.model, switch.effort),
             None => (line.model.clone(), line.effort.clone()),
@@ -3410,6 +3411,13 @@ impl Runtime {
             return;
         };
         held.thread = Some(thread);
+        // The runner will discard this preload and open the reply under
+        // the turn's tag. A read for either account must not follow the other.
+        if (switching_agent || held.profile != profile)
+            && let Some(previous) = held.opening.take()
+        {
+            self.desk.model_reads.unavailable(previous);
+        }
         if !open && held.opening.is_none() {
             held.profile_version = version;
         }
@@ -4628,6 +4636,8 @@ impl Runtime {
         let Some(mut turn) = held.turn.take() else {
             return;
         };
+        // A turn can end before opening a session, for example if a file vanished.
+        self.desk.model_reads.ended(turn.tag, None);
         let kept = std::mem::take(&mut turn.kept);
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
@@ -5816,7 +5826,6 @@ impl Runtime {
                 if let Some(TurnEnd { tag, outcome }) = turn
                     && self.desk_turn_tag(seat) == Some(tag)
                 {
-                    self.desk.model_reads.ended(tag, None);
                     self.desk_close_turn(seat, outcome);
                 }
                 self.close_approvals(seat);

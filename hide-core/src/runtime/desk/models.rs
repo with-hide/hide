@@ -167,7 +167,11 @@ impl Runtime {
                 continue;
             }
             let opening = self.desk.seats.iter().find_map(|(_, held)| {
-                if held.profile != *profile || held.host.state != Some(DeskHostState::Starting) {
+                // Replaying a room can report a lost turn without ever opening a session.
+                if held.taking_over.is_some()
+                    || held.profile != *profile
+                    || held.host.state != Some(DeskHostState::Starting)
+                {
                     return None;
                 }
                 if let Some(turn) = &held.turn {
