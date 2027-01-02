@@ -6,6 +6,8 @@
 //! switch, which column each stands in as this machine's day turns, and the
 //! place an event names a to-do of no project by, which is no project's id.
 
+use serde::Deserialize;
+
 use super::*;
 
 /// The `workspace_id` an event names a to-do of no project with.

@@ -1206,7 +1206,6 @@ pub struct NavigatorSnapshot {
     pub workspaces: Vec<WorkspaceSnapshot>,
     /// The operator's to-dos of no project (`내 일`), newest first, while the
     /// task board is on; a project's are among its `tasks`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub own_todos: Vec<crate::tasks::TaskSnapshot>,
     /// Project rows the core grouped at the bottom of each device's Projects
     /// list. `workspaces` remains the one authoritative row collection so
