@@ -415,7 +415,7 @@ fn a_local_issue_key_is_applied_only_to_the_project_the_request_names() {
         serde_json::json!({"request_id": "r1", "workspace_id": workspace_id, "task_key": "local:/elsewhere#3", "title": "moved"}),
     );
     let runtime = shared.lock().unwrap();
-    let update = runtime.snapshot.issue_work.update.clone().unwrap();
+    let update = runtime.snapshot.issue_work.answers.last().cloned().unwrap();
     assert_eq!(update.phase, RequestPhase::Failed);
     let store = runtime.local_issues.as_ref().unwrap();
     assert_eq!(
@@ -430,7 +430,7 @@ fn a_local_issue_key_is_applied_only_to_the_project_the_request_names() {
     );
     let runtime = shared.lock().unwrap();
     assert_eq!(
-        runtime.snapshot.issue_work.update.as_ref().unwrap().phase,
+        runtime.snapshot.issue_work.answers.last().unwrap().phase,
         RequestPhase::Ready
     );
     let store = runtime.local_issues.as_ref().unwrap();

@@ -2494,7 +2494,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "issue_settings_set", payload: patch });
     },
 
-    /** The parts of a Local issue edited in their place (`todoEdits.ts`), a part left out staying as it is; answered in `issue_work.update` by `requestId`. The project is named since a key names only a path, and `""` names no project. False when nothing could be sent. */
+    /** The parts of a Local issue edited in their place (`todoEdits.ts`), a part left out staying as it is; answered in `issue_work.answers` by `requestId`. The project is named since a key names only a path, and `""` names no project. False when nothing could be sent. */
     updateLocalIssue(requestId: string, workspaceId: string, taskKey: string, parts: import("./todoEdits").TodoParts, /** The project it goes to, `""` for none; its answer names its new key. */ moveTo?: string): boolean {
       return dispatch({ schema_version: 2, kind: "local_issue_update", payload: { request_id: requestId, workspace_id: workspaceId, task_key: taskKey, ...parts, ...(moveTo === undefined ? {} : { move_to: moveTo }) } }) !== false;
     },
@@ -3167,7 +3167,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /**
      * A to-do handed to an agent (`시작`), one event the core carries through: the folder, the agent with the spec as its
-     * first words, and the run it keeps. Answered in `issue_work.start` by `requestId`; the board stays in front. False
+     * first words, and the run it keeps. Answered in `issue_work.answers` by `requestId`; the board stays in front. False
      * when nothing could be sent.
      */
     startTodo(request: { requestId: string; workspaceId: string; taskKey: string; agentKind: string; launch: Launch; words: string; /** A new working folder, else the project's own. */ worktree: boolean }): boolean {

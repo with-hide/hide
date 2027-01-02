@@ -1774,7 +1774,7 @@ impl Runtime {
 
     /// `local_issue_update`: the parts of a Local issue edited in its place.
     /// The store changes under the lock and is written by the save thread;
-    /// the answer, or why it was refused, is in `issue_work.update` for the
+    /// the answer, or why it was refused, is in `issue_work.answers` under the
     /// web's request id, with the item's new parts in `issue_work.detail`.
     /// There is no GitHub counterpart.
     pub(super) fn update_local_issue(&mut self, payload: LocalIssueUpdatePayload) -> bool {
@@ -1832,7 +1832,7 @@ impl Runtime {
                 id.key(),
             );
         }
-        self.snapshot.issue_work.update = Some(crate::model::IssueUpdateSnapshot {
+        let answer = crate::model::IssueAnswerSnapshot {
             request_id: payload.request_id,
             task_key: payload.task_key,
             phase: if updated.is_ok() {
@@ -1842,7 +1842,8 @@ impl Runtime {
             },
             failure: updated.err().map(|(failure, _)| failure),
             moved_to,
-        });
+        };
+        self.snapshot.issue_work.answer(answer);
         true
     }
 

@@ -945,7 +945,7 @@ fn a_start_that_fails_says_why_and_leaves_no_half_state() {
             "todo_start",
             json!({"request_id": request, "workspace_id": workspace, "task_key": key, "agent_kind": kind, "words": "Only one", "worktree": true}),
         );
-        let answer = runtime.snapshot.issue_work.start.clone().unwrap();
+        let answer = runtime.snapshot.issue_work.answers.last().cloned().unwrap();
         assert_eq!(answer.request_id, request);
         (answer.phase, answer.failure.map(|failure| failure.code))
     };
@@ -1086,7 +1086,7 @@ fn starts_pressed_in_a_row_wait_and_go_in_order() {
             "todo_start",
             json!({"request_id": number.to_string(), "workspace_id": "s", "task_key": format!("local:/shop#{number}"), "agent_kind": "claude", "words": "Only one", "worktree": false}),
         );
-        let answer = runtime.snapshot.issue_work.start.clone().unwrap();
+        let answer = runtime.snapshot.issue_work.answers.last().cloned().unwrap();
         (answer.phase, answer.failure.map(|failure| failure.code))
     };
     let stands = |runtime: &Runtime, number: usize| {
@@ -1137,6 +1137,17 @@ fn starts_pressed_in_a_row_wait_and_go_in_order() {
     };
     run(&mut runtime, "terminal", back).unwrap();
     assert_eq!(stands(&runtime, 2), (TodoColumn::Todo, None));
+    let answered = |runtime: &Runtime, number: usize| {
+        let mut answers = runtime.snapshot.issue_work.answers.iter();
+        let of = answers.find(|answer| answer.request_id == number.to_string());
+        of.unwrap().phase
+    };
+    assert_eq!(answered(&runtime, 2), RequestPhase::Ready);
+    assert_eq!(
+        answered(&runtime, 4),
+        RequestPhase::Working,
+        "the other presses stand"
+    );
     let end = TodoCommand::Done {
         id: Some("shop:L-3".into()),
         because: None,
@@ -1157,6 +1168,7 @@ fn starts_pressed_in_a_row_wait_and_go_in_order() {
     for (number, next) in [(1, 4), (4, 5)] {
         assert!(runtime.start_next_todo());
         assert_eq!(stands(&runtime, number), failed);
+        assert_eq!(answered(&runtime, number), RequestPhase::Failed);
         assert_eq!(stands(&runtime, next), starting);
         assert_eq!(runs(&runtime, number as u32).len(), 1);
     }

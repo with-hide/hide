@@ -24,7 +24,7 @@ import { useShellStore } from "./store";
 import { boardChips, boardOf, groupCount, ALL_CARDS, type BoardChip, type BoardGroup } from "./boardModel";
 import { dropOf, type Drop } from "./boardDrop";
 import { elsewhereTasks, taskList } from "./taskList";
-import { deviceTodos, lastTodoProject, NO_PROJECT, todoOf, todoProjects, todosUnread, todoWorkspace, type Todo } from "./todos";
+import { deviceTodos, issueAnswer, lastTodoProject, NO_PROJECT, todoOf, todoProjects, todosUnread, todoWorkspace, type Todo } from "./todos";
 import { flushTodoEdits } from "./todoEdits";
 import { useUiStore, type BoardOpen } from "./ui";
 
@@ -137,7 +137,7 @@ export function TaskBoard({ actions }: { actions: Actions }) {
 /** What is open, by the key the core gave a to-do that moved to another project from the frame that says so, so its place stands on with what is chosen and typed there. */
 function useMoved(open: BoardOpen | null): BoardOpen | null {
   const moving = open?.kind === "todo" ? open.moving : undefined;
-  const answer = useShellStore((s) => (moving && s.rest?.issue_work?.update?.request_id === moving.request ? s.rest.issue_work.update : null));
+  const answer = useShellStore((s) => issueAnswer(s.rest, moving?.request));
   const moved = useMemo<BoardOpen | null>(() => {
     if (!answer || !moving || open?.kind !== "todo") return open;
     return { kind: "todo", workspaceId: answer.moved_to ? moving.to : open.workspaceId, key: answer.moved_to ?? open.key, hand: open.hand, place: open.place ?? open.key };

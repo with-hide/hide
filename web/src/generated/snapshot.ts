@@ -4124,6 +4124,7 @@ export interface SnapshotTypes {
   InputRequestState?: InputRequestState;
   InterfaceLanguage?: InterfaceLanguage;
   Issue?: Issue;
+  IssueAnswer?: IssueAnswer;
   IssueComment?: IssueComment;
   IssueDetail?: IssueDetail;
   IssueLabel?: IssueLabel;
@@ -4131,7 +4132,6 @@ export interface SnapshotTypes {
   IssueReference?: IssueReference;
   IssueSettings?: IssueSettings;
   IssueSourceChoice?: IssueSourceChoice;
-  IssueUpdateSnapshot?: IssueUpdateSnapshot;
   IssueWork?: IssueWork;
   KeptView?: KeptView;
   Kit?: Kit;
@@ -4698,7 +4698,6 @@ export interface SnapshotTypes {
   TodoCriterion?: TodoCriterion;
   TodoEnder?: TodoEnder;
   TodoSnapshot?: TodoSnapshot;
-  TodoStart?: TodoStart;
   TodoWhy?: TodoWhy;
   ToolWork?: ToolWork;
   TraySnapshot?: TraySnapshot;
@@ -6140,6 +6139,14 @@ export interface AgentState {
    * Empty elsewhere.
    */
   ask_keys?: string[];
+  /**
+   * The names of the one ask a Needs You row's rest is, the rest first and
+   * then what Hide AI reads in the end it is of. An open to-do's agent
+   * stands for the first in `ask_keys` and any other for the rest of them,
+   * so a rest that rang under one rings under none of the others while a
+   * to-do comes to its agent or leaves it (`push::Rest`).
+   */
+  rest_keys?: string[];
   /**
    * In Needs You and no news, so no notice follows it: a to-do its agent
    * handed back (`handed_back`) that the operator has read, or whose agent
@@ -13903,6 +13910,21 @@ export interface InputRequest {
    */
   held_for?: string;
 }
+/**
+ * The answer to an edit of a Local issue's parts (`local_issue_update`), or
+ * to a hand over (`todo_start`): `working` until its agent took it up, then
+ * `ready`, or `failed` with why, the card back in 할 일.
+ */
+export interface IssueAnswer {
+  request_id: string;
+  task_key: string;
+  phase: RequestPhase;
+  failure: CodedFailure | null;
+  /**
+   * The key it has now, when the edit moved it to another project.
+   */
+  moved_to?: string;
+}
 export interface IssueComment {
   author: string | null;
   created_at_unix_ms: number | null;
@@ -13965,32 +13987,19 @@ export interface IssueSettings {
   closes_instruction: boolean;
 }
 /**
- * The answer to an edit of a Local issue's parts (`local_issue_update`),
- * matched by the web's own request id.
- */
-export interface IssueUpdateSnapshot {
-  request_id: string;
-  task_key: string;
-  phase: RequestPhase;
-  failure: CodedFailure | null;
-  /**
-   * The key it has now, when the edit moved it to another project.
-   */
-  moved_to?: string;
-}
-/**
- * The Overview's issue work in flight. Each is one slot a newer request
- * replaces, like `task_operation`: the web matches a slot to its own request
- * by id and ignores one it did not ask for.
+ * The Overview's issue work in flight. Each but `answers` is one slot a newer
+ * request replaces, like `task_operation`: the web matches a slot to its own
+ * request by id and ignores one it did not ask for.
  */
 export interface IssueWork {
   detail: IssueDetail | null;
   name: WorktreeNameSnapshot | null;
-  update: IssueUpdateSnapshot | null;
   /**
-   * The latest hand over of a to-do; absent from the wire until the first.
+   * The answers to the edits and hand overs the windows asked for, the
+   * newest last and only the newest: several, so a window finds its own
+   * though another asked at the same time.
    */
-  start?: TodoStart;
+  answers?: IssueAnswer[];
   /**
    * The latest `github_search`; absent from the wire until the first one.
    */
@@ -14032,17 +14041,6 @@ export interface WorktreeNameSnapshot {
   phase: RequestPhase;
   name: string | null;
   message: string | null;
-}
-/**
- * The answer to a hand over (`todo_start`), matched by the web's own request
- * id: `working` until its agent took it up, then `ready`, or `failed` with
- * why, the card back in 할 일.
- */
-export interface TodoStart {
-  request_id: string;
-  task_key: string;
-  phase: RequestPhase;
-  failure: CodedFailure | null;
 }
 /**
  * What a View was when something linked it, so a row keeps it after the

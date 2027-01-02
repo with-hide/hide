@@ -551,6 +551,42 @@ fn a_new_ask_on_a_rung_line_rings_it_once_more_in_place() {
     );
 }
 
+/// A to-do's agent rests and Hide AI reads a question in that end: one ask
+/// under two names, which rings once whichever came first and whether the
+/// to-do comes to its agent or leaves it meanwhile, and never once it was
+/// read. An agent that had no to-do rings for its question.
+#[test]
+fn a_rest_rings_under_one_of_its_names() {
+    let of = |asks: &[&str], rest: &[&str], quiet: bool| {
+        let mut row = agent("w1:p1", true, 5);
+        row["state"] = json!({"ask_keys": asks, "rest_keys": rest, "quiet": quiet});
+        list(&[row])
+    };
+    let both = ["rest", "question"];
+    let rests = of(&["rest"], &["rest"], false);
+    let read = of(&[], &["rest"], true);
+    let held = of(&["rest"], &both, false);
+    let alone = of(&["question"], &both, false);
+    for (case, passes, rings) in [
+        ("read in its end, then let go", [&rests, &held, &alone], 1),
+        ("let go before it is read in", [&rests, &alone, &alone], 1),
+        ("rung, then brought back", [&alone, &held, &alone], 1),
+        ("read by the operator first", [&read, &held, &alone], 0),
+    ] {
+        let mut notices = notifier();
+        let mut at = Instant::now();
+        notices.observe(&list(&[agent("w1:p1", false, 1)]), at, MS);
+        let mut rung = 0;
+        for stands in passes {
+            for _ in 0..2 {
+                rung += notices.observe(stands, at, MS).rings.len();
+                at += SETTLE;
+            }
+        }
+        assert_eq!(rung, rings, "{case}");
+    }
+}
+
 /// Rule 4 across a restart, through a real save and load: a line rung
 /// before the daemon stopped is not rung again by the next daemon, even
 /// when the list it seeds from did not have it yet; a new ask still rings.

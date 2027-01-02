@@ -169,7 +169,7 @@ fn a_to_do_of_no_project_is_edited_ended_and_brought_back_across_a_restart() {
             .unwrap()
             .extend(part.as_object().unwrap().clone());
         assert!(send(&mut runtime, "local_issue_update", payload));
-        let update = runtime.snapshot.issue_work.update.as_ref().unwrap();
+        let update = runtime.snapshot.issue_work.answers.last().unwrap();
         assert_eq!(
             (update.request_id.as_str(), update.failure.as_ref()),
             (request, None)
@@ -331,8 +331,8 @@ fn a_project_s_memo_is_not_reached_as_one_of_no_project() {
         runtime
             .snapshot
             .issue_work
-            .update
-            .as_ref()
+            .answers
+            .last()
             .unwrap()
             .failure
             .is_some()

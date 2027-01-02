@@ -2663,6 +2663,13 @@
           },
           "description": "Every ask a Needs You row stands for, each as a key that stays the\nsame for as long as that ask stands, whatever the row's read or group\ndoes meanwhile (`ask_keys`): the row is announced only for an ask it\nhas not stood with (`push::TurnRow::asks`). A Done row stands for the\nturn that finished, by its number, so each turn is announced once.\nEmpty elsewhere."
         },
+        "rest_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The names of the one ask a Needs You row's rest is, the rest first and\nthen what Hide AI reads in the end it is of. An open to-do's agent\nstands for the first in `ask_keys` and any other for the rest of them,\nso a rest that rang under one rings under none of the others while a\nto-do comes to its agent or leaves it (`push::Rest`)."
+        },
         "quiet": {
           "type": "boolean",
           "description": "In Needs You and no news, so no notice follows it: a to-do its agent\nhanded back (`handed_back`) that the operator has read, or whose agent\nfinished no turn, as in a session they opened again or cleared."
@@ -18473,6 +18480,41 @@
         "assignees"
       ]
     },
+    "IssueAnswer": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "task_key": {
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/RequestPhase"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodedFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "moved_to": {
+          "type": "string",
+          "description": "The key it has now, when the edit moved it to another project."
+        }
+      },
+      "required": [
+        "request_id",
+        "task_key",
+        "phase",
+        "failure"
+      ],
+      "description": "The answer to an edit of a Local issue's parts (`local_issue_update`), or\nto a hand over (`todo_start`): `working` until its agent took it up, then\n`ready`, or `failed` with why, the card back in 할 일."
+    },
     "IssueComment": {
       "type": "object",
       "properties": {
@@ -18700,41 +18742,6 @@
         "local"
       ]
     },
-    "IssueUpdateSnapshot": {
-      "type": "object",
-      "properties": {
-        "request_id": {
-          "type": "string"
-        },
-        "task_key": {
-          "type": "string"
-        },
-        "phase": {
-          "$ref": "#/$defs/RequestPhase"
-        },
-        "failure": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CodedFailure"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "moved_to": {
-          "type": "string",
-          "description": "The key it has now, when the edit moved it to another project."
-        }
-      },
-      "required": [
-        "request_id",
-        "task_key",
-        "phase",
-        "failure"
-      ],
-      "description": "The answer to an edit of a Local issue's parts (`local_issue_update`),\nmatched by the web's own request id."
-    },
     "IssueWork": {
       "type": "object",
       "properties": {
@@ -18758,23 +18765,12 @@
             }
           ]
         },
-        "update": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/IssueUpdateSnapshot"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "start": {
-          "description": "The latest hand over of a to-do; absent from the wire until the first.",
-          "allOf": [
-            {
-              "$ref": "#/$defs/TodoStart"
-            }
-          ]
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IssueAnswer"
+          },
+          "description": "The answers to the edits and hand overs the windows asked for, the\nnewest last and only the newest: several, so a window finds its own\nthough another asked at the same time."
         },
         "search": {
           "description": "The latest `github_search`; absent from the wire until the first one.",
@@ -18823,10 +18819,9 @@
       },
       "required": [
         "detail",
-        "name",
-        "update"
+        "name"
       ],
-      "description": "The Overview's issue work in flight. Each is one slot a newer request\nreplaces, like `task_operation`: the web matches a slot to its own request\nby id and ignores one it did not ask for."
+      "description": "The Overview's issue work in flight. Each but `answers` is one slot a newer\nrequest replaces, like `task_operation`: the web matches a slot to its own\nrequest by id and ignores one it did not ask for."
     },
     "KeptView": {
       "type": "object",
@@ -41006,37 +41001,6 @@
         "updated_at_unix_ms"
       ],
       "description": "One to-do on the board: a Local issue and where it stands."
-    },
-    "TodoStart": {
-      "type": "object",
-      "properties": {
-        "request_id": {
-          "type": "string"
-        },
-        "task_key": {
-          "type": "string"
-        },
-        "phase": {
-          "$ref": "#/$defs/RequestPhase"
-        },
-        "failure": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/CodedFailure"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "request_id",
-        "task_key",
-        "phase",
-        "failure"
-      ],
-      "description": "The answer to a hand over (`todo_start`), matched by the web's own request\nid: `working` until its agent took it up, then `ready`, or `failed` with\nwhy, the card back in 할 일."
     },
     "TodoWhy": {
       "oneOf": [

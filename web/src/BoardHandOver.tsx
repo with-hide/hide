@@ -14,10 +14,10 @@ import { issueFailureText } from "./issueFailure";
 import { composingKey } from "./keys";
 import { cn } from "./lib/utils";
 import { useNoticeFloor } from "./noticeFloor";
-import type { CodedFailure, Workspace } from "./snapshot";
+import type { CodedFailure, IssueAnswer, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { flushTodoEdits } from "./todoEdits";
-import { todoWorkspace, type Todo } from "./todos";
+import { issueAnswer, todoWorkspace, type Todo } from "./todos";
 
 // 맡기기 (docs/ui-behavior/task-board.md, Handing a to-do over): who takes the
 // to-do this time, where it runs and the words for this time alone, under its
@@ -42,7 +42,11 @@ export function useHandOver(todo: Todo, actions: Actions) {
   const [request, setRequest] = useState<string | null>(null);
   const catalog = useStartCatalog(agent.kind, project ?? { device_id: "", id: "" });
   const live = useShellStore((s) => s.connection === "live");
-  const answer = useShellStore((s) => (request !== null && s.rest?.issue_work?.start?.request_id === request ? s.rest.issue_work.start : null));
+  const said = useShellStore((s) => issueAnswer(s.rest, request));
+  // The last one said stands, since the core keeps the newest answers alone.
+  const [heard, setHeard] = useState<IssueAnswer | null>(null);
+  if (said && said !== heard) setHeard(said);
+  const answer = heard?.request_id === request ? heard : null;
   // Its card stands as one being started from the press on, in line behind another start too.
   const starting = todo.task.why?.kind === "starting" || (request !== null && (answer === null || answer.phase === "working"));
   const git = project?.is_git === true;

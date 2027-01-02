@@ -176,7 +176,7 @@ it("edits a to-do of no project in its place, part by part, and keeps what was t
     const { request_id, workspace_id, task_key, ...changed } = edit;
     expect([workspace_id, task_key]).toEqual(["", key]);
     Object.assign(parts, changed);
-    await act(async () => useShellStore.setState({ rest: { ...rest, issue_work: { detail, update: { request_id, task_key, phase: "ready", failure: null } } } as never }));
+    await act(async () => useShellStore.setState({ rest: { ...rest, issue_work: { detail, answers: [{ request_id, task_key, phase: "ready", failure: null }] } } as never }));
   }
   expect(parts).toEqual({ work: "전화하기 ", criterion: { kind: "said", text: "예약 문자가 오면" } });
   expect(useUiStore.getState().todoEdits).toEqual({});
@@ -292,7 +292,7 @@ it("shows what a command wrote in a field once its own words are kept, with the 
   await at.draw({ detail: detailOf("", "local:#1") });
   await at.type(memo, "오전이 좋음 ");
   await act(async () => flushTodoEdits());
-  const keep = (body: string, updated: number, over: Record<string, unknown> = {}) => at.draw({ detail: detailOf("", "local:#1", { body, ...over }), update: { request_id: at.of("local_issue_update").at(-1)!.request_id, task_key: "local:#1", phase: "ready", failure: null } }, updated);
+  const keep = (body: string, updated: number, over: Record<string, unknown> = {}) => at.draw({ detail: detailOf("", "local:#1", { body, ...over }), answers: [{ request_id: at.of("local_issue_update").at(-1)!.request_id, task_key: "local:#1", phase: "ready", failure: null }] }, updated);
   await keep("오전이 좋음", now + 1);
   expect(field(at, "memo").value, "the blank typed last is not taken from under the next letter").toBe("오전이 좋음 ");
   // A command rewrites the memo, and its agent writes the criterion left blank.
@@ -390,7 +390,7 @@ it("hands a to-do dropped on 작업 중 to the agent picked, once however often 
   const [start, ...more] = at.of("todo_start");
   expect(more, "a press that waits for its answer is one start").toEqual([]);
   expect(start).toMatchObject({ workspace_id: "shop", task_key: key, agent_kind: "claude", words: "밝은 것부터", worktree: true });
-  const answer = (phase: string, stands: Partial<TodoSnapshot>, failure: unknown = null, agents: AgentRow[] = []) => act(async () => useShellStore.setState({ agents, rest: { ...snapshot(agents, agents.map((row) => card(row.pane_id, "working")), [{ ...todo(key, "사진 바꾸기", "todo", now), ...stands }]), issue_work: { start: { request_id: at.of("todo_start").at(-1)!.request_id, task_key: key, phase, failure } } } as never }));
+  const answer = (phase: string, stands: Partial<TodoSnapshot>, failure: unknown = null, agents: AgentRow[] = []) => act(async () => useShellStore.setState({ agents, rest: { ...snapshot(agents, agents.map((row) => card(row.pane_id, "working")), [{ ...todo(key, "사진 바꾸기", "todo", now), ...stands }]), issue_work: { answers: [{ request_id: "another-window", task_key: key, phase: "working", failure: null }, { request_id: at.of("todo_start").at(-1)!.request_id, task_key: key, phase, failure }] } } as never }));
   // The folder is being made, and then it fails: the place stands with its choices the whole time.
   await answer("working", { column: "working", why: { kind: "starting" } });
   expect(at.find("[data-board-start]").dataset.boardStart).toBe("starting");
@@ -402,6 +402,8 @@ it("hands a to-do dropped on 작업 중 to the agent picked, once however often 
   await answer("failed", { why: { kind: "start_failed", code: "todo_unavailable" } }, { code: "todo_unavailable" });
   expect(at.find("[data-board-start-failed]").textContent).not.toBe("");
   expect(at.find<HTMLTextAreaElement>("[data-board-words]").value, "the choices stand as they were").toBe("밝은 것부터");
+  await act(async () => useShellStore.setState({ rest: { ...rest, issue_work: { answers: [] } } as never }));
+  expect(at.find("[data-board-start]").dataset.boardStart, "newer answers took its place, and it is over all the same").toBe("ready");
   await at.press("[data-board-start]");
   expect(at.of("todo_start")).toHaveLength(2);
   expect(at.of("todo_start")[1]!.request_id).not.toBe(start!.request_id);
@@ -429,7 +431,7 @@ it("asks for a project only where 시작 waits for it, and the to-do takes its w
   // Moved, it has another key from the frame that says so, and the place is the same one.
   const box = at.find("[data-board-words]");
   const { request_id } = at.of("local_issue_update").at(-1)!;
-  const moved = { ...snapshot([], [], [todo("local:/shop#1", "치과 예약", "todo", now)]), issue_work: { update: { request_id, task_key: "local:#1", phase: "ready", failure: null, moved_to: "local:/shop#1" } } };
+  const moved = { ...snapshot([], [], [todo("local:/shop#1", "치과 예약", "todo", now)]), issue_work: { answers: [{ request_id, task_key: "local:#1", phase: "ready", failure: null, moved_to: "local:/shop#1" }] } };
   await act(async () => useShellStore.setState({ rest: moved as never }));
   expect(at.find("[data-board-place]").dataset).toMatchObject({ boardPlace: "hand-over", boardPlaceTodo: "local:/shop#1" });
   expect(at.find("[data-board-words]")).toBe(box);

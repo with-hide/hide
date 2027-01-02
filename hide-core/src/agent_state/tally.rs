@@ -663,6 +663,12 @@ pub mod phone {
         /// notice transport.
         #[serde(skip)]
         pub ask_keys: Vec<String>,
+        /// The names of the one ask its rest is (`RowState::rest_keys`), and
+        /// whether it is no news (`RowState::quiet`).
+        #[serde(skip)]
+        pub rest_keys: Vec<String>,
+        #[serde(skip)]
+        pub quiet: bool,
         pub status_code: String,
         pub demand: String,
         /// The agent's turn works (`turn.phase`, the one answer the desktop's
@@ -1301,6 +1307,11 @@ pub mod phone {
             // answers, and is news no more once read (`RowState::quiet`).
             let quiet = agent.pointer("/state/quiet").and_then(Value::as_bool) == Some(true);
             let key = AgentKey::for_pane(device_id, pane_id);
+            let keys = |at: &str| {
+                let listed = agent.pointer(at).and_then(Value::as_array);
+                let words = listed.into_iter().flatten().filter_map(Value::as_str);
+                words.map(str::to_owned).collect()
+            };
             out.push(PhoneAgent {
                 device_id: key.device_id,
                 pane_id: key.pane_id,
@@ -1468,14 +1479,9 @@ pub mod phone {
                         _ => None,
                     })
                     .collect(),
-                ask_keys: agent
-                    .pointer("/state/ask_keys")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect(),
+                ask_keys: keys("/state/ask_keys"),
+                rest_keys: keys("/state/rest_keys"),
+                quiet,
                 working: agent.pointer("/turn/phase").and_then(Value::as_str) == Some("working"),
                 status_code: str_of(agent, "status_code").to_owned(),
                 demand: agent

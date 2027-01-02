@@ -11,8 +11,10 @@ import { useUiStore } from "./ui";
 let sent: { request: string; workspace: string; key: string; parts: TodoParts }[] = [];
 let live = true;
 const waiting = () => useUiStore.getState().todoEdits;
+/** What the core says of the edits it was asked for, of every window's. */
+const answered = (...requests: string[]) => ({ rest: { issue_work: { detail: null, name: null, answers: requests.map((request_id) => ({ request_id, task_key: "k", phase: "ready", failure: null })) } } as never });
 const answer = (request: string, failure: CodedFailure | null = null) =>
-  useShellStore.setState({ rest: { issue_work: { detail: null, name: null, update: { request_id: request, task_key: "k", phase: failure ? "failed" : "ready", failure } } } as never });
+  useShellStore.setState(failure ? { rest: { issue_work: { detail: null, name: null, answers: [{ request_id: request, task_key: "k", phase: "failed", failure }] } } as never } : answered(request));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -38,7 +40,26 @@ it("sends one edit once the typing rests, and what was typed meanwhile in the ne
   expect(waiting()).toEqual({});
 });
 
-it("loses nothing when a field is left, the connection drops, or another window's answer takes the slot", () => {
+it("waits for its own answer while other windows get theirs, and never sends words again that were kept", () => {
+  editTodo("shop", "a", { body: "첫 창의 메모" });
+  flushTodoEdits();
+  useShellStore.setState(answered("another-window"));
+  useShellStore.setState(answered("another-window", "a-third"));
+  vi.runAllTimers();
+  expect(sent, "another window's answer says nothing of this one's words").toHaveLength(1);
+  useShellStore.setState(answered(sent[0]!.request, "another-window"));
+  expect(waiting()).toEqual({});
+  // Kept, though the connection went before its answer came: another window may have written there since.
+  editTodo("shop", "a", { body: "첫 창의 메모 더" });
+  flushTodoEdits();
+  useShellStore.setState({ connection: "connecting" });
+  useShellStore.setState({ ...answered(sent[1]!.request, "another-window"), connection: "live" });
+  vi.runAllTimers();
+  expect(sent).toHaveLength(2);
+  expect(waiting()).toEqual({});
+});
+
+it("loses nothing when a field is left or the connection drops", () => {
   editTodo("shop", "a", { work: "세 장 고르기" });
   flushTodoEdits();
   expect(sent).toHaveLength(1);
@@ -50,9 +71,7 @@ it("loses nothing when a field is left, the connection drops, or another window'
   live = true;
   useShellStore.setState({ connection: "live" });
   expect(sent[1]!.parts).toEqual({ work: "세 장 고르기", body: "어두운 것은 빼기" });
-  answer("another-window");
-  expect(sent[2]!.parts).toEqual(sent[1]!.parts);
-  answer(sent[2]!.request);
+  answer(sent[1]!.request);
   expect(waiting()).toEqual({});
 });
 
@@ -83,11 +102,12 @@ it("keeps nothing of an emptied title, and sends the next one", () => {
   expect(sent[1]!.parts).toEqual({ title: "새 이름" });
 });
 
-it("sends every waiting edit as the page goes", () => {
+it("sends every waiting edit as the page goes, and not again what is on its way", () => {
   editTodo("shop", "a", { work: "세 장 고르기" });
   flushTodoEdits();
+  editTodo("shop", "a", { body: "두 장이면 충분" });
   editTodo("shop", "b", { title: "새 이름" });
   editTodo("", "c", { body: "어두운 것은 빼기" });
   window.dispatchEvent(new Event("pagehide"));
-  expect(sent.slice(1).map(({ parts }) => parts)).toEqual([{ work: "세 장 고르기" }, { title: "새 이름" }, { body: "어두운 것은 빼기" }]);
+  expect(sent.slice(1).map(({ parts }) => parts)).toEqual([{ body: "두 장이면 충분" }, { title: "새 이름" }, { body: "어두운 것은 빼기" }]);
 });
