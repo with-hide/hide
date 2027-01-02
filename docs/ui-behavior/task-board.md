@@ -120,6 +120,7 @@ An agent that is closed, or that the operator put away, gives the card back to �
 
 A spec that differs from what the agent read shows `명세 바뀜` on the card and at the right, and its `done` is refused until it read the new one (`hide todo show`); edited back to what it read, it is no change.
 `지금 알리기` tells the agent at once, in the middle of its turn too, by one letter of the operator's ([Forced letters](../delivery/intake.md#forced-letters)): with someone's words unsent in its input it takes the letter at its next tool call or rest instead.
+An agent in its first turn takes it once its start is over, two minutes after it began or when that turn ends ([Input ladder](../delivery/input-ladder.md)), and a letter whose change its agent read meanwhile is taken back.
 An agent never changes what the operator wrote in the to-do it was handed.
 
 ### Dragging

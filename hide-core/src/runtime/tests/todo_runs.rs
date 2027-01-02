@@ -766,6 +766,16 @@ fn an_agent_at_work_is_told_of_the_change_by_one_letter() {
     assert!(letter.sender.operator_owned() && letter.immediate && !letter.waiting_answer);
     assert_eq!(letter.recipient.pane_id, PANE);
     assert!(letter.body.contains("hide todo show"));
+    // Its agent read the to-do before the letter came, so it is taken back.
+    run(
+        &mut runtime.lock().unwrap(),
+        PANE,
+        TodoCommand::Show { id: None },
+    )
+    .unwrap();
+    wait_for("the letter taken back", || {
+        letters()[0].state == crate::delivery::ledger::State::Cancelled
+    });
 }
 
 /// C1: off in Labs every command says so and changes nothing, and `list` is

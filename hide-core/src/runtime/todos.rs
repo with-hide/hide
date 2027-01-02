@@ -106,6 +106,8 @@ pub(super) struct TodoRuns {
     /// The titles laid on the rows of each machine, by pane.
     titles: BTreeMap<String, BTreeMap<String, String>>,
     starting: Option<TodoStarting>,
+    /// The letter of each `지금 알리기` whose change its agent has not read.
+    told: Vec<(TodoId, String)>,
 }
 
 /// How long the store is given to keep the letter of a `지금 알리기`.
@@ -163,6 +165,7 @@ impl Runtime {
             .as_ref()
             .map(followed_runs)
             .unwrap_or_default();
+        self.take_back_told();
         self.stand_task_board();
     }
 
@@ -907,15 +910,19 @@ impl Runtime {
         std::thread::Builder::new()
             .name("hide-todo-tell".into())
             .spawn(move || {
-                if typed.is_some_and(|letter| letter.run(TELL_CALL).is_ok()) {
+                let kept = typed
+                    .and_then(|letter| letter.run(TELL_CALL).ok())
+                    .map_or_else(|| waits.run(TELL_CALL), Ok);
+                let Some(runtime) = context.runtime.upgrade() else {
                     return;
+                };
+                let mut guard = crate::recover::lock(&runtime);
+                match kept {
+                    Ok(letter) => guard.todo_told(told, &letter),
+                    Err(code) => guard.todo_untold(&told, &sent, &code),
                 }
-                if let Err(code) = waits.run(TELL_CALL)
-                    && let Some(runtime) = context.runtime.upgrade()
-                {
-                    crate::recover::lock(&runtime).todo_untold(&told, &sent, &code);
-                    context.notifier.notify();
-                }
+                drop(guard);
+                context.notifier.notify();
             })
             .map_err(|_| "todo_unavailable")?;
         if let Some(run) = self.todo_mut(id).and_then(LocalIssue::run_mut) {
@@ -923,6 +930,54 @@ impl Runtime {
         }
         self.persist_local_issues();
         Ok(())
+    }
+
+    fn todo_told(&mut self, id: TodoId, letter: &serde_json::Value) {
+        if let Some(letter) = letter["id"].as_str() {
+            self.todo_runs.told.push((id, letter.to_owned()));
+            self.take_back_told();
+        }
+    }
+
+    /// Takes back each letter that has nothing more to tell: its agent read
+    /// the to-do before the letter reached it, or holds it no longer.
+    fn take_back_told(&mut self) {
+        let told = std::mem::take(&mut self.todo_runs.told);
+        let (stand, over) = told.into_iter().partition(|(id, _)| {
+            self.todo(id).is_some_and(|todo| {
+                todo.open && todo.run().is_some_and(|run| run.read != todo.spec())
+            })
+        });
+        self.todo_runs.told = stand;
+        for (_, letter) in over {
+            let waits = self.delivery_state().is_ok_and(|ledger| {
+                let mut letters = ledger.letters.iter();
+                letters
+                    .find(|kept| kept.id == letter)
+                    .is_none_or(|kept| kept.state == crate::delivery::ledger::State::Pending)
+            });
+            let Ok((client, authority, actor)) = self.operator_authority() else {
+                continue;
+            };
+            if waits {
+                let back = crate::delivery::worker::Prepared::new(
+                    client,
+                    authority,
+                    actor,
+                    None,
+                    crate::delivery::Command::Cancel { id: letter },
+                );
+                // One that is taken meanwhile is read again and changes nothing.
+                let spawned = std::thread::Builder::new()
+                    .name("hide-todo-tell".into())
+                    .spawn(move || back.run(TELL_CALL));
+                if let Err(error) = spawned {
+                    crate::diagnostic!(serde_json::json!({
+                        "component": "todos", "kind": "todo.tell_not_taken_back", "code": error.to_string(),
+                    }));
+                }
+            }
+        }
     }
 
     /// The letter of a `지금 알리기` was not kept, so the press is offered
