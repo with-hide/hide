@@ -117,6 +117,79 @@ Leave the `[screen]` part out: those lines read omo's screen, and without them h
 This was checked with omo 5.1.193 and 5.1.194 on macOS. Windows and Linux use the same file and have not been tried yet.
 The older omo, a plugin for OpenCode (`oh-my-opencode`), needs no file: hide runs OpenCode itself. How the two work together in hide has not been tried yet.
 
+## Can I use Gajae-Code?
+
+Yes, the same way as omo. Gajae-Code (the `gjc` command) is of Pi's family, and hide starts it from one short file.
+You do this once per computer, and you do not need Pi.
+
+1. Run `gjc` once in any terminal and sign in, so that it makes its own folder.
+2. Save this whole file as `~/.hide/agents/gjc.toml` (on Windows, `.hide\agents\gjc.toml` in your user folder):
+
+   ```toml
+   schema = 1
+   id = "gjc"
+   name = "Gajae-Code"
+   based_on = "pi"
+   executables = ["gjc"]
+   home = "~/.gjc/agent"
+
+   # What Gajae-Code's screen shows, so its questions reach Needs You.
+   [screen]
+   version = "1"
+   min_engine_version = 2
+
+   [[screen.rules]]
+   id = "first_run"
+   state = "blocked"
+   priority = 950
+   region = "bottom_non_empty_lines(24)"
+   visible_blocker = true
+   all = [
+     { line_regex = ['^\s*(Choose your interface language|Frictionless onboarding|간편 온보딩|簡単オンボーディング|轻松入门|Incorporación sencilla|Configuration rapide|Reibungsloser Einstieg)'] },
+     { regex = ['\n\s*↑/↓ [^\n]*\n\s*─{4,}\s*\z'] },
+   ]
+
+   [[screen.rules]]
+   id = "session_held"
+   state = "blocked"
+   priority = 950
+   region = "bottom_non_empty_lines(24)"
+   visible_blocker = true
+   all = [
+     { line_regex = ['^\s*This session is open in another'] },
+     { regex = ['\n\s*─{4,}\s*\z'] },
+   ]
+
+   [[screen.rules]]
+   id = "ask"
+   state = "blocked"
+   priority = 900
+   region = "bottom_non_empty_lines(24)"
+   visible_blocker = true
+   regex = ['\n\s*↑/↓ select\s+enter\s+esc[^\n]*\n(\s*[^\n─]*\n){0,4}\s*─{4,}\s*\z']
+   ```
+
+3. Open Settings > Agents. hide reads the file then, and **Gajae-Code** is listed under **Added**.
+4. Start an agent and pick **Gajae-Code**, or type `gjc` in a pane.
+
+Gajae-Code then starts with your prompt and model, takes hide's guidance and letters, shows its conversation and its title in hide, and sleeps and wakes into the same conversation.
+A Gajae-Code that was already open when you saved the file has to be started again.
+To take it out, or if it is not listed, do as for omo above.
+
+What hide does not do for Gajae-Code yet:
+
+- **hide's protections do not fully hold in Gajae-Code.** hide checks the commands it runs in its shell and the files it reads, writes and edits with the tools Pi has too. Its own tools (`monitor`, `bisect`, `python`, `vim`, `eval` cells, `generate_image`) are not checked, and neither is a `read` with line numbers or with an `@` before the path.
+- **Do not change the effort from hide while Gajae-Code runs.** hide types Pi's `/thinking` command, and Gajae-Code takes it as a prompt. Change it in Gajae-Code itself.
+- **Do not begin the first prompt with `@`.** Gajae-Code reads such a prompt as a file's name and exits when there is no such file.
+- **Start it with a model Gajae-Code knows.** With any other it opens its model list and drops the first prompt.
+- **Leave `GJC_CODING_AGENT_DIR` unset in your shell.** Gajae-Code uses that folder in place of the one hide gives it, so with it set to another folder hide's guidance and letters do not arrive.
+- **You answer Gajae-Code's questions in its pane**, as with omo, and its past sessions and token usage are listed under Pi.
+- **In a pane narrower than about 30 columns a letter waits for your next prompt.** Gajae-Code cuts the hint in its empty prompt there, and hide cannot tell it from a draft.
+- **While a question and its answer are still on the screen, a letter can also wait for your next prompt.**
+- **Its subagents are not counted, and a session you move to another folder inside Gajae-Code is followed only after it is started again.**
+
+This was checked with Gajae-Code 0.24.1 on macOS, with a stand-in model. Windows and Linux use the same file and have not been tried yet.
+
 ## How do I connect my phone?
 
 1. On your computer, open Settings > Devices, choose **+ Add device**, then **Phone**.

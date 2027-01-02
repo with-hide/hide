@@ -1,0 +1,26 @@
+╮
+│                                      │                                      │
+│              GJC Forge               │ What's New                           │
+│         shape · act · prove          │ ▸ Show an operator-facing notice whe…│
+│                                      │ ──────────────────────────────────── │
+│ ╭────────────────╮        ╭────────╮ │ Flow keys                            │
+│ ╰──────╮      ╭──╯     ╭──╯  ╭─────╯ │ / commands · … /help                 │
+│        ╰──────╯    ╭───╯  ╭──╯       │ ──────────────────────────────────── │
+│        ╭──────╮    ╰───╮  ╰──╮       │ Project pulse                        │
+│ ╭──────╯      ╰──╮     ╰──╮  ╰─────╮ │ No LSP servers                       │
+│ …                                    │ …                                    │
+╰──────────────────────────────────────┴──────────────────────────────────────╯
+ ⬢ journey-model · 10.1% / ⑂ main ?1 / 🗑 ~/work ─ v0.24.1
+────────────────────────────────────────────────────────────────────────────────
+
+Frictionless onboarding
+GJC checks Codex, Claude, OpenCode, OMP, and OMO directory metadata. Supported …
+
+❯ Analyze supported local evidence
+    GJC checks Codex, Claude, OpenCode, OMP, and OMO directory metadata. Suppor…
+  Which GJC workflow do you want help with?
+  I'm experienced with GJC
+  Later
+
+↑/↓ select · Enter choose · Esc cancel
+────────────────────────────────────────────────────────────────────────────────

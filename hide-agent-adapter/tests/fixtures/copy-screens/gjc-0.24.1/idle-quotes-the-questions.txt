@@ -1,0 +1,23 @@
+ gajae
+ The first start shows this:
+
+Frictionless onboarding
+GJC checks Codex, Claude, OpenCode, OMP, and OMO directory metadata. Supported …
+
+❯ Analyze supported local evidence
+    GJC checks Codex, Claude, OpenCode, OMP, and OMO directory metadata. Suppor…
+  Which GJC workflow do you want help with?
+  I'm experienced with GJC
+  Later
+
+↑/↓ select · Enter choose · Esc cancel
+────────────────────────────────────────────────────────────────────────────────
+
+ and later this one:
+
+ This session is open in another process
+ ────────────────────────────────────────────────────────────
+ ⬢ journey-model · 0.8% / ⑂ main / 🗑 ~/work ── v0.24.1
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ > Type your message... ⌥Q: Queue (busy) · ⇧⇥: Thinking · ⌃L: Model…          │
+╰──────────────────────────────────────────────────────────────────────────────╯

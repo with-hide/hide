@@ -1,0 +1,26 @@
+ └─ … 3 more tools
+
+ gajae
+ Asking.
+
+ Ask 1 questions
+  └─ [colors] · multi · options:2
+    Which colors?
+      ├─ ☐ Red
+      └─ ☐ Blue
+
+ ⠏ Working… ⟦esc⟧
+ ⬢ journey-model · 0.8% / ⑂ main ?1 / 🗑 …/work ─── Finding a tool / ⤴ 94.3/s …+1
+────────────────────────────────────────────────────────────────────────────────
+
+ Which colors?
+
+────────────────────────────────────────────────────────────────────────────────
+│❯ ☐ Red                                                                       │
+│  ☐ Blue                                                                      │
+│  Other (type your own)                                                       │
+────────────────────────────────────────────────────────────────────────────────
+
+ ↑/↓ select  enter  esc  PgUp/PgDn/Ctrl+u/d: question · Wheel: transcript
+
+────────────────────────────────────────────────────────────────────────────────

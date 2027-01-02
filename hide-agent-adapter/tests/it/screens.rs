@@ -201,6 +201,55 @@ fn the_definition_file_the_user_docs_give_is_started_and_reads_its_programs_scre
     }
 }
 
+/// The file the user docs give for Gajae-Code (FAQ, Can I use Gajae-Code?) is
+/// one Hide starts as a copy of Pi, and its rules read that program's own
+/// screens: its first start, a session another process holds, and its
+/// questions stop on the operator, and a question still on show above an
+/// empty prompt does not (`tests/fixtures/copy-screens/gjc-0.24.1/`, gjc
+/// 0.24.1 on a fake model, 2026-12-29; a file's name begins with the state
+/// it shows).
+#[test]
+fn the_definition_file_the_user_docs_give_for_gajae_code_reads_its_screens() {
+    use hide_agent_adapter::definition::{Catalog, CopyStart, UserFile};
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let faq =
+        std::fs::read_to_string(crate_dir.join("../site/src/content/docs/docs/reference/faq.md"))
+            .unwrap()
+            .replace("\r\n", "\n");
+    let file = faq
+        .split("```toml\n")
+        .filter_map(|rest| rest.split("```").next())
+        .find(|file| file.contains("id = \"gjc\""))
+        .expect("the FAQ gives the file");
+    let read = Catalog::read(vec![UserFile::Text {
+        name: "gjc.toml".to_owned(),
+        text: file.to_owned(),
+    }]);
+    assert!(read.rejected.is_empty(), "{:?}", read.rejected);
+    let copy = read.definitions.last().unwrap();
+    assert_eq!(copy.copy_start(), Some(CopyStart::Starts));
+    assert_eq!(copy.based_on.as_deref(), Some("pi"));
+    let rules = &copy.screen.as_ref().unwrap().rules;
+    let folder = crate_dir.join("tests/fixtures/copy-screens/gjc-0.24.1");
+    let mut read = 0;
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let want = match name.split('-').next() {
+            Some("blocked") => State::Blocked,
+            Some("idle") => State::Idle,
+            other => panic!("{name}: {other:?}"),
+        };
+        let text = std::fs::read_to_string(&path).unwrap();
+        let state = rules
+            .evaluate(Input::screen(&text))
+            .map_or(State::Idle, |read| read.state);
+        assert_eq!(state, want, "{name}");
+        read += 1;
+    }
+    assert_eq!(read, 12);
+}
+
 /// An agent whose start waits for a ready screen (`[start] ready`) shows it
 /// in every idle capture but the ones taken before it takes a line, named
 /// `idle-loading-<what>`: a Claude Code fork's pane before it drew its
