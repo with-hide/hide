@@ -51,6 +51,7 @@ The box has Desk's composer's `/` and `@` menus, in the same panel, from the one
 The list is Desk's: it leaves out what the agent's `[desk] left_out` names for Desk's shared session, and it was read in Desk's folder, so a command only the session's project defines is not in it; typed by hand, it still reaches the agent.
 A picked command is written into the box with one space after it, and a send types it as the agent's own command, as the terminal would.
 `@` lists the session's project's files that match what follows it, five at most from the index ⌘P reads (`file_index`), above the shared `@` session tree without the session itself and without a session its agent could not address, then, in a pane of this machine, its bot threads; it lists no projects.
+The [start panel](../start-usage.md#start-panel) shares the file picker and adds folder navigation for its first instruction.
 A pick is written as the agent reads it in its terminal: a file as `@<path in the checkout>`, quoted when the path holds a space, and a session or, in a pane of this machine, a bot thread as its reference (`agentReference.ts`).
 
 Under the box stands Desk's agent bar with the session's agent shown and fixed (`SessionAgentBar`): a session keeps the agent it runs, so the agent is a mark and a name whose hint says so.

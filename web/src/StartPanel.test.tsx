@@ -10,7 +10,7 @@ import { useShellStore } from "./store";
 import { useStartPanel, type StartPreset } from "./startDraft";
 import { HANDED_ANSWER_MS } from "./computerWork";
 import type { RemoteWorkResult } from "./remoteView";
-import { checkoutKey } from "./startTargets";
+import { checkoutKey, worktreeKey } from "./startTargets";
 import { useUiStore } from "./ui";
 
 const canvas = vi.hoisted(() => {
@@ -70,6 +70,149 @@ it("shows a signed-out warning only when the chosen target runs on the machine w
   }
 });
 
+function targetSnapshot(connected: boolean) {
+  const remote = "mini";
+  const checkouts = [
+    { id: "c-main", workspace_id: "w-hide", label: "hide", branch: "main", path: "/hide", exists: true, is_primary: true },
+    { id: "c-tree", workspace_id: "w-hide", label: "rail", branch: "fix/rail", path: "/hide.worktrees/rail", exists: true, is_worktree: true },
+  ];
+  const remoteProject = { id: "w-app", label: "app", path: "/srv/app", device_id: remote, remote_target_id: remote, registered: true, temporary: false, checkouts: [{ id: "m-main", workspace_id: "w-app", label: "app", branch: "main", path: "/srv/app", exists: true, is_primary: true }] };
+  return ({
+    navigator: {
+      focused_device_id: "core", focused_checkout_id: "c-tree",
+      devices: [{ id: "core", kind: "local", label: "This Mac", state: "local" }, { id: remote, kind: "remote", label: "mini", state: "ready" }],
+      workspaces: [{ id: "w-hide", label: "hide", path: "/hide", device_id: "core", registered: true, temporary: false, is_git: true, branches: ["main", "dev"], checkouts }],
+    },
+    ui_state: { agent_start: { kind: "claude", models: {} } },
+    status: { remote: [{ target_id: remote, state: connected ? "connected" : "not_connected", session: connected ? { workspaces: [remoteProject] } : null }] },
+  }) as unknown as SnapshotRest;
+}
+
+it("searches only the selected device and checkout and stops when the device goes offline", async () => {
+  await withPanel(async ({ render, events, q }) => {
+    await render(targetSnapshot(true), "w-hide");
+    const draft = useStartPanel.getState();
+    const field = q("[data-start-text]") as HTMLTextAreaElement;
+    const reply = (device_id: string, root_path: string, relative_path: string, browse = true) => act(async () => {
+      useShellStore.getState().applyFrame({ type: "file_index_result", payload: { browse, device_id, root_path, query: "ts", files: [{ relative_path, path: root_path + "/" + relative_path }], indexing: false, truncated: false, unavailable: null } });
+    });
+    await act(async () => {
+      draft.setTarget(checkoutKey("core", "/hide.worktrees/rail"));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "검토 @ts");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const requests = () => events.filter((event) => event.kind === "file_index").map((event) => event.payload);
+    await vi.waitFor(() => expect(requests()).toEqual([{ root: "/hide.worktrees/rail", query: "ts", browse: true }]));
+    // An Explorer filter can answer the same search before and after Start.
+    await reply("core", "/hide.worktrees/rail", "first.ts", false);
+    await reply("core", "/hide.worktrees/rail", "local.ts");
+    expect(useShellStore.getState().fileIndex?.files[0]?.relative_path).toBe("first.ts");
+    await reply("core", "/hide.worktrees/rail", "second.ts", false);
+    expect(q('[data-desk-mention-file="local.ts"]')).not.toBeNull();
+    await act(async () => draft.setTarget(worktreeKey("core", "/hide")));
+    expect(q("[data-desk-mention-file]")).toBeNull();
+    await vi.waitFor(() => expect(requests().at(-1)).toEqual({ root: "/hide", query: "ts", browse: true }));
+    await act(async () => draft.setTarget(checkoutKey("mini", "/srv/app")));
+    expect(field.value).toBe("검토 @ts");
+    expect(q("[data-desk-mention-file]")).toBeNull();
+    await vi.waitFor(() => expect(requests().at(-1)).toEqual({ device_id: "mini", root: "/srv/app", query: "ts", browse: true }));
+    await reply("core", "/srv/app", "wrong-device.ts");
+    expect(q("[data-desk-mention-file]")).toBeNull();
+    await reply("mini", "/other", "wrong-root.ts");
+    expect(q("[data-desk-mention-file]")).toBeNull();
+    await act(async () => {
+      useShellStore.getState().applyFrame({ type: "file_index_result", payload: { browse: true, device_id: "mini", root_path: "/srv/app", query: "ts", unavailable: "path.outside_checkout" } });
+    });
+    expect(q("[data-desk-mention-menu]")?.textContent).toContain("outside this checkout");
+    await reply("mini", "/srv/app", "remote.ts");
+    expect(q('[data-desk-mention-file="remote.ts"]')).not.toBeNull();
+    await act(async () => useShellStore.setState({ rest: targetSnapshot(false) }));
+    expect(q("[data-desk-mention-menu]")).toBeNull();
+    expect(field.value).toBe("검토 @ts");
+    expect(requests()).toHaveLength(3);
+  });
+});
+
+it.each([
+  { outcome: "nothing matches", unavailable: null },
+  { outcome: "the checkout cannot be read", unavailable: "path.outside_checkout" },
+])("holds Enter while searching, then starts with the literal text when $outcome", async ({ unavailable }) => {
+  await withPanel(async ({ render, events, q }) => {
+    await render(targetSnapshot(true), "w-hide");
+    const field = q("[data-start-text]") as HTMLTextAreaElement;
+    const prompt = "설치 @types/node";
+    const starts = () => events.filter((event) => event.kind === "agent_start_in_checkout").map((event) => event.payload);
+    const enter = (repeat = false) => act(async () => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat, bubbles: true, cancelable: true }));
+    });
+    const reply = (indexing: boolean) => act(async () => {
+      useShellStore.getState().applyFrame({
+        type: "file_index_result",
+        payload: { browse: true, device_id: "core", root_path: "/hide", query: "types/node", files: [], indexing, unavailable: indexing ? null : unavailable },
+      });
+    });
+    await act(async () => {
+      useStartPanel.getState().setTarget(checkoutKey("core", "/hide"));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, prompt);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(q("[data-desk-mention-menu]")).not.toBeNull();
+    await enter();
+    expect(starts()).toHaveLength(0);
+    await reply(true);
+    await enter();
+    expect(starts()).toHaveLength(0);
+    await reply(false);
+    await enter(true);
+    expect(starts()).toHaveLength(0);
+    await enter();
+    expect(starts()).toMatchObject([{ prompt }]);
+  });
+});
+
+it("stops requesting matches for a dismissed word even while typing continues", async () => {
+  await withPanel(async ({ render, events, q }) => {
+    await render(targetSnapshot(true), "w-hide");
+    const field = q("[data-start-text]") as HTMLTextAreaElement;
+    const type = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    vi.useFakeTimers();
+    try {
+      await type("@src");
+      expect(q("[data-desk-mention-menu]")).not.toBeNull();
+      await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+      await type("@src/lo");
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(q("[data-desk-mention-menu]")).toBeNull();
+      expect(events.filter((event) => event.kind === "file_index")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+it("keeps a picked path as plain text when the target changes", async () => {
+  await withPanel(async ({ render, q }) => {
+    await render(targetSnapshot(true), "w-hide");
+    const field = q("[data-start-text]") as HTMLTextAreaElement;
+    const draft = useStartPanel.getState();
+    await act(async () => {
+      draft.setTarget(checkoutKey("core", "/hide"));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "@");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      useShellStore.getState().applyFrame({ type: "file_index_result", payload: { browse: true, device_id: "core", root_path: "/hide", query: "", files: [{ relative_path: "src/", path: "/hide/src" }] } });
+    });
+    await act(async () => q('[data-desk-mention-file="src/"]')!.click());
+    expect(field.value).toBe("@src/ ");
+    expect(q("[data-desk-mention-menu]")).toBeNull();
+    await act(async () => draft.setTarget(checkoutKey("mini", "/srv/app")));
+    expect(field.value).toBe("@src/ ");
+    expect(q("[data-desk-mention-menu]")).toBeNull();
+  });
+});
+
 it("asks which project and which branch, offers a new branch, and holds a start whose device stopped answering", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -79,20 +222,6 @@ it("asks which project and which branch, offers a new branch, and holds a start 
   const panel = useStartPanel.getState();
   const events: { kind: string; payload: unknown }[] = [];
   const remote = "mini";
-  const checkouts = [
-    { id: "c-main", workspace_id: "w-hide", label: "hide", branch: "main", path: "/hide", exists: true, is_primary: true },
-    { id: "c-tree", workspace_id: "w-hide", label: "rail", branch: "fix/rail", path: "/hide.worktrees/rail", exists: true, is_worktree: true },
-  ];
-  const remoteProject = { id: "w-app", label: "app", path: "/srv/app", device_id: remote, remote_target_id: remote, registered: true, temporary: false, checkouts: [{ id: "m-main", workspace_id: "w-app", label: "app", branch: "main", path: "/srv/app", exists: true, is_primary: true }] };
-  const snapshot = (connected: boolean) => ({
-    navigator: {
-      focused_device_id: "core", focused_checkout_id: "c-tree",
-      devices: [{ id: "core", kind: "local", label: "This Mac", state: "local" }, { id: remote, kind: "remote", label: "mini", state: "ready" }],
-      workspaces: [{ id: "w-hide", label: "hide", path: "/hide", device_id: "core", registered: true, temporary: false, is_git: true, branches: ["main", "dev"], checkouts }],
-    },
-    ui_state: { agent_start: { kind: "claude", models: {} } },
-    status: { remote: [{ target_id: remote, state: connected ? "connected" : "not_connected", session: connected ? { workspaces: [remoteProject] } : null }] },
-  }) as unknown as SnapshotRest;
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -100,7 +229,7 @@ it("asks which project and which branch, offers a new branch, and holds a start 
   const press = async (selector: string) => act(async () => q(selector)!.click());
   try {
     await act(async () => {
-      useShellStore.setState({ rest: snapshot(true), connection: "live" });
+      useShellStore.setState({ rest: targetSnapshot(true), connection: "live" });
       useUiStore.setState({ screen: { kind: "workspace" }, overlay: "none", workspaceDialog: null });
       useStartPanel.getState().open(false);
       root.render(<TooltipProvider><StartPanelHost actions={createActions((event) => { events.push(event as never); return true; })} /></TooltipProvider>);
@@ -127,7 +256,7 @@ it("asks which project and which branch, offers a new branch, and holds a start 
     await act(async () => useStartPanel.getState().setTarget(checkoutKey(remote, "/srv/app")));
     expect(q("[data-device-chip]")?.textContent).toBe("mini");
     expect(q("[data-start-submit]")).toHaveProperty("disabled", false);
-    await act(async () => useShellStore.setState({ rest: snapshot(false) }));
+    await act(async () => useShellStore.setState({ rest: targetSnapshot(false) }));
     expect(q("[data-start-target]")?.getAttribute("data-start-target")).toBe(checkoutKey(remote, "/srv/app"));
     expect(q("[data-start-offline]")?.textContent).toContain("mini · not connected");
     expect(q("[data-start-submit]")).toHaveProperty("disabled", true);

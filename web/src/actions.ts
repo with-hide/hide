@@ -5116,8 +5116,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** Asks for the index of `root` on `device`; a device's is walked by its helper. */
-    requestFileIndex(root: string, query: string, device: string) {
-      dispatch({ schema_version: 2, kind: "file_index", payload: { root, query, ...deviceField(device, localDeviceId(rest())) } });
+    requestFileIndex(root: string, query: string, device: string, browse = false) {
+      dispatch({ schema_version: 2, kind: "file_index", payload: { root, query, ...(browse ? { browse } : {}), ...deviceField(device, localDeviceId(rest())) } });
     },
 
     /** Reads what the agent in `paneId` asks on its own screen now; a `pane_ask` frame answers (PRD desk-2-ui B14). */

@@ -1,7 +1,7 @@
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, HouseIcon, PlusIcon } from "lucide-react";
 import type { MentionFile, MentionMore, MentionProject, MentionRow, MentionSession, MentionThread, MentionTree } from "../../deskComposer";
 import { THREAD_STATE, threadStateWord } from "../../deskThreads";
-import { fileIcon } from "../../fileIcons";
+import { fileIcon, folderIcon } from "../../fileIcons";
 import { FileMark } from "../file-mark";
 import { AgentMark } from "../../AgentMark";
 import { BotFace, type DeskBotFaceOf } from "../bot-mark";
@@ -47,7 +47,7 @@ const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
  * folds it here. A session's box lists its project's files that match above
  * the sessions (`files`, mission-106), each its mark, its name and its folder.
  */
-export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null, files = [], more = NO_MORE, searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onMore, onFold, onBack, onIds }: {
+export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null, files = [], browse, more = NO_MORE, searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onMore, onFold, onBack, onIds }: {
   tree: MentionTree;
   /** A Hide Bot box's other bots, first (PRD bot-to-bot-talk 3): each its face, its name and its role's first sentence, by when each was last called, a third one a thread cannot take dimmed with why. */
   bots?: readonly MentionBot[];
@@ -58,6 +58,7 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
   /** The bot whose threads the menu lists, whose face each wears (PRD Hide Bot 2 B6, B15); each thread's own bot's when null. */
   threadFace?: DeskBotFaceOf | null;
   files?: readonly MentionFile[];
+  browse?: { heading: string; empty: string };
   /** Words follow `@`: the session group is the search's. */
   searching?: boolean;
   /** The project entered with ⇥, and its running sessions. */
@@ -123,7 +124,7 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
   };
   const enteredRows = (entered?.sessions ?? []).map((one) => ({ session: one, depth: 0, children: 0, open: false, crumb: null }));
   return (
-    <Command value={active} onValueChange={onActive} shouldFilter={false} loop aria-label={t("desk.mention.menu")} className="bg-transparent" data-desk-mention-menu={entered ? "project" : "top"}>
+    <Command value={active} onValueChange={onActive} shouldFilter={false} loop aria-label={browse?.heading ?? t("desk.mention.menu")} className="bg-transparent" data-desk-mention-menu={entered ? "project" : "top"}>
       <DeskMenuList className={MENTION_ROWS} active={active} onIds={onIds}>
         {entered ? (
           <>
@@ -157,15 +158,18 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
               </CommandGroup>
             ) : null}
             {files.length ? (
-              <CommandGroup className={GROUP} heading={t("desk.mention.files")} data-desk-mention-group="files">
+              <CommandGroup className={GROUP} heading={browse?.heading ?? t("desk.mention.files")} data-desk-mention-group="files">
                 {moreOf("files")}
                 {files.map((file) => {
-                  const parts = file.relative_path.split("/");
+                  const folder = file.relative_path.endsWith("/");
+                  const path = folder ? file.relative_path.slice(0, -1) : file.relative_path;
+                  const parts = path.split("/");
                   return (
                     <CommandItem key={file.relative_path} value={`file:${file.relative_path}`} onSelect={() => onFile?.(file)} data-desk-mention-file={file.relative_path}>
-                      <FileMark icon={fileIcon(file.relative_path)} />
+                      <FileMark icon={folder ? folderIcon(path, false) : fileIcon(path)} />
                       <span className="min-w-0 shrink truncate">{parts.at(-1)}</span>
                       <span className="min-w-0 flex-1 truncate text-micro text-muted-foreground">{parts.slice(0, -1).join("/")}</span>
+                      {folder ? <Kbd>⇥</Kbd> : null}
                     </CommandItem>
                   );
                 })}
@@ -179,7 +183,7 @@ export function DeskMentionMenu({ tree, bots = NO_BOTS, onBot, threadFace = null
                 {tree.threads.map((thread) => <MentionThreadItem key={thread.number} thread={thread} face={threadFace} value={`thread:${thread.number}`} onSelect={() => onThread?.(thread)} />)}
               </CommandGroup>
             ) : null}
-            {bots.length + files.length + tree.rows.length + tree.found.length + tree.threads.length + tree.projects.length === 0 ? <p className="px-sm py-md text-caption text-muted-foreground" data-desk-mention-empty="true">{t("desk.mention.none")}</p> : null}
+            {bots.length + files.length + tree.rows.length + tree.found.length + tree.threads.length + tree.projects.length === 0 ? <p className="px-sm py-md text-caption text-muted-foreground" data-desk-mention-empty="true">{browse?.empty ?? t("desk.mention.none")}</p> : null}
             {tree.projects.length ? (
               <CommandGroup className={GROUP} heading={t("desk.mention.projects")} data-desk-mention-group="projects">
                 {moreOf("projects")}

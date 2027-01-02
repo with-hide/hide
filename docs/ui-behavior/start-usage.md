@@ -1,16 +1,27 @@
 # Start panel and Usage
 
-- Code: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`, `web/src/components/usage.tsx`, `web/src/components/usage-windows.tsx`, `web/src/UsageOverview.tsx`, `web/src/usageHistory.ts`
+- Code: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/startMentions.ts`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`, `web/src/components/usage.tsx`, `web/src/components/usage-windows.tsx`, `web/src/UsageOverview.tsx`, `web/src/usageHistory.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Start panel
 
-Web owner: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/startAnswer.ts`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`.
+Web owner: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/startMentions.ts`, `web/src/startAnswer.ts`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`.
 
 The start panel starts an agent supported by the shared adapter with a first instruction anywhere hide can reach (PRD home-device-rail D-17..D-22).
 It remains independent of the inline group/draft start: a successful start makes its own tab in the target checkout's selected group rather than consuming the draft whose form happens to be open.
 ⌘N opens it in the desktop app, where it is also File › Start agent; in a browser tab ⌘N stays the browser's and `에이전트 시작…` in ⌘K, found by typing, opens it, on every screen; the `새 에이전트` half of the sidebar's top line opens it in both.
-It floats at the ⌘P palette's place and width with no backdrop, and the keyboard lands in its text box, `에이전트에게 무엇을 요청할까요?`, which grows with what is written to about six lines and then scrolls; Enter starts, Shift+Enter is a new line, and an Enter that ends an input method's composition does neither.
+It floats at the ⌘P palette's place and width with no backdrop, and the keyboard lands in its text box, `에이전트에게 무엇을 요청할까요?`, which grows with what is written to about six lines and then scrolls.
+Enter starts the agent when the path menu is closed. Shift+Enter adds a line and keys during input method composition stay with the input method.
+
+At a word boundary in the first instruction, `@` offers files and folders at the root of the selected checkout on its own device.
+Type a name to search throughout that checkout, or a path such as `@src/` or `@src/lo` to list or filter that folder's immediate children.
+The menu shares the [session box](session-thread/waiting-line.md)'s file index. The daemon infers folders from the whole indexed file list before limiting the menu to 80 matches. The menu marks partial results when there are more matches or the walk hit its cap. Type more of the name to narrow the search. Empty folders, ignored paths and symbolic links stay out.
+The menu stays open while typing a dotfile name such as `@.gitignore`, but never enters `@./`, `@../` or `@.git/`. It offers no skills, sessions, commands or paths outside the checkout. Changing targets keeps the draft and shows results only for the new device and checkout. An unavailable target has no fallback.
+Until a new worktree exists the menu searches the project's primary checkout, which can differ from the base branch.
+
+↑ and ↓ move the highlight, Tab enters a folder and Enter or a click picks the row. With no row to pick, Enter keeps the panel open while the search is pending. Once the search finishes with no matches or fails, Enter starts the agent with the text as written, including a word like `@types/node`. Holding Enter after a pick never starts the agent. Escape closes just the menu and stops searching the current word. Tab leaves a folder with spaces in matching quotes, so typing a space can end the search.
+A pick replaces the search at the caret with a relative path and a space, as in `@src/` or `@"src/login form.ts"`. A picked path is plain text, so moving the caret back to the end of `@src/` opens the folder menu again. Hide sends only the text, with no file contents attached.
+
 Opened while Settings is up, it takes Settings' place: Settings closes and the target is the front device's most recently used project.
 Over the text is where, one quiet row of words: the device when the target is another device's (its chip in the other-device colour), then the project `›` the branch; under the text is who, the agent kind, the model and the effort menus drawn as words that light on hover, and `시작 ⏎`; Enter or `시작` sends one `agent_start_in_checkout` with a fresh request id, the text as the agent's first instruction, typed once the agent's screen takes input or handed to the CLI as its own argument where that is proven (ARCHITECTURE.md, the first prompt).
 The target defaults to what is in front: the checkout of the Workspace in front (a worktree when that is it), a project's main checkout while the Overview is filtered to that project, and the front device's most recently used project while the Overview with no project chip or Settings is, or `프로젝트 추가` in place of the start control when it has none; a device's surface in front makes that device the target's.
@@ -50,7 +61,7 @@ It shows the name typed, or `기본 모델` while the line is empty, which sends
 A name with a space or a sign no model has, and one that is too long, is refused by the core as the start is asked, in words that say which (`coreError.start.modelCharacters`, `coreError.start.modelTooLong`).
 Every supported agent start, here or in a dialog, is remembered by the core with its model and effort, nothing chosen included, so the next open preselects that kind with both and no `recent` mark; the target is not remembered and follows what is in front on every open.
 Resuming a session is no choice of what to start next and leaves what is remembered as it was.
-Escape or a press outside closes the panel and keeps the text for the next open; a start that goes clears it.
+Escape with the menus closed or a press outside the panel and its menus closes the panel and keeps the text for the next open. A successful start clears it.
 The panel follows only the answer carrying its own request id, even after it closes: a refusal or a failed start shows its reason inside the panel and keeps the text, and a start that went brings the center to the new pane, on a device by moving the rail, the sidebar and the center together, except a start from an open the Overview's work map made (a start circle, a `+`, `나`'s `+`), which leaves the Overview in front, the layer over a Workspace and the page alike, and presents nothing (the panel's `stay`; issue #2514).
 Over the Overview's layer the panel is drawn inside that layer, since a modal layer keeps the pointer and the keyboard to its own subtree and would read a press on the panel as outside.
 The page opens that Workspace only after the core has selected the correlated pane and its checkout lists it, including the first start after setup.

@@ -5505,10 +5505,27 @@ fn handle_path_import(state: &AppState, event: &Value) -> Vec<Message> {
 fn handle_file_index(state: &AppState, event: &Value) -> Vec<Message> {
     let root = payload_str(event, "root");
     let query = payload_str(event, "query");
-    let answer = match event_device(&state.boundary, event) {
-        Some(device) => device_file_index(state, &device, &root, &query),
-        None => local_file_index(state, &root, &query),
+    let browse = event["payload"]["browse"] == true;
+    let device = event_device(&state.boundary, event);
+    let mut answer = match &device {
+        Some(device) => device_file_index(state, device, &root, &query, browse),
+        None => local_file_index(state, &root, &query, browse),
     };
+    if browse {
+        // The Start picker has its own answer slot, including a refused
+        // checkout. Never send folder rows to a concurrent palette or filter.
+        if answer["type"] == "path_refused" {
+            let node = state.boundary.node();
+            answer = index_result(
+                device.as_deref().unwrap_or(node.as_str()),
+                &root,
+                &query,
+                IndexAnswer::Failed("path.outside_checkout".into()),
+                |_| None,
+            );
+        }
+        answer["payload"]["browse"] = json!(true);
+    }
     vec![Message::Text(answer.to_string().into())]
 }
 
@@ -5800,7 +5817,7 @@ fn device_walk(state: &AppState, device: &str, root: &str) -> crate::index::Walk
 
 /// A `file_index` query for a checkout of this machine: the root is checked
 /// against the registered checkouts and the daemon answers from its index.
-fn local_file_index(state: &AppState, root: &str, query: &str) -> Value {
+fn local_file_index(state: &AppState, root: &str, query: &str, browse: bool) -> Value {
     let found = match state.boundary.open_directory(Path::new(root), root) {
         Err(_) if roots_current(&state.roots) => {
             state.boundary.open_directory(Path::new(root), root)
@@ -5821,6 +5838,7 @@ fn local_file_index(state: &AppState, root: &str, query: &str) -> Value {
         state.boundary.node().as_str(),
         &root_path,
         query,
+        browse,
         move || {
             // The other projects of this machine, which the home project's
             // walk leaves to their own (PRD home-folder-project D-05); asked
@@ -5870,7 +5888,8 @@ fn index_result(
             entries
                 .iter()
                 .filter_map(|relative| {
-                    path_of(relative).map(|path| json!({"path": path, "relative_path": relative}))
+                    path_of(relative.trim_end_matches('/'))
+                        .map(|path| json!({"path": path, "relative_path": relative}))
                 })
                 .collect(),
             truncated,
@@ -5893,15 +5912,25 @@ fn index_result(
 /// A `file_index` query for a checkout on an SSH device. The root has to be
 /// one the core's catalog carries for that device; the walk is the device's
 /// helper's, reached on the index worker, and its paths are that device's.
-fn device_file_index(state: &AppState, device: &str, root: &str, query: &str) -> Value {
+fn device_file_index(
+    state: &AppState,
+    device: &str,
+    root: &str,
+    query: &str,
+    browse: bool,
+) -> Value {
     if !device_root_known(&state.boundary, &state.roots, device, root) {
         return refused("file_index", root, Refusal::OutsideCheckout);
     }
     // A walk that failed answers the code the palette words; the helper's
     // sentence goes to the log.
-    let answer = state
-        .index
-        .query(device, root, query, device_walk(state, device, root));
+    let answer = state.index.query(
+        device,
+        root,
+        query,
+        browse,
+        device_walk(state, device, root),
+    );
     index_result(device, root, query, answer, |relative| {
         hide_platform::path::RelPath::parse(relative)
             .ok()

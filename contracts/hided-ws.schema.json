@@ -2112,11 +2112,12 @@
       }
     },
     "fileIndex": {
-      "description": "A client `file_index` event asks for the files of a registered checkout that match a query: {root, query}. The daemon walks the checkout once, honoring .gitignore (and .git/info/exclude and the global ignore file) without a git process, caps the index at 50,000 files, and answers with a file_index_result frame: {root_path, query, files: [{path, relative_path}], truncated, indexing}. `files` is ranked by the palette's fuzzy score, best first, at most 80; `path` is absolute so the client can open it, `relative_path` is what the palette shows. The first query for a root answers `indexing: true` while the walk runs; `truncated` marks a checkout whose index hit the cap. A root that is not a registered checkout is the usual path_refused frame with kind file_index. With `device_id` naming an SSH device, `root` is a checkout the core's catalog carries for that device, the walk is that device's helper's, `path` is spelled on that device, and a walk the helper could not make is answered with `unavailable` naming why for five seconds, and a query after that walks again.",
+      "description": "A client `file_index` event asks for the files of a registered checkout that match a query: {root, query}. Optional browse=true asks for file and inferred folder names across the index, or direct children for an empty query or one containing a slash. The daemon walks the checkout once, honoring .gitignore (and .git/info/exclude and the global ignore file) without a git process, caps the index at 50,000 files, and answers with a file_index_result frame: {root_path, query, files: [{path, relative_path}], truncated, indexing}. `files` is ranked by the palette's fuzzy score, best first, at most 80; `path` is absolute so the client can open it, `relative_path` is what the palette shows. The first query for a root answers `indexing: true` while the walk runs; `truncated` marks a checkout whose index hit the cap. A root that is not a registered checkout is the usual path_refused frame with kind file_index. With `device_id` naming an SSH device, `root` is a checkout the core's catalog carries for that device, the walk is that device's helper's, `path` is spelled on that device, and a walk the helper could not make is answered with `unavailable` naming why for five seconds, and a query after that walks again.",
       "type": "object",
       "required": ["root", "query"],
       "properties": {
         "root": { "type": "string" },
+        "browse": { "type": "boolean" },
         "query": { "type": "string" },
         "device_id": { "type": "string" }
       }
@@ -2200,7 +2201,7 @@
       }
     },
     "fileIndexResult": {
-      "description": "Payload of a file_index_result frame: the device and root that were searched, the query, the ranked files, whether the index is truncated, whether the walk is still running, and why a device walk was unavailable, as a code the palette words (`host.<code>` for the helper's refusal, `link.not_connected`, `link.busy` or `link.unknown`); the helper's sentence goes to hided's `device.index_unavailable` log line.",
+      "description": "Payload of a file_index_result frame: the device and root that were searched, the query, the ranked files, whether the index is truncated, whether the walk is still running, and why a device walk was unavailable, as a code the palette words (`host.<code>` for the helper's refusal, `link.not_connected`, `link.busy` or `link.unknown`); a browse=true answer echoes that flag, marks folders by a trailing slash on relative_path, sets truncated also for more than 80 matches, and answers a refused root with unavailable=path.outside_checkout. The helper's sentence goes to hided's `device.index_unavailable` log line.",
       "type": "object",
       "additionalProperties": false,
       "required": ["device_id", "root_path", "query", "files", "truncated", "indexing"],
@@ -2208,6 +2209,7 @@
         "device_id": { "type": "string" },
         "unavailable": { "type": ["string", "null"] },
         "root_path": { "type": "string" },
+        "browse": { "type": "boolean" },
         "query": { "type": "string" },
         "files": {
           "type": "array",
