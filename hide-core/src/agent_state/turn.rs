@@ -204,6 +204,11 @@ pub struct RowState {
     /// Empty elsewhere.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ask_keys: Vec<String>,
+    /// In Needs You and no news, so no notice follows it: a to-do its agent
+    /// handed back (`handed_back`) that the operator has read, or whose agent
+    /// finished no turn, as in a session they opened again or cleared.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     /// Where the row stands among its siblings in a tree (PRD B11): asking or
     /// raised (itself or below it), working, finished unread, then the rest.
     pub tree_rank: u8,
@@ -488,7 +493,14 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     let needs_you = group == "needs_you";
     let attention = needs_you || agent.unread;
     let ask = ask_of(agent, needs_you);
-    let standing_asks = if needs_you {
+    let word = agent.todo.as_ref().is_some_and(|todo| todo.said.is_some());
+    let news = agent.unread && (agent.completed || word && is_running(agent));
+    // A to-do's agent is news by its word while it works and by its finished
+    // turn.
+    let quiet = handed_back(agent) && !news;
+    let standing_asks = if quiet {
+        Vec::new()
+    } else if needs_you {
         ask_keys(agent, ask.as_ref())
     } else if group == "done" && agent.turn.number != 0 {
         // A finished turn is said once: the turn is its key, by its number.
@@ -539,7 +551,8 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(|text| {
-            if asking {
+            if asking || word && handed_back(agent) {
+                // What a to-do's agent asks to look at reads as its question.
                 RowLine::new(text, LineMode::Request, chip_tone)
             } else if waiting {
                 // What a waiting row waits for stays on its second line while
@@ -731,6 +744,7 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         },
         ask,
         ask_keys: standing_asks,
+        quiet,
         tree_rank: if asking
             || agent.escalation.is_some()
             || !agent.raised.is_empty()
@@ -1313,7 +1327,17 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
     // A row the operator still has to deal with is drawn bright; everything
     // already read or merely running is subdued.
     agent.emphasized = matches!(group, AgentGroup::NeedsYou | AgentGroup::Done);
-    agent.status_code = if waiting && agent.raised.is_empty() {
+    // A to-do handed back is not done: it asks to be looked at, or its agent
+    // stopped.
+    let holds = handed_back && !raised && !human && demand == AgentDemand::None;
+    agent.status_code = if holds {
+        let said = agent.todo.as_ref().is_some_and(|todo| todo.said.is_some());
+        if said {
+            AgentStatusCode::Question
+        } else {
+            AgentStatusCode::Stopped
+        }
+    } else if waiting && agent.raised.is_empty() {
         AgentStatusCode::Waiting
     } else {
         match stop_verdict(agent) {
@@ -1573,13 +1597,15 @@ mod row_tests {
     /// While the agent works it stays in Working with its own mark (the
     /// View's chip under it); stopped, it is in Done with the `look` mark,
     /// counted with the rows to read and never as the turn; an unread
-    /// question on the same row is still the operator's turn.
+    /// question on the same row, or a to-do its agent handed back, is still
+    /// the operator's turn.
     #[test]
     fn a_view_to_look_at_is_to_read_once_the_agent_stops_and_never_the_turn() {
-        let derived = |activity: &str, demand: &str| {
+        let of = |activity: &str, demand: &str, todo: Option<crate::model::TodoHold>| {
             let mut agent = row();
             agent.set_activity(activity);
             agent.demand = demand.into();
+            agent.todo = todo;
             agent.unread = true;
             agent.unseen_views = vec![crate::model::UnseenViewFact {
                 device_id: crate::node::TEST_NODE.into(),
@@ -1602,6 +1628,7 @@ mod row_tests {
                 agent.look.is_some(),
             )
         };
+        let derived = |activity: &str, demand: &str| of(activity, demand, None);
         use crate::agent_state::RowMark;
         assert_eq!(
             derived("working", "none"),
@@ -1613,6 +1640,14 @@ mod row_tests {
         );
         assert_eq!(
             derived("stopped", "question"),
+            ("needs_you".into(), RowMark::Turn, 1, 0, true)
+        );
+        assert_eq!(
+            of(
+                "stopped",
+                "none",
+                Some(crate::model::TodoHold { said: None })
+            ),
             ("needs_you".into(), RowMark::Turn, 1, 0, true)
         );
     }

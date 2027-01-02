@@ -68,7 +68,7 @@
   "kinds": [
     {
       "kind": "agent_turn",
-      "says": "An agent session waits on the operator: a question, an approval or a block",
+      "says": "An agent session waits on the operator: a question, an approval, a block, or the operator's own to-do it rests on or handed back",
       "shows": {
         "sidebar": "needs_you",
         "tasks": "needs_you",

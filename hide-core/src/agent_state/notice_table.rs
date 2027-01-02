@@ -73,7 +73,7 @@ macro_rules! listed {
 listed! {
     /// Every kind of item the operator can be shown.
     NoticeKind {
-        AgentTurn = "agent_turn", "An agent session waits on the operator: a question, an approval or a block";
+        AgentTurn = "agent_turn", "An agent session waits on the operator: a question, an approval, a block, or the operator's own to-do it rests on or handed back";
         AgentDone = "agent_done", "An agent session finished a turn not read yet";
         DeviceAgentTurn = "device_agent_turn", "An agent session on a connected device waits on the operator";
         AgentWorking = "agent_working", "An agent session at work";

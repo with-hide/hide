@@ -80,8 +80,8 @@ impl RowMark {
         // it asks: its thread answers it first (PRD Hide Bot 2 D-22).
         let kept = ownership == Ownership::Bot;
         // A View to look at is the mark only when nothing else is asked:
-        // a block, a question, an approval or a raise outranks it and takes
-        // the mark (D-18). Once the operator read the row it waits on no
+        // a block, a question, an approval, a raise or a to-do handed back
+        // outranks it and takes the mark (D-18). Once the operator read the row it waits on no
         // one: the row draws its own mark and keeps the View's chip, as a
         // running row does, whose work in progress is its mark (operator
         // decision 2026-12-03).
@@ -94,6 +94,7 @@ impl RowMark {
             && agent.raised.is_empty()
             && agent.escalation.is_none()
             && agent.declared_human_turn.is_none()
+            && !super::handed_back(agent)
         {
             return Self::Look;
         }
@@ -1296,6 +1297,9 @@ pub mod phone {
             // A task the operator put away (해결) asks nothing, whatever its
             // row still says: no notice follows it and none is held for it.
             let put_away = agent.get("resolved").is_some_and(|value| !value.is_null());
+            // A to-do handed back stays in Needs You until the operator
+            // answers, and is news no more once read (`RowState::quiet`).
+            let quiet = agent.pointer("/state/quiet").and_then(Value::as_bool) == Some(true);
             let key = AgentKey::for_pane(device_id, pane_id);
             out.push(PhoneAgent {
                 device_id: key.device_id,
@@ -1309,7 +1313,7 @@ pub mod phone {
                 // look at from the row's own ask by the group the row would
                 // have without it (status-model.md, A View to look at).
                 group: str_of(agent, "group").to_owned(),
-                notice_group: if put_away {
+                notice_group: if put_away || quiet {
                     "seen".to_owned()
                 } else {
                     agent
