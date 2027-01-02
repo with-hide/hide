@@ -178,19 +178,23 @@ impl Checkouts {
             .map_err(|_| SessionError::CwdUnavailable)?;
         let directory = (self.folder)(root, accounts.home(), &expected_cwd)
             .map_err(|error| SessionError::Checkpoint(error.to_string()))?;
-        let scoped = self
-            .scoped
-            .and_then(|scoped| scoped(root, &expected_cwd).ok());
+        let scoped = self.scoped.map(|scoped| scoped(root, &expected_cwd));
+        // A folder that could not be named is said where no session is
+        // found in the other: the session may lie there.
+        let unnamed = scoped
+            .as_ref()
+            .and_then(|scoped| scoped.as_ref().err())
+            .map(|error| SessionError::Checkpoint(error.to_string()));
         let mut paths = Vec::new();
         let mut found = false;
-        for directory in std::iter::once(directory).chain(scoped) {
+        for directory in std::iter::once(directory).chain(scoped.and_then(Result::ok)) {
             if inside_root(accounts, agent, &directory).is_ok() {
                 found = true;
                 paths.extend((self.files)(&directory, reported_id, budget)?);
             }
         }
         if !found {
-            return Err(SessionError::SessionFileMissing);
+            return Err(unnamed.unwrap_or(SessionError::SessionFileMissing));
         }
         let mut remaining = crate::SESSION_INCREMENT_READ_LIMIT_BYTES;
         // A header over the record cap cannot say whose session its file is.
@@ -233,7 +237,11 @@ impl Checkouts {
             .into_iter()
             .next()
             .map(|(_, path)| path)
-            .ok_or_else(|| oversized.unwrap_or(SessionError::SessionFileMissing))?;
+            .ok_or_else(|| {
+                oversized
+                    .or(unnamed)
+                    .unwrap_or(SessionError::SessionFileMissing)
+            })?;
         crate::confirm_session_file(accounts, agent, &path, reported_id, Some(cwd))
             .map_err(|error| SessionError::Checkpoint(error.to_string()))?;
         Ok(path)
@@ -254,16 +262,17 @@ impl Checkouts {
             cwd,
             accounts,
             (self.folder_of)(path),
-            |accounts, _, native| {
+            |accounts, _, native, lies_in| {
                 let root = root_holding(accounts, self.agent, path)
                     .ok_or_else(|| anyhow!("label_session_outside_roots"))?;
                 let named = (self.folder)(root, accounts.home(), native)?;
-                // The file says which of the two it lies in; the name each
-                // has for this checkout is still the one it is held to.
-                let canonical = |folder: &Path| hide_platform::fs::identity::canonical(folder).ok();
-                let lies_in = (self.folder_of)(path).and_then(canonical);
+                // A file outside the folder named for its checkout is held
+                // to the other name the checkout has, where there is one.
                 match self.scoped {
-                    Some(scoped) if lies_in.is_some() && canonical(&named) != lies_in => {
+                    Some(scoped)
+                        if hide_platform::fs::identity::canonical(&named)
+                            .map_or(true, |named| named != lies_in) =>
+                    {
                         scoped(root, native)
                     }
                     _ => Ok(named),
@@ -281,7 +290,7 @@ pub(crate) fn owner(
     cwd: Option<&str>,
     accounts: Option<&Accounts>,
     lies_in: Option<&Path>,
-    folder: impl FnOnce(&Accounts, &str, &Path) -> Result<PathBuf>,
+    folder: impl FnOnce(&Accounts, &str, &Path, &Path) -> Result<PathBuf>,
 ) -> Result<Option<String>> {
     let expected = cwd.ok_or_else(|| anyhow!("label_session_cwd_unconfirmed"))?;
     let expected = hide_platform::fs::identity::canonical(Path::new(expected))
@@ -292,9 +301,11 @@ pub(crate) fn owner(
         return Err(anyhow!("label_session_cwd_mismatch"));
     }
     let accounts = accounts.ok_or_else(|| anyhow!("label_session_outside_roots"))?;
-    let named = folder(accounts, &header.id, &native)?;
-    let actual = lies_in.and_then(|folder| hide_platform::fs::identity::canonical(folder).ok());
-    if actual.is_none() || hide_platform::fs::identity::canonical(&named).ok() != actual {
+    let actual = lies_in
+        .and_then(|folder| hide_platform::fs::identity::canonical(folder).ok())
+        .ok_or_else(|| anyhow!("label_session_default_directory_required"))?;
+    let named = folder(accounts, &header.id, &native, &actual)?;
+    if hide_platform::fs::identity::canonical(&named).ok() != Some(actual) {
         return Err(anyhow!("label_session_default_directory_required"));
     }
     Ok(Some(header.id))
