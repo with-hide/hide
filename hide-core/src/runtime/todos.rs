@@ -93,6 +93,16 @@ pub(super) struct TodoStarting {
     task: u64,
 }
 
+/// A start that waits for the task slot. Its to-do holds the run already,
+/// with neither a place nor a failure, so its card stands as one being
+/// started and a Hide that ends meanwhile leaves one that did not start.
+struct TodoInLine {
+    id: TodoId,
+    /// When the run was pressed, which tells it from the to-do's others.
+    pressed_at: u64,
+    hand: HandOver,
+}
+
 /// The to-dos' runs as the core follows them, none of it saved.
 #[derive(Default)]
 pub(super) struct TodoRuns {
@@ -106,9 +116,15 @@ pub(super) struct TodoRuns {
     /// The titles laid on the rows of each machine, by pane.
     titles: BTreeMap<String, BTreeMap<String, String>>,
     starting: Option<TodoStarting>,
+    /// The starts pressed while the task slot had another, in order.
+    line: VecDeque<TodoInLine>,
     /// The letter of each `지금 알리기` whose change its agent has not read.
     told: Vec<(TodoId, String)>,
 }
+
+/// The starts that may wait in line. Each takes the slot for about a second,
+/// so a person's presses never reach it and a command's loop is told to wait.
+pub(super) const LINE_LIMIT: usize = 16;
 
 /// How long the store is given to keep the letter of a `지금 알리기`.
 const TELL_CALL: std::time::Duration = std::time::Duration::from_secs(15);
@@ -140,7 +156,12 @@ impl Runtime {
         }
         self.snapshot.ui_state.task_board = payload.on;
         self.persist_ui_state();
+        let waited = !self.todo_runs.line.is_empty();
         self.roll_todo_day(unix_milliseconds());
+        if waited {
+            // The starts in line went with the board, and their runs too.
+            self.persist_local_issues();
+        }
         self.refresh_todos();
         true
     }
@@ -160,6 +181,7 @@ impl Runtime {
     /// Stands the to-dos again from the store, in memory; nothing while the
     /// board is off.
     pub(super) fn sync_task_board(&mut self) {
+        self.leave_todo_line();
         self.todo_runs.followed = self
             .local_issues
             .as_ref()
@@ -257,7 +279,10 @@ impl Runtime {
                     .todo_runs
                     .starting
                     .as_ref()
-                    .is_some_and(|start| start.id == id);
+                    .map(|start| &start.id)
+                    .into_iter()
+                    .chain(self.todo_runs.line.iter().map(|start| &start.id))
+                    .any(|starting| *starting == id);
                 let now = TodoRunNow {
                     starting: starting && todo.open,
                     ..TodoRunNow::default()
@@ -596,26 +621,137 @@ impl Runtime {
         true
     }
 
-    /// Hands `id` to an agent: the spec and the words for this time as its
-    /// first words, in a new folder of the to-do's own or in the project's.
+    /// Hands `id` to an agent, at once or behind the starts pressed before it.
     /// `Err` names why, with nothing made; what fails after this is the run's
-    /// (`settle_todo_start`).
+    /// (`settle_todo_start`, `start_next_todo`).
     pub(super) fn hand_todo_over(&mut self, id: &TodoId, hand: HandOver) -> Result<(), String> {
+        let words = crate::local_issues::validated_words(&hand.words)
+            .map_err(|error| CodedFailure::from(error).code)?;
+        let hand = HandOver { words, ..hand };
+        let spec = self.todo_to_start(id)?.spec();
+        if self.todo_seen(id).at_work() {
+            return Err("todo_at_work".into());
+        }
+        if !self.task_slot_taken() && self.todo_runs.line.is_empty() {
+            return self.start_todo_now(id, hand);
+        }
+        if self.todo_runs.line.len() >= LINE_LIMIT {
+            return Err("todo_line_full".into());
+        }
+        let pressed_at = unix_milliseconds();
+        let run = Run {
+            agent: hand.kind.clone(),
+            model: hand.model.clone(),
+            effort: hand.effort.clone(),
+            words: hand.words.clone(),
+            started_at_unix_ms: pressed_at,
+            read: spec,
+            ..Run::default()
+        };
+        if let Ok(store) = self.local_issues.as_mut() {
+            store.begin_run(id.machine.as_deref(), &id.path, id.number, run);
+        }
+        self.todo_runs.line.push_back(TodoInLine {
+            id: id.clone(),
+            pressed_at,
+            hand,
+        });
+        self.persist_local_issues();
+        self.refresh_todos();
+        Ok(())
+    }
+
+    /// Starts the first to-do in line once the task slot is free, as the
+    /// archive's resumes do; true when it left the line. One that is refused
+    /// then goes back to 할 일 with why, and the next one follows.
+    pub(super) fn start_next_todo(&mut self) -> bool {
+        if self.todo_runs.line.is_empty() || self.task_slot_taken() || self.pending_start_focus() {
+            return false;
+        }
+        let Some(next) = self.todo_runs.line.pop_front() else {
+            return false;
+        };
+        let (key, request_id) = (next.id.key(), next.hand.request_id.clone());
+        // The start keeps a run of its own.
+        let run = self.take_waiting_run(&next.id, next.pressed_at);
+        if let Err(code) = self.start_todo_now(&next.id, next.hand) {
+            if let (Some(run), Ok(store)) = (run, self.local_issues.as_mut()) {
+                let failed = Run {
+                    failure: Some(code.clone()),
+                    ..run
+                };
+                let id = &next.id;
+                store.begin_run(id.machine.as_deref(), &id.path, id.number, failed);
+            }
+            self.snapshot.issue_work.start = Some(TodoStartSnapshot {
+                request_id,
+                task_key: key,
+                phase: RequestPhase::Failed,
+                failure: Some(CodedFailure::new(&code)),
+            });
+            self.persist_local_issues();
+            self.refresh_todos();
+        }
+        true
+    }
+
+    fn take_waiting_run(&mut self, id: &TodoId, pressed_at: u64) -> Option<Run> {
+        let runs = &mut self.todo_mut(id)?.runs;
+        let at = runs
+            .iter()
+            .position(|run| run.started_at_unix_ms == pressed_at)?;
+        Some(runs.remove(at))
+    }
+
+    /// Takes out of the line each start whose to-do was taken back, ended or
+    /// removed, or that the board was turned off under: nothing was made, so
+    /// nothing of it stays.
+    fn leave_todo_line(&mut self) {
+        let waits = |runtime: &Self, start: &TodoInLine| {
+            runtime.todo_day.is_some()
+                && runtime.todo(&start.id).is_some_and(|todo| {
+                    todo.open
+                        && todo
+                            .run()
+                            .is_some_and(|run| run.started_at_unix_ms == start.pressed_at)
+                })
+        };
+        let line = std::mem::take(&mut self.todo_runs.line);
+        let (stand, left): (VecDeque<_>, Vec<_>) =
+            line.into_iter().partition(|start| waits(self, start));
+        self.todo_runs.line = stand;
+        for start in left {
+            self.take_waiting_run(&start.id, start.pressed_at);
+            self.snapshot.issue_work.start = Some(TodoStartSnapshot {
+                request_id: start.hand.request_id,
+                task_key: start.id.key(),
+                phase: RequestPhase::Ready,
+                failure: None,
+            });
+        }
+    }
+
+    /// The to-do `id` if an agent can be started on it, else why not.
+    fn todo_to_start(&self, id: &TodoId) -> Result<&LocalIssue, String> {
         if self.todo_day.is_none() {
             return Err(BOARD_OFF.to_owned());
         }
-        let todo = self.todo(id).ok_or("local_issue.missing")?.clone();
+        let todo = self.todo(id).ok_or("local_issue.missing")?;
         if !todo.open {
             return Err("todo_ended".into());
         }
         if id.path == crate::local_issues::NO_PROJECT {
             return Err("todo_project_needed".into());
         }
-        if self.todo_seen(id).at_work() {
-            return Err("todo_at_work".into());
-        }
-        let words = crate::local_issues::validated_words(&hand.words)
-            .map_err(|error| CodedFailure::from(error).code)?;
+        Ok(todo)
+    }
+
+    /// Starts `hand`'s agent on `id`: the spec and the words for this time as
+    /// its first words, in a new folder of the to-do's own or in the
+    /// project's.
+    fn start_todo_now(&mut self, id: &TodoId, hand: HandOver) -> Result<(), String> {
+        let todo = self.todo_to_start(id)?.clone();
+        let words = hand.words;
         let device = self.todo_device(id);
         let project = self
             .catalog_workspaces()

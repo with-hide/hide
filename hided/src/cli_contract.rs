@@ -413,6 +413,7 @@ const TODO_REFUSALS: &[&str] = &[
     "todo_ended",
     "todo_open",
     "todo_at_work",
+    "todo_line_full",
     "todo_no_agent",
     "todo_no_change",
     "todo_kind_needed",

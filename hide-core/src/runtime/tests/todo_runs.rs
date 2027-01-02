@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::local_issues::{Ender, Ending};
 use crate::model::{PullRequestBadge, RequestPhase};
+use crate::runtime::todos::LINE_LIMIT as LINE;
 use crate::tasks::{TodoColumn, TodoWhy};
 use crate::todos::{TodoCommand, TodoParts, TodoPlace};
 use crate::workspace_control::Context;
@@ -776,6 +777,105 @@ fn an_agent_at_work_is_told_of_the_change_by_one_letter() {
     wait_for("the letter taken back", || {
         letters()[0].state == crate::delivery::ledger::State::Cancelled
     });
+}
+
+/// R2: to-dos pressed while another start holds the task slot wait in the
+/// order they were pressed, each card standing as one being started, and the
+/// next goes whether the one before it came through or not.
+#[test]
+fn starts_pressed_in_a_row_wait_and_go_in_order() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("local-issues.json");
+    let mut runtime = board(&file);
+    let count = LINE + 2;
+    for number in 1..=count {
+        add(&mut runtime, &format!("To-do {number}"), None);
+    }
+    let press = |runtime: &mut Runtime, number: usize| {
+        send(
+            runtime,
+            "todo_start",
+            json!({"request_id": number.to_string(), "workspace_id": "s", "task_key": format!("local:/shop#{number}"), "agent_kind": "claude", "words": "Only one", "worktree": false}),
+        );
+        let answer = runtime.snapshot.issue_work.start.clone().unwrap();
+        (answer.phase, answer.failure.map(|failure| failure.code))
+    };
+    let stands = |runtime: &Runtime, number: usize| {
+        let todos = &runtime
+            .snapshot
+            .navigator
+            .task_board
+            .as_ref()
+            .unwrap()
+            .todos;
+        let key = format!("local:/shop#{number}");
+        let todo = todos.iter().find(|todo| todo.key == key).unwrap();
+        (todo.column, todo.why.clone())
+    };
+    let runs = |runtime: &Runtime, number: u32| {
+        let store = runtime.local_issues.as_ref().unwrap();
+        store.issue(None, "/shop", number).unwrap().runs.clone()
+    };
+    let take_slot = |runtime: &mut Runtime| {
+        runtime.snapshot.task_operation = None;
+        runtime
+            .begin_task_operation("branch_migrate", None, None, None, None)
+            .unwrap();
+    };
+    let starting = (TodoColumn::Working, Some(TodoWhy::Starting));
+    take_slot(&mut runtime);
+    for number in 1..=LINE {
+        assert_eq!(press(&mut runtime, number), (RequestPhase::Working, None));
+        assert_eq!(stands(&runtime, number), starting);
+    }
+    assert_eq!(runs(&runtime, 1)[0].words, "Only one");
+    assert_eq!(
+        press(&mut runtime, LINE + 1),
+        (RequestPhase::Failed, Some("todo_line_full".into()))
+    );
+    assert!(runs(&runtime, LINE as u32 + 1).is_empty());
+    assert!(!runtime.start_next_todo(), "the slot is another's");
+
+    // A core that ended meanwhile started none of them, and says so.
+    assert_eq!(
+        stands(&board(&file), 1),
+        (TodoColumn::Todo, Some(TodoWhy::StartFailed { code: None }))
+    );
+
+    // Taken back or ended while it waits, nothing of the start stays.
+    let back = TodoCommand::Reopen {
+        id: "shop:L-2".into(),
+    };
+    run(&mut runtime, "terminal", back).unwrap();
+    assert_eq!(stands(&runtime, 2), (TodoColumn::Todo, None));
+    let end = TodoCommand::Done {
+        id: Some("shop:L-3".into()),
+        because: None,
+    };
+    run(&mut runtime, "terminal", end).unwrap();
+    assert_eq!(stands(&runtime, 3).0, TodoColumn::EndedToday);
+    assert!(runs(&runtime, 2).is_empty() && runs(&runtime, 3).is_empty());
+
+    // No engine is connected, so each start fails as it goes, and the next
+    // one goes all the same: the fourth follows the first.
+    runtime.snapshot.task_operation = None;
+    let failed = (
+        TodoColumn::Todo,
+        Some(TodoWhy::StartFailed {
+            code: Some("workspace.control_unavailable".into()),
+        }),
+    );
+    for (number, next) in [(1, 4), (4, 5)] {
+        assert!(runtime.start_next_todo());
+        assert_eq!(stands(&runtime, number), failed);
+        assert_eq!(stands(&runtime, next), starting);
+        assert_eq!(runs(&runtime, number as u32).len(), 1);
+    }
+
+    // Off in Labs, nobody is started behind the operator's back.
+    send(&mut runtime, "task_board_set", json!({"on": false}));
+    assert!(!runtime.start_next_todo());
+    assert!(runs(&runtime, 5).is_empty());
 }
 
 /// C1: off in Labs every command says so and changes nothing, and `list` is

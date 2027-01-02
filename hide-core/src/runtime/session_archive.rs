@@ -1650,17 +1650,7 @@ impl Runtime {
             .values()
             .flat_map(|record| &record.members)
             .any(|member| matches!(member.resume, Resume::Starting { .. }));
-        if starting
-            || self.pending_start_focus()
-            || self
-                .snapshot
-                .task_operation
-                .as_ref()
-                .is_some_and(|operation| {
-                    operation.phase == "working"
-                        || operation.agent_phase.as_deref() == Some("starting")
-                })
-        {
+        if starting || self.pending_start_focus() || self.task_slot_taken() {
             return false;
         }
         let next = self

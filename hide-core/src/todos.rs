@@ -191,8 +191,8 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "todo_projects_full" => "Hide keeps to-dos for at most 500 projects",
         "todo_unavailable" => "Retry; the reason is in Hide's diagnostic log",
-        "task_operation_busy" => {
-            "Another start is on its way and nothing was made; run the same command again in a few seconds"
+        "todo_line_full" => {
+            "Too many starts wait already and nothing was made; run the same command again in a few seconds"
         }
         // A start's own refusal, in the words its code has.
         _ => {

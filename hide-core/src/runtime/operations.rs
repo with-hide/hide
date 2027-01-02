@@ -546,6 +546,7 @@ impl Runtime {
         changed |= self.expire_mission_view_reopens(now_unix_ms);
         changed |= self.advance_tree_closes();
         changed |= self.advance_session_archive();
+        changed |= self.start_next_todo();
         changed |= self.advance_reopens();
         changed |= self.expire_attachment_wait(now_unix_ms);
         changed |= self.reconcile_attachment_target();

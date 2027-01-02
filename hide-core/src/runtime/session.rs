@@ -3976,6 +3976,17 @@ impl Runtime {
         );
         self.set_operator_focus(None);
     }
+    /// Whether the one task slot has an operation under way, so nothing else
+    /// begins in it.
+    pub(super) fn task_slot_taken(&self) -> bool {
+        self.snapshot
+            .task_operation
+            .as_ref()
+            .is_some_and(|operation| {
+                // A created pane's agent answer still lands in this slot.
+                operation.phase == "working" || operation.agent_phase.as_deref() == Some("starting")
+            })
+    }
     pub(super) fn begin_task_operation(
         &mut self,
         kind: &str,
@@ -3984,15 +3995,7 @@ impl Runtime {
         base_branch: Option<String>,
         agent_kind: Option<String>,
     ) -> Result<u64, String> {
-        if self
-            .snapshot
-            .task_operation
-            .as_ref()
-            .is_some_and(|operation| {
-                // A created pane's agent answer still lands in this slot.
-                operation.phase == "working" || operation.agent_phase.as_deref() == Some("starting")
-            })
-        {
+        if self.task_slot_taken() {
             return Err("Another task operation is still running".into());
         }
         // A pre-check takes its pane from the slot before the slot is replaced.
