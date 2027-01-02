@@ -778,6 +778,8 @@ fn a_bot_tried_again_after_the_conclusion_is_heard_too() {
     runtime.desk_dispatch();
     let again = sent(&received);
     assert_eq!(state(&runtime, out.thread), DeskThreadState::Thinking);
+    let goes_on = talk(&runtime, out.thread);
+    assert!(goes_on.ended.is_none(), "no conclusion stands meanwhile");
     answers(&mut runtime, &again, "공지 끝.");
     let [told] = &sends(&received)[..] else {
         panic!("told once");
@@ -786,6 +788,24 @@ fn a_bot_tried_again_after_the_conclusion_is_heard_too() {
     answers(&mut runtime, told, "공지도 끝났어요.");
     let over = talk(&runtime, out.thread);
     assert!(over.ended > first && over.round.is_none());
+}
+
+/// A bot that called its lead back answered with that call: the words its turn
+/// ends on after it stand in the thread and wake the lead no second time.
+#[test]
+fn a_bot_that_called_its_lead_back_is_heard_once() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let out = called(&mut runtime, &received, &["b1"]);
+    let guest = seat_of(&runtime, out.works[0].thread);
+    let guest = caller_in(&mut runtime, guest);
+    run(&mut runtime, &guest, &calling("hide", "톤은요?", "x", None)).unwrap();
+    let asked = sent(&received);
+    assert!(asked.text.contains("톤은요?"), "{}", asked.text);
+    answers(&mut runtime, &out.works[0], "톤을 물어봤어요.");
+    answers(&mut runtime, &asked, "짧은 톤으로 갈게요.");
+    assert!(sends(&received).is_empty(), "heard once");
+    assert!(talk(&runtime, out.thread).ended.is_some());
 }
 
 /// A Hide from before rounds wrote a talk that goes on and not that its lead
@@ -825,6 +845,67 @@ fn a_call_a_hide_from_before_rounds_left_out_is_told_the_lead() {
     );
 }
 
+/// ■ stands on a thread whose lead rests while a bot it called waits for a
+/// seat another thread holds, and its press takes the call back.
+#[test]
+fn a_thread_whose_called_bot_waits_for_a_seat_can_be_stopped() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    runtime.desk.stored.settings.threads_cap = Some(1);
+    for text in ["1.6 준비 어때?", "다른 일"] {
+        call(&mut runtime, json!({"send": {"text": text}})).unwrap();
+    }
+    let post = sent(&received);
+    let seat = seat_of(&runtime, post.thread);
+    let lead = caller_in(&mut runtime, seat);
+    run(&mut runtime, &lead, &calling("b1", "봐 줘", "1", None)).unwrap();
+    said(&mut runtime, seat, post.tag, "물어볼게요.");
+    let other = sent(&received);
+    assert_ne!(other.thread, post.thread);
+    assert_eq!(page(&mut runtime, post.thread)["row"]["answering"], true);
+    stop(&mut runtime, Some(post.thread));
+    let row = page(&mut runtime, post.thread)["row"].clone();
+    assert!(row.get("answering").is_none(), "{row}");
+    answers(&mut runtime, &other, "끝.");
+    assert!(
+        sends(&received)
+            .iter()
+            .all(|send| send.thread != post.thread)
+    );
+}
+
+/// A lead that is held with as many messages waiting as its line takes is told
+/// once there is room, and nothing of the telling is kept until then.
+#[test]
+fn a_lead_whose_line_is_full_is_told_once_it_has_room() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let out = called(&mut runtime, &received, &["b1"]);
+    let held = |runtime: &mut Runtime, waiting: usize| {
+        let (line, body) = runtime.desk.threads.parts_mut(out.thread).unwrap();
+        line.stopped = Some(crate::desk::thread_store::ThreadStopped::Process);
+        body.queued = (0..waiting as u64)
+            .map(|n| {
+                serde_json::from_value(
+                    json!({"id": 1_000 + n, "text": "또", "at_ms": 1, "mentions": []}),
+                )
+                .unwrap()
+            })
+            .collect();
+        runtime.desk.threads.changed(out.thread);
+        runtime.desk_dispatch();
+    };
+    held(&mut runtime, crate::model::DESK_QUEUED_MAX);
+    answers(&mut runtime, &out.works[0], "공지 끝.");
+    assert!(sends(&received).is_empty());
+    let round = talk(&runtime, out.thread).round.unwrap();
+    assert!(round.told.is_none() && !round.waits());
+    held(&mut runtime, 1);
+    let told = talk(&runtime, out.thread).round.unwrap().told;
+    let body = runtime.desk.threads.body(out.thread).unwrap();
+    assert_eq!(told, body.queued.last().map(|message| message.id));
+}
+
 /// A call stands in the thread already, so the box lists it among what waits
 /// only while ■ holds the line and the operator may let it go.
 #[test]
@@ -847,8 +928,10 @@ fn a_call_that_waits_in_the_lead_s_line_stands_in_the_thread_alone() {
     assert_eq!(held["queued"].as_array().map(Vec::len), Some(1), "{held}");
 }
 
-/// A bot's words leave memory while it rests, as at a start. Called then, it
-/// is handed its call once they are read in, and the thread waits meanwhile.
+/// A bot's words leave memory while it rests, as at a start, and with an end
+/// of Hide so do those of the thread it is owed a call from. It is handed that
+/// call once both are read in, whichever comes first, and the thread waits
+/// meanwhile.
 #[test]
 fn a_bot_called_after_a_start_is_handed_its_call_once_its_words_are_read() {
     use std::sync::{Arc, Mutex, mpsc};
@@ -856,8 +939,15 @@ fn a_bot_called_after_a_start_is_handed_its_call_once_its_words_are_read() {
     let (mut runtime, received) = bots(root.path());
     let (thread, seat) = rested(&mut runtime, &received);
     drop((runtime, received));
-    let (runtime, received) = started(root.path());
+    let (mut runtime, received) = started(root.path());
     assert!(runtime.desk.threads.body(seat).is_none());
+    calls_again(&mut runtime, &received, thread);
+    runtime.desk.threads.test_saved();
+    drop((runtime, received));
+    let (mut runtime, received) = started(root.path());
+    for number in [thread, seat] {
+        runtime.desk.threads.drop_body(number);
+    }
     let (tell, read) = mpsc::channel();
     let notifier = crate::handle::ChangeNotifier::announcing(move || {
         let _ = tell.send(());
@@ -865,16 +955,21 @@ fn a_bot_called_after_a_start_is_handed_its_call_once_its_words_are_read() {
     let core = Arc::new(Mutex::new(runtime));
     let lock = || core.lock().unwrap();
     lock().hand_test_desk(Arc::downgrade(&core), notifier);
-    calls_again(&mut lock(), &received, thread);
-    let work = loop {
-        if let Some(work) = sends(&received).pop() {
-            break work;
+    lock().desk_dispatch();
+    // Two reads are all it takes. Were one let go again for the other, each
+    // read would ask for the next without end.
+    let work = (0..20).find_map(|_| {
+        // The room hears of the result from before too.
+        let sent = sends(&received).into_iter();
+        let work = sent.rev().find(|send| send.thread == seat);
+        if work.is_none() {
+            assert_ne!(state(&lock(), thread), DeskThreadState::Done);
+            read.recv_timeout(std::time::Duration::from_secs(5))
+                .expect("its words read in");
         }
-        assert_ne!(state(&lock(), thread), DeskThreadState::Done);
-        read.recv_timeout(std::time::Duration::from_secs(5))
-            .expect("its words read in");
-    };
-    assert_eq!(work.thread, seat);
+        work
+    });
+    let work = work.expect("both read in, and neither let go for the other");
     assert!(work.text.contains("봐 주세요"), "{}", work.text);
 }
 
@@ -888,6 +983,7 @@ fn a_bot_whose_words_cannot_be_read_holds_no_one_up() {
     runtime.desk.threads.test_saved();
     runtime.desk.threads.drop_body(seat);
     calls_again(&mut runtime, &received, thread);
+    assert_eq!(page(&mut runtime, thread)["row"]["answering"], true);
     runtime.desk_owed_body_read(seat, Err("is broken".into()));
     assert!(sends(&received).is_empty());
     runtime.tick_desk_results(1_000);
