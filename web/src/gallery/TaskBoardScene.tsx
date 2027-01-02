@@ -153,7 +153,7 @@ function snapshot(kept: Record<string, Kept[]>, rows: AgentRow[], { state, lang,
     } as unknown as SnapshotRest["navigator"],
     status: { remote: [], background_ai: { providers: [{ agent: "claude-code", state: "ready", device_id: null, models: ["opus", "sonnet"], model_labels: { opus: "Opus 5.6", sonnet: "Sonnet 5.6" }, efforts: ["low", "medium", "high", "xhigh"] }] } }, missions: { items: [] },
     ui_state: { interface_language: lang, sidebar_lens: lens, task_view: "status", task_board: board, agent_start: { kind: "claude", models: { claude: "opus" }, efforts: { claude: "high" } }, device_rail_visible: true, left_sidebar_visible: true, agent_logo_mode: "shown", sidebar_width: 232 },
-    issue_work: { detail: null, name: null, update: null },
+    issue_work: { detail: null, name: null },
   } as unknown as SnapshotRest;
 }
 
@@ -203,7 +203,7 @@ export function TaskBoardScene({ theme, scale, state, lang, window, todos, long 
       if (event.kind === "todo_take_back") { stand({ column: "todo", pane_id: undefined }); return draw(); }
       if (event.kind === "todo_tell") { one.task = { ...one.task, told: true }; return draw(); }
       if (event.kind === "todo_start") {
-        const start = (phase: "working" | "ready" | "failed", code?: string) => ({ issue_work: { ...useShellStore.getState().rest!.issue_work!, start: { request_id: String(payload.request_id), task_key: one.task.key, phase, failure: code ? { code } : null } } });
+        const start = (phase: "working" | "ready" | "failed", code?: string) => ({ issue_work: { ...useShellStore.getState().rest!.issue_work!, answers: [{ request_id: String(payload.request_id), task_key: one.task.key, phase, failure: code ? { code } : null }] } });
         if (state === "hand-failed") return draw(start("failed", "agent_start.unknown_model"));
         stand({ column: "working", why: { kind: "starting" } });
         draw(start("working"));
@@ -231,7 +231,7 @@ export function TaskBoardScene({ theme, scale, state, lang, window, todos, long 
           kept[path] = [...(kept[path] ?? []), one];
         } else if (one.task.pane_id) one.task = { ...one.task, spec_changed: true, told: false, ...(one.task.column === "working" ? { why: { kind: "spec_changed" } } : {}) };
         const at = { workspace_id: payload.move_to ?? payload.workspace_id, task_key: one.task.key };
-        draw({ issue_work: { ...work!, detail: detailOf(at), update: { request_id: String(payload.request_id), task_key: key, phase: "ready", failure: null, ...(key === one.task.key ? {} : { moved_to: one.task.key }) } } });
+        draw({ issue_work: { ...work!, detail: detailOf(at), answers: [{ request_id: String(payload.request_id), task_key: key, phase: "ready", failure: null, ...(key === one.task.key ? {} : { moved_to: one.task.key }) }] } });
       }
     };
     const made = createActions((event) => { queueMicrotask(() => answer(event)); return true; });

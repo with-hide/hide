@@ -7349,18 +7349,19 @@ impl AgentStartChoice {
     }
 }
 
-/// The Overview's issue work in flight. Each is one slot a newer request
-/// replaces, like `task_operation`: the web matches a slot to its own request
-/// by id and ignores one it did not ask for.
+/// The Overview's issue work in flight. Each but `answers` is one slot a newer
+/// request replaces, like `task_operation`: the web matches a slot to its own
+/// request by id and ignores one it did not ask for.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "IssueWork"))]
 pub struct IssueWorkSnapshot {
     pub detail: Option<IssueDetailSnapshot>,
     pub name: Option<WorktreeNameSnapshot>,
-    pub update: Option<IssueUpdateSnapshot>,
-    /// The latest hand over of a to-do; absent from the wire until the first.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub start: Option<TodoStartSnapshot>,
+    /// The answers to the edits and hand overs the windows asked for, the
+    /// newest last and only the newest: several, so a window finds its own
+    /// though another asked at the same time.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<IssueAnswerSnapshot>,
     /// The latest `github_search`; absent from the wire until the first one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search: Option<GithubSearchSnapshot>,
@@ -7384,6 +7385,24 @@ pub struct IssueWorkSnapshot {
     /// show `되돌리기` (D-21, B31).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub made_keys: Vec<String>,
+}
+
+/// The answers kept, more than the starts that may wait in line at once.
+const ANSWER_LIMIT: usize = 32;
+
+impl IssueWorkSnapshot {
+    /// Answers a request, in place of what it was answered before. Past the
+    /// limit the oldest answer goes, one still worked on last.
+    pub fn answer(&mut self, answer: IssueAnswerSnapshot) {
+        self.answers
+            .retain(|kept| kept.request_id != answer.request_id);
+        self.answers.push(answer);
+        if self.answers.len() > ANSWER_LIMIT {
+            let settled = |kept: &IssueAnswerSnapshot| kept.phase != RequestPhase::Working;
+            let oldest = self.answers.iter().position(settled).unwrap_or(0);
+            self.answers.remove(oldest);
+        }
+    }
 }
 
 /// One backlog item made from the backlog's input, the quick add or a
@@ -7685,11 +7704,12 @@ impl IssueDetailSnapshot {
     }
 }
 
-/// The answer to an edit of a Local issue's parts (`local_issue_update`),
-/// matched by the web's own request id.
+/// The answer to an edit of a Local issue's parts (`local_issue_update`), or
+/// to a hand over (`todo_start`): `working` until its agent took it up, then
+/// `ready`, or `failed` with why, the card back in 할 일.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[cfg_attr(test, derive(JsonSchema))]
-pub struct IssueUpdateSnapshot {
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "IssueAnswer"))]
+pub struct IssueAnswerSnapshot {
     pub request_id: String,
     pub task_key: String,
     pub phase: RequestPhase,
@@ -7697,18 +7717,6 @@ pub struct IssueUpdateSnapshot {
     /// The key it has now, when the edit moved it to another project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<String>,
-}
-
-/// The answer to a hand over (`todo_start`), matched by the web's own request
-/// id: `working` until its agent took it up, then `ready`, or `failed` with
-/// why, the card back in 할 일.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TodoStart"))]
-pub struct TodoStartSnapshot {
-    pub request_id: String,
-    pub task_key: String,
-    pub phase: RequestPhase,
-    pub failure: Option<CodedFailure>,
 }
 
 /// Why an operation failed, as a code the web words (`local_issue.*`,

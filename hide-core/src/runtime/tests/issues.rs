@@ -983,7 +983,13 @@ fn a_local_issue_edit_changes_its_title_and_body_and_answers_the_request() {
         "local_issue_update",
         serde_json::json!({"request_id": "r1", "workspace_id": "w", "task_key": "local:/repo#1", "title": "  고친 제목 ", "body": "고친 본문"}),
     )));
-    let update = runtime.snapshot().issue_work.update.clone().unwrap();
+    let update = runtime
+        .snapshot()
+        .issue_work
+        .answers
+        .last()
+        .cloned()
+        .unwrap();
     assert_eq!(
         (update.request_id.as_str(), update.phase, update.failure),
         ("r1", RequestPhase::Ready, None)
@@ -1007,6 +1013,30 @@ fn a_local_issue_edit_changes_its_title_and_body_and_answers_the_request() {
     );
 }
 
+/// Two windows that edit at the same time each find their own answer, and the
+/// answers kept stay few, the newest among them.
+#[test]
+fn each_edit_is_answered_beside_the_others() {
+    let mut runtime = local_issue_runtime();
+    let mut edit = |request: String| {
+        runtime.dispatch_json(&event(
+            "local_issue_update",
+            serde_json::json!({"request_id": request, "workspace_id": "w", "task_key": "local:/repo#1", "body": request}),
+        ));
+        let answers = &runtime.snapshot().issue_work.answers;
+        let asked = |answer: &crate::model::IssueAnswerSnapshot| answer.request_id.clone();
+        answers.iter().map(asked).collect::<Vec<_>>()
+    };
+    edit("one window".into());
+    assert_eq!(edit("the other".into()), ["one window", "the other"]);
+    for number in 0..60 {
+        edit(number.to_string());
+    }
+    let kept = edit("last".into());
+    assert!(kept.len() <= 32 && kept.contains(&"58".to_owned()));
+    assert_eq!(kept.last().unwrap(), "last");
+}
+
 /// An edit the store refuses leaves the issue as it was and answers with the
 /// reason; a GitHub issue has no edit in Hide.
 #[test]
@@ -1016,7 +1046,13 @@ fn a_refused_issue_edit_keeps_the_issue_and_says_why() {
         "local_issue_update",
         serde_json::json!({"request_id": "r2", "workspace_id": "w", "task_key": "local:/repo#1", "title": "  ", "body": "x"}),
     )));
-    let update = runtime.snapshot().issue_work.update.clone().unwrap();
+    let update = runtime
+        .snapshot()
+        .issue_work
+        .answers
+        .last()
+        .cloned()
+        .unwrap();
     assert_eq!(
         (update.request_id.as_str(), update.phase),
         ("r2", RequestPhase::Failed)
@@ -1032,7 +1068,7 @@ fn a_refused_issue_edit_keeps_the_issue_and_says_why() {
         serde_json::json!({"request_id": "r3", "workspace_id": "w", "task_key": "local:/repo#9", "title": "없음"}),
     )));
     assert_eq!(
-        runtime.snapshot().issue_work.update.as_ref().unwrap().phase,
+        runtime.snapshot().issue_work.answers.last().unwrap().phase,
         RequestPhase::Failed
     );
 
@@ -1040,7 +1076,13 @@ fn a_refused_issue_edit_keeps_the_issue_and_says_why() {
         "local_issue_update",
         serde_json::json!({"request_id": "r4", "workspace_id": "w", "task_key": "github:acme/project#2", "title": "GitHub"}),
     )));
-    let update = runtime.snapshot().issue_work.update.clone().unwrap();
+    let update = runtime
+        .snapshot()
+        .issue_work
+        .answers
+        .last()
+        .cloned()
+        .unwrap();
     assert_eq!(
         (update.request_id.as_str(), update.phase),
         ("r4", RequestPhase::Failed)

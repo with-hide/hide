@@ -77,7 +77,8 @@ On a board narrower than `--size-board-wide` it lies over the columns.
 ### A to-do
 
 Every part is edited where it stands and kept as it is typed, with no save button (`web/src/todoEdits.ts`).
-A change is one event once the typing rests for half a second, and at once when its field is left, the place closes or the page goes; it waits in the window until the core says it kept it, so a lost connection or another window's edit sends it again, and every one that waits goes out with the page.
+A change is one event once the typing rests for half a second, and at once when its field is left, the place closes or the page goes; it waits in the window until the core answers that edit by its own id (`issue_work.answers`), and every one that waits goes out with the page.
+Words the core kept are never sent again, so two windows typing in one to-do stop sending once the typing rests and both show what was written last; a connection that was lost sends again only an edit the core has no answer to.
 `할 것`, `메모` and `완료 기준` take no typing until this window has read them as they are now (`useIssueDetail`), so a word is never written over one it did not show; another item read since leaves them in place.
 What a command, an agent or another window writes in the to-do that is open there shows at once, whichever way it was written: the core lays the to-do's parts again with every change of its store (`follow_shown_issue`).
 A field being typed in keeps its words while they wait to be kept, and from then on shows the new ones too, with the keyboard still in it (`useTyped`).
@@ -126,7 +127,7 @@ One that had merged before the run began is never its end, so a to-do handed ove
 
 An agent that rests without a word leaves the card in 내 차례 with its last line, its turn's summary or else its own last words, in the narrow list, the tile and the phone as well, until the operator says something, ends it or takes it back.
 Its row says it stopped, and one that asks for a look asks for it as a question does; neither says it is done.
-It rings once, when it comes to rest or asks for the look: once read it rings no more, and a to-do the operator brings back themselves does not ring.
+It rings once, when it comes to rest or asks for the look: what Hide AI then reads in that turn's end, such as a question in words, changes its line and rings no more, also once the to-do leaves the agent (`RowState::hushed_keys`); once read it rings no more, and a to-do the operator brings back themselves does not ring.
 An agent that is closed, or that the operator put away, gives the card back to 할 일 with its run kept; one that closed before its first turn, at its first question too, is closed the same way, and 시작하는 중 stands only while Hide is making its folder and its agent.
 `할 일로` takes the to-do back from an agent that is there, which goes on as an agent of its own.
 

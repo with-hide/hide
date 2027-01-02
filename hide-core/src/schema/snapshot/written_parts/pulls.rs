@@ -15,7 +15,7 @@ use crate::mission_repos::RepoPr;
 use crate::model::{
     BacklogFailure, BacklogItemSnapshot, BacklogOriginSnapshot, BacklogPhase, BacklogUndoSnapshot,
     BranchDiffSnapshot, CodedFailure, ExtraQuery, GithubSearchResult, GithubSearchSnapshot,
-    GithubStatusSnapshot, IssueDetailSnapshot, IssueSettingsSnapshot, IssueUpdateSnapshot,
+    GithubStatusSnapshot, IssueAnswerSnapshot, IssueDetailSnapshot, IssueSettingsSnapshot,
     IssueWorkSnapshot, MergeQueuePlace, MergeState, PrCardFile, PrCardMerge, PrCardPart,
     PrCardSnapshot, PrCardThread, PrChangeRequest, PrCheckCounts, PrFailedCheck,
     PrFeedbackSnapshot, PrLinkSnapshot, PrLinkStep, PrReviewer, PrReviewerState, PrState,
@@ -411,22 +411,13 @@ fn worktree_name_snapshot() -> WorktreeNameSnapshot {
     }
 }
 
-fn issue_update_snapshot() -> IssueUpdateSnapshot {
-    IssueUpdateSnapshot {
+fn issue_answer_snapshot() -> IssueAnswerSnapshot {
+    IssueAnswerSnapshot {
         request_id: text("request_id"),
         task_key: text("task_key"),
         phase: RequestPhase::Working,
         failure: Some(coded_failure()),
         moved_to: Some(text("moved_to")),
-    }
-}
-
-fn todo_start_snapshot() -> crate::model::TodoStartSnapshot {
-    crate::model::TodoStartSnapshot {
-        request_id: text("request_id"),
-        task_key: text("task_key"),
-        phase: RequestPhase::Working,
-        failure: Some(coded_failure()),
     }
 }
 
@@ -529,8 +520,7 @@ fn issue_work_snapshot() -> IssueWorkSnapshot {
     IssueWorkSnapshot {
         detail: Some(issue_detail_snapshot()),
         name: Some(worktree_name_snapshot()),
-        update: Some(issue_update_snapshot()),
-        start: Some(todo_start_snapshot()),
+        answers: vec![issue_answer_snapshot()],
         search: Some(github_search_snapshot()),
         backlog: vec![backlog_item_snapshot()],
         undo: Some(backlog_undo_snapshot()),

@@ -551,6 +551,28 @@ fn a_new_ask_on_a_rung_line_rings_it_once_more_in_place() {
     );
 }
 
+/// An ask the row says with another is kept as rung: it rings neither then
+/// nor once the row stands for it alone.
+#[test]
+fn an_ask_another_already_said_never_rings() {
+    let rests = |asks: Value, hushed: Value| {
+        let mut row = agent("w1:p1", true, 5);
+        row["state"] = json!({"ask_keys": asks, "hushed_keys": hushed});
+        list(&[row])
+    };
+    let mut notices = notifier();
+    let at = Instant::now();
+    notices.observe(&list(&[agent("w1:p1", false, 1)]), at, MS);
+    notices.observe(&rests(json!(["rest"]), json!([])), at, MS);
+    let said = rests(json!(["rest"]), json!(["question"]));
+    assert_eq!(notices.observe(&said, at + SETTLE, MS).rings.len(), 1);
+    let alone = rests(json!(["question"]), json!([]));
+    for (pass, list) in [(2, &said), (3, &said), (4, &alone), (5, &alone)] {
+        let pass = notices.observe(list, at + SETTLE * pass, MS);
+        assert_eq!(pass, Pass::default());
+    }
+}
+
 /// Rule 4 across a restart, through a real save and load: a line rung
 /// before the daemon stopped is not rung again by the next daemon, even
 /// when the list it seeds from did not have it yet; a new ask still rings.

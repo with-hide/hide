@@ -2,14 +2,15 @@
 // button (docs/ui-behavior/task-board.md). A change waits here, in the
 // window, until the core says it kept it: it is sent once the typing rests,
 // and at once when its field is left or the page goes. One edit is on its
-// way at a time, since the core answers in one slot (`issue_work.update`);
-// an answer another window's edit took the place of is asked for again with
-// the same words, which changes nothing when they were kept. A refused edit
-// keeps its words with the reason, and a lost connection sends them once it
-// is back.
+// way at a time, until its own answer comes (`issueAnswer`), whatever other
+// windows are answered meanwhile: words once kept are never sent again, since
+// another window may have written over them. Only a connection that comes back
+// with no answer to it sends it again. A refused edit keeps its words with the
+// reason.
 
 import type { CodedFailure, TodoCriterion } from "./snapshot";
 import { useShellStore } from "./store";
+import { issueAnswer } from "./todos";
 import { useUiStore } from "./ui";
 
 /** The parts of a to-do an edit names; one left out stays as it is. */
@@ -67,10 +68,18 @@ export function flushTodoEdits(): void {
   if (send(request, workspaceId, key, parts)) sent = { request, key, parts };
 }
 
+/** What of `key`'s edit was typed since the one on its way was sent. */
+function unsent(key: string, parts: TodoParts): TodoParts {
+  return Object.fromEntries(Object.entries(parts).filter(([part, value]) => sent?.key !== key || value !== sent.parts[part as keyof TodoParts]));
+}
+
 /** Sends every edit that waits as the page goes: no answer comes back to send the next one after. */
 function sendAllTodoEdits(): void {
   window.clearTimeout(timer);
-  for (const [key, { workspaceId, parts, failure }] of Object.entries(edits())) if (failure === null) send(crypto.randomUUID(), workspaceId, key, parts);
+  for (const [key, { workspaceId, parts, failure }] of Object.entries(edits())) {
+    const left = unsent(key, parts);
+    if (failure === null && Object.keys(left).length > 0) send(crypto.randomUUID(), workspaceId, key, left);
+  }
 }
 
 /** What waits for `key`, taken out to go with another event of the same to-do, such as the edit that moves it. */
@@ -82,12 +91,12 @@ export function takeTodoEdit(key: string): TodoParts {
 
 function settle(failure: CodedFailure | null): void {
   if (!sent) return;
-  const { key, parts } = sent;
-  sent = null;
+  const { key } = sent;
   const edit = edits()[key];
+  const left = edit ? unsent(key, edit.parts) : {};
+  sent = null;
   if (edit) {
     // What was typed since the send stays for the next one.
-    const left = Object.fromEntries(Object.entries(edit.parts).filter(([part, value]) => value !== parts[part as keyof TodoParts])) as TodoParts;
     const same = Object.keys(left).length === 0;
     if (failure && !GONE.has(failure.code)) put(key, { ...edit, failure: same ? failure : null });
     else put(key, failure || same ? null : { ...edit, parts: left });
@@ -96,14 +105,11 @@ function settle(failure: CodedFailure | null): void {
 }
 
 useShellStore.subscribe((state, previous) => {
-  if (state.connection !== previous.connection) {
-    sent = null;
-    if (state.connection === "live") flushTodoEdits();
-    return;
-  }
-  const answer = state.rest?.issue_work?.update;
-  if (!sent || !answer || answer === previous.rest?.issue_work?.update) return;
-  if (answer.request_id === sent.request) return settle(answer.phase === "failed" ? (answer.failure ?? { code: "local_issue.store_unreadable" }) : null);
+  if (state.connection !== "live") return;
+  const answer = sent && issueAnswer(state.rest, sent.request);
+  if (answer) return settle(answer.phase === "failed" ? (answer.failure ?? { code: "local_issue.store_unreadable" }) : null);
+  if (previous.connection === "live") return;
+  // Back, and what stands there says nothing of it: it never came there.
   sent = null;
   flushTodoEdits();
 });

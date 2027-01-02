@@ -4,7 +4,7 @@
 // joins each to its project and leaves out another device's; nothing here
 // orders them.
 
-import { type SnapshotRest, type TodoColumn, type TodoCriterion, type TodoSnapshot, type Workspace } from "./snapshot";
+import { type IssueAnswer, type SnapshotRest, type TodoColumn, type TodoCriterion, type TodoSnapshot, type Workspace } from "./snapshot";
 
 /** What an event names a to-do of no project's project with, and the folder such a to-do has. */
 export const NO_PROJECT = "";
@@ -13,6 +13,11 @@ export const NO_PROJECT = "";
 export type Todo = { task: TodoSnapshot; project: Workspace | null; column: TodoColumn };
 
 const NONE: readonly Todo[] = [];
+
+/** The core's answer to this window's own edit or start; none until it came, and again once newer ones took its place. */
+export function issueAnswer(rest: SnapshotRest | null, requestId: string | null | undefined): IssueAnswer | null {
+  return rest?.issue_work?.answers?.find((answer) => answer.request_id === requestId) ?? null;
+}
 
 /** The `workspace_id` an event names a to-do by. */
 export function todoWorkspace(todo: Pick<Todo, "project">): string {

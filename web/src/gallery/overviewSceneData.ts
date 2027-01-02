@@ -245,7 +245,7 @@ export function overviewWorld(now: number): OverviewWorld {
     missed_keys: [{ task_key: hideKey(161), device_id: null }],
     made_keys: [hideKey(161), hideKey(163)],
     detail: null,
-    name: null, update: null,
+    name: null,
   };
 
   const rest: SnapshotRest = {

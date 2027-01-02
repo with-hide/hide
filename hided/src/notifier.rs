@@ -585,6 +585,9 @@ impl Notifier {
         let latest = Wait::latest(unix_ms);
         let mut entered = 0;
         for row in list.rows() {
+            if row.hushed.iter().any(|ask| !self.rung.contains(ask)) {
+                self.admit(&row.hushed);
+            }
             if !row.rings(|ask| self.rung.contains(ask)) {
                 continue;
             }

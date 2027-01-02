@@ -133,6 +133,9 @@ pub struct TurnRow {
     /// and since when, a Hide Bot thread's by its question, an automation's
     /// by when it stopped. The line rings while one of them was never rung.
     pub asks: Vec<String>,
+    /// The asks it stands for that never ring, kept as rung
+    /// (`RowState::hushed_keys`).
+    pub hushed: Vec<String>,
     /// What each of its asks that a person's turn declares says, by ask.
     pub subjects: BTreeMap<String, crate::model::AskSubject>,
     /// Since when it waits, when the core knows.
@@ -289,6 +292,11 @@ fn agent_row(key: AgentKey, agent: &PhoneAgent) -> TurnRow {
     TurnRow {
         notice: agent_notice(&key, agent),
         asks: asks.into_iter().map(|ask| format!("{tag}#{ask}")).collect(),
+        hushed: agent
+            .hushed_keys
+            .iter()
+            .map(|ask| format!("{tag}#{ask}"))
+            .collect(),
         subjects: agent
             .human_turns
             .iter()
@@ -325,6 +333,7 @@ fn own_row(
             place: String::new(),
         },
         asks: asks.into_iter().map(|ask| format!("{tag}#{ask}")).collect(),
+        hushed: Vec::new(),
         subjects: BTreeMap::new(),
         since_unix_ms,
     }

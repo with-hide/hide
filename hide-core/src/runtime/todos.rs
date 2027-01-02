@@ -21,7 +21,7 @@ use super::*;
 use crate::agent_state::AgentStart;
 use crate::agent_state::sessions::ResolveSource;
 use crate::local_issues::{Criterion, Ender, Ending, LocalIssue, Run, RunPlace, Told};
-use crate::model::{CodedFailure, PrState, RequestPhase, TodoHold, TodoStartSnapshot};
+use crate::model::{CodedFailure, IssueAnswerSnapshot, PrState, RequestPhase, TodoHold};
 use crate::tasks::TodoRunNow;
 
 /// The `workspace_id` an event names a to-do of no project with.
@@ -35,7 +35,7 @@ pub(super) struct TaskBoardPayload {
 
 /// `todo_start`: a to-do handed to an agent. One press is one event: the
 /// core makes the folder, starts the agent with its first words and keeps the
-/// run, and answers in `issue_work.start` by `request_id`. The same request
+/// run, and answers in `issue_work.answers` by `request_id`. The same request
 /// sent again starts nothing, and neither does another press, since the
 /// to-do is held by then (`todo_at_work`).
 #[derive(Debug, Deserialize)]
@@ -614,14 +614,21 @@ impl Runtime {
         self.todo(&id).is_some().then_some(id)
     }
 
-    /// `todo_start`, answered in `issue_work.start`.
+    /// `todo_start`, answered in `issue_work.answers`.
     pub(super) fn start_todo(&mut self, payload: TodoStartPayload) -> bool {
-        let running = self.snapshot.issue_work.start.as_ref().is_some_and(|last| {
-            last.request_id == payload.request_id && last.phase != RequestPhase::Failed
-        });
-        if running {
+        let work = &mut self.snapshot.issue_work;
+        if work.answers.iter().any(|answer| {
+            answer.request_id == payload.request_id && answer.phase != RequestPhase::Failed
+        }) {
             return false;
         }
+        work.answer(IssueAnswerSnapshot {
+            request_id: payload.request_id.clone(),
+            task_key: payload.task_key.clone(),
+            phase: RequestPhase::Working,
+            failure: None,
+            moved_to: None,
+        });
         let started = match self.todo_id(&payload.workspace_id, &payload.task_key) {
             None => Err("local_issue.missing".to_owned()),
             Some(id) => self.hand_todo_over(
@@ -637,26 +644,25 @@ impl Runtime {
                 },
             ),
         };
-        // A start that failed on the spot answered the slot already.
-        let answered = self
-            .snapshot
-            .issue_work
-            .start
-            .as_ref()
-            .is_some_and(|last| last.request_id == payload.request_id && started.is_ok());
-        if !answered {
-            self.snapshot.issue_work.start = Some(TodoStartSnapshot {
-                request_id: payload.request_id,
-                task_key: payload.task_key,
-                phase: if started.is_ok() {
-                    RequestPhase::Working
-                } else {
-                    RequestPhase::Failed
-                },
-                failure: started.err().map(|code| CodedFailure::new(&code)),
-            });
+        if let Err(code) = started {
+            self.answer_start(&payload.request_id, Some(&code));
         }
         true
+    }
+
+    /// Answers a start that is over, `failure` saying why it made nothing. One
+    /// no window asked for, such as a command's, has no answer here.
+    fn answer_start(&mut self, request_id: &str, failure: Option<&str>) {
+        let work = &mut self.snapshot.issue_work;
+        let asked = |answer: &&IssueAnswerSnapshot| answer.request_id == request_id;
+        if let Some(mut answer) = work.answers.iter().find(asked).cloned() {
+            answer.phase = match failure {
+                Some(_) => RequestPhase::Failed,
+                None => RequestPhase::Ready,
+            };
+            answer.failure = failure.map(CodedFailure::new);
+            work.answer(answer);
+        }
     }
 
     /// Hands `id` to an agent, at once or behind the starts pressed before it.
@@ -709,7 +715,7 @@ impl Runtime {
         let Some(next) = self.todo_runs.line.pop_front() else {
             return false;
         };
-        let (key, request_id) = (next.id.key(), next.hand.request_id.clone());
+        let request_id = next.hand.request_id.clone();
         // The start keeps a run of its own.
         let run = self.take_waiting_run(&next.id, next.pressed_at);
         if let Err(code) = self.start_todo_now(&next.id, next.hand) {
@@ -721,12 +727,7 @@ impl Runtime {
                 let id = &next.id;
                 store.begin_run(id.machine.as_deref(), &id.path, id.number, failed);
             }
-            self.snapshot.issue_work.start = Some(TodoStartSnapshot {
-                request_id,
-                task_key: key,
-                phase: RequestPhase::Failed,
-                failure: Some(CodedFailure::new(&code)),
-            });
+            self.answer_start(&request_id, Some(&code));
             self.persist_local_issues();
             self.refresh_todos();
         }
@@ -760,12 +761,7 @@ impl Runtime {
         self.todo_runs.line = stand;
         for start in left {
             self.take_waiting_run(&start.id, start.pressed_at);
-            self.snapshot.issue_work.start = Some(TodoStartSnapshot {
-                request_id: start.hand.request_id,
-                task_key: start.id.key(),
-                phase: RequestPhase::Ready,
-                failure: None,
-            });
+            self.answer_start(&start.hand.request_id, None);
         }
     }
 
@@ -1028,27 +1024,8 @@ impl Runtime {
         } else if over {
             self.todo_runs.starting[start].answered = true;
         }
-        if let Some(answer) = self
-            .snapshot
-            .issue_work
-            .start
-            .as_mut()
-            .filter(|answer| Some(&answer.request_id) == task.request_id.as_ref())
-        {
-            answer.phase = match (&failure, over) {
-                (Some(_), _) => RequestPhase::Failed,
-                (None, true) => RequestPhase::Ready,
-                (None, false) => RequestPhase::Working,
-            };
-            answer.failure = failure.as_deref().map(CodedFailure::new);
-        } else if let (Some(code), Some(request_id)) = (&failure, task.request_id) {
-            // Failed before the event that sent it was done with it.
-            self.snapshot.issue_work.start = Some(TodoStartSnapshot {
-                request_id,
-                task_key: id.key(),
-                phase: RequestPhase::Failed,
-                failure: Some(CodedFailure::new(code)),
-            });
+        if let Some(request_id) = task.request_id.filter(|_| over) {
+            self.answer_start(&request_id, failure.as_deref());
         }
         self.persist_local_issues();
         self.refresh_todos();
@@ -1071,10 +1048,11 @@ impl Runtime {
         // press no more.
         self.todo_runs.starting.retain(|start| start.id != *id);
         let key = id.key();
-        if let Some(answer) = self.snapshot.issue_work.start.as_mut()
-            && answer.task_key == key
-        {
-            answer.phase = RequestPhase::Ready;
+        let answers = self.snapshot.issue_work.answers.iter();
+        let stand = answers.filter(|one| one.task_key == key && one.phase == RequestPhase::Working);
+        let pressed: Vec<String> = stand.map(|answer| answer.request_id.clone()).collect();
+        for request_id in pressed {
+            self.answer_start(&request_id, None);
         }
         self.persist_local_issues();
         self.refresh_todos();

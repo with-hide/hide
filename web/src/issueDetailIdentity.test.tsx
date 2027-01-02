@@ -201,7 +201,7 @@ it("keeps A's missed flag after B is undone without giving it to B, while GitHub
         issue_work: { detail: null, name: null, missed_keys: [
           { task_key: key, device_id: a.device_id }, { task_key: key, device_id: b.device_id },
           { task_key: github.key, device_id: null },
-        ], update: null },
+        ] },
       } as SnapshotRest });
       root.render(<TooltipProvider><OverviewBacklog projects={rows} deviceId={a.device_id} actions={actions} /></TooltipProvider>);
     });
