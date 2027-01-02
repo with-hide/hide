@@ -691,20 +691,27 @@ class Selection(unittest.TestCase):
                 self.assertIn("fake: true", block)
                 self.assertNotIn("stand-ins: false", block)
 
-    def test_a_draft_plans_no_lane_and_ready_for_review_runs_them(self):
-        result = ci.plan("pull_request", "0" * 40, "HEAD", ROOT, draft=True)
-        self.assertEqual(result["lanes"], [])
-        self.assertEqual(result["rust_packages"], [])
-        self.assertIn("draft", ci.summary(result))
+    def test_a_draft_runs_no_job_and_never_reports_verify(self):
         workflow = (ROOT / ".github/workflows/pr.yml").read_text()
-        # Without the `ready_for_review` run nothing replaces the draft's `verify`.
+        jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n|  *#.*\n)+)", workflow[workflow.index("\njobs:\n"):], re.M))
+        self.assertEqual(set(jobs), set(ci.LANES) | {"plan", "verify", "web-build", "repeat-count"})
+        # Without the `ready_for_review` run nothing ever reports `verify`.
         self.assertRegex(workflow, r"types: \[[^\]]*\bready_for_review\b[^\]]*\]")
-        self.assertIn('--draft "${{ github.event.pull_request.draft || false }}"', workflow)
-        # `verify` runs on a draft and fails there: a skipped one would count as
-        # passed for the minutes before the ready run's `verify` starts.
-        verify = workflow[workflow.index("\n  verify:\n"):]
-        self.assertIn("    if: always()\n", verify)
-        self.assertNotIn("draft", verify.split("steps:")[0])
+        self.assertIn("    if: ${{ !github.event.pull_request.draft }}\n", jobs["plan"])
+        # A skipped job reports its check as passed, so the draft's goes by a
+        # name the branch rule does not require.
+        self.assertIn("    name: ${{ github.event.pull_request.draft && 'draft, not verified' || 'verify' }}\n", jobs["verify"])
+        self.assertIn("    if: ${{ always() && !github.event.pull_request.draft }}\n", jobs["verify"])
+        # Every other job is skipped with `plan`: it needs it, and a condition
+        # of its own that outlives a skipped need asks first about a job that
+        # was skipped too, before it reads lanes `plan` never named.
+        for name, block in jobs.items():
+            if name in ("plan", "verify"):
+                continue
+            self.assertRegex(block, r"    needs: (plan\n|\[plan\b)", name)
+            condition = re.search(r"^    if: (.*)$", block, re.M).group(1)
+            if re.search(r"\b(always|cancelled|failure)\(\)", condition):
+                self.assertTrue(condition.startswith("${{ !cancelled() && needs.repeat-count.result == 'success' && "), name)
 
     def test_a_missing_crate_graph_runs_everything(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2259,13 +2266,10 @@ class WindowsOnPullRequests(unittest.TestCase):
         self.assertIn("comparison unavailable", unreadable["windows"]["why"][0])
         self.assertTrue(ci.windows_path("T", "web/src/store.ts", CRATES))
 
-    def test_a_merge_group_and_a_draft_plan_no_windows_job(self):
+    def test_a_merge_group_plans_no_windows_job(self):
         group = ci.plan("merge_group", None, None, ROOT)
         self.assertEqual(group["lanes"], list(ci.MERGE_GROUP_LANES))
         self.assertEqual(group["windows"], {"runs": False, "lanes": [], "why": ["merge group: no Windows job"]})
-        draft = ci.plan("pull_request", None, None, ROOT, draft=True)
-        self.assertEqual(draft["lanes"], [])
-        self.assertFalse(draft["windows"]["runs"])
 
     def test_each_kind_of_windows_path_plans_the_windows_jobs_that_prove_it(self):
         every = set(ci.WINDOWS_LANES)
@@ -2777,15 +2781,6 @@ class Aggregate(unittest.TestCase):
     def test_an_unplanned_lane_that_ran_fails(self):
         with self.assertRaises(ValueError):
             ci.aggregate(needs_for(plan("docs/BUILD.md"), rust="success"))
-
-    def test_a_draft_fails_verify_even_when_every_lane_was_skipped(self):
-        needs = {lane: {"result": "skipped"} for lane in ci.LANES}
-        needs["plan"] = {"result": "success", "outputs": {"lanes": "[]", "draft": "true"}}
-        with self.assertRaisesRegex(ValueError, "draft: lanes not run, mark ready for review"):
-            ci.aggregate(needs)
-        needs["plan"]["outputs"] = {"lanes": json.dumps(["policy"]), "draft": "false"}
-        needs["policy"] = {"result": "success"}
-        ci.aggregate(needs)
 
     def test_a_missing_or_unknown_lane_or_a_failed_plan_fails(self):
         needs = needs_for(plan("docs/BUILD.md"))

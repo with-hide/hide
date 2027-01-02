@@ -959,7 +959,8 @@ class Lanes(unittest.TestCase):
         self.assertIn(f"    name: {report_job}\n", nightly_yml)
         caller, callee = gate.split(" / ")
         self.assertRegex(nightly_yml, rf"\n  verify:\n    name: {caller}\n    needs: scope\n    if: .*\n    uses: ./.github/workflows/pr.yml")
-        self.assertIn(f"\n  verify:\n    name: {callee}\n", pr_yml)
+        # Off a draft pull request, as in the nightly's call, the job takes the last name.
+        self.assertRegex(pr_yml, rf"\n  verify:\n(    #.*\n)*    name: \${{{{ github\.event\.pull_request\.draft && '[^']+' \|\| '{callee}' }}}}\n")
         # The agent canary's jobs, which the report reads none of.
         canary = re.findall(r"\n  canary-[a-z]+:\n    name: (.+)\n", nightly_yml)
         self.assertEqual(len(canary), 3)
