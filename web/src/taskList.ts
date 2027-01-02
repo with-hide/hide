@@ -9,7 +9,7 @@ import { taskRowSince } from "./rowSince";
 import type { ProjectTasksScope, TaskCardScope } from "./agentScope";
 import { archivedProject } from "./archive";
 import { runAutomationId } from "./hideAiOrigin";
-import { ownAskGroup, ownAskProject, ownAskSince, standByDevice, standByTime, type OwnAsk } from "./ownAsks";
+import { ownAskGroup, ownAskProject, ownAskRowId, ownAskSince, standByDevice, standByTime, type OwnAsk } from "./ownAsks";
 import { prMarkParts, rowPulls } from "./prMark";
 import type { AgentRow, ArchivedSession, Device, TaskView, Workspace } from "./snapshot";
 
@@ -256,11 +256,21 @@ export function taskSections(list: TaskList, view: TaskView, open: ReadonlySet<s
 }
 
 /**
- * The device's own task rows top to bottom as the page draws them, a task's
- * children and other devices' 내 차례 rows not among them: what ⌥1 to ⌥9 count.
+ * The rows of the list top to bottom as the page draws them, a task's children and other devices' 내 차례 tasks not among
+ * them: what ⌥1 to ⌥9 count. A mission's, an automation's or a Hide Bot thread's own row counts where it stands.
  */
-export function drawnTasks(drawn: TaskSections): TaskEntry[] {
-  return [...drawn.sections.flatMap(({ group, resting, cleanup }) => [...group.entries, ...resting, ...cleanup]), ...drawn.resting, ...drawn.cleanup].filter((entry) => entry.device === null);
+export function drawnRows(drawn: TaskSections): BandRow[] {
+  const tasks = (entries: readonly TaskEntry[]) => entries.map((entry): BandRow => ({ kind: "task", entry }));
+  return [
+    ...drawn.sections.flatMap(({ group, resting, rests, cleanup }) => [...group.bands.flatMap((band) => band.rows), ...restingRows(resting, rests), ...tasks(cleanup)]),
+    ...restingRows(drawn.resting, drawn.rests),
+    ...tasks(drawn.cleanup),
+  ].filter((row) => row.kind === "item" || row.entry.device === null);
+}
+
+/** The id ⌥n numbers a row by: its pane's, or its own line's (`ownAskRowId`). */
+export function taskRowId(row: BandRow): string {
+  return row.kind === "item" ? ownAskRowId(row.own) : row.entry.agent.pane_id;
 }
 
 /**
