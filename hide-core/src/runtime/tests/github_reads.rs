@@ -20,7 +20,11 @@ fn git_project(id: &str, path: &str, branch: &str) -> WorkspaceSnapshot {
     project
 }
 
-fn pull_request(number: u32, branch: &str, badge: PullRequestBadge) -> PullRequestSnapshot {
+pub(super) fn pull_request(
+    number: u32,
+    branch: &str,
+    badge: PullRequestBadge,
+) -> PullRequestSnapshot {
     PullRequestSnapshot {
         reference: None,
         closing_issues: Vec::new(),

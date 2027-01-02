@@ -4,7 +4,7 @@ import type { KitAgent, KitPiece, SnapshotRest, Workspace } from "./snapshot";
 import { guardPartOf } from "./ProjectGuardrails";
 import { DEFAULT_GUARD_PATHS, folderName, guardedBase, projectNameDraft, guardPathRefusal, projectBaseBranch, projectGuardrails, projectIssueSource, projectRepository, projectSettings, readableSettings, settingsTarget, unguardedAgents } from "./projectSettings";
 
-const project = { id: "display-id", device_id: "local", path: "/project", label: "project", branches: ["main", "develop"], default_branch: "main" } as Workspace;
+const project = { id: "display-id", device_id: "local", path: "/project", label: "project", branches: ["main", "develop"], default_branch: "main", start_base: "main" } as Workspace;
 /** A record that decided nothing of the four the core always writes. */
 const UNDECIDED = { repository: null, issue_source: null, new_work: null, base_branch: null };
 const snapshot = () => ({ ui_state: {
@@ -17,10 +17,8 @@ describe("confirmed scoped project settings", () => {
   it("inherits unset legacy fields and lets explicit automatic choices shadow them", () => {
     const rest = snapshot();
     expect(projectIssueSource(rest, project)).toBe("local");
-    expect(projectBaseBranch(rest, project)).toEqual({ branch: "develop", missing: null });
-    Object.assign(rest.ui_state!.project_settings!.original!, { issue_source: "auto", base_branch: { mode: "auto" } });
+    Object.assign(rest.ui_state!.project_settings!.original!, { issue_source: "auto" });
     expect(projectIssueSource(rest, project)).toBe("auto");
-    expect(projectBaseBranch(rest, project)).toEqual({ branch: "main", missing: null });
   });
 
   it("matches device plus main root despite display id or primary checkout changes", () => {
@@ -30,11 +28,12 @@ describe("confirmed scoped project settings", () => {
     expect(projectSettings(rest, { ...settingsTarget(project), root: "/project.worktrees/feature" }).record).toBeNull();
   });
 
-  it("reports a removed branch with an existing fallback", () => {
+  it("starts a new folder from the core's pick and names a chosen branch that is gone", () => {
     const rest = snapshot();
+    expect(projectBaseBranch(rest, { ...project, start_base: "develop" })).toEqual({ branch: "develop", missing: null });
     rest.ui_state!.project_settings!.original!.base_branch = { mode: "branch", branch: "deleted" };
     expect(projectBaseBranch(rest, project)).toEqual({ branch: "main", missing: "deleted" });
-    expect(projectBaseBranch(rest, { ...project, default_branch: "deleted" })).toEqual({ branch: "main", missing: "deleted" });
+    expect(projectBaseBranch(rest, { ...project, branches: [], start_base: undefined })).toEqual({ branch: "", missing: "deleted" });
   });
 
   it("finds a failed first-write receipt without a confirmed record", () => {

@@ -1927,6 +1927,27 @@ impl Core {
         Ok(turn)
     }
 
+    /// Runs a `hide todo` command: one change under the lock, through what
+    /// the board's own events do.
+    pub fn todo_command(
+        &self,
+        device: &str,
+        caller: &str,
+        context: &crate::workspace_control::Context,
+        request_id: String,
+        command: crate::todos::TodoCommand,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "todo.command") {
+            return Err("todo_unavailable".into());
+        }
+        let (answer, changed) = lock_recover(&self.runtime)
+            .todo_command(device, caller, context, request_id, command)?;
+        if changed {
+            notify_change(self);
+        }
+        Ok(answer)
+    }
+
     /// The plan and mission summary the prompt hook keeps for `caller`'s
     /// pane (PRD hide-plan D-30); none for a caller in no pane.
     pub fn plan_context(

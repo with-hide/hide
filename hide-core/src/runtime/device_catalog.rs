@@ -57,6 +57,11 @@ impl Runtime {
             &self.snapshot.ui_state.project_settings,
             &mut session.workspaces,
         );
+        crate::project_settings::apply_start_bases(
+            &self.snapshot.ui_state.project_settings,
+            &self.snapshot.ui_state.project_base_branches,
+            &mut session.workspaces,
+        );
         let reports_own_facts = self
             .link_origin(target)
             .is_some_and(LinkOrigin::reports_own_facts);

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { branchSlug, defaultWorktreeName, firstPrompt, namePrefix } from "./issueStart";
+import { branchSlug, defaultWorktreeName, firstPrompt, itemWords, namePrefix } from "./issueStart";
 import type { Task } from "./snapshot";
 
 const t = initializeInterfaceI18n("ko").getFixedT(null, "translation");
@@ -34,6 +34,11 @@ describe("the first prompt", () => {
     );
     expect(firstPrompt(github, "", false, t)).toBe("Issue #192를 해결해줘: hided has no SIGTERM handler: AI children are torn down");
     expect(firstPrompt(local, "본문", true, t)).toBe("로컬 이슈 L-3를 해결해줘: Overview 재설계 v4 보드\n\n본문");
+  });
+
+  it("carries all a to-do says to do, its work before its memo", () => {
+    expect(itemWords({ work: "세 장 고르기", body: "어두운 것 빼기" })).toBe("세 장 고르기\n\n어두운 것 빼기");
+    expect([itemWords({ work: " ", body: "메모" }), itemWords({ body: "" }), itemWords(null)]).toEqual(["메모", null, null]);
   });
 
   it("is written in the interface language, with the issue's id and title as data", () => {

@@ -147,6 +147,14 @@ enum Command {
         proofs: hide_core::plans::Proofs,
         reply: Sender<Result<hide_core::plans::PlanTurn, String>>,
     },
+    Todo {
+        device_id: String,
+        pane_id: String,
+        context: Context,
+        request_id: String,
+        command: hide_core::todos::TodoCommand,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
     PlanContext {
         device_id: String,
         pane_id: String,
@@ -1002,6 +1010,29 @@ impl CoreHandle {
             || "plan_unavailable".to_owned(),
             |proof| proof.unconfirmed(),
         ))
+    }
+
+    /// Runs a `hide todo` command on the owner thread.
+    pub fn todo(
+        &self,
+        device: &str,
+        pane: &str,
+        context: &Context,
+        request_id: &str,
+        command: hide_core::todos::TodoCommand,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::Todo {
+                device_id: device.to_owned(),
+                pane_id: pane.to_owned(),
+                context: context.clone(),
+                request_id: request_id.to_owned(),
+                command,
+                reply,
+            })
+            .map_err(|_| "todo_unavailable".to_owned())?;
+        result.recv().map_err(|_| "todo_unavailable".to_owned())?
     }
 
     /// The pane's plan summary for its prompt hook, on the owner thread;
@@ -2779,6 +2810,17 @@ fn serve(
             } => {
                 let _ = reply
                     .send(core.plan_command(&device_id, &pane_id, &expected, command, &proofs));
+            }
+            Command::Todo {
+                device_id,
+                pane_id,
+                context,
+                request_id,
+                command,
+                reply,
+            } => {
+                let _ = reply
+                    .send(core.todo_command(&device_id, &pane_id, &context, request_id, command));
             }
             Command::PlanContext {
                 device_id,

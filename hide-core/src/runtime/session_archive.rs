@@ -1650,17 +1650,7 @@ impl Runtime {
             .values()
             .flat_map(|record| &record.members)
             .any(|member| matches!(member.resume, Resume::Starting { .. }));
-        if starting
-            || self.pending_start_focus()
-            || self
-                .snapshot
-                .task_operation
-                .as_ref()
-                .is_some_and(|operation| {
-                    operation.phase == "working"
-                        || operation.agent_phase.as_deref() == Some("starting")
-                })
-        {
+        if starting || self.pending_start_focus() || self.task_slot_taken() {
             return false;
         }
         let next = self
@@ -1754,6 +1744,7 @@ impl Runtime {
                 // A descendant opens behind the root resumed before it (B23).
                 stay_behind: !front,
                 profile: None,
+                task_key: None,
             },
             member.cwd.clone(),
             super::projects::StartProfile::Recorded(member.profile.as_ref()),

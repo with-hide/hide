@@ -2420,6 +2420,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       profile?: string | null;
       tabTarget?: import("./agentLayout").AgentStartTarget;
       confirmOnly?: boolean;
+      /** The operator's own to-do the agent is started on. */
+      taskKey?: string;
       /** The session to resume instead of a new conversation (PRD link-graph B12); never with a prompt. */
       resumeSessionId?: string;
       resumeSessionPath?: string;
@@ -2440,6 +2442,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
           ...(request.profile ? { profile: request.profile } : {}),
           ...(request.tabTarget ? { target: request.tabTarget } : {}),
           ...(request.confirmOnly ? { confirm_only: true } : {}),
+          ...(request.taskKey ? { task_key: request.taskKey } : {}),
           ...(request.resumeSessionId ? { resume_session_id: request.resumeSessionId } : {}),
           ...(request.resumeSessionPath ? { resume_session_path: request.resumeSessionPath } : {}),
         },
@@ -2492,8 +2495,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** The parts of a Local issue edited in their place (`todoEdits.ts`), a part left out staying as it is; answered in `issue_work.update` by `requestId`. The project is named since a key names only a path, and `""` names no project. False when nothing could be sent. */
-    updateLocalIssue(requestId: string, workspaceId: string, taskKey: string, parts: import("./todoEdits").TodoParts): boolean {
-      return dispatch({ schema_version: 2, kind: "local_issue_update", payload: { request_id: requestId, workspace_id: workspaceId, task_key: taskKey, ...parts } }) !== false;
+    updateLocalIssue(requestId: string, workspaceId: string, taskKey: string, parts: import("./todoEdits").TodoParts, /** The project it goes to, `""` for none; its answer names its new key. */ moveTo?: string): boolean {
+      return dispatch({ schema_version: 2, kind: "local_issue_update", payload: { request_id: requestId, workspace_id: workspaceId, task_key: taskKey, ...parts, ...(moveTo === undefined ? {} : { move_to: moveTo }) } }) !== false;
     },
 
     /**
@@ -3162,6 +3165,24 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "issue_set_open", payload: { workspace_id: workspaceId, task_key: taskKey, open } });
     },
 
+    /**
+     * A to-do handed to an agent (`시작`), one event the core carries through: the folder, the agent with the spec as its
+     * first words, and the run it keeps. Answered in `issue_work.start` by `requestId`; the board stays in front. False
+     * when nothing could be sent.
+     */
+    startTodo(request: { requestId: string; workspaceId: string; taskKey: string; agentKind: string; launch: Launch; words: string; /** A new working folder, else the project's own. */ worktree: boolean }): boolean {
+      return dispatch({ schema_version: 2, kind: "todo_start", payload: { request_id: request.requestId, workspace_id: request.workspaceId, task_key: request.taskKey, agent_kind: request.agentKind, ...launchFields(request.launch), words: request.words, worktree: request.worktree } }) !== false;
+    },
+
+    /** `할 일로`: an open to-do is taken back from its agent, which goes on as an agent of its own. */
+    takeTodoBack(workspaceId: string, taskKey: string) {
+      dispatch({ schema_version: 2, kind: "todo_take_back", payload: { workspace_id: workspaceId, task_key: taskKey } });
+    },
+
+    /** `지금 알리기`: the to-do's agent is told at once that its spec changed. */
+    tellTodo(workspaceId: string, taskKey: string) {
+      dispatch({ schema_version: 2, kind: "todo_tell", payload: { workspace_id: workspaceId, task_key: taskKey } });
+    },
 
     /** Opening the disk cleanup sheet, or its `다시 검토`: the core reviews the project and measures it again. */
     reviewDiskCleanup(workspaceId: string) {

@@ -124,6 +124,7 @@ pub mod suggestions;
 pub mod tasks;
 mod terminal_attachments;
 pub mod terminal_reports;
+pub mod todos;
 mod usage;
 pub mod usage_ledger;
 pub mod view_feedback;

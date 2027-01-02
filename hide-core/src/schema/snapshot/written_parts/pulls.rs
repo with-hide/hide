@@ -387,6 +387,7 @@ fn issue_detail_snapshot() -> IssueDetailSnapshot {
         body: Some(text("body")),
         work: Some(text("work")),
         criterion: Some(crate::local_issues::Criterion::Said { text: text("text") }),
+        criterion_by_agent: true,
         failure: Some(text("failure")),
         labels: vec![task_label()],
         author: Some(text("author")),
@@ -412,6 +413,16 @@ fn worktree_name_snapshot() -> WorktreeNameSnapshot {
 
 fn issue_update_snapshot() -> IssueUpdateSnapshot {
     IssueUpdateSnapshot {
+        request_id: text("request_id"),
+        task_key: text("task_key"),
+        phase: RequestPhase::Working,
+        failure: Some(coded_failure()),
+        moved_to: Some(text("moved_to")),
+    }
+}
+
+fn todo_start_snapshot() -> crate::model::TodoStartSnapshot {
+    crate::model::TodoStartSnapshot {
         request_id: text("request_id"),
         task_key: text("task_key"),
         phase: RequestPhase::Working,
@@ -519,6 +530,7 @@ fn issue_work_snapshot() -> IssueWorkSnapshot {
         detail: Some(issue_detail_snapshot()),
         name: Some(worktree_name_snapshot()),
         update: Some(issue_update_snapshot()),
+        start: Some(todo_start_snapshot()),
         search: Some(github_search_snapshot()),
         backlog: vec![backlog_item_snapshot()],
         undo: Some(backlog_undo_snapshot()),
@@ -625,6 +637,15 @@ fn task_board_snapshot() -> TaskBoardSnapshot {
             column: TodoColumn::EndedToday,
             since_unix_ms: Some(1),
             updated_at_unix_ms: 1,
+            pane_id: Some(text("pane_id")),
+            why: Some(crate::tasks::TodoWhy::Ended {
+                by: crate::local_issues::Ender::Agent {
+                    agent: text("agent"),
+                },
+                text: Some(text("text")),
+            }),
+            spec_changed: true,
+            told: true,
         }],
         unread: true,
     }

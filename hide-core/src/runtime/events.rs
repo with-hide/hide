@@ -1108,6 +1108,9 @@ pub(super) struct AgentStartInCheckoutPayload {
     /// machine (PRD agent-profiles B14); absent picks it (`launch::pick`).
     #[serde(default)]
     pub(super) profile: Option<String>,
+    /// The task the agent is started on, when it is the operator's own to-do.
+    #[serde(default)]
+    pub(super) task_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1346,6 +1349,9 @@ pub(super) struct LocalIssueUpdatePayload {
     pub(super) body: Option<String>,
     #[serde(default)]
     pub(super) criterion: Option<crate::local_issues::Criterion>,
+    /// The project it goes to, `""` for none; absent leaves it where it is.
+    #[serde(default)]
+    pub(super) move_to: Option<String>,
 }
 
 /// `pr_link_issue`: a pull request linked to an issue of its project (PRD
@@ -2020,6 +2026,9 @@ pub(super) enum Event {
     TaskViewSet(super::detail::TaskViewPayload),
     TaskPrOnlySet(super::detail::TaskPrOnlyPayload),
     TaskBoardSet(super::todos::TaskBoardPayload),
+    TodoStart(super::todos::TodoStartPayload),
+    TodoTakeBack(super::todos::TodoPayload),
+    TodoTell(super::todos::TodoPayload),
     SidebarSectionsSet(super::detail::SidebarSectionsPayload),
     SidebarProjectSet(super::detail::SidebarProjectPayload),
     PracticeProgressSet(super::detail::PracticeProgressPayload),
@@ -2380,6 +2389,9 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "task_view_set" => decode!(super::detail::TaskViewPayload, TaskViewSet),
         "task_pr_only_set" => decode!(super::detail::TaskPrOnlyPayload, TaskPrOnlySet),
         "task_board_set" => decode!(super::todos::TaskBoardPayload, TaskBoardSet),
+        "todo_start" => decode!(super::todos::TodoStartPayload, TodoStart),
+        "todo_take_back" => decode!(super::todos::TodoPayload, TodoTakeBack),
+        "todo_tell" => decode!(super::todos::TodoPayload, TodoTell),
         "sidebar_sections_set" => {
             decode!(super::detail::SidebarSectionsPayload, SidebarSectionsSet)
         }
@@ -5179,6 +5191,11 @@ impl Runtime {
             Event::TaskViewSet(payload) => self.set_task_view(payload),
             Event::TaskPrOnlySet(payload) => self.set_task_pr_only(payload),
             Event::TaskBoardSet(payload) => self.set_task_board(payload),
+            Event::TodoStart(payload) => self.start_todo(payload),
+            Event::TodoTakeBack(payload) => self.press_todo(payload, |runtime, id| {
+                runtime.take_todo_back(id).map_err(str::to_owned)
+            }),
+            Event::TodoTell(payload) => self.press_todo(payload, Runtime::tell_todo),
             Event::SidebarSectionsSet(payload) => self.set_sidebar_sections(payload),
             Event::SidebarProjectSet(payload) => self.set_sidebar_project(payload),
             Event::PracticeProgressSet(payload) => self.set_practice_progress(payload),

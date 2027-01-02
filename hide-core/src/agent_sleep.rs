@@ -1169,6 +1169,7 @@ mod tests {
             pinned_at_unix_ms: None,
             escalation: None,
             mission_carried: false,
+            todo: None,
             letters_waiting: None,
             notices_waiting: None,
             letters_reason: None,

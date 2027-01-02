@@ -2786,6 +2786,11 @@ pub struct SidebarAgentSnapshot {
     /// so one demand is one row (mission-126 A1).
     #[serde(skip)]
     pub mission_carried: bool,
+    /// The open to-do this agent works on (`runtime/todos.rs`): at rest it is
+    /// the operator's turn, read or not, until they answer, end it or take it
+    /// back. Never on the wire, where the board names the pane.
+    #[serde(skip)]
+    pub todo: Option<TodoHold>,
     /// How many letters wait on this pane because a draft may stand in its
     /// composer or no read finds its composer, once it has rested long
     /// enough for the operator to be shown them (`doorbell::letters_waiting`):
@@ -3634,6 +3639,11 @@ pub struct WorkspaceSnapshot {
     pub repo_name: String,
     pub is_git: bool,
     pub default_branch: Option<String>,
+    /// The branch a new working folder starts from when the operator picks
+    /// none (`project_settings::start_base`), for every surface that starts
+    /// one; none for a project with no branch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_base: Option<String>,
     /// Local branch refs available as a base for a new worktree. This is not
     /// derived from checkout rows because a valid base need not be checked
     /// out anywhere.
@@ -7197,6 +7207,14 @@ pub struct PaneReadRecord {
     pub operator_asked: Option<u64>,
 }
 
+/// An open to-do's hold on the row of the agent it was handed to.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TodoHold {
+    /// What the agent asked the operator to look at, which waits though its
+    /// turn still runs.
+    pub said: Option<crate::local_issues::Said>,
+}
+
 /// A pane whose last stop finished work, as Hide last saw it. A
 /// restored engine can report such a pane as only ready (it does for a
 /// restored Claude), and this is what keeps its completion through that.
@@ -7340,6 +7358,9 @@ pub struct IssueWorkSnapshot {
     pub detail: Option<IssueDetailSnapshot>,
     pub name: Option<WorktreeNameSnapshot>,
     pub update: Option<IssueUpdateSnapshot>,
+    /// The latest hand over of a to-do; absent from the wire until the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<TodoStartSnapshot>,
     /// The latest `github_search`; absent from the wire until the first one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search: Option<GithubSearchSnapshot>,
@@ -7578,6 +7599,9 @@ pub struct IssueDetailSnapshot {
     pub work: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub criterion: Option<crate::local_issues::Criterion>,
+    /// The agent it was handed to wrote the criterion.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub criterion_by_agent: bool,
     /// Why the read failed, as a code the page words: a `local_issue.*`
     /// code, or `issue_detail.read_failed` with `gh`'s words in the
     /// `issue_detail.failed` diagnostic.
@@ -7645,6 +7669,7 @@ impl IssueDetailSnapshot {
             body: read.then_some(detail.body),
             work: detail.work,
             criterion: detail.criterion,
+            criterion_by_agent: detail.criterion_by_agent,
             failure: None,
             labels: detail.labels,
             author: detail.author,
@@ -7665,6 +7690,21 @@ impl IssueDetailSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 pub struct IssueUpdateSnapshot {
+    pub request_id: String,
+    pub task_key: String,
+    pub phase: RequestPhase,
+    pub failure: Option<CodedFailure>,
+    /// The key it has now, when the edit moved it to another project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<String>,
+}
+
+/// The answer to a hand over (`todo_start`), matched by the web's own request
+/// id: `working` until its agent took it up, then `ready`, or `failed` with
+/// why, the card back in 할 일.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema), schemars(rename = "TodoStart"))]
+pub struct TodoStartSnapshot {
     pub request_id: String,
     pub task_key: String,
     pub phase: RequestPhase,

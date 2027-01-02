@@ -4728,7 +4728,11 @@ impl Runtime {
                 return true;
             }
         };
-        let prompt = payload.agent_kind.as_ref().and(payload.prompt.clone());
+        let prompt = self.todo_prompt(
+            device.as_deref(),
+            payload.task_key.as_deref(),
+            payload.agent_kind.as_ref().and(payload.prompt.clone()),
+        );
         if let Some(message) = prompt
             .as_deref()
             .and_then(|prompt| crate::start_prompt::prompt_argument(prompt).err())
@@ -4769,6 +4773,13 @@ impl Runtime {
             }
         };
         self.remember_agent_choice(payload.agent_kind.as_deref(), &launch);
+        self.record_todo_run(
+            id,
+            device.as_deref(),
+            payload.task_key.as_deref(),
+            payload.agent_kind.as_deref(),
+            &launch,
+        );
         let mut arguments = payload.agent_kind.as_deref().map_or_else(Vec::new, |kind| {
             let machine = device.as_deref().unwrap_or(self.node.as_str());
             crate::agent_permission::arguments(kind, &self.agent_permission(machine, kind))
@@ -5123,7 +5134,11 @@ impl Runtime {
                 }
             },
         };
-        let prompt = agent_kind.as_ref().and(payload.prompt.clone());
+        let prompt = self.todo_prompt(
+            payload.device_id.as_deref(),
+            payload.task_key.as_deref(),
+            agent_kind.as_ref().and(payload.prompt.clone()),
+        );
         // A prompt the agent's command line cannot carry is refused before a
         // tab or Home sync, so nothing is left behind.
         if let Some(message) = prompt
@@ -5288,6 +5303,15 @@ impl Runtime {
         // to start next, so it leaves the remembered one as it was.
         if resume.is_none() && !payload.confirm_only {
             self.remember_agent_choice(agent_kind.as_deref(), &launch);
+        }
+        if retry.is_none() {
+            self.record_todo_run(
+                id,
+                Some(&device),
+                payload.task_key.as_deref(),
+                agent_kind.as_deref(),
+                &launch,
+            );
         }
         let profile = match (&resume, recorded) {
             (_, StartProfile::Recorded(Some(recorded))) => {

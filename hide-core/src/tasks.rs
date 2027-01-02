@@ -12,6 +12,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
+use crate::agent_state::tasks::TaskGroup;
 use crate::issues::{IssueReference, IssueSnapshot, ProjectIssuesSnapshot};
 use crate::local_issues::LocalIssueProject;
 use crate::model::{GithubFailureCategory, GithubStatusSnapshot};
@@ -86,20 +89,86 @@ pub struct TodoSnapshot {
     pub key: String,
     pub title: String,
     pub column: TodoColumn,
-    /// What it stands by in its column: when it was written, or ended. None
-    /// for one that ended before the store kept when.
+    /// What it stands by in its column: when it was written, handed over or
+    /// ended. None for one that ended before the store kept when.
     pub since_unix_ms: Option<u64>,
     pub updated_at_unix_ms: u64,
+    /// The pane of the agent it was handed to, whose row in the lists of
+    /// tasks is this same work: the two are one card, in `column`. None
+    /// while no agent works on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
+    /// Why it stands there, where the agent's own row does not say it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<TodoWhy>,
+    /// Its agent has not read it as it is now (`명세 바뀜`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub spec_changed: bool,
+    /// The operator had the agent told of that change (`지금 알리기`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
 }
 
-/// The place of the operator's to-do on the task board, in its four columns
-/// with the agents' tasks (`agent_state::tasks::TaskGroup`) in the other two.
+/// The one line that says why a to-do's card stands where it does.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TodoWhy {
+    /// Its folder and its agent are being made.
+    Starting,
+    /// Its last start made no agent that took it up; `code` says why.
+    StartFailed { code: Option<String> },
+    /// The agent it was handed to is gone with no end.
+    AgentClosed,
+    /// Its agent asks the operator to look at this.
+    Said { text: String },
+    /// Its agent works on, and reads the changed spec before it ends.
+    SpecChanged,
+    Ended {
+        by: crate::local_issues::Ender,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+}
+
+/// What this core sees of a to-do's run now, beside what the store keeps
+/// (`runtime/todos.rs` follows it).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct TodoRunNow {
+    /// Its start is on its way, or its agent has not begun yet.
+    pub starting: bool,
+    /// Its agent's pane, while the agent is there and works on this.
+    pub pane_id: Option<String>,
+    /// The agent asks something itself, which its row says.
+    pub asks: bool,
+    /// Its agent's word to look at still stands.
+    pub said: bool,
+    /// The operator put its agent's row away (치우기).
+    pub put_away: bool,
+    /// The group its agent's card stands in on the lists of tasks.
+    pub group: Option<TaskGroup>,
+}
+
+impl TodoRunNow {
+    /// Somebody works on it: it is not handed over again and stays in its
+    /// project. An agent put away left it in 할 일.
+    pub fn at_work(&self) -> bool {
+        self.starting || (self.pane_id.is_some() && !self.put_away)
+    }
+}
+
+/// The place of the operator's to-do on the task board, in the four columns it
+/// shares with the agents' tasks (`agent_state::tasks::TaskGroup`).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TodoColumn {
-    /// 할 일: open.
+    /// 내 차례: its agent rests, asks, or has something to look at.
+    Turn,
+    /// 할 일: open, and nobody works on it.
     Todo,
+    /// 작업 중: its agent works, or is being started.
+    Working,
     /// 오늘 끝남: ended since this machine's midnight.
     EndedToday,
     /// 지난 일: ended before it, or at a time no store recorded.
@@ -107,16 +176,63 @@ pub enum TodoColumn {
 }
 
 impl TodoColumn {
-    fn of(issue: &crate::local_issues::LocalIssue, day_start_unix_ms: u64) -> Self {
-        if issue.open {
-            Self::Todo
-        } else if issue
-            .closed_at_unix_ms
-            .is_some_and(|at| at >= day_start_unix_ms)
-        {
-            Self::EndedToday
-        } else {
-            Self::Past
+    /// The one place a to-do's column and the line under it are decided,
+    /// from what the store keeps and what the core sees of its run `now`.
+    fn of(
+        issue: &crate::local_issues::LocalIssue,
+        now: &TodoRunNow,
+        day_start_unix_ms: u64,
+    ) -> (Self, Option<TodoWhy>) {
+        if !issue.open {
+            let today = issue
+                .closed_at_unix_ms
+                .is_some_and(|at| at >= day_start_unix_ms);
+            let column = if today { Self::EndedToday } else { Self::Past };
+            let why = issue.ended.as_ref().map(|ending| TodoWhy::Ended {
+                by: ending.by.clone(),
+                text: ending.text.clone(),
+            });
+            return (column, why);
+        }
+        let Some(run) = issue.run() else {
+            return (Self::Todo, None);
+        };
+        if now.starting {
+            return (Self::Working, Some(TodoWhy::Starting));
+        }
+        let failed = || TodoWhy::StartFailed {
+            code: run.failure.clone(),
+        };
+        if now.pane_id.is_none() {
+            // Its pane was made and nobody is there: closed, also at its
+            // first dialog.
+            let why = if run.place.is_some() && run.failure.is_none() {
+                TodoWhy::AgentClosed
+            } else {
+                failed()
+            };
+            return (Self::Todo, Some(why));
+        }
+        if now.put_away {
+            return (Self::Todo, None);
+        }
+        match now.group {
+            Some(TaskGroup::NeedsYou | TaskGroup::Done) => {
+                let why = match &run.said {
+                    _ if now.asks => None,
+                    Some(said) if now.said => Some(TodoWhy::Said {
+                        text: said.text.clone(),
+                    }),
+                    _ => run.failure.is_some().then(failed),
+                };
+                (Self::Turn, why)
+            }
+            // Also an agent whose state nobody can tell right now, such as one
+            // read again after a restart: it is there, and asks nothing.
+            _ => {
+                let changed = run.read != issue.spec();
+                (Self::Working, changed.then_some(TodoWhy::SpecChanged))
+            }
         }
     }
 }
@@ -183,6 +299,8 @@ pub struct TaskDetail {
     /// What there is to do, and when it is done; only a Local issue's.
     pub work: Option<String>,
     pub criterion: Option<crate::local_issues::Criterion>,
+    /// Its agent wrote the criterion (`에이전트가 적음`).
+    pub criterion_by_agent: bool,
     pub labels: Vec<TaskLabel>,
     pub author: Option<String>,
     pub created_at_unix_ms: Option<u64>,
@@ -382,11 +500,13 @@ pub fn github_tasks(
 }
 
 /// Every to-do `store` keeps, in the board's one order; `node` is the core's
-/// own machine and `day_start_unix_ms` its last midnight.
-pub fn task_board(
+/// own machine, `day_start_unix_ms` its last midnight and `now` what the core
+/// sees of each run that is not over, by machine and key.
+pub(crate) fn task_board(
     store: Result<&crate::local_issues::LocalIssueStore, &String>,
     node: &str,
     day_start_unix_ms: u64,
+    now: &BTreeMap<(String, String), TodoRunNow>,
 ) -> TaskBoardSnapshot {
     let Ok(store) = store else {
         return TaskBoardSnapshot {
@@ -400,19 +520,10 @@ pub fn task_board(
         .chain(devices)
         .flat_map(|(device, projects)| {
             projects.iter().flat_map(move |(path, project)| {
-                project.issues.iter().map(move |issue| TodoSnapshot {
-                    device_id: device.to_owned(),
-                    project_path: path.clone(),
-                    key: local_key(path, issue.number),
-                    title: issue.title.clone(),
-                    column: TodoColumn::of(issue, day_start_unix_ms),
-                    since_unix_ms: if issue.open {
-                        Some(issue.created_at_unix_ms)
-                    } else {
-                        issue.closed_at_unix_ms
-                    },
-                    updated_at_unix_ms: issue.updated_at_unix_ms,
-                })
+                project
+                    .issues
+                    .iter()
+                    .map(move |issue| todo(issue, device, path, day_start_unix_ms, now))
             })
         })
         .collect();
@@ -423,6 +534,48 @@ pub fn task_board(
     TaskBoardSnapshot {
         todos,
         unread: false,
+    }
+}
+
+fn todo(
+    issue: &crate::local_issues::LocalIssue,
+    device: &str,
+    path: &str,
+    day_start_unix_ms: u64,
+    now: &BTreeMap<(String, String), TodoRunNow>,
+) -> TodoSnapshot {
+    let key = local_key(path, issue.number);
+    // Most to-dos were never handed over, and then nothing is looked up.
+    let seen = issue
+        .run()
+        .and_then(|_| now.get(&(device.to_owned(), key.clone())))
+        .cloned()
+        .unwrap_or_default();
+    let (column, why) = TodoColumn::of(issue, &seen, day_start_unix_ms);
+    let run = issue
+        .run()
+        .filter(|_| matches!(column, TodoColumn::Turn | TodoColumn::Working));
+    let spec = run.map(|_| issue.spec());
+    let spec_changed = run.is_some_and(|run| Some(&run.read) != spec.as_ref());
+    TodoSnapshot {
+        device_id: device.to_owned(),
+        project_path: path.to_owned(),
+        key,
+        title: issue.title.clone(),
+        column,
+        since_unix_ms: match run {
+            _ if !issue.open => issue.closed_at_unix_ms,
+            Some(run) => Some(run.started_at_unix_ms),
+            None => Some(issue.created_at_unix_ms),
+        },
+        updated_at_unix_ms: issue.updated_at_unix_ms,
+        pane_id: seen.pane_id.filter(|_| run.is_some() || !issue.open),
+        why,
+        spec_changed,
+        told: spec_changed
+            && run
+                .and_then(|run| run.told.as_ref())
+                .is_some_and(|told| Some(&told.spec) == spec.as_ref()),
     }
 }
 
@@ -805,7 +958,7 @@ mod tests {
         store.set_open(None, "/p", 2, false, 110);
         store.set_open(None, "", 2, false, 105);
         store.set_open(None, "", 3, false, 99);
-        let board = task_board(Ok(&store), "mac", 100);
+        let board = task_board(Ok(&store), "mac", 100, &BTreeMap::new());
         let stands: Vec<_> = board
             .todos
             .iter()
@@ -822,6 +975,127 @@ mod tests {
                 ("mac", "ended before", TodoColumn::Past),
             ]
         );
-        assert!(task_board(Err(&"damaged".to_owned()), "mac", 100).unread);
+        assert!(task_board(Err(&"damaged".to_owned()), "mac", 100, &BTreeMap::new()).unread);
+    }
+
+    /// Every way a run stands (R6 to R9), from what is kept and what is seen
+    /// of its agent, in the one place the column is decided.
+    #[test]
+    fn a_to_do_stands_where_its_run_and_its_agent_leave_it() {
+        use crate::local_issues::{Ender, Ending, LocalIssue, Run, RunPlace, Said};
+        let now = |group| TodoRunNow {
+            pane_id: Some("w1:p1".into()),
+            group: Some(group),
+            ..TodoRunNow::default()
+        };
+        let gone = TodoRunNow::default();
+        let mut todo = LocalIssue {
+            number: 1,
+            title: "첫 화면 사진 바꾸기".into(),
+            open: true,
+            created_at_unix_ms: 1,
+            ..LocalIssue::default()
+        };
+        let stands = |todo: &LocalIssue, now: &TodoRunNow| TodoColumn::of(todo, now, 100);
+        assert_eq!(stands(&todo, &gone), (TodoColumn::Todo, None));
+
+        todo.runs.push(Run {
+            agent: "claude".into(),
+            started_at_unix_ms: 10,
+            read: todo.spec(),
+            ..Run::default()
+        });
+        let starting = TodoRunNow {
+            starting: true,
+            ..TodoRunNow::default()
+        };
+        assert_eq!(
+            stands(&todo, &starting),
+            (TodoColumn::Working, Some(TodoWhy::Starting))
+        );
+        let failed = |code: Option<&str>| TodoWhy::StartFailed {
+            code: code.map(str::to_owned),
+        };
+        assert_eq!(
+            stands(&todo, &gone),
+            (TodoColumn::Todo, Some(failed(None))),
+            "a start this core no longer carries made nothing"
+        );
+        todo.runs[0].failure = Some("agent_start.no_program".into());
+        assert_eq!(
+            stands(&todo, &gone),
+            (
+                TodoColumn::Todo,
+                Some(failed(Some("agent_start.no_program")))
+            )
+        );
+
+        todo.runs[0].failure = None;
+        todo.runs[0].begun = true;
+        todo.runs[0].place = Some(RunPlace {
+            pane_id: "w1:p1".into(),
+            session_id: None,
+        });
+        for (group, column) in [
+            (TaskGroup::Working, TodoColumn::Working),
+            (TaskGroup::NeedsYou, TodoColumn::Turn),
+            (TaskGroup::Done, TodoColumn::Turn),
+            (TaskGroup::Resting, TodoColumn::Working),
+        ] {
+            assert_eq!(stands(&todo, &now(group)), (column, None), "{group:?}");
+        }
+        let put_away = TodoRunNow {
+            put_away: true,
+            ..now(TaskGroup::Resting)
+        };
+        assert_eq!(stands(&todo, &put_away), (TodoColumn::Todo, None));
+        assert_eq!(
+            stands(&todo, &gone),
+            (TodoColumn::Todo, Some(TodoWhy::AgentClosed))
+        );
+
+        todo.work = "세 장으로".into();
+        assert_eq!(
+            stands(&todo, &now(TaskGroup::Working)),
+            (TodoColumn::Working, Some(TodoWhy::SpecChanged))
+        );
+        todo.runs[0].said = Some(Said {
+            at_unix_ms: 20,
+            text: "봐 주세요".into(),
+        });
+        let said = TodoRunNow {
+            said: true,
+            ..now(TaskGroup::NeedsYou)
+        };
+        let look = TodoWhy::Said {
+            text: "봐 주세요".into(),
+        };
+        assert_eq!(stands(&todo, &said), (TodoColumn::Turn, Some(look)));
+        let asks = TodoRunNow { asks: true, ..said };
+        assert_eq!(
+            stands(&todo, &asks),
+            (TodoColumn::Turn, None),
+            "the agent's own question is its row's to say"
+        );
+
+        todo.runs[0].off = true;
+        assert_eq!(
+            stands(&todo, &now(TaskGroup::Working)),
+            (TodoColumn::Todo, None),
+            "taken back, its agent works on alone"
+        );
+        todo.open = false;
+        todo.ended = Some(Ending {
+            by: Ender::Merge,
+            text: Some("#12".into()),
+        });
+        for (at, column) in [(100, TodoColumn::EndedToday), (99, TodoColumn::Past)] {
+            todo.closed_at_unix_ms = Some(at);
+            let why = TodoWhy::Ended {
+                by: Ender::Merge,
+                text: Some("#12".into()),
+            };
+            assert_eq!(stands(&todo, &gone), (column, Some(why)));
+        }
     }
 }

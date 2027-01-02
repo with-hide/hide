@@ -1346,6 +1346,7 @@ pub(super) fn workspace_snapshot() -> WorkspaceSnapshot {
         repo_name: text("repo_name"),
         is_git: true,
         default_branch: Some(text("default_branch")),
+        start_base: None,
         branches: vec![text("branches")],
         registered: true,
         temporary: true,

@@ -632,6 +632,7 @@ impl ProjectionState {
                     repo_name,
                     is_git: workspace.worktree.is_some(),
                     default_branch: None,
+                    start_base: None,
                     branches: Vec::new(),
                     registered: true,
                     temporary: false,

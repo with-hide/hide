@@ -666,6 +666,7 @@ fn local_issue_detail(
                 body: issue.body.clone(),
                 work: Some(issue.work.clone()),
                 criterion: issue.criterion.clone(),
+                criterion_by_agent: issue.criterion_by_agent,
                 created_at_unix_ms: Some(issue.created_at_unix_ms),
                 ..Default::default()
             })
@@ -1144,6 +1145,38 @@ impl Runtime {
             self.start_issue_detail_read(generation, read);
         }
         true
+    }
+
+    /// Puts the parts a Local item has now in the slot a window shows it from
+    /// (`issue_work.detail`), whoever changed them: the operator there or in
+    /// another window, a command, or the agent that works on it.
+    fn follow_shown_issue(&mut self) {
+        let Some(shown) = self
+            .snapshot
+            .issue_work
+            .detail
+            .as_ref()
+            .filter(|shown| shown.phase == crate::model::ReadPhase::Ready)
+        else {
+            return;
+        };
+        let node = (shown.device_id != self.node.as_str()).then(|| shown.device_id.clone());
+        let kept = crate::tasks::parse_local_key(&shown.task_key).is_some_and(|(path, number)| {
+            self.local_issues
+                .as_ref()
+                .is_ok_and(|store| store.issue(node.as_deref(), path, number).is_some())
+        });
+        if !kept {
+            return;
+        }
+        let answer = local_issue_detail(&self.local_issues, node.as_deref(), &shown.task_key);
+        let now = crate::model::IssueDetailSnapshot::answered(
+            shown.workspace_id.clone(),
+            shown.device_id.clone(),
+            shown.task_key.clone(),
+            answer,
+        );
+        self.snapshot.issue_work.detail = Some(now);
     }
 
     /// A Local issue's parts, answered from the store at once; an older read
@@ -1688,33 +1721,43 @@ impl Runtime {
                 return true;
             }
         };
-        let Ok(store) = self.local_issues.as_mut() else {
+        if self.local_issues.is_err() {
             self.set_error(
                 "issue_set_open.unavailable",
                 "Local issues are not readable right now",
                 true,
             );
             return true;
-        };
-        if !store.set_open(
-            node.as_deref(),
-            path,
-            number,
-            payload.open,
-            unix_milliseconds(),
-        ) {
-            return false;
         }
-        self.persist_local_issues();
-        self.refresh_issue_rows(node.as_deref());
-        true
+        let id = todos::TodoId {
+            machine: node,
+            path: path.to_owned(),
+            number,
+        };
+        let now = unix_milliseconds();
+        let changed = if payload.open {
+            self.reopen_todo(&id, now)
+        } else {
+            self.end_todo(
+                &id,
+                crate::local_issues::Ending {
+                    by: crate::local_issues::Ender::Operator,
+                    text: None,
+                },
+                now,
+            )
+        };
+        if changed {
+            self.refresh_todos();
+        }
+        changed
     }
 
     /// The node whose store keeps a Local issue of `workspace_id` at
     /// `path`: the project the request names has to be the one its key
     /// names, so a key is never applied to another machine's project at the
     /// same path.
-    fn local_issue_project(
+    pub(super) fn local_issue_project(
         &self,
         workspace_id: &str,
         path: &str,
@@ -1745,44 +1788,48 @@ impl Runtime {
         let key = crate::tasks::parse_local_key(&payload.task_key);
         let node = key.map(|(path, _)| self.local_issue_project(&payload.workspace_id, path));
         use crate::model::CodedFailure;
-        let updated = match (key, node.clone(), self.local_issues.as_mut()) {
-            (None, _, _) | (_, None, _) => Err((
+        let updated = match (key, node) {
+            (None, _) | (_, None) => Err((
                 CodedFailure::new("local_issue.not_local"),
                 "only a local issue is edited in Hide".to_owned(),
             )),
-            (_, Some(Err(message)), _) => {
+            (_, Some(Err(message))) => {
                 Err((CodedFailure::new("local_issue.project_unknown"), message))
             }
-            (Some(_), _, Err(reason)) => Err((
-                CodedFailure::new("local_issue.store_unreadable"),
-                format!("the local issue file could not be read: {reason}"),
-            )),
-            (Some((path, number)), Some(Ok(node)), Ok(store)) => store
-                .update(node.as_deref(), path, number, &edit, now)
-                .map_err(|error| (error.into(), error.to_string())),
+            (Some((path, number)), Some(Ok(machine))) => self.edit_todo(
+                &todos::TodoId {
+                    machine,
+                    path: path.to_owned(),
+                    number,
+                },
+                &edit,
+                payload.move_to.as_deref(),
+                now,
+            ),
         };
         crate::diagnostic!(serde_json::json!({
             "component": "issues", "kind": "local_issue.update",
             "request": payload.request_id, "task": payload.task_key, "ok": updated.is_ok(),
             "reason": updated.as_ref().err().map(|(_, detail)| detail),
         }));
-        if let Ok(changed) = updated {
-            let node = node.and_then(Result::ok).flatten();
-            if changed {
-                self.persist_local_issues();
-                self.refresh_issue_rows(node.as_deref());
-            }
+        let moved_to = updated
+            .as_ref()
+            .ok()
+            .map(todos::TodoId::key)
+            .filter(|key| *key != payload.task_key);
+        if let Ok(id) = &updated {
             // The edit's answer carries the parts as they are kept now, so a
             // field shows them from the moment the edit stops waiting, also
             // when another item had been read since.
-            let device_id = node
+            let device_id = id
+                .machine
                 .clone()
                 .unwrap_or_else(|| self.node.as_str().to_owned());
             self.read_local_issue_detail(
-                node.as_deref(),
-                payload.workspace_id,
+                id.machine.as_deref(),
+                payload.move_to.unwrap_or(payload.workspace_id),
                 device_id,
-                payload.task_key.clone(),
+                id.key(),
             );
         }
         self.snapshot.issue_work.update = Some(crate::model::IssueUpdateSnapshot {
@@ -1794,15 +1841,89 @@ impl Runtime {
                 RequestPhase::Failed
             },
             failure: updated.err().map(|(failure, _)| failure),
+            moved_to,
         });
         true
+    }
+
+    /// Edits the parts of a to-do and, with `to`, moves it to another project
+    /// (`""` for none), which numbers it anew. One an agent works on is not
+    /// moved. Answers where it is now.
+    pub(super) fn edit_todo(
+        &mut self,
+        id: &todos::TodoId,
+        edit: &crate::local_issues::IssueEdit,
+        to: Option<&str>,
+        now: u64,
+    ) -> Result<todos::TodoId, (crate::model::CodedFailure, String)> {
+        use crate::model::CodedFailure;
+        let refused = |code: &str| (CodedFailure::new(code), code.to_owned());
+        let to = match to {
+            None => None,
+            Some(todos::NO_PROJECT_ID) => Some((None, crate::local_issues::NO_PROJECT.to_owned())),
+            Some(workspace) => {
+                let (node, workspace) = self
+                    .issue_project_ref(workspace)
+                    .ok_or_else(|| refused("local_issue.project_unknown"))?;
+                Some((node.map(str::to_owned), workspace.path.clone()))
+            }
+        }
+        .filter(|(machine, path)| (machine, path) != (&id.machine, &id.path));
+        let seen = self.todo_seen(id);
+        if to.is_some() && seen.at_work() {
+            return Err(refused("todo_at_work"));
+        }
+        let store = self.local_issues.as_mut().map_err(|reason| {
+            (
+                CodedFailure::new("local_issue.store_unreadable"),
+                format!("the local issue file could not be read: {reason}"),
+            )
+        })?;
+        let said = |error: crate::local_issues::LocalIssueError| (error.into(), error.to_string());
+        let machine = id.machine.as_deref();
+        let mut changed = store
+            .update(machine, &id.path, id.number, edit, now)
+            .map_err(said)?;
+        let mut at = id.clone();
+        // The parts are kept though the project it was to go to is full: they
+        // are the operator's words, and the answer says what was refused.
+        let moved = match to {
+            None => Ok(()),
+            Some((machine_to, path)) => store
+                .relocate(
+                    machine,
+                    &id.path,
+                    id.number,
+                    (machine_to.as_deref(), &path),
+                    now,
+                )
+                .map(|number| {
+                    changed = true;
+                    at = todos::TodoId {
+                        machine: machine_to,
+                        path,
+                        number,
+                    };
+                })
+                .map_err(said),
+        };
+        if changed {
+            self.persist_local_issues();
+            self.refresh_issue_rows(id.machine.as_deref());
+            if at.machine != id.machine {
+                self.refresh_issue_rows(at.machine.as_deref());
+            }
+        }
+        moved.map(|()| at)
     }
 
     /// Writes the Local store off the lock: one save thread at a time, and
     /// a change made while it writes is written after it (`write_ui_state`).
     pub(super) fn persist_local_issues(&mut self) {
-        // Every change of the store comes here, so the board follows each.
+        // Every change of the store comes here, so the board follows each, and
+        // so does the item a window shows.
         self.sync_task_board();
+        self.follow_shown_issue();
         let Some(path) = self.local_issues_path.clone() else {
             return;
         };

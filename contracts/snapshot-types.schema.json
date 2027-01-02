@@ -2663,6 +2663,10 @@
           },
           "description": "Every ask a Needs You row stands for, each as a key that stays the\nsame for as long as that ask stands, whatever the row's read or group\ndoes meanwhile (`ask_keys`): the row is announced only for an ask it\nhas not stood with (`push::TurnRow::asks`). A Done row stands for the\nturn that finished, by its number, so each turn is announced once.\nEmpty elsewhere."
         },
+        "quiet": {
+          "type": "boolean",
+          "description": "In Needs You and no news, so no notice follows it: a to-do its agent\nhanded back (`handed_back`) that the operator has read, or whose agent\nfinished no turn, as in a session they opened again or cleared."
+        },
         "tree_rank": {
           "type": "integer",
           "format": "uint8",
@@ -18529,6 +18533,10 @@
             }
           ]
         },
+        "criterion_by_agent": {
+          "type": "boolean",
+          "description": "The agent it was handed to wrote the criterion."
+        },
         "failure": {
           "type": [
             "string",
@@ -18713,6 +18721,10 @@
               "type": "null"
             }
           ]
+        },
+        "moved_to": {
+          "type": "string",
+          "description": "The key it has now, when the edit moved it to another project."
         }
       },
       "required": [
@@ -18753,6 +18765,14 @@
             },
             {
               "type": "null"
+            }
+          ]
+        },
+        "start": {
+          "description": "The latest hand over of a to-do; absent from the wire until the first.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/TodoStart"
             }
           ]
         },
@@ -40785,8 +40805,18 @@
       "oneOf": [
         {
           "type": "string",
+          "const": "turn",
+          "description": "내 차례: its agent rests, asks, or has something to look at."
+        },
+        {
+          "type": "string",
           "const": "todo",
-          "description": "할 일: open."
+          "description": "할 일: open, and nobody works on it."
+        },
+        {
+          "type": "string",
+          "const": "working",
+          "description": "작업 중: its agent works, or is being started."
         },
         {
           "type": "string",
@@ -40799,7 +40829,7 @@
           "description": "지난 일: ended before it, or at a time no store recorded."
         }
       ],
-      "description": "The place of the operator's to-do on the task board, in its four columns\nwith the agents' tasks (`agent_state::tasks::TaskGroup`) in the other two."
+      "description": "The place of the operator's to-do on the task board, in the four columns it\nshares with the agents' tasks (`agent_state::tasks::TaskGroup`)."
     },
     "TodoCriterion": {
       "oneOf": [
@@ -40846,6 +40876,70 @@
       ],
       "description": "When a to-do is done (`완료 기준`): once the operator looked at it, once\nits pull request merged, or the operator's own sentence."
     },
+    "TodoEnder": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "operator"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            },
+            "agent": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "agent"
+          ],
+          "description": "An agent, by its kind."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bot"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "description": "A Hide Bot bot or a connected program, by its name."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "merge"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "Hide, once the run's pull request merged."
+        }
+      ],
+      "description": "Who ended a to-do."
+    },
     "TodoSnapshot": {
       "type": "object",
       "properties": {
@@ -40874,12 +40968,32 @@
           ],
           "format": "uint64",
           "minimum": 0,
-          "description": "What it stands by in its column: when it was written, or ended. None\nfor one that ended before the store kept when."
+          "description": "What it stands by in its column: when it was written, handed over or\nended. None for one that ended before the store kept when."
         },
         "updated_at_unix_ms": {
           "type": "integer",
           "format": "uint64",
           "minimum": 0
+        },
+        "pane_id": {
+          "type": "string",
+          "description": "The pane of the agent it was handed to, whose row in the lists of\ntasks is this same work: the two are one card, in `column`. None\nwhile no agent works on it."
+        },
+        "why": {
+          "description": "Why it stands there, where the agent's own row does not say it.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/TodoWhy"
+            }
+          ]
+        },
+        "spec_changed": {
+          "type": "boolean",
+          "description": "Its agent has not read it as it is now (`명세 바뀜`)."
+        },
+        "told": {
+          "type": "boolean",
+          "description": "The operator had the agent told of that change (`지금 알리기`)."
         }
       },
       "required": [
@@ -40892,6 +41006,137 @@
         "updated_at_unix_ms"
       ],
       "description": "One to-do on the board: a Local issue and where it stands."
+    },
+    "TodoStart": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "task_key": {
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/RequestPhase"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodedFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "request_id",
+        "task_key",
+        "phase",
+        "failure"
+      ],
+      "description": "The answer to a hand over (`todo_start`), matched by the web's own request\nid: `working` until its agent took it up, then `ready`, or `failed` with\nwhy, the card back in 할 일."
+    },
+    "TodoWhy": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "starting"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "Its folder and its agent are being made."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "start_failed"
+            },
+            "code": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "code"
+          ],
+          "description": "Its last start made no agent that took it up; `code` says why."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent_closed"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "The agent it was handed to is gone with no end."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "said"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "description": "Its agent asks the operator to look at this."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "spec_changed"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "Its agent works on, and reads the changed spec before it ends."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ended"
+            },
+            "by": {
+              "$ref": "#/$defs/TodoEnder"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "by"
+          ]
+        }
+      ],
+      "description": "The one line that says why a to-do's card stands where it does."
     },
     "ToolWork": {
       "type": "object",
@@ -43059,6 +43304,10 @@
             "string",
             "null"
           ]
+        },
+        "start_base": {
+          "type": "string",
+          "description": "The branch a new working folder starts from when the operator picks\nnone (`project_settings::start_base`), for every surface that starts\none; none for a project with no branch."
         },
         "branches": {
           "type": "array",

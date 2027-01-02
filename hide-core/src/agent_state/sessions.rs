@@ -215,10 +215,11 @@ pub(crate) fn row(agent: &SidebarAgentSnapshot) -> Row {
     }
     match agent.group.as_str() {
         // A Needs You row draws its ask; a block has none and draws its
-        // cause (agent-blocked-state B1).
+        // cause (agent-blocked-state B1), and a to-do's agent at rest its last
+        // line.
         "needs_you" => Row {
             group: Group::NeedsYou,
-            line: (agent.demand == "error" && agent.unread)
+            line: (agent.demand == "error" && agent.unread || super::handed_back(agent))
                 .then(|| agent.detail.clone())
                 .flatten(),
             unfinished: false,

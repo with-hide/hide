@@ -504,6 +504,11 @@ impl Runtime {
             &self.snapshot.ui_state.project_settings,
             &mut workspaces,
         );
+        crate::project_settings::apply_start_bases(
+            &self.snapshot.ui_state.project_settings,
+            &self.snapshot.ui_state.project_base_branches,
+            &mut workspaces,
+        );
         let projected_agents = project_agents(payload.clone()).agents;
         let listening_ports = self.listening_ports.entries.clone();
 
@@ -2307,6 +2312,7 @@ impl Runtime {
         changed |= self.advance_tree_closes();
         changed |= self.advance_session_archive();
         changed |= self.advance_reopens();
+        self.todo_agents_read(Some(target_id));
         if changed {
             self.sync_async_operations();
         }
@@ -3172,6 +3178,7 @@ impl Runtime {
         changed |= self.advance_tree_closes();
         changed |= self.advance_session_archive();
         changed |= self.advance_reopens();
+        self.todo_agents_read(None);
         for (tab_id, reason) in &rejected_layouts {
             crate::diagnostic!(serde_json::json!({
                 "component": "session",
@@ -3976,6 +3983,17 @@ impl Runtime {
         );
         self.set_operator_focus(None);
     }
+    /// Whether the one task slot has an operation under way, so nothing else
+    /// begins in it.
+    pub(super) fn task_slot_taken(&self) -> bool {
+        self.snapshot
+            .task_operation
+            .as_ref()
+            .is_some_and(|operation| {
+                // A created pane's agent answer still lands in this slot.
+                operation.phase == "working" || operation.agent_phase.as_deref() == Some("starting")
+            })
+    }
     pub(super) fn begin_task_operation(
         &mut self,
         kind: &str,
@@ -3984,15 +4002,7 @@ impl Runtime {
         base_branch: Option<String>,
         agent_kind: Option<String>,
     ) -> Result<u64, String> {
-        if self
-            .snapshot
-            .task_operation
-            .as_ref()
-            .is_some_and(|operation| {
-                // A created pane's agent answer still lands in this slot.
-                operation.phase == "working" || operation.agent_phase.as_deref() == Some("starting")
-            })
-        {
+        if self.task_slot_taken() {
             return Err("Another task operation is still running".into());
         }
         // A pre-check takes its pane from the slot before the slot is replaced.
@@ -4037,7 +4047,7 @@ impl Runtime {
     ) -> bool {
         let (changed, read) =
             self.change_look(|runtime| runtime.ingest_task_operation_result_steps(id, result));
-        changed || read
+        changed | read | self.settle_todo_start()
     }
 
     /// The steps of `ingest_task_operation_result`, which runs them as one selection (`look.rs`).
@@ -5299,6 +5309,7 @@ impl Runtime {
             None => self.discard_input_request(&origin, phase),
         }
         self.save_group_agent_result(id, phase);
+        self.settle_todo_start();
         true
     }
 
@@ -6021,6 +6032,11 @@ impl Runtime {
         );
         crate::project_settings::apply_names(
             &self.snapshot.ui_state.project_settings,
+            &mut workspaces,
+        );
+        crate::project_settings::apply_start_bases(
+            &self.snapshot.ui_state.project_settings,
+            &self.snapshot.ui_state.project_base_branches,
             &mut workspaces,
         );
         crate::agent_state::sync_checkout_agent_summaries(

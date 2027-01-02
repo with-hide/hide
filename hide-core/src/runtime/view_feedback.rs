@@ -1083,6 +1083,7 @@ impl Runtime {
                 resume_session_path: opener.resume_path.clone(),
                 stay_behind: false,
                 profile: None,
+                task_key: None,
             },
             None,
             super::projects::StartProfile::Recorded(opener.profile.as_ref()),

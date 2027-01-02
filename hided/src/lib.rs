@@ -111,6 +111,7 @@ pub mod spawn;
 pub mod state_file;
 mod text_file;
 pub mod thread_cli;
+mod todo_cli;
 // The old folder is this Mac's history; no Windows build ever wrote it.
 #[cfg(unix)]
 pub mod state_move;

@@ -962,6 +962,27 @@ pub fn request_plan(
     })
 }
 
+/// `hide todo`: a command over the operator's to-dos, answered by the core
+/// without a shell. A change is never sent again on its own: a lost answer is
+/// read back with `list`.
+pub fn request_todo(
+    credential: &mut Credential,
+    command: &hide_core::todos::TodoCommand,
+) -> Result<Value, String> {
+    credential.run(|path, after| {
+        let reference = read_reference(path)?;
+        let request_id = fresh_request_id()?;
+        run_exchange(
+            path,
+            &reference,
+            json!({"type":"todo","request_id":request_id,"command":command}),
+            &request_id,
+            !command.reads(),
+            after,
+        )
+    })
+}
+
 /// `hide automation`: a call on the operator's automations, answered by the
 /// core. A change is never sent again on its own: a lost answer is read
 /// back with `list`.

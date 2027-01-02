@@ -164,6 +164,7 @@ fn row_state() -> RowState {
         request_since: Some(1),
         ask: Some(ask()),
         ask_keys: vec![text("ask_keys")],
+        quiet: true,
         tree_rank: 1,
     }
 }
@@ -434,6 +435,7 @@ pub(super) fn sidebar_agent_snapshot() -> SidebarAgentSnapshot {
         revisit: Some(revisit()),
         escalation: Some(escalation()),
         mission_carried: Default::default(),
+        todo: Default::default(),
         letters_waiting: Some(1),
         notices_waiting: Some(1),
         letters_reason: Some(HeldFor::Approval),

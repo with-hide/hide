@@ -31,6 +31,8 @@ pub enum CommandKind {
     /// `hide mission …`: a Conductor's mission (PRD software-factory-conductor).
     Mission(crate::mission_cli::MissionCli),
     Plan(crate::plan_cli::PlanCli),
+    /// `hide todo …`: the operator's to-dos on the task board.
+    Todo(Box<crate::todo_cli::Parsed>),
     /// `hide wait …`: an agent's own wait (PRD core-wait D-21).
     Wait(crate::wait_cli::WaitCli),
     /// `hide automation …` (PRD automations B9, B10).
@@ -404,6 +406,20 @@ pub(crate) const TOPICS: &[Topic] = &[
             format!(
                 "{}\nHow to keep your own plan: hide task help.",
                 usage(crate::plan_cli::USAGE)
+            )
+        },
+    },
+    Topic {
+        word: "todo",
+        shown: Shown::Row(
+            "Missions",
+            "the operator's to-dos, and the one you were handed",
+        ),
+        usage: || {
+            format!(
+                "{}\n{}",
+                usage(crate::todo_cli::USAGE),
+                crate::todo_cli::NOTE
             )
         },
     },
@@ -879,6 +895,13 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             crate::plan_cli::parse(iter)
                 .map(CommandKind::Plan)
                 .map_err(|reason| wrong(reason, crate::plan_cli::USAGE))
+        }
+        Some("todo") => {
+            crate::cli_contract::admit(&args[1..])
+                .map_err(|refusal| format!("{refusal}\n{}", usage(crate::todo_cli::USAGE)))?;
+            crate::todo_cli::parse(&args[2..])
+                .map(|parsed| CommandKind::Todo(Box::new(parsed)))
+                .map_err(|reason| wrong(reason, crate::todo_cli::USAGE))
         }
         Some("wait") if matches!(args.get(2).map(String::as_str), Some("help" | "--help")) => {
             crate::wait_cli::parse(args[2..].iter()).map(CommandKind::Wait)
@@ -1454,6 +1477,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                     | CommandKind::DeliveryTextFile { .. }
                     | CommandKind::Mission(_)
                     | CommandKind::Plan(_)
+                    | CommandKind::Todo(_)
                     | CommandKind::Automation(_)
                     | CommandKind::AgentCatalog { .. }
                     | CommandKind::AgentProfile(_)
@@ -1495,6 +1519,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
     match kind {
         CommandKind::Mission(command) => crate::mission_cli::run(&env, command),
         CommandKind::Plan(command) => crate::plan_cli::run(&env, command),
+        CommandKind::Todo(parsed) => crate::todo_cli::run(&env, *parsed),
         CommandKind::Wait(command) => crate::wait_cli::run(&env, command),
         CommandKind::Automation(cli) => crate::automation_cli::run(&env, cli),
         CommandKind::AgentCatalog { machine } => crate::mission_cli::run_catalog(&env, machine),

@@ -204,6 +204,11 @@ pub struct RowState {
     /// Empty elsewhere.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ask_keys: Vec<String>,
+    /// In Needs You and no news, so no notice follows it: a to-do its agent
+    /// handed back (`handed_back`) that the operator has read, or whose agent
+    /// finished no turn, as in a session they opened again or cleared.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     /// Where the row stands among its siblings in a tree (PRD B11): asking or
     /// raised (itself or below it), working, finished unread, then the rest.
     pub tree_rank: u8,
@@ -283,15 +288,33 @@ fn own_key(agent: &SidebarAgentSnapshot, what: &str) -> String {
     }
 }
 
+/// Whether a Needs You row is there for the to-do its agent rests on or handed
+/// back, with nothing of its own asked.
+pub(crate) fn handed_back(agent: &SidebarAgentSnapshot) -> bool {
+    agent.todo.is_some()
+        && agent.group == "needs_you"
+        && demand_of(agent) == AgentDemand::None
+        && agent.raised.is_empty()
+        && agent.human_turn.is_none()
+}
+
 /// The keys of every ask a Needs You row stands for: the one it leads with
 /// (or, with none it words, such as an unread block, its own demand), every
 /// question the core laid on it, every descendant's raise and the person's
 /// turn declared on it, each counted behind the lead or leading.
 fn ask_keys(agent: &SidebarAgentSnapshot, ask: Option<&Ask>) -> Vec<String> {
-    let lead = ask.map_or_else(
-        || own_key(agent, demand_of(agent).name()),
-        |ask| ask.key.clone(),
-    );
+    // A to-do handed back in the turn that then ends is news once, by the word
+    // it was handed back with.
+    let said = agent
+        .todo
+        .as_ref()
+        .and_then(|todo| todo.said.as_ref())
+        .filter(|_| handed_back(agent));
+    let lead = match (ask, said) {
+        (Some(ask), _) => ask.key.clone(),
+        (None, Some(said)) => format!("said:{}", said.at_unix_ms),
+        (None, None) => own_key(agent, demand_of(agent).name()),
+    };
     let mut keys = std::collections::BTreeSet::from([lead]);
     keys.extend(
         agent
@@ -470,7 +493,14 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     let needs_you = group == "needs_you";
     let attention = needs_you || agent.unread;
     let ask = ask_of(agent, needs_you);
-    let standing_asks = if needs_you {
+    let word = agent.todo.as_ref().is_some_and(|todo| todo.said.is_some());
+    let news = agent.unread && (agent.completed || word && is_running(agent));
+    // A to-do's agent is news by its word while it works and by its finished
+    // turn.
+    let quiet = handed_back(agent) && !news;
+    let standing_asks = if quiet {
+        Vec::new()
+    } else if needs_you {
         ask_keys(agent, ask.as_ref())
     } else if group == "done" && agent.turn.number != 0 {
         // A finished turn is said once: the turn is its key, by its number.
@@ -521,13 +551,14 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(|text| {
-            if asking {
+            if asking || word && handed_back(agent) {
+                // What a to-do's agent asks to look at reads as its question.
                 RowLine::new(text, LineMode::Request, chip_tone)
             } else if waiting {
                 // What a waiting row waits for stays on its second line while
                 // it waits, read or not (B12).
                 RowLine::new(text, LineMode::Waiting, subtle)
-            } else if agent.unread {
+            } else if agent.unread || handed_back(agent) {
                 RowLine::new(text, LineMode::News, news)
             } else if stopped_unfinished(agent) {
                 // Work left, or a wait nothing proves, stays said once read (B7).
@@ -713,6 +744,7 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         },
         ask,
         ask_keys: standing_asks,
+        quiet,
         tree_rank: if asking
             || agent.escalation.is_some()
             || !agent.raised.is_empty()
@@ -1260,7 +1292,14 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
         super::axes::look_unread(agent),
     );
     let raised = raise_calls(agent);
-    let group = if raised || human {
+    // The operator's own to-do is handed back by its agent's rest or word, and
+    // stays theirs until they answer, whether or not they read it.
+    let handed_back = agent.todo.as_ref().is_some_and(|todo| {
+        todo.said.is_some()
+            || activity == AgentActivity::Stopped
+                && matches!(group, AgentGroup::Done | AgentGroup::Seen)
+    });
+    let group = if raised || human || handed_back {
         AgentGroup::NeedsYou
     } else {
         group
@@ -1270,7 +1309,7 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
     agent.look = look_of(agent, |agent| {
         // Where the row would stand with nothing to look at, which tells the
         // notifications a View to look at from the row's own ask.
-        if raised || human {
+        if raised || human || handed_back {
             return AgentGroup::NeedsYou;
         }
         agent_group_for(
@@ -1288,7 +1327,17 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
     // A row the operator still has to deal with is drawn bright; everything
     // already read or merely running is subdued.
     agent.emphasized = matches!(group, AgentGroup::NeedsYou | AgentGroup::Done);
-    agent.status_code = if waiting && agent.raised.is_empty() {
+    // A to-do handed back is not done: it asks to be looked at, or its agent
+    // stopped.
+    let holds = handed_back && !raised && !human && demand == AgentDemand::None;
+    agent.status_code = if holds {
+        let said = agent.todo.as_ref().is_some_and(|todo| todo.said.is_some());
+        if said {
+            AgentStatusCode::Question
+        } else {
+            AgentStatusCode::Stopped
+        }
+    } else if waiting && agent.raised.is_empty() {
         AgentStatusCode::Waiting
     } else {
         match stop_verdict(agent) {
@@ -1316,8 +1365,17 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
         .declared_human_turn
         .as_ref()
         .filter(|_| agent.human_turn.as_ref().is_some_and(|lead| lead.own));
+    let said = agent
+        .todo
+        .as_ref()
+        .and_then(|todo| todo.said.as_ref())
+        .map(|said| said.text.as_str())
+        .filter(|_| demand == AgentDemand::None);
     let (status_word_visible, detail) = if let Some(declared) = declared {
         (true, first_line_cut(&declared.place))
+    } else if let Some(said) = said {
+        // What a to-do's agent asks the operator to look at, in its words.
+        (false, first_line_cut(said))
     } else if let Some(subject) = agent.ask_subject.as_ref().filter(|_| !stepped_back) {
         // A mission decision's line is also its sentence, which a surface
         // that does not know the subject draws instead (D-12).
@@ -1342,6 +1400,12 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
             agent.progress.as_deref(),
         )
     };
+    // A to-do's agent that rests with no summary of its turn says its own
+    // last words.
+    let detail = detail.or_else(|| {
+        let last = agent.row_facts.as_ref()?.replies.last()?;
+        first_line_cut(&last.head).filter(|_| handed_back)
+    });
     agent.status_word_visible = status_word_visible;
     agent.detail = detail;
     // A finished turn's leftover tasks are said on its line (status-marks D-19).
@@ -1533,13 +1597,15 @@ mod row_tests {
     /// While the agent works it stays in Working with its own mark (the
     /// View's chip under it); stopped, it is in Done with the `look` mark,
     /// counted with the rows to read and never as the turn; an unread
-    /// question on the same row is still the operator's turn.
+    /// question on the same row, or a to-do its agent handed back, is still
+    /// the operator's turn.
     #[test]
     fn a_view_to_look_at_is_to_read_once_the_agent_stops_and_never_the_turn() {
-        let derived = |activity: &str, demand: &str| {
+        let of = |activity: &str, demand: &str, todo: Option<crate::model::TodoHold>| {
             let mut agent = row();
             agent.set_activity(activity);
             agent.demand = demand.into();
+            agent.todo = todo;
             agent.unread = true;
             agent.unseen_views = vec![crate::model::UnseenViewFact {
                 device_id: crate::node::TEST_NODE.into(),
@@ -1562,6 +1628,7 @@ mod row_tests {
                 agent.look.is_some(),
             )
         };
+        let derived = |activity: &str, demand: &str| of(activity, demand, None);
         use crate::agent_state::RowMark;
         assert_eq!(
             derived("working", "none"),
@@ -1573,6 +1640,14 @@ mod row_tests {
         );
         assert_eq!(
             derived("stopped", "question"),
+            ("needs_you".into(), RowMark::Turn, 1, 0, true)
+        );
+        assert_eq!(
+            of(
+                "stopped",
+                "none",
+                Some(crate::model::TodoHold { said: None })
+            ),
             ("needs_you".into(), RowMark::Turn, 1, 0, true)
         );
     }
