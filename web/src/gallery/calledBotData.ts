@@ -14,6 +14,9 @@ export const CALLED_SCENES = [
   { state: "called-result", label: "Called · Long work: the first answer, then the finished result with one line under the newest" },
   { state: "called-asking", label: "Called · 마케팅 asks before it answers, and 개발's turn failed: each says so in its message" },
   { state: "called-device", label: "Called · The Mac mini's 빌드, its device beside its name" },
+  { state: "called-sharing", label: "Called · @마케팅 @개발 together: Hide hands the work out and says who works with it" },
+  { state: "called-shared", label: "Called · Hide's one answer for the two it called, the line saying whom it was with" },
+  { state: "called-naming", label: "Called · Two bots named in the box, which says who takes the message before it goes" },
 ] as const;
 
 export type CalledScene = (typeof CALLED_SCENES)[number]["state"];
@@ -23,10 +26,11 @@ export function isCalledScene(state: string): state is CalledScene {
 }
 
 const MINUTE = 60_000;
+const HIDE = "hide";
 const MK = "marketing";
 const DEV = "dev";
 
-export type CalledMoment = { items: DeskItem[]; rows: DeskThreadRow[]; devices?: DeskDeviceBot[] };
+export type CalledMoment = { items: DeskItem[]; rows: DeskThreadRow[]; devices?: DeskDeviceBot[]; /** The words in the room's box, and the bots they name. */ draft?: { text: string; bots: { kind: "bot"; id: string; name: string }[] } };
 
 /** What Hide's room `conversation` holds at `state`; `row` makes a thread's row as the scene's other rows are made. */
 export function calledMoment(state: CalledScene, now: number, conversation: number, row: (number: number, title: string, at: number, extra: Partial<DeskThreadRow>) => DeskThreadRow): CalledMoment {
@@ -75,6 +79,20 @@ export function calledMoment(state: CalledScene, now: number, conversation: numb
         rows: [thread(144, MK, "공지 한 줄", { item: 3, text, minutes: 9 }, 7, { ...writing, state: "asking", mark: "turn" }), thread(145, DEV, "출시 전 점검", { item: 4, text: failed, minutes: 8 }, 6, { ...writing, state: "stopped", mark: "quiet" })],
       };
     }
+    case "called-sharing":
+    case "called-shared": {
+      const text = "@마케팅 @개발 1.6 준비 어때?";
+      const over = state === "called-shared";
+      const guest = (bot: string) => ({ bot, role: "guest" as const, state: over ? ("done" as const) : ("thinking" as const) });
+      const participants = [{ bot: HIDE, role: "lead" as const, state: "done" as const }, guest(MK), guest(DEV)];
+      const asked = { item: 3, text, minutes: 9 };
+      const shared = { lead: undefined, participants, replies: over ? 4 : 1 };
+      return over
+        ? { items: [me(1, 20, "다음 주 1.6에서 바뀐 점 정리해 줘"), says(2, 19, "세 가지예요."), me(3, 9, text), says(4, 5, "내보낼 수 있어요. 공지는 다 됐고, 윈도우 서명 인증서만 이번 주에 바꾸면 돼요.", { bot: HIDE, thread: 146 })], rows: [thread(146, HIDE, "1.6 준비", asked, 5, { ...shared, talk: { used: 2, total: 6, starter: HIDE, ended: 104 }, in_room: answered(4) })] }
+        : { items: [me(1, 20, "다음 주 1.6에서 바뀐 점 정리해 줘"), says(2, 19, "세 가지예요."), me(3, 9, text)], rows: [thread(146, HIDE, "1.6 준비", asked, 8, { ...writing, ...shared, answering: true, talk: { used: 2, total: 6, starter: HIDE } })] };
+    }
+    case "called-naming":
+      return { items: [me(1, 20, "다음 주 1.6에서 바뀐 점 정리해 줘"), says(2, 19, "세 가지예요.")], rows: [], draft: { text: "@마케팅 @개발 1.6 준비 어때?", bots: [{ kind: "bot", id: MK, name: "마케팅" }, { kind: "bot", id: DEV, name: "개발" }] } };
     case "called-device": {
       const text = "@빌드 어젯밤 빌드 결과 알려 줘";
       return { items: [me(1, 20, "다음 주 1.6에서 바뀐 점 정리해 줘"), says(2, 19, "세 가지예요."), me(3, 6, text), says(4, 5, "두 번 다 통과했어요. 걸린 시간은 21분이에요.", { bot: BUILD.id, thread: 146 })], rows: [thread(146, BUILD.id, "어젯밤 빌드 결과", { item: 3, text, minutes: 6 }, 5, { in_room: answered(4), device_bots: [BUILD] })], devices: [BUILD] };

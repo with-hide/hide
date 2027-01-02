@@ -1327,6 +1327,11 @@ describe("a bot's lasting conversation", () => {
       expect(find("[data-desk-called='7'] [data-desk-called-says='none']")?.textContent).toBe("답 없이 끝났어요");
       expect(find("[data-desk-line='7'] [data-desk-line-words]"), "said once").toBeNull();
 
+      // The row names the answer a moment before the page that holds it is read.
+      rows = [called({ rev: 4, preview: { kind: "text", text: "" }, in_room: { answers: [{ item: 4, reply: 2 }], current: true } })];
+      await draw();
+      expect(find("[data-desk-called-says]"), "nothing, rather than that none came").toBeNull();
+
       talk.push(answer(4, "출시해도 돼요."));
       rows = [called({ rev: 2, summary: "출시해도 된다고 했어요", in_room: { answers: [{ item: 4, reply: 2 }], current: true } })];
       talkRow = { rev: 2 };
@@ -1364,6 +1369,38 @@ describe("a bot's lasting conversation", () => {
       expect(useUiStore.getState().deskRoom.thread).toBe(7);
       expect(box(threadBox(7))?.quote).toMatchObject({ item: 2, who: "개발", line: "출시해도 돼요." });
       expect(box(botBox(BOT))?.quote ?? null).toBeNull();
+    });
+
+    it("draws the room's own bot answering for several it called, and says under the box who takes a message before it goes", async () => {
+      talk.push(me(3, "@개발 @운영 1.6 준비 어때?"));
+      const THREE = { ...TWO, thread_bots: 5, bots: [...TWO.bots, { ...BOT_ROW, id: "b3", name: "운영" }] } as unknown as DeskSection;
+      const guests = (state: "working" | "done") => [{ bot: BOT, role: "lead" as const, state: "done" as const }, { bot: CALLED, role: "guest" as const, state }, { bot: "b3", role: "guest" as const, state }];
+      const shared = (extra: Partial<DeskThreadRow>) => called({ lead: undefined, text: "@개발 @운영 1.6 준비 어때?", ...extra });
+      rows = [shared({ state: "working", mark: "going", replies: 0, participants: guests("working"), talk: { used: 2, total: 6, starter: BOT } })];
+      await open();
+      await act(async () => useShellStore.setState({ desk: THREE }));
+      await draw();
+      const waiting = find("[data-desk-called='7']")!;
+      expect(waiting.querySelector("[data-desk-message-head]")?.textContent).toContain("마케팅");
+      expect(waiting.querySelector("[data-desk-called-says]")?.textContent).toBe("개발, 운영이 함께하는 중");
+
+      talk.push({ ...answer(4, "내보낼 수 있어요."), bot: BOT } as DeskItem);
+      rows = [shared({ rev: 2, replies: 4, participants: guests("done"), talk: { used: 2, total: 6, starter: BOT, ended: 9 }, in_room: { answers: [{ item: 4, reply: 9 }], current: true } })];
+      talkRow = { rev: 2 };
+      await draw();
+      expect(find("[data-desk-called='7']")).toBeNull();
+      expect(message("[data-desk-line='7']")?.textContent).toContain("내보낼 수 있어요.");
+      expect(find("[data-desk-line='7'] [data-desk-line-words]")?.textContent).toBe("개발, 운영과 함께함");
+      expect(find(`[data-desk-line='7'] [data-desk-talk-face='${BOT}']`)).not.toBeNull();
+
+      const mention = (id: string, name: string) => ({ kind: "bot" as const, id, name });
+      const write = (text: string, ...mentions: ReturnType<typeof mention>[]) => act(async () => useUiStore.getState().setDeskBox(botBox(BOT), { draft: { text, mentions } }));
+      const hint = () => find("[data-desk-composer-hint]")?.textContent ?? null;
+      expect(hint()).toBeNull();
+      await write("@개발 봐 줘", mention(CALLED, "개발"));
+      expect(hint()).toBe("개발이 받아요");
+      await write("@개발 @운영 봐 줘", mention(CALLED, "개발"), mention("b3", "운영"));
+      expect(hint()).toBe("마케팅이 받아서 둘에게 나눠 줘요");
     });
 
     it("keeps a deleted thread's answer under its bot's name with no line, and names a deleted bot as one", async () => {

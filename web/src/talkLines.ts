@@ -5,7 +5,7 @@
 import type { TFunction } from "i18next";
 import { threadTurnLine, type DeskJob, type LiveTurnFacts, type ThreadTurnLine } from "./desk";
 import { botThreads } from "./deskBots";
-import { askBot, seatBot, secondBot, talkLineWords, type BotNames } from "./botTalk";
+import { askBot, otherBots, seatBot, talkLineWords, type BotNames } from "./botTalk";
 import { deviceLine, workUnheard } from "./deviceBots";
 import { limitStands } from "./deskLimit";
 import { previewText } from "./deskThreads";
@@ -135,10 +135,10 @@ export function lineWords(row: DeskThreadRow, at: { ask: LineAsk | null; resting
     // Its card on another device, and work that went with one, say whole what they ask (PRD bot-other-device, frames 3 and 5).
     if (own.tone === "ask" && (at.ask?.lost || (at.ask?.device_bot && at.ask.ask.kind === "approval"))) return own;
   }
-  if (at.inMessage && !secondBot(row)) return own;
+  if (at.inMessage && otherBots(row).length === 0) return own;
   // The ask the words are (`ownLineWords`): one waiting, else one read and left; what holds the thread up is no bot's.
   const asked = heldUp(row) === null ? (at.ask ?? at.resting) : null;
-  return talkLineWords(row, own, at.talk.names, t, at.talk.language, asked ? (askBot(asked) ?? null) : null);
+  return talkLineWords(row, own, at.talk.names, t, at.talk.language, asked ? (askBot(asked) ?? null) : null, at.inMessage);
 }
 
 /**

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
 
-import { askBot, cardBot, asksIn, askThread, boxWords, headFaceBot, headWords, lineFaceBot, mentionBots, messageTags, talkLineWords, talkStarter, type TalkRow } from "./botTalk";
+import { askBot, cardBot, asksIn, askThread, boxWords, headFaceBot, headWords, lineFaceBot, mentionBots, messageTags, takesWords, talkLineWords, talkStarter, type TalkRow } from "./botTalk";
 import { deskSendRefusal } from "./deskBox";
 import { outgoing, pickMention } from "./deskComposer";
 import { initializeInterfaceI18n } from "./i18n/instance";
@@ -12,7 +12,9 @@ const t = initializeInterfaceI18n("ko").getFixedT(null, "translation") as TFunct
 
 const bot = (id: string, name: string, role?: string): DeskBot => ({ id, name, role, default: id === "hide", look: null, look_picked: false, photo: null, agent: "claude", model: null, effort: null, selection: { agent: "claude", model: null, effort: null }, project: null, words: role ?? "", memory: true, threads: 0, running: 0 }) as DeskBot;
 const BOTS = [bot("hide", "Hide"), bot("mk", "마케팅", "영상, 공지, 블로그 글을 맡아요."), bot("dev", "개발", "코드, PR, 출시 점검을 맡아요."), bot("ops", "운영")];
-const DESK = { bots: BOTS, bot_talk: true };
+const DESK = { bots: BOTS, bot_talk: true, thread_bots: 5 };
+/** A core from before more than two bots in a thread, which does not say how many it takes. */
+const OLDER = { bots: BOTS, bot_talk: true };
 const NAMES = (id: string) => BOTS.find((one) => one.id === id)?.name ?? "Hide";
 
 const row = (part: Partial<DeskThreadRow>): TalkRow & Pick<DeskThreadRow, "state"> => ({ bot: "hide", state: "done", ...part }) as TalkRow & Pick<DeskThreadRow, "state">;
@@ -21,6 +23,9 @@ const LED = row({ lead: "mk", participants: [{ bot: "mk", role: "lead", state: "
 const CALLED = row({ lead: "mk", participants: [{ bot: "mk", role: "lead", state: "done" }, { bot: "hide", role: "caller", state: "done" }], talk: { used: 3, total: 6, expect: "공지 문구 한 줄", ended: 30, starter: "hide" } });
 const GUEST = row({ participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: "mk", role: "guest", state: "working" }] });
 
+/** Hide answers for 마케팅 and 개발, as picture 3 of mission-194 has it. */
+const SHARED = row({ in_room: {}, participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: "mk", role: "guest", state: "done" }, { bot: "dev", role: "guest", state: "working" }], talk: { used: 2, total: 6, starter: "hide" } });
+
 describe("the @ menu's bots (PRD bot-to-bot-talk 3)", () => {
   it("offers every other bot in a room, by name or role, and none from a core that takes no bot's @", () => {
     expect(mentionBots(DESK, { room: "hide" }, "").map((one) => one.bot.name)).toEqual(["마케팅", "개발", "운영"]);
@@ -28,11 +33,22 @@ describe("the @ menu's bots (PRD bot-to-bot-talk 3)", () => {
     expect(mentionBots({ bots: BOTS }, { room: "hide" }, "")).toEqual([]);
   });
 
-  it("in a thread offers the bot taking its messages first and dims a third once two bots take part", () => {
+  it("in a thread offers the bot taking its messages first and dims one more once it holds all it takes", () => {
     expect(mentionBots(DESK, { row: ALONE }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", null], ["mk", null], ["dev", null], ["ops", null]]);
     expect(mentionBots(DESK, { row: LED }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["mk", null], ["hide", null], ["dev", null], ["ops", null]]);
-    expect(mentionBots(DESK, { row: GUEST }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", null], ["mk", null], ["dev", "full"], ["ops", "full"]]);
+    expect(mentionBots(DESK, { row: GUEST }, "").map((one) => [one.bot.id, one.dimmed])).toEqual([["hide", null], ["mk", null], ["dev", null], ["ops", null]]);
+    expect(mentionBots(OLDER, { row: GUEST }, "").map((one) => [one.bot.id, one.dimmed]), "a core that takes two").toEqual([["hide", null], ["mk", null], ["dev", "full"], ["ops", "full"]]);
     expect(mentionBots(DESK, { row: LED }, "마케").map((one) => one.bot.id)).toEqual(["mk"]);
+  });
+
+  it("counts the bots the message names already, in a thread and in a room, where the room's own bot leads them", () => {
+    const more = { ...DESK, bots: [...BOTS, bot("pr", "홍보"), bot("qa", "검수")] };
+    const dimmed = (place: Parameters<typeof mentionBots>[1], named: string[], desk: Parameters<typeof mentionBots>[0] = more) => mentionBots(desk, place, "", [], named).filter((one) => one.dimmed).map((one) => [one.bot.id, one.dimmed]);
+    expect(dimmed({ room: "hide" }, ["mk", "dev", "ops"])).toEqual([]);
+    expect(dimmed({ room: "hide" }, ["mk", "dev", "ops", "pr"])).toEqual([["qa", "most"]]);
+    expect(dimmed({ row: GUEST }, ["dev", "ops", "pr"])).toEqual([["qa", "full"]]);
+    expect(takesWords(OLDER, { row: GUEST }, ["dev"], NAMES, t, "ko"), "a third bot from a core that takes two").toBe("이 스레드엔 봇이 이미 둘이에요 · 방에서 부르면 새 스레드로 열려요");
+    expect(dimmed({ room: "hide" }, ["mk"], OLDER), "a core that takes one in a room").toEqual([["dev", "most"], ["ops", "most"]]);
   });
 
   it("stands the bot called last first, one never called after them, and the bots taking part before both", () => {
@@ -74,6 +90,7 @@ describe("the @ menu's bots (PRD bot-to-bot-talk 3)", () => {
 describe("a thread's bots as it is drawn", () => {
   it("wears its lead's face where listed, and the bot taking its messages at its head while more than its room bot takes part", () => {
     expect([lineFaceBot(ALONE), lineFaceBot(LED), lineFaceBot(GUEST)]).toEqual([null, "mk", null]);
+    expect(lineFaceBot(SHARED), "the room's own bot, answering for those called").toBe("hide");
     expect([headFaceBot(ALONE), headFaceBot(LED), headFaceBot(GUEST)]).toEqual([null, "mk", "hide"]);
   });
 
@@ -84,6 +101,21 @@ describe("a thread's bots as it is drawn", () => {
     expect(boxWords(CALLED, NAMES, t)).toBe("끼어들기 · 마케팅에게 말하기");
     expect(boxWords({ ...CALLED, talk: { used: 6, total: 6, out: true, more: true } }, NAMES, t)).toBe("직접 답하기 · 두 봇이 함께 읽어요");
     expect([headWords(LED, NAMES, t, "ko"), headWords(CALLED, NAMES, t, "ko"), headWords(GUEST, NAMES, t, "ko")]).toEqual(["마케팅이 답해요", "Hide가 불렀어요", "마케팅도 함께해요"]);
+    const rested = { ...SHARED, talk: undefined };
+    expect([boxWords(rested, NAMES, t), headWords(SHARED, NAMES, t, "ko")]).toEqual(["Hide에게 말하기 · @로 마케팅, 개발에게", "마케팅, 개발도 함께해요"]);
+    expect(boxWords({ ...SHARED, talk: { used: 6, total: 6, out: true, more: true } }, NAMES, t)).toBe("직접 답하기 · 봇들이 함께 읽어요");
+  });
+
+  it("says who takes a message before it goes: the one bot it names, or the lead that hands it out (mission-194, M7)", () => {
+    const says = (place: Parameters<typeof takesWords>[1], named: string[], desk: Parameters<typeof takesWords>[0] = DESK) => takesWords(desk, place, named, NAMES, t, "ko");
+    const room = { room: "hide" };
+    expect(says(room, [])).toBeNull();
+    expect(says(room, ["ops"])).toBe("운영이 받아요");
+    expect(says(room, ["mk", "dev"])).toBe("Hide가 받아서 둘에게 나눠 줘요");
+    expect(says(room, ["mk", "dev", "ops"])).toBe("Hide가 받아서 셋에게 나눠 줘요");
+    expect(says({ row: LED }, ["dev", "ops"])).toBe("마케팅이 받아서 둘에게 나눠 줘요");
+    expect(says({ row: GUEST }, ["hide", "mk"]), "the lead named with one other").toBe("Hide가 받아서 마케팅에게 나눠 줘요");
+    expect(says(room, ["mk", "dev", "ops", "pr", "qa"]), "what the core would refuse").toBe("한 스레드에는 담당까지 봇 다섯이 들어가요");
   });
 
   it("tags a bot's call with its place, the conclusion, the message whose call the count held and a guest's answer", () => {
@@ -113,6 +145,13 @@ describe("a thread's bots as it is drawn", () => {
     expect(talkLineWords(CALLED, quiet, NAMES, t, "ko").text).toBe("Hide ↔ 마케팅 · 3번 주고받고 결론");
     expect(talkLineWords({ ...CALLED, talk: { used: 6, total: 6, out: true } }, quiet, NAMES, t, "ko")).toEqual({ tone: "ask", text: "6번 주고받고 결론이 안 났어요 · 정해 주세요", turn: null });
     expect(talkLineWords(GUEST, quiet, NAMES, t, "ko").text).toBe("Hide · 마케팅이 함께하는 중");
+    expect(talkLineWords(SHARED, quiet, NAMES, t, "ko").text, "those still at work").toBe("Hide · 개발이 함께하는 중");
+    expect(talkLineWords(SHARED, quiet, NAMES, t, "ko", null, true).text, "in Hide's own message").toBe("개발이 함께하는 중");
+    expect(talkLineWords({ ...SHARED, talk: { used: 2, total: 6, ended: 30 } }, quiet, NAMES, t, "ko").text).toBe("마케팅, 개발과 함께함");
+    const turn = { tone: "quiet" as const, text: null, turn: { phase: "thinking", since: 1 } as never };
+    expect(talkLineWords(SHARED, turn, NAMES, t, "ko").text, "a turn that is theirs").toBe("Hide · 개발이 함께하는 중");
+    const own = { ...SHARED, participants: [{ bot: "hide", role: "lead" as const, state: "thinking" as const }, ...SHARED.participants!.slice(1)] };
+    expect(talkLineWords(own, turn, NAMES, t, "ko"), "the lead's own turn").toBe(turn);
     expect(talkLineWords(LED, { tone: "ask", text: "윈도우 서명 인증서를 갱신할까요?", turn: null }, NAMES, t, "ko").text).toBe("마케팅이 @나: 윈도우 서명 인증서를 갱신할까요?");
   });
 });
@@ -129,7 +168,8 @@ describe("a question another bot asks in 내 차례 (PRD bot-to-bot-talk 5)", ()
 
 describe("what a refused call says", () => {
   it("names why a bot was not called, not a failed send", () => {
-    expect(deskSendRefusal("desk_thread_two_bots", null, t)).toBe("이 스레드엔 봇이 이미 둘이에요 · 방에서 부르면 새 스레드로 열려요");
+    expect(deskSendRefusal("desk_thread_bots_full", null, t)).toBe("한 스레드에는 담당까지 봇 다섯이 들어가요");
+    expect(deskSendRefusal("desk_thread_two_bots", null, t), "from a core that takes two").toBe("이 스레드엔 봇이 이미 둘이에요 · 방에서 부르면 새 스레드로 열려요");
     expect(deskSendRefusal("desk_talk_not_out", null, t)).toBe("이 대화는 아직 주고받을 횟수가 남았어요");
   });
 

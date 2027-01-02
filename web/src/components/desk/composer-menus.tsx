@@ -50,6 +50,8 @@ export type ComposerMenuSource = {
    * none for a box that takes no bot (a session's, a new thread's).
    */
   bots?: MentionPlace | null;
+  /** The bots the words name already, by id: with them a thread may hold all it takes. */
+  named?: readonly string[];
   /** The thread the box writes in, which its `@` does not offer as a thread to name. */
   ownThread?: number | null;
   /** The files of the session's project that match what follows `@`, listed above the sessions. */
@@ -100,7 +102,7 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   const shownFiles = at && !source.projects ? files : [];
   const desk = useShellStore((s) => (source.bots ? s.desk : null));
   const held = useShellStore((s) => (source.bots ? s.deskThreads : null));
-  const shownBots: MentionBot[] = at && source.bots ? mentionBots(desk, source.bots, at.query, held ? [...held.live_rows, ...held.rows] : []) : [];
+  const shownBots: MentionBot[] = at && source.bots ? mentionBots(desk, source.bots, at.query, held ? [...held.live_rows, ...held.rows] : [], source.named) : [];
   const enteredSessions = entered && mentions ? mentions.sessions.filter((session) => entered.sessions.includes(session.id)) : [];
   // With nothing after `@`, each group shows its first rows and its title's `n개 모두 보기`, which opens it in place, so
   // every group stands on first open; a search lists every match.

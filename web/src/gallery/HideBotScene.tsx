@@ -183,7 +183,7 @@ const DESK: DeskSection = {
   selection: { agent: "claude", model: null, effort: null },
   agents: AGENTS,
   settings: { enabled: true, location: "desk", threads_cap: null },
-  lane: { view_width: null, session_width: null }, bots: [], spoken_posts: false, bot_talk: false,
+  lane: { view_width: null, session_width: null }, bots: [], spoken_posts: false, bot_talk: false, thread_bots: 5,
 };
 
 /** The thread open at the right, as the core's `read` answers it: its first post is the head, never an item (letter-54547). */

@@ -177,8 +177,8 @@ export function ThreadSays({ row, jobs, mark }: { row: DeskThreadRow; jobs: Read
   const facts = useContext(ThreadLineReads).useFacts(row.number);
   const { words, wordless } = useSays(row, facts, jobs, true);
   if (wordless) return null;
-  // Its turn is over, as one stopped with ■ before its first word, and the message says so rather than stand with a name alone.
-  if (!words.text && words.turn === null) return <p className="text-subhead text-muted-foreground" data-desk-called-says="none">{t("desk.called.none")}</p>;
+  // Its turn is over, as one stopped with ■ before its first word, and the message says so rather than stand with a name alone; an answer the row names is on its way to the page.
+  if (!words.text && words.turn === null) return row.in_room?.answers?.length ? null : <p className="text-subhead text-muted-foreground" data-desk-called-says="none">{t("desk.called.none")}</p>;
   return (
     <div className="flex min-w-0 items-center gap-sm text-subhead" data-desk-called-says={words.tone}>
       {words.turn ? mark : null}

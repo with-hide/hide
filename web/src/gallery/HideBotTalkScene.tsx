@@ -57,7 +57,7 @@ const MARKETING: DeskBot = {
   selection: { agent: "claude", model: "opus", effort: "high" }, project: { id: PROJECT.id, name: PROJECT.label, gone: false }, words: "", memory: true, memory_problem: null, threads: 42, running: 2, profile: null, role: null, answer_style: "", talk_limit: 6,
 };
 const DESK: DeskSection = {
-  selection: { agent: "claude", model: "opus", effort: "high" }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [MARKETING], spoken_posts: false, bot_talk: false,
+  selection: { agent: "claude", model: "opus", effort: "high" }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [MARKETING], spoken_posts: false, bot_talk: false, thread_bots: 5,
 };
 
 /** The moment a scene is drawn at, on the afternoon's own clock. */

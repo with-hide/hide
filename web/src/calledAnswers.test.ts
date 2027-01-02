@@ -36,7 +36,7 @@ describe("where a called bot's thread stands in the room", () => {
 
 describe("the words an answer heads itself with", () => {
   const answer = says(4, { bot: "b1", thread: 7 });
-  const quote = (items: DeskItem[], head: number | null = null, text?: string) => askBefore(items, 4, row(7, 3, {}, text), head, "마케팅");
+  const quote = (items: DeskItem[], head: number | null = null, text?: string) => askBefore(items, 4, row(7, 3, {}, text), head, ["Hide", "마케팅", "개발"]);
 
   it("are none right after the message it answers, in the page or as its first post", () => {
     expect(quote([me(3), answer])).toBeNull();
@@ -49,6 +49,7 @@ describe("the words an answer heads itself with", () => {
     expect(quote([me(3), me(5), answer])).toBe("초안 써 줘");
     expect(quote([answer], null), "the message is on an earlier page").toBe("초안 써 줘");
     expect(quote([me(3), says(5), answer], null, "이거\n봐 줘")).toBe("이거 봐 줘");
+    expect(quote([me(3), says(5), answer], null, "@마케팅 @개발 1.6 준비 어때?"), "several it called").toBe("1.6 준비 어때?");
   });
 });
 

@@ -31,7 +31,7 @@ export const BOT_TO_BOT_SCENES = [
   { state: "count-used-up", label: "5 · The count used up: `주고받기 6 / 6`, the reply it stopped at, Hide's question with `3번 더 주고받기`, the line asking me to decide" },
   { state: "bot-settings", label: "6 · Bot settings: 역할 with its hint, and `봇끼리 주고받기 [− 6 +] 번까지`" },
   { state: "at-in-thread", label: "7 · @마케팅 inside Hide's thread: 마케팅 joined as a guest, its answer tagged `@로 부름`, the box's hint" },
-  { state: "at-full", label: "7 · A third bot in a thread two bots already hold: dimmed with `방에서 부르면 새 스레드로 열려요`" },
+  { state: "at-full", label: "7 · A sixth bot in a thread five bots already hold: dimmed with `방에서 부르면 새 스레드로 열려요`" },
   { state: "device-call", label: "Another device 1 · The Mac mini's 빌드 in the one 봇 group, its device before its role" },
   { state: "device-answer", label: "Another device 2 · 빌드's answer in my thread: its device beside its name, `맥미니의 빌드` at the head, its agent shown and set there" },
   { state: "device-approval", label: "Another device 3 · Its card: `빌드가 맥미니에서 이 일을 하려고 해요`, a 기기 line, the agent's own buttons" },
@@ -50,7 +50,7 @@ const MINUTE = 60_000;
 const HIDE = "hide";
 const MK = "marketing";
 const DEV = "dev";
-/** What fills the crowded `@` menu (`at-menu-many`): [name, role, animal, color] of the bots past the scene's three. */
+/** What fills the crowded `@` menu (`at-menu-many`) and a full thread (`at-full`): [name, role, animal, color] of the bots past the scene's three. */
 const MORE_BOTS = [
   ["리서치", "경쟁 제품과 논문을 찾아 정리해요", "otter", "coral"],
   ["배포 점검", "서명, 공증, 스토어 심사를 봐요", "rabbit", "lavender"],
@@ -76,7 +76,7 @@ const BOTS: DeskBot[] = [
   face(DEV, "개발", { animal: "penguin", color: "teal" }, "코드, PR, 출시 점검을 맡아요.", "코드, PR, 출시 점검을 맡아요"),
 ];
 const DESK: DeskSection = {
-  selection: { agent: "claude", model: "opus", effort: "high" }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: BOTS, bot_talk: true, spoken_posts: false,
+  selection: { agent: "claude", model: "opus", effort: "high" }, agents: AGENTS, settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: BOTS, bot_talk: true, thread_bots: 5, spoken_posts: false,
 };
 
 const me = (id: number, at_ms: number, text: string): DeskItem => ({ kind: "user", id, text, at_ms, mentions: [] });
@@ -106,9 +106,9 @@ function drawn(state: SceneState, now: number): Drawn {
   const together = [me(1, at(20), "1.6 출시 준비 같이 해 줘. 공지는 마케팅이랑 맞추고."), says(2, at(18), "변경 내역은 제가 정리할게요. 공지 문구는 마케팅에게, 출시 전 점검은 개발에게 물어볼게요.")];
   const asks: DeskThreadAsk[] = [];
   if (isCalledScene(state)) {
-    const { items, rows, devices } = calledMoment(state, now, TALK[HIDE]!, (number, title, moved, extra) => row(number, HIDE, title, moved, null, extra));
+    const { items, rows, devices, draft } = calledMoment(state, now, TALK[HIDE]!, (number, title, moved, extra) => row(number, HIDE, title, moved, null, extra));
     if (state === "called-asking") asks.push({ id: "desk:144:9", thread: 144, bot: HIDE, asker: MK, title: "공지 한 줄", since_unix_ms: at(7), ask: { kind: "bot", line: "누구 보라고 쓸까요?" }, menu: { replies: 0, unread: false, running: 0 } });
-    return { bot: HIDE, talk: { [HIDE]: items }, rows, asks, sides: {}, room: enterBox(room, "centre"), boxes: {}, devices };
+    return { bot: HIDE, talk: { [HIDE]: items }, rows, asks, sides: {}, room: enterBox(room, "centre"), boxes: draft ? { [botBox(HIDE)]: written(draft.text, draft.bots) } : {}, devices };
   }
   switch (state) {
     case "at-menu":
@@ -208,7 +208,7 @@ function drawn(state: SceneState, now: number): Drawn {
     case "at-in-thread":
     case "at-full": {
       const full = state === "at-full";
-      const changes = row(146, HIDE, "변경 내역 정리", at(12), 2, { participants: [{ bot: HIDE, role: "lead", state: "done" }, { bot: MK, role: "guest", state: full ? "done" : "working" }], replies: 5, state: full ? "done" : "working", mark: full ? "quiet" : "going" });
+      const changes = row(146, HIDE, "변경 내역 정리", at(12), 2, { participants: [{ bot: HIDE, role: "lead", state: "done" }, { bot: MK, role: "guest", state: full ? "done" : "working" }, ...(full ? [DEV, "more0", "more1"].map((bot) => ({ bot, role: "guest" as const, state: "done" as const })) : [])], replies: 5, state: full ? "done" : "working", mark: full ? "quiet" : "going" });
       return {
         bot: HIDE, talk: { [HIDE]: [me(1, at(14), "1.6 변경 내역 정리해 줘."), says(2, at(12), "PR을 읽고 정리할게요.")] }, rows: [changes], asks,
         sides: {
@@ -224,7 +224,7 @@ function drawn(state: SceneState, now: number): Drawn {
             ],
           },
         },
-        room: enterBox(openThread(room, 146, HIDE), "side"), boxes: full ? { "thread:146": written("@") } : {},
+        room: enterBox(openThread(room, 146, HIDE), "side"), boxes: full ? { "thread:146": written("@고") } : {},
       };
     }
   }
@@ -279,6 +279,7 @@ export function BotToBotScene({ params }: { params: URLSearchParams }) {
   useLayoutEffect(() => {
     const shown = drawn(state, now);
     const crowded = state === "at-menu-many";
+    const manyBots = crowded || state === "at-full";
     const current = section(shown, now);
     configureDeskThreadCalls((event) => {
       const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
@@ -287,7 +288,7 @@ export function BotToBotScene({ params }: { params: URLSearchParams }) {
       return true;
     });
     useShellStore.setState({
-      connection: "live", agents: [], desk: crowded ? { ...DESK, bots: [...BOTS, ...MORE_BOTS.map(([label, role, animal, color], i) => face(`more${i}`, label, { animal, color }, role, role))] } : shown.devices ? { ...DESK, bots: BOTS.slice(0, 2), device_bots: shown.devices } : DESK, deskThreads: current, deskLive: { threads: {} },
+      connection: "live", agents: [], desk: manyBots ? { ...DESK, bots: [...BOTS, ...MORE_BOTS.map(([label, role, animal, color], i) => face(`more${i}`, label, { animal, color }, role, role))] } : shown.devices ? { ...DESK, bots: BOTS.slice(0, 2), device_bots: shown.devices } : DESK, deskThreads: current, deskLive: { threads: {} },
       deskMentions: {
         sessions: crowded ? MANY_SESSIONS.map((label, i) => ({ id: `s${i}`, name: label, agent_kind: i % 3 === 1 ? "codex" : "claude", mark: i === 1 ? "turn" : i < 5 ? "going" : "quiet", detail: null, parent: null, project: MANY_PROJECTS[i % 4]!, branch: "main", last_prompt_at_unix_ms: now - (i + 1) * 9 * MINUTE })) : [],
         projects: crowded ? MANY_PROJECTS.map((label, i) => ({ id: `p${i}`, name: label, sessions: Array.from({ length: i % 4 }, (_, n) => `x${n}`) })) : [{ id: PROJECT.id, name: PROJECT.label, sessions: [] }],

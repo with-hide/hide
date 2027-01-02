@@ -53,16 +53,18 @@ export function roomThreads(started: StartedThreads, items: readonly DeskItem[],
 
 /**
  * The operator's words that answer `item` heads itself with (`나 · <words>`), since something stands between the two:
- * the message `row` started from, without the `@name` that called the bot. Null while the answer stands right after
- * that message, `head` being the conversation's first. An answer whose message the window does not hold says it too.
+ * the message `row` started from, without the `@name`s it began with, `names` those of the thread's bots. Null while the
+ * answer stands right after that message, `head` being the conversation's first. An answer whose message the window does
+ * not hold says it too.
  */
-export function askBefore(items: readonly DeskItem[], item: number, row: Pick<DeskThreadRow, "origin" | "text">, head: number | null, name: string): string | null {
+export function askBefore(items: readonly DeskItem[], item: number, row: Pick<DeskThreadRow, "origin" | "text">, head: number | null, names: readonly string[]): string | null {
   const asked = row.origin?.item;
   const at = items.findIndex((one) => one.id === item);
   if (asked === undefined || at < 0) return null;
   const before = items.slice(0, at).filter((one) => !bringsResult(one)).at(-1)?.id ?? head;
   if (before === asked) return null;
   const words = splitQuote(row.text).words.replace(/\s+/gu, " ").trim();
-  const call = `@${name}`;
-  return (words.startsWith(call) ? words.slice(call.length).trim() : words) || words;
+  let rest = words;
+  for (let call; (call = names.find((name) => rest.startsWith(`@${name}`))) !== undefined;) rest = rest.slice(call.length + 1).trim();
+  return rest || words;
 }

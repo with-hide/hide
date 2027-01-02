@@ -5,7 +5,7 @@
 
 import { CornerDownLeftIcon } from "lucide-react";
 import { createContext, useContext, useMemo } from "react";
-import { backTo, messageTags, secondBot, talkStarter, type BotNames, type MessageTag } from "../../botTalk";
+import { backTo, messageTags, otherBots, talkStarter, type BotNames, type MessageTag } from "../../botTalk";
 import { callDeskThreads } from "../../deskThreadCall";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { withParticle } from "../../i18n/particle";
@@ -116,7 +116,7 @@ export function chatTalkOf(row: DeskThreadRow | null, items: readonly DeskItem[]
     faceOf,
     seat: lead,
     tags: messageTags(items, row),
-    back: talk?.ended !== undefined && secondBot(row) ? { item: talk.ended, to: backTo(row), used: talk.used, total: talk.total } : null,
+    back: talk?.ended !== undefined && otherBots(row).length > 0 ? { item: talk.ended, to: backTo(row), used: talk.used, total: talk.total } : null,
     out: talk?.out ? { starter: talkStarter(row), used: talk.used, more: talk.more && more ? () => more(row.number) : null } : null,
   };
 }
