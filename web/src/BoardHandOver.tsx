@@ -69,7 +69,7 @@ export function useHandOver(todo: Todo, actions: Actions) {
 }
 
 /** 이번 실행: the start panel's own menus, where it runs, and the words for this time. */
-export function HandOverChoices({ draft, project, actions, pill }: { draft: HandOverDraft; project: Workspace | null; actions: Actions; pill: string }) {
+export function HandOverChoices({ draft, project, projects, actions, pill }: { draft: HandOverDraft; project: Workspace | null; /** The menu that gives the to-do a project, which stands where it runs while it has none. */ projects: ReactNode; actions: Actions; pill: string }) {
   const { t } = useInterfaceTranslation();
   const enter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || composingKey(event)) return;
@@ -83,7 +83,7 @@ export function HandOverChoices({ draft, project, actions, pill }: { draft: Hand
         {draft.asLast ? <span className="min-w-0 truncate text-caption text-muted-foreground" data-board-as-last="true">{t("taskBoard.asLast")}</span> : null}
       </div>
       <div className="rounded-md bg-card px-sm py-xs"><AgentPicker actions={actions} value={draft.agent} catalog={draft.catalog} onChange={draft.setAgent} disabled={draft.starting} variant="ghost" /></div>
-      {project ? <Where draft={draft} project={project} /> : null}
+      {project ? <Where draft={draft} project={project} /> : <div className="flex min-w-0" data-board-where="needed">{projects}</div>}
       <label className="flex flex-col gap-xs">
         <span className="text-caption font-semibold text-foreground">{t("taskBoard.words")}</span>
         <Textarea rows={2} autoFocus value={draft.words} placeholder={t("taskBoard.wordsNone")} disabled={draft.starting} className="rounded-md px-md py-sm" onChange={(event) => draft.setWords(event.target.value)} onKeyDown={enter} data-board-words="true" />

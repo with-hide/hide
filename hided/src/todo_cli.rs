@@ -86,6 +86,14 @@ impl Words {
         }
     }
 
+    /// A value of any lines that says something.
+    fn text(&mut self, name: &str) -> Result<Option<String>, String> {
+        match self.taken(name) {
+            Some(value) if value.trim().is_empty() => Err(format!("{name} needs a value")),
+            value => Ok(value),
+        }
+    }
+
     fn place(&mut self) -> Result<Option<TodoPlace>, String> {
         let none = self.switches.iter().any(|switch| switch == "--no-repo");
         match (self.line("--repo")?, none) {
@@ -169,10 +177,7 @@ pub fn parse(args: &[String]) -> Result<TodoCommand, String> {
         },
         "done" => {
             let id = words.maybe_one("the to-do")?;
-            let because = words.taken("--because");
-            if because.as_deref().is_some_and(|said| said.trim().is_empty()) {
-                return Err("--because needs a value".into());
-            }
+            let because = words.text("--because")?;
             TodoCommand::Done { id, because }
         }
         "reopen" => TodoCommand::Reopen {
@@ -184,7 +189,7 @@ pub fn parse(args: &[String]) -> Result<TodoCommand, String> {
             profile: words.line("--profile")?,
             model: words.line("--model")?,
             effort: words.line("--effort")?,
-            brief: words.taken("--brief"),
+            brief: words.text("--brief")?,
             worktree: !words
                 .switches
                 .iter()
@@ -264,6 +269,7 @@ mod tests {
             &["tell"],
             &["criterion"],
             &["done", "--because", " "],
+            &["start", "own:L-3", "--brief", " "],
             &["add", "첫 화면", "바꾸기"],
             &["show", "--memo", "x"],
             &["list", "--repo", "/p", "--no-repo"],

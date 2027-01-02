@@ -6017,6 +6017,7 @@ mod tests {
             "number" => "-1.5".to_owned(),
             "size" => "1.5GB".to_owned(),
             "word" => "--a-word".to_owned(),
+            "any" => "line one\nline two".to_owned(),
             "either" => exported_sample(&value["of"][0]),
             other => panic!("no sample for {other}"),
         }

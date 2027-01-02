@@ -59,7 +59,7 @@ export const taskBoardEnglish = {
   "taskBoard.takeBack": "Back to To do",
   "taskBoard.byAgent": "Written by the agent",
   "taskBoard.endedByAgent": "{{agent}} checked and ended it",
-  "taskBoard.endedByMerge": "{{pr}} was merged",
+  "taskBoard.endedByMerge": "PR {{pr}} was merged",
   "taskBoard.emptyTodo": "Drag one to Working and an agent starts on it",
 } as const;
 type Messages = Catalog<typeof taskBoardEnglish>;
@@ -121,7 +121,7 @@ const ko: Messages = {
   "taskBoard.takeBack": "할 일로",
   "taskBoard.byAgent": "에이전트가 적음",
   "taskBoard.endedByAgent": "{{agent}} 확인하고 끝냄",
-  "taskBoard.endedByMerge": "{{pr}} 합쳐짐",
+  "taskBoard.endedByMerge": "PR {{pr}} 합쳐짐",
   "taskBoard.emptyTodo": "적은 것을 작업 중으로 끌면 에이전트가 시작해요",
 };
 
@@ -182,7 +182,7 @@ const zhCN: Messages = {
   "taskBoard.takeBack": "放回待办",
   "taskBoard.byAgent": "由智能体填写",
   "taskBoard.endedByAgent": "{{agent}} 确认后完成",
-  "taskBoard.endedByMerge": "{{pr}} 已合并",
+  "taskBoard.endedByMerge": "PR {{pr}} 已合并",
   "taskBoard.emptyTodo": "拖到进行中，智能体就会开始",
 };
 
@@ -243,7 +243,7 @@ const ja: Messages = {
   "taskBoard.takeBack": "やることに戻す",
   "taskBoard.byAgent": "エージェントが記入",
   "taskBoard.endedByAgent": "{{agent}} が確認して完了",
-  "taskBoard.endedByMerge": "{{pr}} がマージされました",
+  "taskBoard.endedByMerge": "PR {{pr}} がマージされました",
   "taskBoard.emptyTodo": "作業中にドラッグするとエージェントが始めます",
 };
 

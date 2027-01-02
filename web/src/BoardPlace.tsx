@@ -219,7 +219,7 @@ function Ended({ why, onReopen }: { why: TodoWhy | undefined; onReopen: () => vo
   const by = why?.kind === "ended" ? why.by : null;
   const text = why?.kind === "ended" ? why.text : undefined;
   const subject = (name: string) => withParticle(name, "subject", i18n.language);
-  const who = by?.kind === "merge" ? t("taskBoard.endedByMerge", { pr: text ?? "PR" })
+  const who = by?.kind === "merge" ? t("taskBoard.endedByMerge", { pr: text ?? "" })
     : by?.kind === "agent" ? t("taskBoard.endedByAgent", { agent: subject(agentProductName(by.agent)) })
     : by?.kind === "bot" ? t("taskBoard.endedByAgent", { agent: subject(by.name) })
     : t("taskBoard.endedByMe");
@@ -260,7 +260,7 @@ function HandOverPlace({ todo, actions, onClose, menu, onCancel }: PlaceOf & { o
     >
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-lg pb-lg">
         <Spec parts={parts} write={(change) => editTodo(todoWorkspace(todo), todo.task.key, change)} editing={editing} onEdit={() => setEditing(true)} />
-        <HandOverChoices draft={draft} project={todo.project} actions={actions} pill={PILL} />
+        <HandOverChoices draft={draft} project={todo.project} projects={menu} actions={actions} pill={PILL} />
       </div>
       <HandOverFoot draft={draft} onCancel={onCancel} />
     </Place>
@@ -386,6 +386,7 @@ export function AgentPlace({ paneId, todo = null, actions, onOpen, onClose }: { 
           <span className="min-w-0 flex-1 truncate" title={runs} data-board-run="true">{runs}</span>
           <Button variant="text" size="inline" className={WORD} onClick={() => actions.openAgent(paneId)} data-board-terminal="true">{t("desk.thread.toTerminal")}</Button>
         </div>
+        {todo?.task.why?.kind === "said" ? <div className="max-h-[30dvh] overflow-y-auto pt-sm"><ToLook text={todo.task.why.text} /></div> : null}
       </>}
     >
       <PaneConversation paneId={paneId} actions={beside} />
@@ -409,7 +410,18 @@ function useReadTurn(paneId: string | null, actions: Actions) {
   }, [actions, paneId, turn]);
 }
 
-/** What its agent asks to look at, the change it has not read, and the spec. */
+/** What its agent asks the operator to look at, in the look of an agent's own question. */
+function ToLook({ text }: { text: string }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <section className="flex flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 p-lg" data-board-said="true">
+      <p className="text-caption font-semibold text-warning">{t("taskBoard.toLook")}</p>
+      <p className="whitespace-pre-wrap break-keep text-body text-foreground">{text}</p>
+    </section>
+  );
+}
+
+/** The spec beside its agent's talk, with the change the agent has not read and why its start went wrong. */
 function RunSpec({ todo, actions }: { todo: Todo; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const parts = useParts(todo, actions);
@@ -418,12 +430,7 @@ function RunSpec({ todo, actions }: { todo: Todo; actions: Actions }) {
   const { key, why, spec_changed: changed, told } = todo.task;
   return (
     <>
-      {why?.kind === "said" ? (
-        <section className="flex flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 p-lg" data-board-said="true">
-          <p className="text-caption font-semibold text-warning">{t("taskBoard.toLook")}</p>
-          <p className="whitespace-pre-wrap break-keep text-body text-foreground">{why.text}</p>
-        </section>
-      ) : <Stopped why={why} />}
+      <Stopped why={why} />
       <Spec parts={parts} write={(change) => editTodo(workspace, key, change)} editing={editing} onEdit={() => setEditing(true)}>
         {changed ? (
           <div className="flex items-center gap-sm rounded-md bg-warning/15 px-md py-sm text-caption" role="status" data-board-spec-changed={told ? "told" : "changed"}>

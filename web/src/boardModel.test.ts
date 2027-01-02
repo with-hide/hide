@@ -2,10 +2,11 @@ import { expect, it } from "vitest";
 import { emptyScope } from "../test/legacyAgentScope";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import type { TaskCardScope, TaskGroup } from "./agentScope";
-import { ALL_CARDS, boardChips, boardOf, groupCount } from "./boardModel";
+import { dropOf } from "./boardDrop";
+import { ALL_CARDS, boardChips, boardOf, groupCount, type BoardRow } from "./boardModel";
 import type { OwnAsk } from "./ownAsks";
 import type { TodoColumn, TodoSnapshot, Workspace } from "./snapshot";
-import { taskList } from "./taskList";
+import { taskList, type BandRow } from "./taskList";
 import type { Todo } from "./todos";
 
 // The board is the sidebar's 태스크 list in four columns (docs/ui-behavior/task-board.md): each row of its 내 차례,

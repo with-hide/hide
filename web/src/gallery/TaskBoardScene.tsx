@@ -2,9 +2,11 @@
 // invented data: the sidebar's 태스크 list with its widen button and the board.
 // The scene answers the to-do events the way the core does (written, edited,
 // ended, brought back), so the line and the place at the right are pressed on
-// the page itself. `state` opens it on a to-do, an agent at work or asking, an
-// ended to-do, the past, a stopped agent, another language's long words,
-// nothing yet (`empty`), the first read (`loading`), or a device that does not
+// the page itself; a start takes a moment and then an agent works. `state`
+// opens it on a to-do, its hand over (`hand`, and `hand-own` for one of no
+// project), an agent at work, asking or with something to look at (`said`), an
+// ended to-do, one its agent or a merge ended, the past, every reason a card
+// gives (`why`), another language's long words, nothing yet (`empty`), the first read (`loading`), or a device that does not
 // answer (`offline`); `list` keeps the board closed with the `할 일` line open;
 // `todos` adds that many more to the shop's project; `window` sets the width.
 import { useEffect, useLayoutEffect, useMemo } from "react";
@@ -17,7 +19,7 @@ import { InterfaceLanguageBoundary } from "../i18n/client";
 import type { TaskCardScope } from "../agentScope";
 import type { DispatchFn } from "../ws";
 import { Sidebar } from "../sidebar";
-import type { AgentRow, IssueDetail, SessionThreadSection, SnapshotRest, TodoColumn, TodoCriterion, TodoSnapshot, Workspace } from "../snapshot";
+import type { AgentRow, IssueDetail, SessionThreadSection, SnapshotRest, TodoColumn, TodoCriterion, TodoSnapshot, TodoWhy, Workspace } from "../snapshot";
 import { useShellStore } from "../store";
 import { installKeyboard } from "../keyboard";
 import { TaskBoard } from "../TaskBoard";
@@ -26,7 +28,7 @@ import { configureTodoEdits } from "../todoEdits";
 import { BOARD_ENTRY, useUiStore, type BoardPlace } from "../ui";
 import { checkout } from "./sceneData";
 
-const STATES = ["board", "todo", "working", "turn", "ended", "past", "stopped", "list", "empty", "loading", "offline"] as const;
+const STATES = ["board", "todo", "hand", "hand-own", "hand-failed", "working", "turn", "said", "ended", "ended-merge", "past", "why", "stopped", "list", "empty", "loading", "offline"] as const;
 type BoardState = (typeof STATES)[number];
 const LANGUAGES = ["ko", "en", "ja", "zh-CN"] as const;
 
@@ -48,12 +50,14 @@ const HOUR = 60 * MINUTE;
 /** What the scene's core keeps of a to-do beside its place on the board. */
 type Kept = { task: TodoSnapshot; work: string; body: string; criterion: TodoCriterion | null };
 
-function todo(project: string, number: number, title: string, column: TodoColumn, at: number, parts: Partial<Omit<Kept, "task">> = {}): Kept {
+function todo(project: string, number: number, title: string, column: TodoColumn, at: number, { task, ...parts }: Partial<Omit<Kept, "task">> & { task?: Partial<TodoSnapshot> } = {}): Kept {
   return {
-    task: { device_id: "local", project_path: project, key: `local:${project}#${number}`, title, column, since_unix_ms: at, updated_at_unix_ms: at },
+    task: { device_id: "local", project_path: project, key: `local:${project}#${number}`, title, column, since_unix_ms: at, updated_at_unix_ms: at, ...task },
     work: "", body: "", criterion: null, ...parts,
   };
 }
+
+const ended = (by: Extract<TodoWhy, { kind: "ended" }>["by"], text?: string): Partial<TodoSnapshot> => ({ why: { kind: "ended", by, ...(text ? { text } : {}) } });
 
 /** Today at `hour:minute`, as the drawn cards say it. */
 function today(now: number, hour: number, minute: number): number {
@@ -65,19 +69,34 @@ function today(now: number, hour: number, minute: number): number {
 const SHOP = "/work/shop";
 const COURSE = "/work/course";
 
-function seed(now: number, more: number, long: boolean): Record<string, Kept[]> {
+/** The to-dos that stand for a reason of their own, one each. */
+function reasons(now: number): Kept[] {
+  return [
+    todo(SHOP, 21, "로고 바꾸기", "todo", now - 6 * MINUTE, { task: { why: { kind: "start_failed", code: "task_operation.busy" } } }),
+    todo(SHOP, 22, "배너 문구 다듬기", "todo", now - 7 * MINUTE, { task: { why: { kind: "agent_closed" } } }),
+    todo(SHOP, 23, "후기 정렬 고치기", "working", now - MINUTE, { task: { why: { kind: "starting" } } }),
+    todo(SHOP, 24, "결제 안내 고치기", "ended_today", today(now, 10, 2), { task: ended({ kind: "merge" }, "#128") }),
+  ];
+}
+
+function seed(now: number, more: number, long: boolean, state: BoardState): Record<string, Kept[]> {
+  const changed = state === "working" || state === "why";
   return {
     [SHOP]: [
+      todo(SHOP, 8, "할인 쿠폰 규칙", "turn", now - 60 * MINUTE, { work: "쿠폰 조건 고치기, 안내 문구 바꾸기", criterion: { kind: "said", text: "쿠폰 시험이 모두 통과하면" }, task: { pane_id: "shop:coupon" } }),
+      todo(SHOP, 7, "주소 검색 고치기", "working", now - 40 * MINUTE, { work: "도로명으로 찾기, 옛 주소도 찾기", body: "우편번호만 넣는 사람도 있음", criterion: { kind: "said", text: "우편번호로도 찾아지면" }, task: { pane_id: "shop:address", ...(changed ? { spec_changed: true, why: { kind: "spec_changed" } } : {}) } }),
+      ...(state === "said" || state === "why" ? [todo(SHOP, 6, "겨울 배너 고르기", "turn", now - 30 * MINUTE, { work: "겨울 배너 세 장 고르기", criterion: { kind: "confirm" }, task: { pane_id: "shop:banner", why: { kind: "said", text: SAID } } })] : []),
+      ...(state === "why" ? reasons(now) : []),
       todo(SHOP, 9, long ? "첫 화면에 걸린 겨울 사진을 세 장으로 줄이고 휴대폰에서 얼굴이 잘리지 않는지 하나씩 확인하기" : "첫 화면 사진 바꾸기", "todo", now - MINUTE, { work: "겨울 사진 세 장 고르기\n휴대폰에서 안 잘리는지 보기", body: "너무 어두운 사진은 빼기. 지난번 것은 사람 얼굴이 잘렸음.", criterion: { kind: "confirm" } }),
       todo(SHOP, 4, "지난주 주문 정리", "todo", now - 30 * HOUR),
-      todo(SHOP, 3, "영수증 날짜 넣기", "ended_today", today(now, 13, 5), { work: "주문 화면, 메일, 파일", criterion: { kind: "said", text: "세 화면에 모두 날짜가 나오면" } }),
+      todo(SHOP, 3, "영수증 날짜 넣기", "ended_today", today(now, 13, 5), { work: "주문 화면, 메일, 파일", criterion: { kind: "said", text: "세 화면에 모두 날짜가 나오면" }, task: state === "ended-merge" ? ended({ kind: "merge" }, "#128") : ended({ kind: "agent", agent: "claude" }, "주문, 메일, 내려받은 파일 세 화면에 모두 날짜가 나와요.") }),
       todo(SHOP, 2, "배송비 안내 문구", "past", now - 50 * HOUR),
       ...Array.from({ length: more }, (_, index) => todo(SHOP, 100 + index, `주문 ${index + 1}번 확인하기`, "todo", now - 31 * HOUR - index * MINUTE)),
     ],
     [COURSE]: [todo(COURSE, 5, "강의 3장 오타 고치기", "todo", now - 20 * HOUR)],
     "": [
       todo("", 2, "치과 예약하기", "todo", now - 2 * HOUR),
-      todo("", 1, "세금계산서 보내기", "ended_today", today(now, 11, 20)),
+      todo("", 1, "세금계산서 보내기", "ended_today", today(now, 11, 20), { task: ended({ kind: "operator" }) }),
     ],
   };
 }
@@ -88,6 +107,10 @@ function agentRow(paneId: string, title: string, group: AgentRow["group"], statu
 }
 
 const QUESTION = "첫 주문만 할인할까요?";
+const SAID = "세 장을 골랐어요. 봐 주세요";
+
+/** An agent at rest with something to look at, as the core stands it. */
+const lookRow = (now: number) => agentRow("shop:banner", "겨울 배너 고르기", "needs_you", "idle", now - 30 * MINUTE, { detail: SAID, mark: "turn", state: { needs_you: true, ask: null } as unknown as AgentRow["state"] });
 
 function agentsOf(now: number): AgentRow[] {
   return [
@@ -108,7 +131,7 @@ function talk(paneId: string): SessionThreadSection {
   return { generation: 1, state: "ready", pane_id: paneId, machine: "local", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: { record: "r1", start: 0, updates, parts: {}, sessions: {} } as unknown as SessionThreadSection["tail"], input: null, queue: null, choice: { model: { value: "Opus 5.6", from: "replied" }, effort: { value: "high", from: "replied" } } as SessionThreadSection["choice"], newer: "loading", leftover: null };
 }
 
-const COLUMNS: readonly TodoColumn[] = ["todo", "ended_today", "past"];
+const COLUMNS: readonly TodoColumn[] = ["turn", "todo", "working", "ended_today", "past"];
 const source = { kind: "local", label: "Local", name: null, reading: false, failure: null, last_read_at_unix_ms: null, chosen: false };
 
 /** The scene's snapshot from what its core keeps. */
@@ -117,7 +140,7 @@ function snapshot(kept: Record<string, Kept[]>, rows: AgentRow[], { state, lang,
   const todos = Object.values(kept).flat().map(({ task }) => task).sort((a, b) => COLUMNS.indexOf(a.column) - COLUMNS.indexOf(b.column) || (b.since_unix_ms ?? 0) - (a.since_unix_ms ?? 0));
   const project = (id: string, label: string, panes: string[]): Workspace => {
     const main = checkout({ id: `${id}:main`, workspace: id, branch: "main", primary: true, age: 300, panes }, now / 1000);
-    return { ...blankWorkspace(), id, label, path: `/work/${id}`, device_id: "local", is_git: true, registered: true, checkouts: [main], tasks: { source: null, sources: [source], tasks: [], overflow: false } } as Workspace;
+    return { ...blankWorkspace(), id, label, branches: ["main"], default_branch: "main", path: `/work/${id}`, device_id: "local", is_git: true, registered: true, checkouts: [main], tasks: { source: null, sources: [source], tasks: [], overflow: false } } as Workspace;
   };
   const cards = rows.map((row) => card(row.pane_id, row.group === "working" ? "working" : row.group === "done" ? "done" : "needs_you", row.status_code === "error" ? "blocked" : row.group === "working" ? "working" : row.group === "done" ? "done" : "needs_you", "shop:main", row.state.request_since ?? now));
   const scope = { ...emptyScope(), ...(state === "loading" ? {} : { tasks: { cards, needs_you: cards.filter((one) => one.group === "needs_you").length, recency: "" } }) };
@@ -127,7 +150,7 @@ function snapshot(kept: Record<string, Kept[]>, rows: AgentRow[], { state, lang,
       devices: [{ ...blankDevice(), id: "local", kind: "local", agent_scope: scope }], siblings_shown: 5, notices: { items: [], tiles: {}, app_icon: 0 },
     } as unknown as SnapshotRest["navigator"],
     status: { remote: [] }, missions: { items: [] },
-    ui_state: { interface_language: lang, sidebar_lens: lens, task_view: "status", task_board: board, device_rail_visible: true, left_sidebar_visible: true, agent_logo_mode: "shown", sidebar_width: 232 },
+    ui_state: { interface_language: lang, sidebar_lens: lens, task_view: "status", task_board: board, agent_start: { kind: "claude", models: { claude: "claude-opus-5-6" }, efforts: { claude: "high" } }, device_rail_visible: true, left_sidebar_visible: true, agent_logo_mode: "shown", sidebar_width: 232 },
     issue_work: { detail: null, name: null, update: null },
   } as unknown as SnapshotRest;
 }
@@ -135,10 +158,10 @@ function snapshot(kept: Record<string, Kept[]>, rows: AgentRow[], { state, lang,
 export function TaskBoardScene({ theme, scale, state, lang, window, todos, long }: TaskBoardParams) {
   const scene = useMemo(() => {
     const now = Date.now();
-    const kept = state === "empty" || state === "loading" ? {} : seed(now, todos, long);
+    const kept = state === "empty" || state === "loading" ? {} : seed(now, todos, long, state);
     const stopped = agentRow("shop:app", "앱 시험", "needs_you", "error", now - 5 * MINUTE, { demand: "error", detail: "로그인이 풀려서 멈췄어요", state: { needs_you: true, ask: { verb: "fix", what: "로그인이 풀려서 멈췄어요", more: 0 } } as unknown as AgentRow["state"] });
     const finished = agentRow("shop:mail", "주문 메일 다시 쓰기", "done", "done", now - 12 * MINUTE, { unread: true, detail: "세 가지 메일을 새로 썼어요" });
-    const rows = state === "empty" || state === "loading" ? [] : [...agentsOf(now), ...(state === "stopped" ? [stopped, finished] : [])];
+    const rows = state === "empty" || state === "loading" ? [] : [...agentsOf(now), ...(state === "said" || state === "why" ? [lookRow(now)] : []), ...(state === "stopped" || state === "why" ? [stopped, finished] : [])];
     return { now, kept, rows };
   }, [state, todos, long]);
   const actions = useMemo(() => {
@@ -169,10 +192,27 @@ export function TaskBoardScene({ theme, scale, state, lang, window, todos, long 
         return draw();
       }
       if (!one) return;
+      const stand = (task: Partial<TodoSnapshot>) => { const { why: _why, spec_changed: _changed, told: _told, ...kept } = one.task; one.task = { ...kept, since_unix_ms: Date.now(), updated_at_unix_ms: Date.now(), ...task }; };
       if (event.kind === "issue_set_open") {
         const open = payload.open === true;
-        one.task = { ...one.task, column: open ? "todo" : "ended_today", since_unix_ms: Date.now(), updated_at_unix_ms: Date.now() };
+        stand(open ? { column: one.task.pane_id ? "working" : "todo" } : { column: "ended_today", ...ended({ kind: "operator" }) });
         return draw();
+      }
+      if (event.kind === "todo_take_back") { stand({ column: "todo", pane_id: undefined }); return draw(); }
+      if (event.kind === "todo_tell") { one.task = { ...one.task, told: true }; return draw(); }
+      if (event.kind === "todo_start") {
+        const start = (phase: "working" | "ready" | "failed", code?: string) => ({ issue_work: { ...useShellStore.getState().rest!.issue_work!, start: { request_id: String(payload.request_id), task_key: one.task.key, phase, failure: code ? { code } : null } } });
+        if (state === "hand-failed") return draw(start("failed", "agent_start.unknown_model"));
+        stand({ column: "working", why: { kind: "starting" } });
+        draw(start("working"));
+        setTimeout(() => {
+          const pane = `shop:${one.task.key}`;
+          scene.rows.push(agentRow(pane, one.task.title, "working", "working", Date.now(), { detail: "명세를 읽는 중", activity: "working", state: { working: true } as AgentRow["state"] }));
+          stand({ column: "working", pane_id: pane });
+          useShellStore.setState({ agents: [...scene.rows] });
+          draw(start("ready"));
+        }, 1200);
+        return;
       }
       if (event.kind === "local_issue_update") {
         if (typeof payload.title === "string") one.task = { ...one.task, title: payload.title.trim() };
@@ -180,7 +220,16 @@ export function TaskBoardScene({ theme, scale, state, lang, window, todos, long 
         if (typeof payload.body === "string") one.body = payload.body.trimEnd();
         const criterion = payload.criterion as TodoCriterion | undefined;
         if (criterion) one.criterion = criterion.kind === "said" && !criterion.text.trim() ? null : criterion;
-        draw({ issue_work: { ...work!, detail: detailOf(payload), update: { request_id: String(payload.request_id), task_key: one.task.key, phase: "ready", failure: null } } });
+        const key = one.task.key;
+        if (typeof payload.move_to === "string" && payload.move_to !== payload.workspace_id) {
+          const path = pathOf(payload.move_to);
+          const number = Math.max(0, ...(kept[path] ?? []).map(({ task }) => Number(task.key.split("#").at(-1)))) + 1;
+          kept[pathOf(payload.workspace_id)] = kept[pathOf(payload.workspace_id)]!.filter((other) => other !== one);
+          one.task = { ...one.task, project_path: path, key: `local:${path}#${number}` };
+          kept[path] = [...(kept[path] ?? []), one];
+        } else if (one.task.pane_id) one.task = { ...one.task, spec_changed: true, told: false, ...(one.task.column === "working" ? { why: { kind: "spec_changed" } } : {}) };
+        const at = { workspace_id: payload.move_to ?? payload.workspace_id, task_key: one.task.key };
+        draw({ issue_work: { ...work!, detail: detailOf(at), update: { request_id: String(payload.request_id), task_key: key, phase: "ready", failure: null, ...(key === one.task.key ? {} : { moved_to: one.task.key }) } } });
       }
     };
     const made = createActions((event) => { queueMicrotask(() => answer(event)); return true; });
@@ -188,11 +237,10 @@ export function TaskBoardScene({ theme, scale, state, lang, window, todos, long 
     return made;
   }, [scene, state, lang]);
   useLayoutEffect(() => {
+    const shop = (number: number) => ({ kind: "todo" as const, workspaceId: "shop", key: `local:${SHOP}#${number}` });
     const open: Partial<Record<BoardState, BoardPlace["open"]>> = {
-      todo: { kind: "todo", workspaceId: "shop", key: `local:${SHOP}#9` },
-      ended: { kind: "todo", workspaceId: "shop", key: `local:${SHOP}#3` },
-      working: { kind: "agent", paneId: "shop:address" },
-      turn: { kind: "agent", paneId: "shop:coupon" },
+      todo: shop(9), hand: { ...shop(9), hand: "place" }, "hand-failed": { ...shop(9), hand: "place" }, "hand-own": { kind: "todo", workspaceId: "", key: "local:#2", hand: "place" },
+      ended: shop(3), "ended-merge": shop(3), working: shop(7), turn: shop(8), said: shop(6),
     };
     useShellStore.setState({
       rest: snapshot(scene.kept, scene.rows, { state, lang, board: true, lens: "tasks", now: scene.now }), agents: scene.rows, connection: state === "offline" ? "connecting" : "live",

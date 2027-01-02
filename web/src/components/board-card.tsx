@@ -136,17 +136,14 @@ function useTodoWhy(todo: Todo | null, handing: boolean): { text: string; tone: 
     case "agent_closed": return { text: t("taskBoard.agentClosed"), tone: "calm" };
     case "said": return { text: why.text, tone: "turn" };
     case "spec_changed": return { text: `${t("taskBoard.specChanged")} · ${t("taskBoard.readsFirst")}`, tone: "calm" };
-    case "ended": return why.by.kind === "merge" ? { text: t("taskBoard.endedByMerge", { pr: why.text ?? "PR" }), tone: "calm" } : why.text ? { text: why.text, tone: "calm" } : null;
+    case "ended": return why.by.kind === "merge" ? { text: t("taskBoard.endedByMerge", { pr: why.text ?? "" }), tone: "calm" } : why.text ? { text: why.text, tone: "calm" } : null;
     default: return null;
   }
 }
 
 function WhyLine({ why }: { why: NonNullable<ReturnType<typeof useTodoWhy>> }) {
   return (
-    <span className={cn("flex min-w-0 flex-1 items-center gap-xs", why.tone === "turn" ? "text-warning" : why.tone === "stopped" ? "text-destructive" : "text-subtle-foreground")} title={why.text} data-board-why={why.tone}>
-      {why.tone === "stopped" ? <CircleXIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" data-board-stopped="true" /> : null}
-      <span className="min-w-0 truncate">{why.text}</span>
-    </span>
+    <span className={cn("min-w-0 flex-1 truncate", why.tone === "calm" ? "text-subtle-foreground" : "text-warning")} title={why.text} data-board-why={why.tone}>{why.text}</span>
   );
 }
 
@@ -160,7 +157,7 @@ export function TodoCard({ todo, handing = false, selected, onOpen, drag }: { to
     <BoardCard
       data-board-todo={todo.task.key}
       data-board-column={handing ? "working" : todo.column}
-      mark={ended ? <CircleCheckIcon aria-hidden="true" className="size-(--size-icon) text-success" /> : undefined}
+      mark={ended ? <CircleCheckIcon aria-hidden="true" className="size-(--size-icon) text-success" /> : why?.tone === "stopped" ? <CircleXIcon aria-hidden="true" className="size-(--size-icon) text-destructive" data-board-stopped="true" /> : undefined}
       title={todo.task.title}
       line={why ? <WhyLine why={why} /> : undefined}
       label={[todo.task.title, why?.text, todo.project?.label ?? t("taskBoard.own")].filter(Boolean).join(", ")}
