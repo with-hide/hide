@@ -55,15 +55,21 @@ export function PhoneQueueGroup({ queue: held, sent, working, disabled, fold }: 
       ) : null}
       {count > 0 ? (
         <>
-          <div className="flex min-w-0 items-center gap-xs pl-md pr-xs">
-            <Button variant="text" className="h-(--size-touch-target) min-w-0 gap-xxs px-none text-body text-foreground" aria-expanded={!folded} onClick={toggle} data-phone-queue-fold={folded ? "folded" : "open"}>
-              <span className="truncate">{head}{kept ? <span className="text-muted-foreground"> · {kept.text}</span> : null}</span>
+          <div className={cn("@container flex min-w-0 items-center pr-xs text-body", paused ? "gap-xxs pl-sm" : "gap-xs pl-md")}>
+            <Button variant="text" className={cn("mr-auto h-(--size-touch-target) min-w-0 shrink gap-xxs px-none text-foreground", paused && "text-caption")} aria-expanded={!folded} onClick={toggle} data-phone-queue-fold={folded ? "folded" : "open"}>
+              <span className="shrink-0">{head}</span>
+              {kept ? <span className="truncate text-muted-foreground"> · {kept.text}</span> : null}
               {folded ? <ChevronDownIcon aria-hidden="true" /> : <ChevronUpIcon aria-hidden="true" />}
             </Button>
-            <span className="flex-1" />
-            {kept && kept === last ? <SendingRing on={kept.state !== "taken"} className="flex size-(--size-touch-target) shrink-0 items-center justify-center" /> : null}
-            {paused ? <Button variant="text" className="h-(--size-touch-target) px-sm text-body" disabled={disabled} onClick={() => sendQueue("clear")} data-phone-queue-clear="true">{t("desk.queue.clear")}</Button> : null}
-            {resumable ? <Button size="sm" className="h-(--size-touch-target) gap-xxs rounded-full px-md" disabled={disabled} onClick={() => sendQueue("resume")} data-phone-queue-resume="true"><PlayIcon aria-hidden="true" className="fill-current" />{t("desk.queue.resume")}</Button> : null}
+            {kept && kept === last ? <SendingRing on={kept.state !== "taken"} className={cn("flex shrink-0 items-center justify-center", resumable ? "size-(--size-icon)" : "size-(--size-touch-target)")} /> : null}
+            {paused ? <Button variant="text" className="h-(--size-touch-target) px-xxs text-caption" disabled={disabled} onClick={() => sendQueue("clear")} data-phone-queue-clear="true">{t("desk.queue.clear")}</Button> : null}
+            {resumable ? (
+              <Button size="sm" className="h-(--size-touch-target) min-w-(--size-touch-target) gap-xxs rounded-full px-sm text-caption" aria-label={t("desk.queue.resume")} disabled={disabled} onClick={() => sendQueue("resume")} data-phone-queue-resume="true">
+                <PlayIcon aria-hidden="true" className="fill-current" />
+                {/* Allow for the translated count, ring and, when paused, Clear all before showing the words beside Play. */}
+                <span className={paused ? "hidden @min-[21em]:inline" : "hidden @min-[18em]:inline"}>{t("desk.queue.resume")}</span>
+              </Button>
+            ) : null}
           </div>
           {shut ? null : <Unfold open={!fold.folded}>
           {paused && working ? <p className="px-md text-caption text-muted-foreground" data-phone-queue-later="true">{t("desk.queue.sendLater")}</p> : null}

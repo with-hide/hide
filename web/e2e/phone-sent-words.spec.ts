@@ -59,6 +59,44 @@ async function followed(page: Page, field: string, words: string, taken: () => P
 
 const LONG = "좋아요, 간단한 쪽으로 해 주세요. 끝나면 테스트까지 돌려 보고 PR도 올려 주면 좋겠어요.";
 
+// Only a browser lays out the preview beside the arrow, sending ring and paused actions at the phone's text size.
+test("a long reply leaves the folded queue and its controls on one line on a narrow phone", async ({ page, relay }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  relay.state.interfaceLanguage = "ko";
+  relay.state.answer = relay.state.queue = true;
+  // Leave the reply unacknowledged so the sending ring stays up until the queue frame.
+  relay.state.onReply = async () => undefined;
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-agent$="|pane-one"]').first().tap();
+  await atRest(page);
+  const line = (id: number, text: string) => ({ id, text, files: [], sending: false });
+  const frame = { type: "queue", device_id: "test-device", pane_id: "pane-one" } as const;
+  const first = line(1, LONG);
+  await relay.tell({ ...frame, queue: { state: "waiting", lines: [first], max: 8, full: false } });
+  const queue = page.locator("[data-phone-queue]");
+  const fold = queue.locator("[data-phone-queue-fold]");
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  const words = "다음단계도확인해주세요".repeat(12);
+  await page.locator("[data-phone-reply]").fill(words);
+  await page.locator("[data-phone-send]").tap();
+  await expect(fold).toHaveAccessibleName(new RegExp(words));
+  await expect(fold.locator("svg")).toBeInViewport({ ratio: 1 });
+  await expect(queue.getByRole("img", { name: "보내는 중" })).toBeInViewport({ ratio: 1 });
+  const fits = () => queue.evaluate((box) => box.scrollWidth <= box.clientWidth && box.clientHeight === 44);
+  expect(await fits()).toBe(true);
+  expect(await fold.getByText(words).evaluate((preview) => preview.scrollWidth > preview.clientWidth && getComputedStyle(preview).textOverflow === "ellipsis")).toBe(true);
+
+  await expect.poll(() => relay.appliedInputs).toEqual([words]);
+  await relay.tell({ ...frame, queue: { state: "paused", lines: [first, line(2, words)], max: 8, full: false } });
+  await expect(queue.getByRole("button", { name: "모두 지우기" })).toBeInViewport({ ratio: 1 });
+  await expect(queue.getByRole("button", { name: "이어 보내기" })).toBeInViewport({ ratio: 1 });
+  expect(await fits()).toBe(true);
+  expect(await fold.getByText(/^멈춤.*2$/).evaluate((head) => head.scrollWidth <= head.clientWidth)).toBe(true);
+  await fold.tap();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(queue.locator('[data-phone-queue-line="2"]')).toContainText(words);
+});
+
 test("words to an agent stand in its conversation at the press and the record takes their place (c1)", async ({ page, relay }) => {
   const spoken = Array.from({ length: 24 }, (_, at) => ({ id: at + 1, who: at % 2 === 0 ? ("you" as const) : ("agent" as const), text: `${at + 1}번째 말이에요. 조금 길게 적어 두 줄이 되게 해요.`, truncated: false, at_ms: Date.now() - (60 - at) * 60_000 }));
   relay.state.spoken = spoken;
