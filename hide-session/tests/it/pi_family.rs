@@ -61,9 +61,8 @@ impl Native {
             .join(named(&cwd))
             .join("time_not-the-id.jsonl");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let text =
-            fs::read_to_string(crate::adapters::fixtures().join("gjc-0.24.1/session.jsonl"))
-                .unwrap();
+        let text = fs::read_to_string(crate::adapters::fixtures().join("gjc-0.24.1/session.jsonl"))
+            .unwrap();
         let (first, rest) = text.split_once('\n').unwrap();
         let mut first: Value = serde_json::from_str(first).unwrap();
         first["cwd"] = json!(cwd);
@@ -132,7 +131,13 @@ fn a_session_in_the_folder_named_by_its_checkouts_digest_is_found_and_read_as_pi
         id: ID.to_owned(),
         cwd: native.cwd.display().to_string(),
     };
-    let page = read_thread(&native.accounts(), Agent::Pi, Some(&native.path), &scope, None);
+    let page = read_thread(
+        &native.accounts(),
+        Agent::Pi,
+        Some(&native.path),
+        &scope,
+        None,
+    );
     assert!(page.is_ok(), "{:?}", page.err());
     // Another checkout's folder, and a session of another id, prove nothing.
     let mut other = native.request.clone();
@@ -165,7 +170,14 @@ fn a_file_in_a_folder_that_is_neither_name_of_its_checkout_is_not_the_checkouts(
 
 #[test]
 fn a_header_is_known_from_version_3_to_6_and_no_other() {
-    for (version, known) in [(2, false), (3, true), (4, true), (5, true), (6, true), (7, false)] {
+    for (version, known) in [
+        (2, false),
+        (3, true),
+        (4, true),
+        (5, true),
+        (6, true),
+        (7, false),
+    ] {
         let native = Native::new(scoped, |header| header["version"] = json!(version));
         assert_eq!(native.read().is_ok(), known, "{version}");
     }
@@ -193,8 +205,14 @@ fn a_header_past_version_3_names_the_title_and_a_patch_after_it_the_one_that_too
     );
     // Pi's own header names no title, whatever it carries, and omp reads no patch.
     let pi = header.replace(r#""version":5"#, r#""version":3"#);
-    assert_eq!(hide_session::parse_events(Agent::Pi, &pi).custom_title, None);
-    let omp = hide_session::parse_events(Agent::Omp, &text.replace(r#""version":5"#, r#""version":3"#));
+    assert_eq!(
+        hide_session::parse_events(Agent::Pi, &pi).custom_title,
+        None
+    );
+    let omp = hide_session::parse_events(
+        Agent::Omp,
+        &text.replace(r#""version":5"#, r#""version":3"#),
+    );
     assert_eq!(omp.custom_title.as_deref(), Some("Hand title"));
 }
 
@@ -216,7 +234,13 @@ fn a_file_replaced_with_every_record_is_read_anew_whole_and_never_joined_to_the_
     let newest = || read_thread(&accounts, Agent::Pi, Some(&native.path), &scope, None).unwrap();
     let stale = |page: &hide_session::thread::ThreadPage| {
         let newer = read_thread_from(&accounts, Agent::Pi, Some(&native.path), &scope, &page.end);
-        let older = read_thread(&accounts, Agent::Pi, Some(&native.path), &scope, Some(&page.start));
+        let older = read_thread(
+            &accounts,
+            Agent::Pi,
+            Some(&native.path),
+            &scope,
+            Some(&page.start),
+        );
         for read in [newer.map(|_| ()), older.map(|_| ())] {
             assert_eq!(
                 read.unwrap_err(),
@@ -250,7 +274,11 @@ fn a_file_replaced_with_every_record_is_read_anew_whole_and_never_joined_to_the_
     let next = native.read().unwrap();
     assert!(next.rescanned.is_some());
     assert_eq!(letters(&next), 1, "the letter's record is found again");
-    assert!(next.events.iter().any(|event| event.text == "one more thing"));
+    assert!(
+        next.events
+            .iter()
+            .any(|event| event.text == "one more thing")
+    );
 
     // By a shorter one: the file as it first was.
     native.replace(&base);
@@ -261,5 +289,10 @@ fn a_file_replaced_with_every_record_is_read_anew_whole_and_never_joined_to_the_
     let last = native.read().unwrap();
     assert!(last.rescanned.is_some());
     assert_eq!(letters(&last), 1);
-    assert!(!last.events.iter().any(|event| event.text == "one more thing"));
+    assert!(
+        !last
+            .events
+            .iter()
+            .any(|event| event.text == "one more thing")
+    );
 }

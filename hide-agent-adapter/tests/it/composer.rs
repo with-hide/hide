@@ -214,7 +214,13 @@ fn only_the_boxs_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_meet(
     // stopped, and after a question was answered.
     assert_eq!(
         empty,
-        ["erased", "interrupted", "question_answered", "rest", "working"]
+        [
+            "erased",
+            "interrupted",
+            "question_answered",
+            "rest",
+            "working"
+        ]
     );
     for (scene, text) in [
         ("rest_draft", "half a draft"),
@@ -222,7 +228,11 @@ fn only_the_boxs_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_meet(
         ("popup_files", "@"),
     ] {
         assert_eq!(composer.judge(&scenes[scene]), Verdict::Holds, "{scene}");
-        assert_eq!(composer.shown(&scenes[scene]), Ok(Some(text.to_owned())), "{scene}");
+        assert_eq!(
+            composer.shown(&scenes[scene]),
+            Ok(Some(text.to_owned())),
+            "{scene}"
+        );
     }
     for scene in ["model_picker", "question", "first_run"] {
         assert_eq!(composer.judge(&scenes[scene]), Verdict::Holds, "{scene}");
@@ -242,7 +252,11 @@ fn the_boxed_form_changes_the_read_of_no_screen_of_pi_omp_or_a_program_that_draw
         ..with
     };
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/composer");
-    let theirs = |name: &str| ["pi-", "omp-", "omo-"].iter().any(|own| name.starts_with(own));
+    let theirs = |name: &str| {
+        ["pi-", "omp-", "omo-"]
+            .iter()
+            .any(|own| name.starts_with(own))
+    };
     let mut screens = Vec::new();
     for entry in std::fs::read_dir(&folder).unwrap() {
         let path = entry.unwrap().path();
@@ -257,7 +271,11 @@ fn the_boxed_form_changes_the_read_of_no_screen_of_pi_omp_or_a_program_that_draw
         if theirs(&name) {
             let scenes: std::collections::BTreeMap<String, String> =
                 serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-            screens.extend(scenes.into_iter().map(|(scene, screen)| (format!("{name} {scene}"), screen)));
+            screens.extend(
+                scenes
+                    .into_iter()
+                    .map(|(scene, screen)| (format!("{name} {scene}"), screen)),
+            );
         }
     }
     assert!(screens.len() > 80, "{}", screens.len());

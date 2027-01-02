@@ -531,7 +531,10 @@ pub(crate) fn parse_line(agent: Agent, item: &Value) -> LineResult {
                 title_snapshot(item).map(|titles| (titles, false))
             }
             Some("header_patch") if item["patch"]["title"].is_string() => {
-                let title = item["patch"]["title"].as_str().unwrap_or_default().to_owned();
+                let title = item["patch"]["title"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
                 Some(if item["patch"]["titleSource"] == "user" {
                     ((String::new(), title), true)
                 } else {
