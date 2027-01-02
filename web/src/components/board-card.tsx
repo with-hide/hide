@@ -22,12 +22,13 @@ import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { cn } from "../lib/utils";
 import { botStarter } from "../bots";
-import { ownAskDevice, ownAskKey, ownAskSince, pressOwnAsk, type DeskAsk, type DeskThreadLine, type OwnAsk } from "../ownAsks";
+import { deskAskLine, ownAskDevice, ownAskKey, ownAskSince, pressOwnAsk, type DeskAsk, type DeskThreadLine, type OwnAsk } from "../ownAsks";
 import { machineName } from "../screenMachine";
 import { useShellStore } from "../store";
 import type { TaskEntry } from "../taskList";
 import { groupLabel, heldWords, useTaskLines, waitedSince } from "../TaskLens";
 import { todoSince, type Todo } from "../todos";
+import { AskPlace } from "./desk/bot-talk";
 import { ThreadBotFace } from "./desk/thread-face";
 import { AutomationMark } from "./automation-mark";
 import { formatAgo, useClockText, useElapsed } from "./elapsed";
@@ -186,8 +187,11 @@ function MissionCard({ ask, ...shared }: { ask: Extract<OwnAsk, { kind: "mission
 }
 
 function ThreadAskCard({ ask, ...shared }: { ask: DeskAsk } & Shared) {
+  const { t } = useInterfaceTranslation();
   const { bot, line } = useAskBot(ask);
-  return <BoardCard {...shared} mark={<ThreadBotFace thread={ask.thread} bot={bot ?? HIDE_FACE} />} title={ask.title} line={<span className="min-w-0 truncate text-warning">{line}</span>} />;
+  // The face says which bot, as on its row; a thread's card names it in the project's place too, the bot's own talk in its title.
+  const place = ask.device_bot ? <AskPlace bot={ask.device_bot} /> : bot && bot.name !== ask.title ? <RowPlace>{bot.name}</RowPlace> : null;
+  return <BoardCard {...shared} mark={<ThreadBotFace thread={ask.thread} bot={bot ?? HIDE_FACE} />} title={ask.title} label={`${ask.title}, ${line}`} line={<span className="min-w-0 truncate text-warning">{deskAskLine(ask, t)}</span>} place={place} />;
 }
 
 function ThreadCard({ line, work, ...shared }: { line: DeskThreadLine; work: boolean } & Shared) {
