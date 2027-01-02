@@ -286,7 +286,8 @@ impl Runtime {
             let said = run
                 .said
                 .as_ref()
-                .is_some_and(|said| said.at_unix_ms >= row.turn.number);
+                .filter(|said| said.at_unix_ms >= row.turn.number)
+                .map(|said| said.text.clone());
             let starting = todo.open && !begun && !asks && run.failure.is_none();
             // Past its end the agent is this to-do's until it is given other
             // work or asks something.
@@ -295,9 +296,6 @@ impl Runtime {
                     || todo
                         .closed_at_unix_ms
                         .is_none_or(|closed| row.turn.number > closed));
-            if todo.open && !starting {
-                row.todo = Some(TodoHold { said });
-            }
             if !over {
                 titles
                     .entry(device.clone())
@@ -308,9 +306,12 @@ impl Runtime {
                 starting,
                 pane_id: (!over).then(|| row.pane_id.clone()),
                 asks,
-                said,
+                said: said.is_some(),
                 group: None,
             };
+            if todo.open && !starting {
+                row.todo = Some(TodoHold { said });
+            }
             let place = RunPlace {
                 pane_id: row.pane_id.clone(),
                 session_id: row.session_id.clone().or_else(|| place.session_id.clone()),

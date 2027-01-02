@@ -7203,11 +7203,11 @@ pub struct PaneReadRecord {
 }
 
 /// An open to-do's hold on the row of the agent it was handed to.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TodoHold {
-    /// The agent asked the operator to look at something, which waits though
-    /// its turn still runs.
-    pub said: bool,
+    /// What the agent asked the operator to look at, which waits though its
+    /// turn still runs.
+    pub said: Option<String>,
 }
 
 /// A pane whose last stop finished work, as Hide last saw it. A

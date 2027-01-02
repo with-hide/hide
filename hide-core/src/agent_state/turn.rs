@@ -1262,8 +1262,8 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
     let raised = raise_calls(agent);
     // The operator's own to-do is handed back by its agent's rest or word, and
     // stays theirs until they answer, whether or not they read it.
-    let handed_back = agent.todo.is_some_and(|todo| {
-        todo.said
+    let handed_back = agent.todo.as_ref().is_some_and(|todo| {
+        todo.said.is_some()
             || activity == AgentActivity::Stopped
                 && matches!(group, AgentGroup::Done | AgentGroup::Seen)
     });
@@ -1323,8 +1323,16 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
         .declared_human_turn
         .as_ref()
         .filter(|_| agent.human_turn.as_ref().is_some_and(|lead| lead.own));
+    let said = agent
+        .todo
+        .as_ref()
+        .and_then(|todo| todo.said.as_deref())
+        .filter(|_| demand == AgentDemand::None);
     let (status_word_visible, detail) = if let Some(declared) = declared {
         (true, first_line_cut(&declared.place))
+    } else if let Some(said) = said {
+        // What a to-do's agent asks the operator to look at, in its words.
+        (false, first_line_cut(said))
     } else if let Some(subject) = agent.ask_subject.as_ref().filter(|_| !stepped_back) {
         // A mission decision's line is also its sentence, which a surface
         // that does not know the subject draws instead (D-12).
