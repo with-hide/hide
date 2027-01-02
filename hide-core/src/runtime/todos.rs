@@ -278,9 +278,7 @@ impl Runtime {
             };
             let row = &mut rows[index];
             let asks = row.demand != "none" || row.declared_human_turn.is_some();
-            let begun = run.begun
-                || crate::agent_state::is_running(row)
-                || row.turn.number >= run.started_at_unix_ms;
+            let begun = run.begun || crate::agent_state::is_running(row) || row.turn.ended.is_some();
             // Words given after it spoke started another turn, which takes
             // its word back.
             let said = run
@@ -307,9 +305,10 @@ impl Runtime {
                 pane_id: (!over).then(|| row.pane_id.clone()),
                 asks,
                 said: said.is_some(),
+                put_away: row.resolved.is_some(),
                 group: None,
             };
-            if todo.open && !starting {
+            if todo.open && !starting && row.resolved.is_none() {
                 row.todo = Some(TodoHold { said });
             }
             let place = RunPlace {

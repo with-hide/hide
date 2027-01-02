@@ -236,7 +236,7 @@ pub(crate) fn with_end(prompt: &str, todo: &LocalIssue) -> String {
         Some(Criterion::Merge) => "It is done when its pull request merges, and Hide ends it by itself then: open the pull request, and do not merge it unless asked.".to_owned(),
     };
     format!(
-        "{prompt}\n\n---\nThis is a to-do the operator handed you on Hide's task board. {end}\nWrite those lines in the language the to-do is written in. `hide todo show` prints the to-do again; if the operator changes it meanwhile, read it again before you say it is done."
+        "{prompt}\n\n---\nThe operator handed you this to-do in Hide. {end}\nWrite such a line in the to-do's own language. `hide todo show` prints the to-do as it is now."
     )
 }
 

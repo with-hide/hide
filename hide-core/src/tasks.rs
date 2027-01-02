@@ -143,6 +143,8 @@ pub(crate) struct TodoRunNow {
     pub asks: bool,
     /// Its agent's word to look at still stands.
     pub said: bool,
+    /// The operator put its agent's row away (치우기).
+    pub put_away: bool,
     /// The group its agent's card stands in on the lists of tasks.
     pub group: Option<TaskGroup>,
 }
@@ -201,6 +203,9 @@ impl TodoColumn {
             };
             return (Self::Todo, Some(why));
         }
+        if now.put_away {
+            return (Self::Todo, None);
+        }
         match now.group {
             Some(TaskGroup::NeedsYou | TaskGroup::Done) => {
                 let why = match &run.said {
@@ -212,12 +217,12 @@ impl TodoColumn {
                 };
                 (Self::Turn, why)
             }
-            Some(TaskGroup::Working) => {
+            // Also an agent whose state nobody can tell right now, such as one
+            // read again after a restart: it is there, and asks nothing.
+            _ => {
                 let changed = run.read != issue.spec();
                 (Self::Working, changed.then_some(TodoWhy::SpecChanged))
             }
-            // The operator put the agent away (치우기): nobody works on it.
-            _ => (Self::Todo, None),
         }
     }
 }
@@ -1022,10 +1027,15 @@ mod tests {
             (TaskGroup::Working, TodoColumn::Working),
             (TaskGroup::NeedsYou, TodoColumn::Turn),
             (TaskGroup::Done, TodoColumn::Turn),
-            (TaskGroup::Resting, TodoColumn::Todo),
+            (TaskGroup::Resting, TodoColumn::Working),
         ] {
             assert_eq!(stands(&todo, &now(group)), (column, None), "{group:?}");
         }
+        let put_away = TodoRunNow {
+            put_away: true,
+            ..now(TaskGroup::Resting)
+        };
+        assert_eq!(stands(&todo, &put_away), (TodoColumn::Todo, None));
         assert_eq!(
             stands(&todo, &gone),
             (TodoColumn::Todo, Some(TodoWhy::AgentClosed))

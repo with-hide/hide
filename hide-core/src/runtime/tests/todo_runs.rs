@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::local_issues::{Ender, Ending};
-use crate::model::{PrState, RequestPhase, TurnPhase};
+use crate::model::{PullRequestBadge, RequestPhase, TurnPhase};
 use crate::tasks::{TodoColumn, TodoWhy};
 use crate::todos::{TodoCommand, TodoParts, TodoPlace};
 use crate::workspace_control::Context;
@@ -243,6 +243,18 @@ fn a_card_follows_its_agent_at_rest_closed_and_opened_again() {
     assert_eq!(store.issue(None, "/shop", 1).unwrap().runs.len(), 1);
 }
 
+/// 치우기 on its agent's row puts the work away: the to-do is in 할 일, and the
+/// agent's next turn has it again.
+#[test]
+fn an_agent_put_away_gives_its_to_do_back() {
+    let (mut runtime, _folder) = handed(None);
+    agent(&mut runtime, PANE, "idle", "one");
+    assert!(runtime.resolve_session(PANE, crate::agent_state::sessions::ResolveSource::Operator));
+    assert_eq!(stands(&runtime), (TodoColumn::Todo, None));
+    agent(&mut runtime, PANE, "working", "one");
+    assert_eq!(stands(&runtime), (TodoColumn::Working, None));
+}
+
 /// `/clear` and a restart Hide makes keep the run: Hide's record of the agent
 /// it started there follows it to another conversation.
 #[test]
@@ -455,12 +467,7 @@ fn a_changed_spec_is_read_before_the_done() {
 fn a_merge_ends_a_to_do_once() {
     let (mut runtime, _folder) = handed(Some("merge"));
     agent(&mut runtime, PANE, "idle", "one");
-    let mut pull = crate::model::PullRequestSnapshot {
-        number: 12,
-        url: "https://github.com/acme/shop/pull/12".into(),
-        badge: crate::model::PullRequestBadge::Open,
-        ..Default::default()
-    };
+    let mut pull = github_reads::pull_request(12, "L-1", PullRequestBadge::Open);
     let link = |runtime: &mut Runtime, pull: &crate::model::PullRequestSnapshot| {
         let checkout = &mut runtime.snapshot.navigator.workspaces[0].checkouts[0];
         checkout.task_key = Some("local:/shop#1".into());
@@ -468,9 +475,8 @@ fn a_merge_ends_a_to_do_once() {
         runtime.refresh_todos();
     };
     link(&mut runtime, &pull);
-    assert_ne!(pull.state(), PrState::Merged);
     assert_eq!(stands(&runtime), (TodoColumn::Turn, None));
-    pull.badge = crate::model::PullRequestBadge::Merged;
+    pull.badge = PullRequestBadge::Merged;
     runtime.snapshot.navigator.agents.clear();
     link(&mut runtime, &pull);
     assert_eq!(stands(&runtime), ended(Ender::Merge, Some("#12")));
