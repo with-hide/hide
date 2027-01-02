@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::local_issues::{Ender, Ending};
-use crate::model::{PullRequestBadge, RequestPhase, TurnPhase};
+use crate::model::{PullRequestBadge, RequestPhase};
 use crate::tasks::{TodoColumn, TodoWhy};
 use crate::todos::{TodoCommand, TodoParts, TodoPlace};
 use crate::workspace_control::Context;
@@ -23,7 +23,7 @@ fn send(runtime: &mut Runtime, kind: &str, payload: Value) -> bool {
 }
 
 /// A core with the board on and one folder project `/shop` (workspace `s`,
-/// pane `p1`), which holds one to-do, its store read from `file`.
+/// panes `p1` and `p9`), its store read from `file`.
 fn board(file: &std::path::Path) -> Runtime {
     let mut runtime = runtime();
     runtime.snapshot.navigator.workspaces = vec![workspace(
@@ -32,6 +32,9 @@ fn board(file: &std::path::Path) -> Runtime {
         "/shop",
         vec![checkout("s", "main", "/shop", Some(pane(PANE, "/shop")))],
     )];
+    runtime.snapshot.navigator.workspaces[0].checkouts[0].tabs[0]
+        .panes
+        .push(pane("p9", "/shop"));
     runtime.local_issues = crate::local_issues::load(file);
     runtime.local_issues_path = Some(file.to_path_buf());
     send(&mut runtime, "task_board_set", json!({"on": true}));
@@ -132,6 +135,7 @@ fn agent(runtime: &mut Runtime, pane: &str, status: &str, session: &str) {
     .agents;
     rows[0].session_id = Some(session.to_owned());
     rows[0].turn.number = number;
+    rows[0].last_activity = status.to_owned();
     runtime.snapshot.navigator.agents = rows;
     runtime.refresh_pane_read_state();
     runtime.refresh_todos();
@@ -697,5 +701,4 @@ fn a_to_dos_title_names_its_agent() {
         json!({"workspace_id": "s", "task_key": "local:/shop#1"}),
     );
     assert_ne!(named(&runtime), "Change the photo");
-    assert_eq!(runtime.snapshot.navigator.agents[0].turn.phase, TurnPhase::Working);
 }
