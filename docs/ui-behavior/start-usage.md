@@ -1,6 +1,6 @@
 # Start panel and Usage
 
-- Code: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/startMentions.ts`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`, `web/src/components/usage.tsx`, `web/src/components/usage-windows.tsx`, `web/src/UsageOverview.tsx`, `web/src/usageHistory.ts`
+- Code: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/startMentions.ts`, `web/src/components/desk/attach-files.tsx`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`, `web/src/components/usage.tsx`, `web/src/components/usage-windows.tsx`, `web/src/UsageOverview.tsx`, `web/src/usageHistory.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Start panel
@@ -21,6 +21,14 @@ Until a new worktree exists the menu searches the project's primary checkout, wh
 
 ↑ and ↓ move the highlight, Tab enters a folder and Enter or a click picks the row. With no row to pick, Enter keeps the panel open while the search is pending. Once the search finishes with no matches or fails, Enter starts the agent with the text as written, including a word like `@types/node`. Holding Enter after a pick never starts the agent. Escape closes just the menu and stops searching the current word. Tab leaves a folder with spaces in matching quotes, so typing a space can end the search.
 A pick replaces the search at the caret with a relative path and a space, as in `@src/` or `@"src/login form.ts"`. A picked path is plain text, so moving the caret back to the end of `@src/` opens the folder menu again. Hide sends only the text, with no file contents attached.
+
+A file from outside the checkout, such as a screenshot or a log, is attached as in a [session's box](session-thread/thread.md): dropped anywhere on the panel, whose border alone lights, pasted into the text, or picked with 📎 at the left of the agent.
+It stands over the text with the same tiles, `✕`, progress, caps and refusals, and a file still read in or refused holds `시작`.
+`시작` sends the files first: the daemon stores them, on the target's device when that is another machine, and answers the first instruction with their paths before the text (`start_words`, [attachedWords](../../web/src/attachments.ts)), and only then does the start go, so a new branch, a device and a paired computer's own screen all start with words that name files there.
+Files alone are an instruction.
+While they go the panel reads `시작하는 중` and its text cannot change; a file that cannot be stored, a device out of reach or a lost connection starts nothing and says why, the words and files staying for another press.
+The files are the draft's as its text is: they stay over a close, go once the agent is up, and come back with the text when a start did not go (`START_TRAY` in `web/src/startDraft.ts`).
+A machine whose own Hide dials this computer takes files from its own screen alone: 📎 is off with why, and a file already attached holds `시작` there under `<device>에는 여기서 파일을 붙일 수 없어요`.
 
 Opened while Settings is up, it takes Settings' place: Settings closes and the target is the front device's most recently used project.
 Over the text is where, one quiet row of words: the device when the target is another device's (its chip in the other-device colour), then the project `›` the branch; under the text is who, the agent kind, the model and the effort menus drawn as words that light on hover, and `시작 ⏎`; Enter or `시작` sends one `agent_start_in_checkout` with a fresh request id, the text as the agent's first instruction, typed once the agent's screen takes input or handed to the CLI as its own argument where that is proven (ARCHITECTURE.md, the first prompt).

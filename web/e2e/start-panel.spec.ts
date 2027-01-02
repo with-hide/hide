@@ -269,3 +269,34 @@ test("the first instruction keeps picked paths in the draft and starts on an unm
     fixture.stop();
   }
 });
+
+// The daemon alone knows where it stored a file the page sent, so only the two together show that the agent is told a path it can read.
+// @platform: the path is spelled and quoted as each system does.
+test("a file attached to the first instruction reaches the agent as a path before the words", { tag: "@platform" }, async ({ page }) => {
+  const fixture = await startFixture({ agents: false });
+  let daemon: Daemon | null = null;
+  try {
+    daemon = await startHided(fixture, "start-files");
+    const last = new Map<string, Record<string, unknown>>();
+    countSent(page, last);
+    await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
+    await enterWorkspaceWithLane(page, "fixture");
+    await openFromPalette(page);
+    const field = page.locator("[data-start-text]");
+    await field.fill("로그 봐 줘");
+    await page.locator("[data-start-panel] [data-desk-composer-picker]").setInputFiles({ name: "trace log.txt", mimeType: "text/plain", buffer: Buffer.from("boom") });
+    await expect(page.locator("[data-start-attachments] [data-desk-attachment=ready]")).toHaveCount(1);
+    await expect(field).toBeFocused();
+    await field.press("Enter");
+    await expect(field).toHaveCount(0);
+    const prompt = String(last.get("agent_start_in_checkout")?.prompt);
+    expect(prompt).toMatch(/^".+trace log\.txt" 로그 봐 줘$/);
+    expect(fs.readFileSync(prompt.slice(1, prompt.lastIndexOf('"')), "utf8")).toBe("boom");
+    // What went with the start is not in the next draft.
+    await openFromPalette(page);
+    await expect(page.locator("[data-start-attachments]")).toHaveCount(0);
+  } finally {
+    daemon?.stop();
+    fixture.stop();
+  }
+});

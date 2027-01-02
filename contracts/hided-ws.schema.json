@@ -182,7 +182,7 @@
       "additionalProperties": false,
       "required": ["type", "payload"],
       "properties": {
-        "type": { "type": "string", "enum": ["daemon", "snapshot", "delta", "terminal", "error", "directory_list", "directory_unavailable", "path_refused", "project_target", "file_bytes_error", "directory_changed", "file_changed", "file_index_result", "file_index_all_result", "pane_ask", "pane_choice_result", "attachment_refused", "thread_input_result", "open_external_result", "clone_target", "home_folder_list", "importable_projects", "core_link", "agent_notice", "browser_comment", "window_call", "clipboard", "automation_result", "desk_thread_result", "access_result", "guest_pane_close_result", "viewer", "pairing", "pairing_result", "refused", "voice_model", "voice_phrase", "voice_utterance_end", "voice_final", "voice_error"] },
+        "type": { "type": "string", "enum": ["daemon", "snapshot", "delta", "terminal", "error", "directory_list", "directory_unavailable", "path_refused", "project_target", "file_bytes_error", "directory_changed", "file_changed", "file_index_result", "file_index_all_result", "pane_ask", "pane_choice_result", "attachment_refused", "start_words", "thread_input_result", "open_external_result", "clone_target", "home_folder_list", "importable_projects", "core_link", "agent_notice", "browser_comment", "window_call", "clipboard", "automation_result", "desk_thread_result", "access_result", "guest_pane_close_result", "viewer", "pairing", "pairing_result", "refused", "voice_model", "voice_phrase", "voice_utterance_end", "voice_final", "voice_error"] },
         "payload": {
           "type": "object",
           "properties": {
@@ -1756,6 +1756,16 @@
         "text": { "type": "string" },
         "stages": { "type": "array", "maxItems": 8, "items": { "type": "string" } },
         "leftover": { "type": "boolean", "description": "`그대로 보내기` on the strip above the box: `text` is the words the strip shows, which the terminal's input holds. They are submitted there with one Enter while the terminal still shows them, with no stages and no words typed; a terminal that shows other words answers `terminal_holds` and the strip shows them, one that shows none `terminal_empty` (`docs/delivery.md`, Words left in the terminal's input)." }
+      }
+    },
+    "startWords": {
+      "description": "The start panel's files. `start_words` {request_id, device_id, text, stages} asks for the first instruction of an agent about to start on `device_id` with the files staged under `stages` (staged as an attachment's are, `clipboard` false, each `<request_id>-<index>`): hided commits them, stages them on that device first when it is another machine, and answers this payload in a `start_words` frame, `text` being each file's quoted path as that machine spells it and then the text asked with. Nothing starts and the core is told nothing: the window then sends its start (`agent_start_in_checkout`, `create_worktree`) with these words as the prompt, or hands them to a paired computer's own screen. A refusal is an `attachment_refused` {request_id, reason}, `device_unreachable` when the device's link is down and `attachment_failed` when a file could not be staged there among its reasons. A connection lost before the answer started nothing, and the window asks again under a new request id.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id", "text"],
+      "properties": {
+        "request_id": { "type": "string" },
+        "text": { "type": "string" }
       }
     },
     "attachmentRefused": {

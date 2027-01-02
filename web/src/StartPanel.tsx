@@ -2,7 +2,7 @@ import { CheckIcon, ChevronDownIcon, FolderIcon, GitBranchIcon, PlusIcon, XIcon 
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Actions } from "./actions";
-import { launchToSend, rememberedSelection, selectKind, type AgentSelection } from "./agentPicker";
+import { launchToSend, rememberedSelection, selectKind, type AgentSelection, type ProviderKind } from "./agentPicker";
 import { AgentPicker } from "./components/agent-picker";
 import { BUILT_IN_PROFILE, preselectedProfile, startCatalog, startItems } from "./agentProfiles";
 import { Button } from "./components/ui/button";
@@ -14,7 +14,7 @@ import { Textarea } from "./components/ui/textarea";
 import { Hint } from "./components/ui/tooltip";
 import { DeviceChip } from "./components/device-chip";
 import { agentAnswer, START_ANSWER_TIMEOUT_MS, startAnswer, startRequestId } from "./startAnswer";
-import { agentFailure, useStartPanel, startFailure, startRefusal } from "./startDraft";
+import { agentFailure, START_TRAY, useStartPanel, startFailure, startRefusal } from "./startDraft";
 import { QuotedLine } from "./QuotedLine";
 import { projectOf, resolveTarget, startTargets, type StartProject, type StartTarget, type StartTargets } from "./startTargets";
 import { HANDED_ANSWER_MS, handedFailure, startWork } from "./computerWork";
@@ -32,7 +32,12 @@ import { projectBaseBranch } from "./projectSettings";
 import { branchProblem } from "./workspaceManage";
 import { useComposerMenus } from "./components/desk/composer-menus";
 import { DESK_MENU_GAP, DESK_MENU_PANEL } from "./components/desk/desk-menu";
-import { fileWords, pickWords } from "./deskComposer";
+import { attachedWords } from "./attachments";
+import { AttachFiles, pasteFiles } from "./components/desk/attach-files";
+import { AttachmentTile } from "./components/desk/desk-composer";
+import { FileDropZone } from "./components/desk/file-drop";
+import { fileWords, pickWords, traySendable, useComposerTray } from "./deskComposer";
+import { inputRefusal } from "./inputRefusal";
 import { readFailureText } from "./fileFailure";
 import { useComposerWrite, useMentionAnswer, useRequestMentionIndex } from "./sessionInput";
 import { enterFolder, isStartPath, startMentionAt } from "./startMentions";
@@ -56,8 +61,9 @@ import { ModalSurface } from "./components/ui/floating-surface";
 function useStartAnswer() {
   const request = useStartPanel((s) => s.request);
   const requestKind = useStartPanel((s) => s.requestKind);
+  const preparing = useStartPanel((s) => s.preparing);
   useEffect(() => {
-    if (!request) return undefined;
+    if (!request || preparing) return undefined;
     const settle = (): boolean => {
       const answer = startAnswer(useShellStore.getState().rest, request, requestKind);
       const panel = useStartPanel.getState();
@@ -90,7 +96,7 @@ function useStartAnswer() {
       unsubscribe();
       window.clearTimeout(timer);
     };
-  }, [request, requestKind]);
+  }, [request, requestKind, preparing]);
 }
 
 /**
@@ -295,6 +301,7 @@ function StartPanel({ actions }: { actions: Actions }) {
   const setText = useStartPanel((s) => s.setText);
   const chosen = useStartPanel((s) => s.target);
   const request = useStartPanel((s) => s.request);
+  const preparing = useStartPanel((s) => s.preparing);
   const failure = useStartPanel((s) => s.failure);
   const rest = useShellStore((s) => s.rest);
   const screen = useUiStore((s) => s.screen);
@@ -360,6 +367,12 @@ function StartPanel({ actions }: { actions: Actions }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const previous = useRef<HTMLElement | null>(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const working = request !== null;
+  const tray = useComposerTray(START_TRAY);
+  // A machine whose own Hide dials this core takes files from its own screen alone (`Device.dials_in`).
+  const takesFiles = rest?.navigator?.devices?.some((device) => device.id === target?.deviceId && device.dials_in) !== true;
+  const noFiles = takesFiles ? null : t("startPanel.noFiles", { device: targets.groups.find((group) => group.deviceId === target?.deviceId)?.deviceLabel ?? "" });
+  /** What takes a dropped, pasted or picked file now: nothing while a start is under way, or for a machine that takes none. */
+  const attachTo = working || !takesFiles ? null : tray;
   const [caret, setCaret] = useState(0);
   const write = useComposerWrite(field, text, caret, setText, setCaret);
   // A new worktree does not exist yet. Its primary checkout can differ from the chosen base.
@@ -406,39 +419,51 @@ function StartPanel({ actions }: { actions: Actions }) {
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, []);
 
-  const canStart = target !== null && target.disabled === null && selection.kind !== "terminal" && !working && (target.kind !== "worktree" || (worktreeProject !== null && branchProblem(worktreeBranch) === null));
+  // A file still read in, or one that cannot go, holds the start, so none goes missing from it unseen.
+  const filesReady = tray.files.length === 0 || (takesFiles && traySendable(tray.files) !== null);
+  const canStart = filesReady && target !== null && target.disabled === null && selection.kind !== "terminal" && !working && (target.kind !== "worktree" || (worktreeProject !== null && branchProblem(worktreeBranch) === null));
   // A device with no project has nothing to start in: Add a project takes the start's place. The project menu ends in the same Add.
   const addProject = () => {
     useStartPanel.getState().close();
     actions.openAddProject(targets.frontDeviceId);
   };
   const start = () => {
-    if (!canStart || !target || selection.kind === "terminal") return;
+    const files = tray.outgoing();
+    if (!canStart || !target || selection.kind === "terminal" || !files) return;
     const id = startRequestId();
+    if (files.length === 0) return send(id, target, selection.kind, text.trim() || null);
+    // The files go up first and come back as the words that name them where the agent starts; only then is there a start to send.
+    useStartPanel.getState().prepare(id);
+    void attachedWords(target.deviceId, text.trim(), files).then((words) => {
+      if ("text" in words) send(id, target, selection.kind, words.text.trim());
+      else useStartPanel.getState().fail({ message: inputRefusal(words.refused, t) });
+    });
+  };
+  // An open that asked to stay (from the Overview's work map) leaves the screen where it is when the start goes.
+  const stay = useStartPanel((s) => s.stay);
+  const send = (id: string, target: StartTarget, provider: ProviderKind, prompt: string | null) => {
     const launch = launchToSend(effective, catalog);
     // A start on a paired computer is that computer's own work (PRD device-connect-iroh D-59, D-73, B64): its own screen makes it and
     // shows it, and the window moves to that computer's tile. The panel keeps its words until that computer says the start went; one
     // that could not be handed (no screen of it drawn here) does not go at all, never as this computer's work there.
-    const handed = actions.openComputerWork(target.deviceId, startWork(target, { request: id, provider: selection.kind, launch, prompt: text.trim() || null, profile: profileToSend, branch: worktreeBranch.trim(), base: base || null }));
+    const handed = actions.openComputerWork(target.deviceId, startWork(target, { request: id, provider, launch, prompt, profile: profileToSend, branch: worktreeBranch.trim(), base: base || null }));
     if (handed !== "not_paired") {
       const device = targets.groups.find((group) => group.deviceId === target.deviceId)?.deviceLabel ?? target.deviceId;
       if (handed === "handed") useStartPanel.getState().handOff(id, target.key, device);
       else useStartPanel.getState().fail({ key: "startPanel.handOff.needsScreen", values: { device } });
       return;
     }
-    // An open that asked to stay (from the Overview's work map) leaves the screen where it is when the start goes.
-    const stay = useStartPanel.getState().stay;
     useStartPanel.getState().begin(id, target.kind === "worktree" ? "worktree_create" : "agent_start", !stay);
     if (target.kind === "worktree") {
-      actions.createWorktree({ requestId: id, deviceId: target.deviceId, repositoryRoot: target.repositoryRoot, branch: worktreeBranch.trim(), baseBranch: base || null, agentKind: selection.kind, launch, prompt: text.trim() || null, purpose: null, profile: profileToSend, ...(stay ? { present: false } : {}) });
+      actions.createWorktree({ requestId: id, deviceId: target.deviceId, repositoryRoot: target.repositoryRoot, branch: worktreeBranch.trim(), baseBranch: base || null, agentKind: provider, launch, prompt, purpose: null, profile: profileToSend, ...(stay ? { present: false } : {}) });
       return;
     }
     actions.startAgent({
       target: { checkoutPath: target.checkoutPath },
       deviceId: target.deviceId,
-      provider: selection.kind,
+      provider,
       launch,
-      prompt: text.trim() || null,
+      prompt,
       requestId: id,
       profile: profileToSend,
       ...(stay ? { present: false } : {}),
@@ -448,13 +473,14 @@ function StartPanel({ actions }: { actions: Actions }) {
   return (
     // A modal drawn by hand rather than through Dialog: it marks itself as one, so its pickers stand a step above it.
     <ModalSurface>
-      <div
+      <FileDropZone
         ref={surface}
+        tray={attachTo}
         role="dialog"
         aria-label={t("commands.start_agent")}
         data-start-panel="true"
         data-modal-surface="true"
-        className="fixed left-1/2 top-(--size-settings-sheet-window-inset) z-50 flex w-(--size-search-sheet-w) max-w-[calc(100%-var(--spacing-xxl))] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border bg-popover text-body text-popover-foreground shadow-modal dark:shadow-overlay"
+        className="fixed left-1/2 top-(--size-settings-sheet-window-inset) z-50 flex w-(--size-search-sheet-w) max-w-[calc(100%-var(--spacing-xxl))] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-border bg-popover text-body text-popover-foreground shadow-modal data-file-drop:border-ring dark:shadow-overlay"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-xxs px-sm pt-sm" data-start-where="true">
           {target && target.deviceId !== own ? <DeviceChip variant="remote" label={targets.groups.find((group) => group.deviceId === target.deviceId)?.deviceLabel ?? ""} /> : null}
@@ -488,9 +514,17 @@ function StartPanel({ actions }: { actions: Actions }) {
         </div>
         {target?.kind === "worktree" && worktreeBranch && branchProblem(worktreeBranch) ? <p role="alert" className="px-md pt-xs text-caption text-destructive">{t(branchProblem(worktreeBranch)!)}</p> : null}
         {target?.kind === "worktree" && initialBase?.missing ? <p className="px-md pt-xs text-caption text-warning">{t("projectSettings.branchMissing", { branch: initialBase.missing, fallback: initialBase.branch })}</p> : null}
+        {tray.files.length > 0 ? (
+          <ul className="flex min-w-0 flex-wrap gap-sm px-md pt-sm pb-xs" data-start-attachments={tray.files.length}>
+            {tray.files.map((file) => <AttachmentTile key={file.id} name={file.name} size={file.size} preview={file.preview} state={file.state} read={file.read} onRemove={working ? undefined : () => tray.remove(file.id)} />)}
+          </ul>
+        ) : null}
+        {noFiles && tray.files.length > 0 ? <p role="status" className="px-md pt-xs text-caption text-warning" data-start-no-files="true">{noFiles}</p> : null}
         <Textarea
           ref={field}
           bare
+          // What the files went up with is what starts: nothing written meanwhile would be in it.
+          readOnly={preparing}
           rows={1}
           value={text}
           autoComplete="off"
@@ -506,6 +540,7 @@ function StartPanel({ actions }: { actions: Actions }) {
             // Leaving the field for a target picker ends this search, including an Escape dismissal.
             if (surface.current?.contains(event.relatedTarget)) setCaret(0);
           }}
+          onPaste={(event) => pasteFiles(attachTo, event)}
           onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
           onChange={(event) => {
             setCaret(event.currentTarget.selectionStart);
@@ -548,6 +583,7 @@ function StartPanel({ actions }: { actions: Actions }) {
           </p>
         ) : null}
         <div className="flex min-w-0 items-center gap-xs px-sm pt-xs pb-sm" data-start-who="true">
+          <AttachFiles tray={tray} className="text-muted-foreground" disabled={attachTo === null} hint={noFiles ?? undefined} onPicked={() => field.current?.focus()} />
           <AgentPicker
             variant="ghost"
             actions={actions}
@@ -592,7 +628,7 @@ function StartPanel({ actions }: { actions: Actions }) {
             </Button>
           )}
         </div>
-      </div>
+      </FileDropZone>
     </ModalSurface>
   );
 }

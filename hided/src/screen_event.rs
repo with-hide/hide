@@ -15,6 +15,7 @@ pub enum Kind {
     AttachmentStage,
     AttachmentCancel,
     AttachmentCommit,
+    StartWords,
     TerminalInput,
     TerminalAttachment,
     CoreLink,

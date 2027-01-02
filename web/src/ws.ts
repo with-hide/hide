@@ -1,5 +1,5 @@
 import { receiveAgentNotice } from "./agentNotices";
-import { configureAttachments, receiveAttachmentRefusal } from "./attachments";
+import { configureAttachments, receiveAttachmentRefusal, receiveStartWords } from "./attachments";
 import { hideVoice, loseVoiceConnection, receiveVoiceFrame } from "./voice/dictation";
 import type { AgentNotice } from "./generated/hided-ws";
 import { BACKOFF_START_MS, connectionAfterHealthFails, nextBackoff, type ConnectionState } from "./connection";
@@ -313,6 +313,10 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
       }
       if (frame.type === "thread_input_result") {
         receiveThreadInputResult(frame.payload as unknown as NonNullable<import("./snapshot").SessionThreadSection["input"]>);
+        return;
+      }
+      if (frame.type === "start_words") {
+        receiveStartWords(frame.payload as unknown as { request_id: string; text: string });
         return;
       }
       if (frame.type === "attachment_refused") {

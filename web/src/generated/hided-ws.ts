@@ -332,6 +332,7 @@ export interface ServerFrame {
     | "pane_ask"
     | "pane_choice_result"
     | "attachment_refused"
+    | "start_words"
     | "thread_input_result"
     | "open_external_result"
     | "clone_target"

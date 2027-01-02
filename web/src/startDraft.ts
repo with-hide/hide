@@ -12,6 +12,7 @@ import { coreErrorKey } from "./coreError";
 import { startReason } from "./startReason";
 import type { AgentSelection, Launch } from "./agentPicker";
 import type { AgentStartTarget } from "./agentLayout";
+import { letGoTrays, moveTray, trayFiles } from "./deskComposer";
 
 /**
  * What an open names instead of what is in front: the project to aim at, as
@@ -62,6 +63,24 @@ export function endedSentence(text: string): string {
   return /[.!?。！？]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
+/** The tray of the files the draft carries (`useComposerTray`): kept with its words over a close, and spent, given back or handed with them. */
+export const START_TRAY = "start-panel";
+const SPENT_TRAY = "start-panel:spent";
+const HANDED_TRAY = "start-panel:handed";
+const letGoTray = (key: string) => letGoTrays((tray) => tray === key);
+/** The draft's files go to `kept`, in place of what an earlier start left there. */
+const keepFiles = (kept: string) => {
+  letGoTray(kept);
+  moveTray(START_TRAY, kept);
+};
+/** Whether the panel holds a newer draft than the one a start would give back. */
+const redrafted = (text: string) => text !== "" || trayFiles(START_TRAY).length > 0;
+/** A start that did not go gives its files back with its words, unless a newer draft took their place. */
+const giveBack = (kept: string, redraft: boolean) => {
+  if (redraft) letGoTray(kept);
+  else moveTray(kept, START_TRAY);
+};
+
 type StartPanelState = {
   isOpen: boolean;
   text: string;
@@ -79,6 +98,8 @@ type StartPanelState = {
   stay: boolean;
   /** The id of the request whose answer the panel waits for. */
   request: string | null;
+  /** The request's files are on their way and nothing has started, so no answer is waited for yet (`attachedWords`). */
+  preparing: boolean;
   requestKind: "agent_start" | "worktree_create";
   /** Whether the request in flight brings its pane forward; false for one sent from an open that asked to `stay`. */
   present: boolean;
@@ -100,6 +121,8 @@ type StartPanelState = {
   close: () => void;
   setText: (text: string) => void;
   setTarget: (key: string) => void;
+  /** A start with files was pressed: the panel waits for their words, then the start goes as `begin` or `handOff`. */
+  prepare: (requestId: string) => void;
   begin: (requestId: string, kind?: "agent_start" | "worktree_create", present?: boolean) => void;
   fail: (failure: StartFailure) => void;
   /** The start went: the text is spent and the panel is done; `taskId` names an agent still starting. */
@@ -122,7 +145,7 @@ type StartPanelState = {
   settleHanded: () => void;
 };
 
-export const useStartPanel = create<StartPanelState>((set) => ({
+export const useStartPanel = create<StartPanelState>((set, get) => ({
   isOpen: false,
   text: "",
   target: null,
@@ -130,6 +153,7 @@ export const useStartPanel = create<StartPanelState>((set) => ({
   preset: null,
   stay: false,
   request: null,
+  preparing: false,
   requestKind: "agent_start",
   present: true,
   failure: null,
@@ -141,21 +165,43 @@ export const useStartPanel = create<StartPanelState>((set) => ({
   close: () => set({ isOpen: false }),
   setText: (text) => set({ text, failure: null }),
   setTarget: (target) => set({ target }),
-  begin: (request, requestKind = "agent_start", present = true) => set((s) => ({ request, requestKind, present, failure: null, sent: s.text })),
-  fail: (failure) => set({ request: null, failure }),
-  finish: (taskId) => set((s) => ({ isOpen: false, text: "", request: null, failure: null, spent: taskId === null ? null : { taskId, text: s.sent } })),
-  restore: (failure) => set((s) => (s.spent ? { text: s.text === "" ? s.spent.text : s.text, failure, spent: null } : {})),
-  settle: () => set({ spent: null }),
-  handOff: (request, target, device) => set((s) => ({ isOpen: false, text: "", request: null, failure: null, handed: { request, text: s.text, target, device, starting: false } })),
-  takeBack: (failure) =>
-    set((s) => {
-      if (!s.handed) return {};
-      if (s.request !== null) return { handed: null };
-      if (s.text !== "") return { isOpen: true, failure, handed: null };
-      return { isOpen: true, overSettings: false, preset: null, stay: false, text: s.handed.text, target: s.handed.target, failure, handed: null };
-    }),
+  prepare: (request) => set({ request, preparing: true, failure: null }),
+  begin: (request, requestKind = "agent_start", present = true) => set((s) => ({ request, preparing: false, requestKind, present, failure: null, sent: s.text })),
+  fail: (failure) => set({ request: null, preparing: false, failure }),
+  finish: (taskId) => {
+    if (taskId === null) letGoTray(START_TRAY);
+    else keepFiles(SPENT_TRAY);
+    set((s) => ({ isOpen: false, text: "", request: null, failure: null, spent: taskId === null ? null : { taskId, text: s.sent } }));
+  },
+  restore: (failure) => {
+    const { spent, text } = get();
+    if (!spent) return;
+    const redraft = redrafted(text);
+    giveBack(SPENT_TRAY, redraft);
+    set({ text: redraft ? text : spent.text, failure, spent: null });
+  },
+  settle: () => {
+    letGoTray(SPENT_TRAY);
+    set({ spent: null });
+  },
+  handOff: (request, target, device) => {
+    keepFiles(HANDED_TRAY);
+    set((s) => ({ isOpen: false, text: "", request: null, preparing: false, failure: null, handed: { request, text: s.text, target, device, starting: false } }));
+  },
+  takeBack: (failure) => {
+    const { handed, request, text } = get();
+    if (!handed) return;
+    const redraft = request !== null || redrafted(text);
+    giveBack(HANDED_TRAY, redraft);
+    if (request !== null) return set({ handed: null });
+    if (redraft) return set({ isOpen: true, failure, handed: null });
+    set({ isOpen: true, overSettings: false, preset: null, stay: false, text: handed.text, target: handed.target, failure, handed: null });
+  },
   handedStarting: () => set((s) => (s.handed ? { handed: { ...s.handed, starting: true } } : {})),
-  settleHanded: () => set({ handed: null }),
+  settleHanded: () => {
+    letGoTray(HANDED_TRAY);
+    set({ handed: null });
+  },
 }));
 
 /** Input follows a core target through navigation; no group or tab topology lives here. */
