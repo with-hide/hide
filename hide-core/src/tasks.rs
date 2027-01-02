@@ -940,7 +940,7 @@ mod tests {
         store.set_open(None, "/p", 2, false, 110);
         store.set_open(None, "", 2, false, 105);
         store.set_open(None, "", 3, false, 99);
-        let board = task_board(Ok(&store), "mac", 100);
+        let board = task_board(Ok(&store), "mac", 100, &BTreeMap::new());
         let stands: Vec<_> = board
             .todos
             .iter()
@@ -957,6 +957,122 @@ mod tests {
                 ("mac", "ended before", TodoColumn::Past),
             ]
         );
-        assert!(task_board(Err(&"damaged".to_owned()), "mac", 100).unread);
+        assert!(task_board(Err(&"damaged".to_owned()), "mac", 100, &BTreeMap::new()).unread);
+    }
+
+    /// Every way a run stands (R6 to R9), from what is kept and what is seen
+    /// of its agent, in the one place the column is decided.
+    #[test]
+    fn a_to_do_stands_where_its_run_and_its_agent_leave_it() {
+        use crate::local_issues::{Ender, Ending, LocalIssue, Run, RunPlace, Said};
+        let now = |group| TodoRunNow {
+            pane_id: Some("w1:p1".into()),
+            group: Some(group),
+            ..TodoRunNow::default()
+        };
+        let gone = TodoRunNow::default();
+        let mut todo = LocalIssue {
+            number: 1,
+            title: "첫 화면 사진 바꾸기".into(),
+            open: true,
+            created_at_unix_ms: 1,
+            ..LocalIssue::default()
+        };
+        let stands = |todo: &LocalIssue, now: &TodoRunNow| TodoColumn::of(todo, now, 100);
+        assert_eq!(stands(&todo, &gone), (TodoColumn::Todo, None));
+
+        todo.runs.push(Run {
+            agent: "claude".into(),
+            started_at_unix_ms: 10,
+            read: todo.spec(),
+            ..Run::default()
+        });
+        let starting = TodoRunNow {
+            starting: true,
+            ..TodoRunNow::default()
+        };
+        assert_eq!(
+            stands(&todo, &starting),
+            (TodoColumn::Working, Some(TodoWhy::Starting))
+        );
+        let failed = |code: Option<&str>| TodoWhy::StartFailed {
+            code: code.map(str::to_owned),
+        };
+        assert_eq!(
+            stands(&todo, &gone),
+            (TodoColumn::Todo, Some(failed(None))),
+            "a start this core no longer carries made nothing"
+        );
+        todo.runs[0].failure = Some("agent_start.no_program".into());
+        assert_eq!(
+            stands(&todo, &gone),
+            (
+                TodoColumn::Todo,
+                Some(failed(Some("agent_start.no_program")))
+            )
+        );
+
+        todo.runs[0].failure = None;
+        todo.runs[0].begun = true;
+        todo.runs[0].place = Some(RunPlace {
+            pane_id: "w1:p1".into(),
+            session_id: None,
+        });
+        for (group, column) in [
+            (TaskGroup::Working, TodoColumn::Working),
+            (TaskGroup::NeedsYou, TodoColumn::Turn),
+            (TaskGroup::Done, TodoColumn::Turn),
+            (TaskGroup::Resting, TodoColumn::Todo),
+        ] {
+            assert_eq!(stands(&todo, &now(group)), (column, None), "{group:?}");
+        }
+        assert_eq!(
+            stands(&todo, &gone),
+            (TodoColumn::Todo, Some(TodoWhy::AgentClosed))
+        );
+
+        todo.work = "세 장으로".into();
+        assert_eq!(
+            stands(&todo, &now(TaskGroup::Working)),
+            (TodoColumn::Working, Some(TodoWhy::SpecChanged))
+        );
+        todo.runs[0].said = Some(Said {
+            at_unix_ms: 20,
+            text: "봐 주세요".into(),
+        });
+        let said = TodoRunNow {
+            said: true,
+            ..now(TaskGroup::NeedsYou)
+        };
+        let look = TodoWhy::Said {
+            text: "봐 주세요".into(),
+        };
+        assert_eq!(stands(&todo, &said), (TodoColumn::Turn, Some(look)));
+        let asks = TodoRunNow { asks: true, ..said };
+        assert_eq!(
+            stands(&todo, &asks),
+            (TodoColumn::Turn, None),
+            "the agent's own question is its row's to say"
+        );
+
+        todo.runs[0].off = true;
+        assert_eq!(
+            stands(&todo, &now(TaskGroup::Working)),
+            (TodoColumn::Todo, None),
+            "taken back, its agent works on alone"
+        );
+        todo.open = false;
+        todo.ended = Some(Ending {
+            by: Ender::Merge,
+            text: Some("#12".into()),
+        });
+        for (at, column) in [(100, TodoColumn::EndedToday), (99, TodoColumn::Past)] {
+            todo.closed_at_unix_ms = Some(at);
+            let why = TodoWhy::Ended {
+                by: Ender::Merge,
+                text: Some("#12".into()),
+            };
+            assert_eq!(stands(&todo, &gone), (column, Some(why)));
+        }
     }
 }

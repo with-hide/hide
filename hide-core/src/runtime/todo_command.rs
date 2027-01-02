@@ -160,7 +160,7 @@ impl Runtime {
                 let hand = self.todo_hand(
                     &id, request_id, kind, profile, model, effort, brief, worktree,
                 )?;
-                self.hand_over(&id, hand).map_err(|refused| code(&refused))?;
+                self.hand_todo_over(&id, hand).map_err(|refused| code(&refused))?;
                 id
             }
             TodoCommand::Tell { id } => {

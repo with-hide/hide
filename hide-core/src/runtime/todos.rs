@@ -19,7 +19,7 @@ use serde::Deserialize;
 
 use super::*;
 use crate::local_issues::{Criterion, Ender, Ending, LocalIssue, Run, RunPlace};
-use crate::model::{CodedFailure, PrState, TodoHold, TodoStartSnapshot};
+use crate::model::{CodedFailure, PrState, RequestPhase, TodoHold, TodoStartSnapshot};
 use crate::tasks::TodoRunNow;
 
 /// The `workspace_id` an event names a to-do of no project with.
@@ -543,7 +543,7 @@ impl Runtime {
         }
         let started = match self.todo_id(&payload.workspace_id, &payload.task_key) {
             None => Err("local_issue.missing".to_owned()),
-            Some(id) => self.hand_over(
+            Some(id) => self.hand_todo_over(
                 &id,
                 HandOver {
                     request_id: payload.request_id.clone(),
@@ -579,7 +579,11 @@ impl Runtime {
     /// first words, in a new folder of the to-do's own or in the project's.
     /// `Err` names why, with nothing made; what fails after this is the run's
     /// (`settle_todo_start`).
-    pub(super) fn hand_over(&mut self, id: &TodoId, hand: HandOver) -> Result<(), String> {
+    pub(super) fn hand_todo_over(
+        &mut self,
+        id: &TodoId,
+        hand: HandOver,
+    ) -> Result<(), String> {
         if self.todo_day.is_none() {
             return Err(BOARD_OFF.to_owned());
         }

@@ -434,6 +434,7 @@ pub(super) fn sidebar_agent_snapshot() -> SidebarAgentSnapshot {
         revisit: Some(revisit()),
         escalation: Some(escalation()),
         mission_carried: Default::default(),
+        todo: Default::default(),
         letters_waiting: Some(1),
         notices_waiting: Some(1),
         letters_reason: Some(HeldFor::Approval),
