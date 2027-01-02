@@ -755,6 +755,16 @@ export function requestView(paneId: string) {
   sendGrid(paneId, instance, true);
 }
 
+/**
+ * Says every shown pane's grid to a connection that goes on from what this page holds (`onResumed` in `ws.ts`). The
+ * daemon keeps a screen's grids by its connection (`hided/src/pane_sizes.rs`), so without this a pane stays at another
+ * screen's grid, or at none of this page's, and a key typed here does not size it. A whole snapshot has each pane ask
+ * for its view instead (`requestView`).
+ */
+export function sayGridsAgain() {
+  for (const [paneId, instance] of instances) sendGrid(paneId, instance, false);
+}
+
 /** Applies the core's per-pane text scale; the new fit goes out as `terminal_resize` (PRD S2 B13). */
 export function setTextScale(paneId: string, scale: number) {
   const instance = instances.get(paneId);

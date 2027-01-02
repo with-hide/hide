@@ -138,6 +138,29 @@ it("a screen closed as fallen behind fails its read and reattaches at the first 
   shell.close();
 });
 
+// The daemon keeps each pane's size by connection (`hided/src/pane_sizes.rs`), so a page that goes on from what it
+// holds says its sizes again, once a connection, and not where a whole snapshot has each pane ask for its view.
+it("tells a page when a new connection goes on from what it holds", async () => {
+  const onResumed = vi.fn();
+  const shell = connectShell({ onChunks: () => {}, onCopy: () => {}, onResumed });
+  const first = made(0);
+  first.open();
+  first.frame({ type: "snapshot", payload: { revision: 5, rest: {} } });
+  first.frame({ type: "delta", payload: { revision: 6, rest: {} } });
+  expect(onResumed).not.toHaveBeenCalled();
+  first.closeWith(1012, "");
+  await Promise.resolve();
+  await vi.runOnlyPendingTimersAsync();
+
+  const second = made(1);
+  second.open();
+  expect(onResumed).not.toHaveBeenCalled();
+  second.frame({ type: "delta", payload: { revision: 7, rest: {} } });
+  second.frame({ type: "delta", payload: { revision: 8, rest: {} } });
+  expect(onResumed).toHaveBeenCalledTimes(1);
+  shell.close();
+});
+
 // Q12 H1: a revision counts only on the core that numbered it. A page names
 // the core of the daemon frame before the snapshot it applied, never one
 // announced on a socket that died before its snapshot came.
