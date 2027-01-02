@@ -26,8 +26,9 @@
 # for review. Nothing was checked, so nothing says failed, and nothing may say
 # passed either: a skipped job reports its check as passed, and one named
 # `verify` would let the pull request merge before the ready run's lanes start.
-# The job therefore goes by another name on a draft, which leaves the required
-# `verify` unreported, and GitHub blocks the merge until a run reports it.
+# The job therefore goes by another name on a draft (GitHub shows a skipped
+# job's name unevaluated, which is another name too), and the required `verify`
+# stays unreported, so GitHub blocks the merge until a run reports it.
 #
 # Each gate here has a local command in CONTRIBUTING.md under "CI gates".
 #
