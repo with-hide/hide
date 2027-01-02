@@ -389,7 +389,7 @@ hide thread call <bot> [--device <device id>] --body <text> --intent <key> [--th
 ## Where to go next
 
 - A web page, a local app in a browser, or what a page shows: run `hide browser help` and follow it.
-- The operator's own to-dos, on Hide's task board: `hide todo --help` names the commands to list, write, edit, start and end one when they ask you to, and what to do with one they handed you.
+- The operator's own to-dos, on Hide's task board: `hide todo list` prints them, and the topic's other commands write, start and end one when they ask you to.
 - A mission the operator explicitly asks for, invokes with `/hide-mission`, agrees to, or asks you to take over as its Conductor: run `hide mission help` and follow it without asking which way to work again.
   This guide is the way in for a mission; there is no separate Conductor skill.
 - Otherwise, look for four signals: planning or review first; two or more PRs or parallel work; another agent reviewing or checking; work likely to fill the conversation, or work carried out while the operator keeps talking here.
