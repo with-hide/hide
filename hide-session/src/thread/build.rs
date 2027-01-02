@@ -335,6 +335,9 @@ pub(crate) struct BackgroundStart {
     /// When the record that says it started was written, for a start sent
     /// at a later record; else the record being read.
     pub at_ms: Option<u64>,
+    /// When the work is over on its own, for a timer, whose end the record
+    /// may never say.
+    pub due_ms: Option<u64>,
 }
 
 impl BackgroundStart {
@@ -345,6 +348,7 @@ impl BackgroundStart {
             description: None,
             call: None,
             at_ms: None,
+            due_ms: None,
         }
     }
 }
@@ -494,8 +498,8 @@ impl Thread {
 
     /// Where background work started, for a format whose end names only its
     /// task: a `tool_call_update` of `bg:<task>`, the id its end takes, whose
-    /// `_meta.hide.background_start` says its `kind`, `description` and
-    /// `call` only when the record carries them, at the record being read.
+    /// `_meta.hide.background_start` says its `kind`, `description`, `call`
+    /// and `due_ms` only when the record carries them, at the record being read.
     /// No screen draws it; a screen joins it to the end over every page it
     /// holds, so what an end takes from its start never depends on where a
     /// page begins. An agent whose definition file does not declare
@@ -515,6 +519,7 @@ impl Thread {
             ("kind", start.kind.map(|kind| json!(kind_word(kind)))),
             ("description", description.map(|text| json!(text))),
             ("call", start.call.map(|call| json!(call))),
+            ("due_ms", start.due_ms.map(|due| json!(due))),
         ];
         for (key, value) in facts {
             if let Some(value) = value {

@@ -199,6 +199,8 @@ pub(super) struct Started {
     /// The call that started it, whose input names it.
     pub call: Option<String>,
     pub at_ms: Option<u64>,
+    /// When a timer is over on its own, when the start says.
+    pub due_ms: Option<u64>,
 }
 
 impl Record {
@@ -365,10 +367,7 @@ impl Record {
                 }
                 self.unlisted.ended(end.get("kind").and_then(Value::as_str));
             }
-            if self.ended.len() == MAX_ENDED {
-                self.ended.pop_front();
-            }
-            self.ended.push_back(id.to_owned());
+            self.remember_ended(id.to_owned());
             return;
         }
         let Some(start) = hide.and_then(|hide| hide.get("background_start")) else {
@@ -404,7 +403,25 @@ impl Record {
             description: word("description"),
             call: word("call"),
             at_ms,
+            due_ms: start.get("due_ms").and_then(Value::as_u64),
         });
+    }
+
+    fn remember_ended(&mut self, id: String) {
+        if self.ended.len() == MAX_ENDED {
+            self.ended.pop_front();
+        }
+        self.ended.push_back(id);
+    }
+
+    /// Takes the timers due by `now_ms` off the list: the record may never
+    /// say one ended.
+    fn expire(&mut self, now_ms: u64) {
+        let due = |started: &mut Started| started.due_ms.is_some_and(|due| due <= now_ms);
+        let over: Vec<Started> = self.running.extract_if(.., due).collect();
+        for started in over {
+            self.remember_ended(started.id);
+        }
     }
 
     /// Reads what the record wrote since the last read and answers the
@@ -658,7 +675,9 @@ fn follow(
             record.turn(tag, since_ms);
         }
         let before = (record.running().to_vec(), record.unlisted());
-        for mark in record.read(link.as_ref()) {
+        let marks = record.read(link.as_ref());
+        record.expire(crate::links::now_ms());
+        for mark in marks {
             let sent = orders.send(SeatOrder::Background {
                 tag: mark.tag,
                 line: mark.line,
@@ -767,6 +786,7 @@ mod tests {
                 description: None,
                 call: Some("toolu_b1".into()),
                 at_ms: Some(120),
+                due_ms: None,
             }
         );
         record.turn(8, 200);
@@ -777,6 +797,25 @@ mod tests {
         assert_eq!(running(&record), ["bg:b2"]);
         record.marks([start("b3", None), start("b2", Some(370))], true);
         assert_eq!(running(&record), ["bg:b2", "bg:b3"]);
+    }
+
+    /// A timer leaves the list once it is due, with no end in the record; an
+    /// end told later takes no other work off, and work with no due time stays.
+    #[test]
+    fn a_timer_leaves_the_list_once_it_is_due() {
+        let mut timer = start("t1", Some(120));
+        timer["_meta"]["hide"]["background_start"]["due_ms"] = json!(500);
+        let mut record = record();
+        record.turn(7, 100);
+        record.marks([timer, start("b1", Some(130))], false);
+        record.unlisted.other = 1;
+        record.expire(499);
+        assert_eq!(running(&record), ["bg:t1", "bg:b1"]);
+        record.expire(500);
+        assert_eq!(running(&record), ["bg:b1"]);
+        record.marks([end("t1", Some(510))], true);
+        assert_eq!(running(&record), ["bg:b1"]);
+        assert_eq!(record.unlisted().other, 1);
     }
 
     /// Nothing it holds has ended, so a full list drops none of it: the

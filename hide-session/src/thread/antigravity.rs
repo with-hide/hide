@@ -14,7 +14,7 @@ use super::build::{
     Origin, Outcome, Part, Thread, TurnCut,
 };
 use super::{Lines, Session};
-use crate::turns::wake::{agy_message, agy_task_start};
+use crate::turns::wake::{agy_expiry, agy_message, agy_task_start};
 
 pub(super) const LINES: Lines = Lines {
     header: None,
@@ -83,10 +83,16 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
             // `invoke_subagent` and `schedule` all go there.
             let mut outcome = outcome(record, content);
             if let Some(task) = agy_task_start(record) {
-                let mut start = BackgroundStart::new(task.id);
-                start.description = Some(task.description.to_owned());
-                start.at_ms = thread.at_ms();
-                outcome.background = Some(start);
+                if let Some(due_ms) = agy_expiry(record, task.description) {
+                    let mut start = BackgroundStart::new(task.id);
+                    start.description = Some(task.description.to_owned());
+                    start.at_ms = thread.at_ms();
+                    start.due_ms = due_ms;
+                    outcome.background = Some(start);
+                } else {
+                    // A timer that cannot be timed may never be said to end.
+                    thread.skip(super::BACKGROUND_START_UNKNOWN);
+                }
             }
             thread.result_in_order(outcome);
         }
@@ -284,6 +290,53 @@ mod tests {
     use super::*;
     use agent_client_protocol_schema::v1::SessionUpdate;
     use serde_json::json;
+
+    /// A timer's start says when it is due, since agy may write no end for
+    /// it; a command's does not, and a timer whose time cannot be read is not
+    /// said to run.
+    #[test]
+    fn a_background_timer_s_start_says_when_it_is_due() {
+        let at = crate::parse_rfc3339_unix_ms("2026-12-15T00:51:38Z").unwrap();
+        for (name, description, facts) in [
+            (
+                "schedule",
+                "Timer: 6m, Prompt: Check task-3",
+                Some(json!({"description": "Timer: 6m, Prompt: Check task-3",
+                    "call": "step-1-0", "due_ms": at + 6 * 60_000})),
+            ),
+            ("schedule", "Timer: soon, Prompt: Check task-3", None),
+            (
+                "run_command",
+                "sleep 90",
+                Some(json!({"kind": "command", "description": "sleep 90", "call": "step-1-0"})),
+            ),
+        ] {
+            let session = Session {
+                header: &Value::Null,
+                path: std::path::Path::new("transcript_full.jsonl"),
+            };
+            let mut thread = Thread::new(true);
+            for record_ in [
+                json!({"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","tool_calls":[{"name":name,"args":{}}]}),
+                json!({"step_index":2,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-12-15T00:51:38Z",
+                    "content":format!("Tool is running as a background task with task id: c/task-2\nTask Description: {description}")}),
+            ] {
+                record(&record_, &session, &mut thread);
+            }
+            thread.end_turn();
+            let (updates, skipped) = thread.into_parts();
+            assert_eq!(
+                skipped.contains_key(crate::thread::BACKGROUND_START_UNKNOWN),
+                facts.is_none(),
+                "{description}"
+            );
+            let started = updates.iter().find_map(|update| {
+                let update = serde_json::to_value(update).unwrap();
+                update["_meta"]["hide"].get("background_start").cloned()
+            });
+            assert_eq!(started, facts, "{description}");
+        }
+    }
 
     /// agy 1.5's `ask_question` step and the step that answers it, as
     /// `transcript_full.jsonl` holds them.

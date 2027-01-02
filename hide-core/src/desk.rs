@@ -337,7 +337,7 @@ pub(crate) fn kept_mark(update: &serde_json::Value) -> Option<serde_json::Value>
             let value = match key.as_str() {
                 "description" => word(value, MAX_CALL_TEXT_BYTES),
                 "kind" | "result" | "call" => word(value, MAX_CALL_WORD_BYTES),
-                "exit_code" | "duration_ms" | "tool_uses" => {
+                "exit_code" | "duration_ms" | "tool_uses" | "due_ms" => {
                     value.is_number().then(|| value.clone())
                 }
                 _ => None,
