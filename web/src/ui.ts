@@ -110,8 +110,12 @@ export type Screen = { kind: "main"; deviceId?: string } | { kind: "workspace" }
  */
 export type BoardPlace = { chip: BoardChip; open: BoardOpen | null; past: boolean };
 
-/** What the place at the right shows: a to-do's parts, or an agent's conversation. */
-export type BoardOpen = { kind: "todo"; workspaceId: string; key: string } | { kind: "agent"; paneId: string };
+/**
+ * What the place at the right shows: a to-do, or the conversation of an agent that works on none. `hand` is the hand
+ * over of that to-do, opened by its `place` or by a drop on 작업 중, which decides where 취소 goes back to; `moving` is
+ * the edit that gives it another project, whose answer names the key it is opened by next.
+ */
+export type BoardOpen = { kind: "todo"; workspaceId: string; key: string; hand?: "place" | "drop"; moving?: { request: string; to: string } } | { kind: "agent"; paneId: string };
 
 export const BOARD_ENTRY: BoardPlace = { chip: ALL_CARDS, open: null, past: false };
 

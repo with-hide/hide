@@ -6,7 +6,7 @@
 // either. A press anywhere but a control of its own is the card's.
 
 import { CircleCheckIcon, CircleXIcon, StickyNoteIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import type { DragEvent, ReactNode } from "react";
 import type { Actions } from "../actions";
 import { AgentMark } from "../AgentMark";
 import { AgentRowMark } from "../AgentRowMark";
@@ -14,6 +14,7 @@ import { agentWithProfile } from "../agentRow";
 import { LookLine } from "../automationMarks";
 import { isOnce } from "../automationWords";
 import { HIDE_FACE, rowBotFace } from "../deskBots";
+import { useStartFailure } from "../BoardHandOver";
 import { previewText, threadRowName, threadWorkWords } from "../deskThreads";
 import { automationRun } from "../hideAiOrigin";
 import { frontDeviceId } from "../devices";
@@ -43,7 +44,17 @@ import { RowOverlayButton } from "./ui/row-button";
 /** A card's surface, which another machine's own rows take too (`TaskBoard`). */
 export const CARD_SURFACE = "relative rounded-lg bg-card";
 
-function BoardCard({ mark, title, line, place, time, chips, label, selected = false, onOpen, children, ...data }: {
+/** A to-do's card is dragged to a column that takes it (`boardDrop.ts`); only the board reads what it carries. */
+export type CardDrag = { onDragStart: () => void; onDragEnd: () => void };
+const DRAGGED = "application/x-hide-todo";
+
+const dragProps = (drag: CardDrag | undefined) => (drag ? {
+  draggable: true,
+  onDragStart: (event: DragEvent) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData(DRAGGED, "1"); drag.onDragStart(); },
+  onDragEnd: drag.onDragEnd,
+} : {});
+
+function BoardCard({ mark, title, line, place, time, chips, label, selected = false, onOpen, drag, children, ...data }: {
   mark?: ReactNode;
   title: string;
   /** Why it stands here. */
@@ -57,10 +68,11 @@ function BoardCard({ mark, title, line, place, time, chips, label, selected = fa
   /** The place at the right shows it. */
   selected?: boolean;
   onOpen: () => void;
+  drag?: CardDrag;
   children?: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
   return (
-    <li className={cn(CARD_SURFACE, selected && "ring-2 ring-primary")} data-board-card="true" data-selected={selected ? "true" : undefined} {...data}>
+    <li className={cn(CARD_SURFACE, selected && "ring-2 ring-primary")} {...dragProps(drag)} data-board-card="true" data-selected={selected ? "true" : undefined} {...data}>
       <RowOverlayButton aria-label={label ?? title} aria-pressed={selected} onClick={onOpen} className="rounded-lg" data-board-card-open="true" />
       <SessionRowBody
         className="pointer-events-none relative gap-sm px-md py-sm [&_button]:pointer-events-auto"
@@ -106,29 +118,63 @@ export function useEndedAt(todo: Pick<Todo, "task" | "column">): string | null {
   return formatDateTime(requireInterfaceLanguage(i18n.language), at, todo.column === "ended_today" ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } : { month: "long", day: "numeric" });
 }
 
-/** The operator's own to-do: open, its title and project; ended, a green check and when. */
-export function TodoCard({ todo, selected, onOpen }: { todo: Todo; selected: boolean; onOpen: () => void }) {
+/** A to-do's project, after the mark every to-do's card has. */
+function TodoProject({ todo }: { todo: Todo }) {
   const { t } = useInterfaceTranslation();
-  const ended = todo.column !== "todo";
+  return <><StickyNoteIcon aria-hidden="true" className="mr-xs size-(--size-icon-sm) shrink-0" /><RowPlace data-board-card-place={todo.project?.id ?? ""}>{todo.project?.label ?? t("taskBoard.own")}</RowPlace></>;
+}
+
+/** Why the core stands a to-do where it does, in one line; none where its card says it already. */
+function useTodoWhy(todo: Todo | null, handing: boolean): { text: string; tone: "calm" | "turn" | "stopped" } | null {
+  const { t } = useInterfaceTranslation();
+  const failure = useStartFailure();
+  const why = todo?.task.why;
+  if (handing) return { text: t("taskBoard.choosing"), tone: "calm" };
+  switch (why?.kind) {
+    case "starting": return { text: t("taskBoard.starting"), tone: "calm" };
+    case "start_failed": return { text: (why.code && failure({ code: why.code })) || t("taskBoard.startFailed"), tone: "stopped" };
+    case "agent_closed": return { text: t("taskBoard.agentClosed"), tone: "calm" };
+    case "said": return { text: why.text, tone: "turn" };
+    case "spec_changed": return { text: `${t("taskBoard.specChanged")} · ${t("taskBoard.readsFirst")}`, tone: "calm" };
+    case "ended": return why.by.kind === "merge" ? { text: t("taskBoard.endedByMerge", { pr: why.text ?? "PR" }), tone: "calm" } : why.text ? { text: why.text, tone: "calm" } : null;
+    default: return null;
+  }
+}
+
+function WhyLine({ why }: { why: NonNullable<ReturnType<typeof useTodoWhy>> }) {
+  return (
+    <span className={cn("flex min-w-0 flex-1 items-center gap-xs", why.tone === "turn" ? "text-warning" : why.tone === "stopped" ? "text-destructive" : "text-subtle-foreground")} title={why.text} data-board-why={why.tone}>
+      {why.tone === "stopped" ? <CircleXIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" data-board-stopped="true" /> : null}
+      <span className="min-w-0 truncate">{why.text}</span>
+    </span>
+  );
+}
+
+/** The operator's own to-do with no agent's row: its title, its project and, where the core says why, that line; ended, a green check and when. */
+export function TodoCard({ todo, handing = false, selected, onOpen, drag }: { todo: Todo; /** It is being handed over at the right. */ handing?: boolean; selected: boolean; onOpen: () => void; drag?: CardDrag }) {
+  const { t } = useInterfaceTranslation();
+  const ended = todo.column === "ended_today" || todo.column === "past";
   const at = useEndedAt(todo);
-  const place = todo.project?.label ?? t("taskBoard.own");
+  const why = useTodoWhy(todo, handing);
   return (
     <BoardCard
       data-board-todo={todo.task.key}
-      data-board-column={todo.column}
+      data-board-column={handing ? "working" : todo.column}
       mark={ended ? <CircleCheckIcon aria-hidden="true" className="size-(--size-icon) text-success" /> : undefined}
       title={todo.task.title}
-      label={[todo.task.title, place].join(", ")}
-      place={<><StickyNoteIcon aria-hidden="true" className="mr-xs size-(--size-icon-sm) shrink-0" /><RowPlace data-board-card-place={todo.project?.id ?? ""}>{place}</RowPlace></>}
+      line={why ? <WhyLine why={why} /> : undefined}
+      label={[todo.task.title, why?.text, todo.project?.label ?? t("taskBoard.own")].filter(Boolean).join(", ")}
+      place={<TodoProject todo={todo} />}
       time={ended ? at : null}
       selected={selected}
       onOpen={onOpen}
+      drag={drag}
     />
   );
 }
 
-/** An agent's task: its mark, its question, its result or what it does now, and since when. */
-export function TaskCard({ entry, selected, actions, onOpen }: { entry: TaskEntry; selected: boolean; actions: Actions; onOpen: () => void }) {
+/** An agent's task: its mark, its question, its result or what it does now, and since when. Of a `todo`, the one card of both. */
+export function TaskCard({ entry, todo = null, selected, actions, onOpen, drag }: { entry: TaskEntry; todo?: Todo | null; selected: boolean; actions: Actions; onOpen: () => void; drag?: CardDrag }) {
   const { t } = useInterfaceTranslation();
   const { agent, card } = entry;
   const lines = useTaskLines(entry, true, actions);
@@ -136,6 +182,8 @@ export function TaskCard({ entry, selected, actions, onOpen }: { entry: TaskEntr
   const since = waitedSince(entry);
   const ago = useAgoOrNone(working ? null : since);
   const lasting = useLasting(working ? since : null);
+  const why = useTodoWhy(todo, false);
+  const title = todo?.task.title ?? agent.identity_label;
   const state = card.state === "blocked" ? <CircleXIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-destructive" data-board-stopped="true" />
     : card.state === "done" ? <Finished /> : null;
   // A row at work draws no second line, and a card always says why it stands here: what it does now, or its group's own word.
@@ -144,15 +192,17 @@ export function TaskCard({ entry, selected, actions, onOpen }: { entry: TaskEntr
     <BoardCard
       data-board-task={agent.pane_id}
       data-board-group={card.group}
+      data-board-todo={todo?.task.key}
       mark={<AgentMark kind={agent.agent_kind} automation={automationRun(agent)} bot={botStarter(agent)} profile={agent.profile} />}
-      title={agent.identity_label}
-      label={[agent.identity_label, agentWithProfile(t, agent), entry.device, groupLabel(card.group === "done" ? "done" : working ? "working" : "needs_you", t)].filter(Boolean).join(", ")}
-      line={state ? <span className="flex min-w-0 flex-1 items-center gap-xs">{state}{said}</span> : said}
-      place={lines.place}
+      title={title}
+      label={[title, why?.text, agentWithProfile(t, agent), entry.device, groupLabel(card.group === "done" ? "done" : working ? "working" : "needs_you", t)].filter(Boolean).join(", ")}
+      line={why ? <WhyLine why={why} /> : state ? <span className="flex min-w-0 flex-1 items-center gap-xs">{state}{said}</span> : said}
+      place={todo ? <TodoProject todo={todo} /> : lines.place}
       time={working ? lasting : ago}
       chips={lines.chips}
       selected={selected}
       onOpen={onOpen}
+      drag={drag}
     >
       {lines.below}
     </BoardCard>

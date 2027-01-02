@@ -3,16 +3,20 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import type { Actions } from "./actions";
 import { withActions } from "./actionOverrides";
 import { agentProductName } from "./agentAdapters";
+import { HandOverChoices, HandOverFoot, useHandOver, useStartFailure } from "./BoardHandOver";
+import { WordMark } from "./components/agent-chip";
 import { useEndedAt } from "./components/board-card";
 import { useElapsed } from "./components/elapsed";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { Input } from "./components/ui/input";
 import { useEscapeLayer } from "./components/ui/layer";
 import { Textarea } from "./components/ui/textarea";
 import { ToggleChip } from "./components/ui/toggle-group";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
+import { withParticle } from "./i18n/particle";
 import { useIssueDetail } from "./issueDetails";
 import { issueFailureText } from "./issueFailure";
 import { composingKey } from "./keys";
@@ -20,19 +24,20 @@ import { cn } from "./lib/utils";
 import { allAgents } from "./paneAgents";
 import { PaneConversation } from "./PaneConversation";
 import { paneGroup } from "./boardModel";
-import { checkoutOfPane, catalogWorkspaces, localDeviceId, type TodoCriterion } from "./snapshot";
+import { checkoutOfPane, catalogWorkspaces, localDeviceId, type TodoCriterion, type TodoWhy, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
-import { criterionOf, criterionText, todoWorkspace, type Todo } from "./todos";
-import { editTodo, flushTodoEdits, type TodoParts } from "./todoEdits";
-import { useUiStore } from "./ui";
+import { criterionOf, criterionText, NO_PROJECT, todoWorkspace, type Todo } from "./todos";
+import { editTodo, flushTodoEdits, takeTodoEdit, type TodoParts } from "./todoEdits";
+import { useUiStore, type BoardOpen } from "./ui";
 import { pageLooked, subscribeKeyboardOwner } from "./viewFocus";
 
 // The one place at the task board's right (docs/ui-behavior/task-board.md):
-// a to-do's parts, edited where they stand and kept as they are typed, or an
-// agent's conversation in the parts a pane's own conversation has. × and Esc
-// close it; on a board too narrow for both it lies over the columns.
+// a to-do's parts, edited where they stand and kept as they are typed, its
+// hand over to an agent, or that agent's conversation in the parts a pane's
+// own conversation has. × and Esc close it; on a board too narrow for both it
+// lies over the columns.
 
-function Place({ over, title, label, children, onClose, ...data }: { /** `쇼핑몰 · 할 일`. */ over: string; title: ReactNode; label: string; children: ReactNode; onClose: () => void } & Record<`data-${string}`, string | undefined>) {
+function Place({ over, title, label, children, onClose, ...data }: { /** `쇼핑몰 · 할 일`. */ over: ReactNode; title: ReactNode; label: string; children: ReactNode; onClose: () => void } & Record<`data-${string}`, string | undefined>) {
   const { t } = useInterfaceTranslation();
   useEscapeLayer(true, onClose, false, true);
   const box = useRef<HTMLElement>(null);
@@ -49,7 +54,7 @@ function Place({ over, title, label, children, onClose, ...data }: { /** `쇼핑
     <aside ref={box} tabIndex={-1} className="absolute inset-y-0 right-0 z-30 flex w-(--size-panel-ideal) max-w-full shrink-0 flex-col border-l border-border bg-background shadow-overlay outline-none board-wide:static board-wide:shadow-none" aria-label={label} {...data}>
       <div className="flex shrink-0 flex-col gap-xs px-lg pt-lg pb-md">
         <div className="flex min-w-0 items-center gap-sm">
-          <p className="min-w-0 flex-1 truncate text-caption text-muted-foreground" data-board-place-over="true">{over}</p>
+          <div className="flex min-w-0 flex-1 items-center truncate text-caption text-muted-foreground" data-board-place-over="true">{over}</div>
           <Hint label={t("taskBoard.close")} shortcut="Esc">
             <Button variant="ghost" size="icon-sm" className="-my-xs" aria-label={t("taskBoard.close")} onClick={onClose} data-board-place-close="true"><XIcon /></Button>
           </Hint>
@@ -80,6 +85,8 @@ function useParts(todo: Todo, actions: Actions) {
     work: edit?.parts.work ?? (ready ? (detail.work ?? "") : ""),
     body: edit?.parts.body ?? (ready ? (detail.body ?? "") : ""),
     criterion: edit?.parts.criterion ?? (ready ? (detail.criterion ?? null) : null),
+    /** The criterion is the line its agent wrote, which the operator had left blank. */
+    byAgent: !edit?.parts.criterion && ready && detail.criterion_by_agent === true,
     /** The kept words are here as they are now, so typing goes on from them and never over words this window has not read. */
     ready: ready && current,
   };
@@ -113,28 +120,78 @@ function GrowingText({ rows, label, field, title = false, ...data }: { rows: num
   return <Textarea ref={box} rows={rows} aria-label={label} className={cn("overflow-hidden", title ? cn(TITLE, "-mx-xs w-[calc(100%+var(--spacing-sm))] break-keep border-transparent bg-transparent px-xs py-xxs") : "rounded-md px-md py-sm")} {...(title ? { maxLength: 256, onKeyDown: leave } : {})} {...field} {...data} />;
 }
 
-/** A to-do, open or ended (T3, T4, T5). */
-export function TodoPlace({ todo, actions, onClose }: { todo: Todo; actions: Actions; onClose: () => void }) {
+/** A to-do by what it is now: its hand over, its agent's conversation, or its own parts. */
+export function TodoPlace({ todo, open, projects, ownMachine, actions, onOpen, onClose }: {
+  todo: Todo;
+  open: Extract<BoardOpen, { kind: "todo" }>;
+  /** The projects it can go to, `ownMachine` adding 내 일. */
+  projects: readonly Workspace[];
+  ownMachine: boolean;
+  actions: Actions;
+  onOpen: (next: BoardOpen) => void;
+  onClose: () => void;
+}) {
+  const at = todo.task.pane_id;
+  const place = { todo, actions, onClose, menu: <ProjectMenu todo={todo} projects={projects} own={ownMachine} actions={actions} open={open} onOpen={onOpen} /> };
+  if (todo.column === "todo" && open.hand) return <HandOverPlace {...place} onCancel={() => (open.hand === "drop" ? onClose() : onOpen({ kind: "todo", workspaceId: open.workspaceId, key: open.key }))} />;
+  if (at && (todo.column === "turn" || todo.column === "working")) return <AgentPlace key={at} paneId={at} todo={todo} actions={actions} onOpen={(paneId) => onOpen({ kind: "agent", paneId })} onClose={onClose} />;
+  return <PartsPlace {...place} onHandOver={() => { flushTodoEdits(); onOpen({ ...open, hand: "place" }); }} />;
+}
+
+/** The project's name at the head of the place, which is the menu that gives the to-do another while nobody works on it. */
+function ProjectMenu({ todo, projects, own, actions, open, onOpen }: { todo: Todo; projects: readonly Workspace[]; own: boolean; actions: Actions; open: Extract<BoardOpen, { kind: "todo" }>; onOpen: (next: BoardOpen) => void }) {
+  const { t } = useInterfaceTranslation();
+  const here = todo.project?.label ?? t("taskBoard.own");
+  const needed = open.hand !== undefined && todo.project === null;
+  if (todo.column !== "todo" || projects.length + (own ? 1 : 0) < 2) return <span className="min-w-0 truncate">{here}</span>;
+  const move = (to: string) => {
+    if (to === todoWorkspace(todo)) return;
+    // What waits to be kept goes with the move, which gives the to-do another key.
+    const request = crypto.randomUUID();
+    if (actions.updateLocalIssue(request, open.workspaceId, open.key, takeTodoEdit(open.key), to)) onOpen({ ...open, moving: { request, to } });
+  };
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="text" size="inline" className={cn("min-w-0 max-w-full gap-xxs text-caption", needed ? "text-warning hover:text-warning" : "text-muted-foreground")} aria-label={`${t("taskBoard.addTo")}: ${here}`} data-board-project={todoWorkspace(todo)}><span className="min-w-0 truncate">{needed ? t("taskBoard.pickProject") : here}</span><WordMark /></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuRadioGroup value={todoWorkspace(todo)} onValueChange={move}>
+          {own ? <DropdownMenuRadioItem value={NO_PROJECT}>{t("taskBoard.own")}</DropdownMenuRadioItem> : null}
+          {projects.map((project) => <DropdownMenuRadioItem key={project.id} value={project.id}>{project.label}</DropdownMenuRadioItem>)}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** What follows the project's name over the title. */
+const Then = ({ children }: { children: ReactNode }) => <span className="shrink-0 whitespace-pre"> · {children}</span>;
+
+type PlaceOf = { todo: Todo; actions: Actions; onClose: () => void; menu: ReactNode };
+
+/** A to-do's own parts, open or ended (T3, T4, T5). */
+function PartsPlace({ todo, actions, onClose, menu, onHandOver }: PlaceOf & { onHandOver: () => void }) {
   const { t } = useInterfaceTranslation();
   const parts = useParts(todo, actions);
   const workspace = todoWorkspace(todo);
-  const { key } = todo.task;
-  const ended = todo.column !== "todo";
+  const { key, pane_id: pane, why } = todo.task;
+  const ended = todo.column === "ended_today" || todo.column === "past";
   const at = useEndedAt(todo);
   // What ended is read, and opened to edit by 고치기.
   const [editing, setEditing] = useState(false);
   const write = (change: TodoParts) => editTodo(workspace, key, change);
-  const column = t(todo.column === "todo" ? "taskBoard.column.todo" : todo.column === "ended_today" ? "taskBoard.column.ended" : "taskBoard.past");
+  const column = t(ended ? (todo.column === "past" ? "taskBoard.past" : "taskBoard.column.ended") : todo.column === "working" ? "taskLens.group.working" : "taskBoard.column.todo");
   const title = useTyped(parts.title, true, (next) => write({ title: next.replace(/[\r\n]+/g, " ") }));
-  const live = useShellStore((s) => s.connection === "live");
-  const refused = parts.edit?.failure ? (issueFailureText(parts.edit.failure, t) ?? t("taskBoard.notSaved")) : parts.edit && !live ? t("taskBoard.notSaved") : null;
+  // Reading how it ended reads its agent's last turn, which says the same.
+  useReadTurn(ended ? (pane ?? null) : null, actions);
   const setOpen = (open: boolean) => {
     flushTodoEdits();
     actions.setIssueOpen(workspace, key, open);
   };
   return (
     <Place
-      over={[todo.project?.label ?? t("taskBoard.own"), ended && at ? `${column} ${at}` : column].join(" · ")}
+      over={<>{menu}<Then>{ended && at ? `${column} ${at}` : column}</Then></>}
       label={todo.task.title}
       onClose={onClose}
       data-board-place="todo"
@@ -142,22 +199,68 @@ export function TodoPlace({ todo, actions, onClose }: { todo: Todo; actions: Act
       title={ended && !editing ? <h2 className={cn(TITLE, "break-keep")}>{parts.title}</h2> : <GrowingText title rows={1} label={t("taskBoard.name")} field={title} data-board-part="title" />}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-lg pb-lg">
-        {ended ? (
-          <section className="flex flex-col items-start gap-sm rounded-lg bg-success/10 p-lg" data-board-ended="true">
-            <p className="text-caption font-semibold text-success">{t("taskBoard.endedByMe")}</p>
-            <Button variant="secondary" size="sm" onClick={() => setOpen(true)} data-board-reopen="true">{t("taskBoard.reopen")}</Button>
-          </section>
-        ) : null}
-        {parts.detail?.phase === "failed" ? <p role="status" className="text-caption text-warning" data-board-parts-failed="true">{issueFailureText({ code: parts.detail.failure ?? "" }, t) ?? t("taskBoard.unread")}</p>
-          : ended && !editing ? <SpecRead parts={parts} onEdit={() => setEditing(true)} />
-          : <SpecFields parts={parts} write={write} />}
-        {refused ? <p role="alert" className="text-caption text-destructive" data-board-refused={parts.edit?.failure?.code ?? "offline"}>{refused}</p> : null}
+        {ended ? <Ended why={why} onReopen={() => setOpen(true)} /> : <Stopped why={why} />}
+        <Spec parts={parts} write={write} editing={!ended || editing} onEdit={() => setEditing(true)} />
       </div>
-      {ended ? null : (
+      {ended || todo.column !== "todo" ? null : (
         <footer className="flex shrink-0 items-center justify-end gap-sm px-lg py-lg">
           <Button variant="ghost" onClick={() => setOpen(false)} data-board-end="true">{t("taskBoard.end")}</Button>
+          <Button onClick={onHandOver} data-board-hand="true">{t("taskBoard.handOver")}</Button>
         </footer>
       )}
+    </Place>
+  );
+}
+
+/** Who ended it and what they saw, with the way back. */
+function Ended({ why, onReopen }: { why: TodoWhy | undefined; onReopen: () => void }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const by = why?.kind === "ended" ? why.by : null;
+  const text = why?.kind === "ended" ? why.text : undefined;
+  const subject = (name: string) => withParticle(name, "subject", i18n.language);
+  const who = by?.kind === "merge" ? t("taskBoard.endedByMerge", { pr: text ?? "PR" })
+    : by?.kind === "agent" ? t("taskBoard.endedByAgent", { agent: subject(agentProductName(by.agent)) })
+    : by?.kind === "bot" ? t("taskBoard.endedByAgent", { agent: subject(by.name) })
+    : t("taskBoard.endedByMe");
+  return (
+    <section className="flex flex-col items-start gap-sm rounded-lg bg-success/10 p-lg" data-board-ended={by?.kind ?? "operator"}>
+      <p className="text-caption font-semibold text-success">{who}</p>
+      {text && by?.kind !== "merge" ? <p className="whitespace-pre-wrap break-keep text-body text-foreground">{text}</p> : null}
+      <Button variant="secondary" size="sm" onClick={onReopen} data-board-reopen="true">{t("taskBoard.reopen")}</Button>
+    </section>
+  );
+}
+
+/** Why an open to-do nobody works on is back in 할 일, and that one is being started. */
+function Stopped({ why }: { why: TodoWhy | undefined }) {
+  const { t } = useInterfaceTranslation();
+  const failure = useStartFailure();
+  if (why?.kind === "starting") return <p role="status" className="text-caption text-muted-foreground" data-board-why="starting">{t("taskBoard.starting")}</p>;
+  if (why?.kind === "agent_closed") return <p className="text-caption text-muted-foreground" data-board-why="agent_closed">{t("taskBoard.agentClosed")}</p>;
+  if (why?.kind === "start_failed") return <p className="text-caption text-destructive" data-board-why="start_failed">{[t("taskBoard.startFailed"), why.code ? failure({ code: why.code }) : null].filter((words, index, all) => words && all.indexOf(words) === index).join(" ")}</p>;
+  return null;
+}
+
+/** 맡기기: the spec to read, the choices of this run, and 시작 (s3). */
+function HandOverPlace({ todo, actions, onClose, menu, onCancel }: PlaceOf & { onCancel: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const parts = useParts(todo, actions);
+  const draft = useHandOver(todo, actions);
+  const [editing, setEditing] = useState(false);
+  return (
+    <Place
+      over={<>{menu}<Then>{t("taskBoard.handOver")}</Then></>}
+      label={todo.task.title}
+      onClose={onCancel}
+      data-board-place="hand-over"
+      data-board-place-todo={todo.task.key}
+      title={<h2 className={cn(TITLE, "break-keep")}>{parts.title}</h2>}
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-lg pb-lg">
+        <Spec parts={parts} write={(change) => editTodo(todoWorkspace(todo), todo.task.key, change)} editing={editing} onEdit={() => setEditing(true)} />
+        <HandOverChoices draft={draft} project={todo.project} actions={actions} pill={PILL} />
+      </div>
+      <HandOverFoot draft={draft} onCancel={onCancel} />
     </Place>
   );
 }
@@ -169,8 +272,23 @@ function useCriterionWords() {
   return { confirm: t("taskBoard.criterion.confirm"), merge: t("taskBoard.criterion.merge") };
 }
 
+/** The spec to read or to edit, with why an edit was not kept. */
+function Spec({ parts, write, editing, onEdit, children }: { parts: Parts; write: (change: TodoParts) => void; editing: boolean; onEdit: () => void; /** What stands over its parts. */ children?: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const live = useShellStore((s) => s.connection === "live");
+  const refused = parts.edit?.failure ? (issueFailureText(parts.edit.failure, t) ?? t("taskBoard.notSaved")) : parts.edit && !live ? t("taskBoard.notSaved") : null;
+  return (
+    <>
+      {parts.detail?.phase === "failed" ? <p role="status" className="text-caption text-warning" data-board-parts-failed="true">{issueFailureText({ code: parts.detail.failure ?? "" }, t) ?? t("taskBoard.unread")}</p>
+        : editing ? <SpecFields parts={parts} write={write}>{children}</SpecFields>
+        : <SpecRead parts={parts} onEdit={onEdit}>{children}</SpecRead>}
+      {refused ? <p role="alert" className="text-caption text-destructive" data-board-refused={parts.edit?.failure?.code ?? "offline"}>{refused}</p> : null}
+    </>
+  );
+}
+
 /** 할 것, 메모 and 완료 기준, each edited in its place. */
-function SpecFields({ parts, write }: { parts: Parts; write: (change: TodoParts) => void }) {
+function SpecFields({ parts, write, children }: { parts: Parts; write: (change: TodoParts) => void; children?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const words = useCriterionWords();
   const work = useTyped(parts.work, parts.ready, (next) => write({ work: next }));
@@ -181,9 +299,10 @@ function SpecFields({ parts, write }: { parts: Parts; write: (change: TodoParts)
     <>
       <section className="flex flex-col gap-md rounded-lg bg-card p-lg" aria-busy={!parts.ready} data-board-spec="fields">
         <Badge className={PILL}>{t("taskBoard.spec")}</Badge>
+        {children}
         <Part label={t("taskBoard.work")}><GrowingText rows={2} label={t("taskBoard.work")} field={work} data-board-part="work" /></Part>
         <Part label={t("taskBoard.memo")}><GrowingText rows={2} label={t("taskBoard.memo")} field={body} data-board-part="memo" /></Part>
-        <Part label={t("taskBoard.criterion")}><Input aria-label={t("taskBoard.criterion")} maxLength={256} className="h-xxxl rounded-md px-md" {...criterion} data-board-part="criterion" /></Part>
+        <Part label={t("taskBoard.criterion")} aside={parts.byAgent ? t("taskBoard.byAgent") : undefined}><Input aria-label={t("taskBoard.criterion")} maxLength={256} className="h-xxxl rounded-md px-md" {...criterion} data-board-part="criterion" /></Part>
       </section>
       <div className="flex flex-wrap gap-xs" role="group" aria-label={t("taskBoard.criterion")}>
         {(["merge", "confirm"] as const).map((kind) => <ToggleChip key={kind} variant="tint" size="default" className="font-normal" disabled={!parts.ready} pressed={parts.criterion?.kind === kind} onPressedChange={pick(kind)} data-board-criterion={kind}>{words[kind]}</ToggleChip>)}
@@ -192,20 +311,21 @@ function SpecFields({ parts, write }: { parts: Parts; write: (change: TodoParts)
   );
 }
 
-function Part({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="flex flex-col gap-xs"><span aria-hidden="true" className="text-caption font-semibold text-foreground">{label}</span>{children}</div>;
+function Part({ label, aside, children }: { label: string; aside?: string; children: ReactNode }) {
+  return <div className="flex flex-col gap-xs"><span aria-hidden="true" className="flex items-baseline gap-sm text-caption font-semibold text-foreground">{label}{aside ? <span className="font-normal text-muted-foreground">{aside}</span> : null}</span>{children}</div>;
 }
 
 /** The spec to read, `고치기` opening it to edit. */
-function SpecRead({ parts, onEdit }: { parts: Pick<Parts, "work" | "body" | "ready"> & { criterion: TodoCriterion | null }; onEdit: () => void }) {
+function SpecRead({ parts, onEdit, children }: { parts: Pick<Parts, "work" | "body" | "ready" | "byAgent"> & { criterion: TodoCriterion | null }; onEdit: () => void; children?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const words = useCriterionWords();
   const rows = [[t("taskBoard.work"), parts.work], [t("taskBoard.memo"), parts.body], [t("taskBoard.criterion"), criterionText(parts.criterion, words)]] as const;
   return (
     <section className="flex flex-col gap-sm rounded-lg bg-card p-lg" aria-busy={!parts.ready} data-board-spec="read">
       <div className="flex items-center justify-between"><Badge className={PILL}>{t("taskBoard.spec")}</Badge><Button variant="text" size="inline" className={WORD} onClick={onEdit} data-board-edit="true">{t("taskBoard.edit")}</Button></div>
+      {children}
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-lg gap-y-sm text-caption">
-        {rows.map(([label, value]) => <div key={label} className="contents"><dt className="text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap break-keep text-foreground">{value}</dd></div>)}
+        {rows.map(([label, value], index) => <div key={label} className="contents"><dt className="text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap break-keep text-foreground">{value}{index === 2 && parts.byAgent ? <span className="block text-muted-foreground" data-board-by-agent="true">{t("taskBoard.byAgent")}</span> : null}</dd></div>)}
       </dl>
     </section>
   );
@@ -217,9 +337,11 @@ function SpecRead({ parts, onEdit }: { parts: Pick<Parts, "work" | "body" | "rea
  * What it opens that needs a Workspace goes to its pane first, and another
  * session its words name opens here in its place. A finished turn shown here
  * is read while the window is looked at, and an ask never is, so its card
- * stays in 내 차례 until it is answered.
+ * stays in 내 차례 until it is answered. Of a `todo` it has the spec beside the
+ * talk, over it while the agent works and under it once it is the operator's
+ * turn, and the to-do's own foot.
  */
-export function AgentPlace({ paneId, actions, onOpen, onClose }: { paneId: string; actions: Actions; onOpen: (paneId: string) => void; onClose: () => void }) {
+export function AgentPlace({ paneId, todo = null, actions, onOpen, onClose }: { paneId: string; todo?: Todo | null; actions: Actions; onOpen: (paneId: string) => void; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
   const agent = useShellStore((s) => allAgents(s.agents, s.rest?.status?.remote).find((row) => row.pane_id === paneId) ?? null);
   const project = useShellStore((s) => {
@@ -229,15 +351,9 @@ export function AgentPlace({ paneId, actions, onOpen, onClose }: { paneId: strin
   const group = useShellStore((s) => paneGroup(s.rest, paneId));
   const choice = useUiStore((s) => (s.threadLease?.paneId === paneId ? (s.threadLease.thread?.choice ?? null) : null));
   const time = useElapsed(agent?.last_prompt_at_unix_ms);
-  const unread = agent?.group === "done";
-  useEffect(() => {
-    if (!unread) return;
-    const read = () => { if (pageLooked()) actions.readSession(paneId); };
-    read();
-    return subscribeKeyboardOwner(read);
-  }, [actions, paneId, unread, agent?.changed_at_unix_ms]);
-  // Its pane closed: there is no conversation to stand beside.
-  const gone = agent === null;
+  useReadTurn(paneId, actions);
+  // Its pane closed: there is no conversation to stand beside. A to-do's place stays, with its parts.
+  const gone = agent === null && todo === null;
   useEffect(() => { if (gone) onClose(); }, [gone]);
   const beside = useMemo(() => {
     const go = () => actions.openAgent(paneId);
@@ -250,15 +366,19 @@ export function AgentPlace({ paneId, actions, onOpen, onClose }: { paneId: strin
   }, [actions, paneId]);
   if (!agent) return null;
   const runs = [agentProductName(agent.agent_kind), choice?.model?.value, choice?.effort?.value, time === null ? null : t("taskBoard.for", { time })].filter(Boolean).join(" · ");
+  const turn = todo?.column === "turn";
+  const spec = todo ? <RunSpec todo={todo} actions={actions} /> : null;
   return (
     <Place
-      over={[project, group ? t(`taskLens.group.${group === "cleanup" ? "resting" : group}`) : null].filter(Boolean).join(" · ")}
-      label={agent.identity_label}
+      over={[project, todo ? t(turn ? "taskLens.group.needs_you" : "taskLens.group.working") : group ? t(`taskLens.group.${group === "cleanup" ? "resting" : group}`) : null].filter(Boolean).join(" · ")}
+      label={todo?.task.title ?? agent.identity_label}
       onClose={onClose}
       data-board-place="agent"
       data-board-place-agent={paneId}
+      data-board-place-todo={todo?.task.key}
       title={<>
-        <h2 className={cn(TITLE, "line-clamp-2 break-keep")} title={agent.identity_label}>{agent.identity_label}</h2>
+        <h2 className={cn(TITLE, "line-clamp-2 break-keep")} title={todo?.task.title ?? agent.identity_label}>{todo?.task.title ?? agent.identity_label}</h2>
+        {spec && !turn ? <div className="flex max-h-[40dvh] flex-col gap-md overflow-y-auto pt-sm">{spec}</div> : null}
         <div className="flex min-w-0 items-center gap-sm pt-sm text-caption text-muted-foreground">
           <Badge className={cn(PILL, "border-none bg-selected text-primary")}>{t("taskBoard.run")}</Badge>
           <span className="min-w-0 flex-1 truncate" title={runs} data-board-run="true">{runs}</span>
@@ -267,6 +387,62 @@ export function AgentPlace({ paneId, actions, onOpen, onClose }: { paneId: strin
       </>}
     >
       <PaneConversation paneId={paneId} actions={beside} />
+      {spec && turn ? <div className="flex max-h-[40dvh] shrink-0 flex-col gap-md overflow-y-auto px-lg">{spec}</div> : null}
+      {todo ? <RunFoot todo={todo} actions={actions} /> : null}
     </Place>
+  );
+}
+
+/** Reads `paneId`'s finished turn while this page is looked at; an ask it holds is not read. */
+function useReadTurn(paneId: string | null, actions: Actions) {
+  const turn = useShellStore((s) => {
+    const agent = paneId === null ? undefined : allAgents(s.agents, s.rest?.status?.remote).find((row) => row.pane_id === paneId);
+    return agent?.unread && agent.demand === "none" ? (agent.changed_at_unix_ms ?? 0) : null;
+  });
+  useEffect(() => {
+    if (turn === null || paneId === null) return;
+    const read = () => { if (pageLooked()) actions.readSession(paneId); };
+    read();
+    return subscribeKeyboardOwner(read);
+  }, [actions, paneId, turn]);
+}
+
+/** What its agent asks to look at, the change it has not read, and the spec. */
+function RunSpec({ todo, actions }: { todo: Todo; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const parts = useParts(todo, actions);
+  const workspace = todoWorkspace(todo);
+  const [editing, setEditing] = useState(false);
+  const { key, why, spec_changed: changed, told } = todo.task;
+  return (
+    <>
+      {why?.kind === "said" ? (
+        <section className="flex flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 p-lg" data-board-said="true">
+          <p className="text-caption font-semibold text-warning">{t("taskBoard.toLook")}</p>
+          <p className="whitespace-pre-wrap break-keep text-body text-foreground">{why.text}</p>
+        </section>
+      ) : <Stopped why={why} />}
+      <Spec parts={parts} write={(change) => editTodo(workspace, key, change)} editing={editing} onEdit={() => setEditing(true)}>
+        {changed ? (
+          <div className="flex items-center gap-sm rounded-md bg-warning/15 px-md py-sm text-caption" role="status" data-board-spec-changed={told ? "told" : "changed"}>
+            <span className="shrink-0 font-semibold text-warning">{t("taskBoard.specChanged")}</span>
+            <span className="min-w-0 flex-1 truncate text-subtle-foreground">{t("taskBoard.readsFirst")}</span>
+            {told ? <span className="shrink-0 text-muted-foreground">{t("taskBoard.told")}</span> : <Button variant="text" size="inline" className={WORD} onClick={() => { flushTodoEdits(); actions.tellTodo(workspace, key); }} data-board-tell="true">{t("taskBoard.tell")}</Button>}
+          </div>
+        ) : null}
+      </Spec>
+    </>
+  );
+}
+
+/** What the operator does with a to-do its agent holds: take it back, or end it. */
+function RunFoot({ todo, actions }: { todo: Todo; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const workspace = todoWorkspace(todo);
+  return (
+    <footer className="flex shrink-0 items-center justify-end gap-sm px-lg py-md">
+      <Button variant="ghost" size="sm" onClick={() => actions.takeTodoBack(workspace, todo.task.key)} data-board-take-back="true">{t("taskBoard.takeBack")}</Button>
+      <Button variant={todo.task.why?.kind === "said" ? "default" : "secondary"} size="sm" onClick={() => { flushTodoEdits(); actions.setIssueOpen(workspace, todo.task.key, false); }} data-board-end="true">{t("taskBoard.end")}</Button>
+    </footer>
   );
 }

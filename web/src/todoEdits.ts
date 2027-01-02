@@ -73,6 +73,13 @@ function sendAllTodoEdits(): void {
   for (const [key, { workspaceId, parts, failure }] of Object.entries(edits())) if (failure === null) send(crypto.randomUUID(), workspaceId, key, parts);
 }
 
+/** What waits for `key`, taken out to go with another event of the same to-do, such as the edit that moves it. */
+export function takeTodoEdit(key: string): TodoParts {
+  const parts = edits()[key]?.parts ?? {};
+  put(key, null);
+  return parts;
+}
+
 function settle(failure: CodedFailure | null): void {
   if (!sent) return;
   const { key, parts } = sent;

@@ -3100,10 +3100,54 @@ export type PeerTakes = "auto" | "manual" | "source";
  */
 export type PeerSshBlocked = "sign_in" | "check_host_key" | "reopen_hide" | "update_there" | "retry" | "not_saved";
 /**
- * The place of the operator's to-do on the task board, in its four columns
- * with the agents' tasks (`agent_state::tasks::TaskGroup`) in the other two.
+ * The place of the operator's to-do on the task board, in the four columns it
+ * shares with the agents' tasks (`agent_state::tasks::TaskGroup`).
  */
-export type TodoColumn = "todo" | "ended_today" | "past";
+export type TodoColumn = "turn" | "todo" | "working" | "ended_today" | "past";
+/**
+ * The one line that says why a to-do's card stands where it does.
+ */
+export type TodoWhy =
+  | {
+      kind: "starting";
+    }
+  | {
+      kind: "start_failed";
+      code: string | null;
+    }
+  | {
+      kind: "agent_closed";
+    }
+  | {
+      kind: "said";
+      text: string;
+    }
+  | {
+      kind: "spec_changed";
+    }
+  | {
+      kind: "ended";
+      by: TodoEnder;
+      text?: string;
+    };
+/**
+ * Who ended a to-do.
+ */
+export type TodoEnder =
+  | {
+      kind: "operator";
+    }
+  | {
+      kind: "agent";
+      agent: string;
+    }
+  | {
+      kind: "bot";
+      name: string;
+    }
+  | {
+      kind: "merge";
+    };
 export type NewWorkLocation = "checkout" | "worktree";
 /**
  * Which sessions the map lights.
@@ -4652,7 +4696,10 @@ export interface SnapshotTypes {
   ThreadViewKind?: ThreadViewKind;
   TodoColumn?: TodoColumn;
   TodoCriterion?: TodoCriterion;
+  TodoEnder?: TodoEnder;
   TodoSnapshot?: TodoSnapshot;
+  TodoStart?: TodoStart;
+  TodoWhy?: TodoWhy;
   ToolWork?: ToolWork;
   TraySnapshot?: TraySnapshot;
   TurnAnswer?: TurnAnswer;
@@ -13876,6 +13923,10 @@ export interface IssueDetail {
   work?: string;
   criterion?: TodoCriterion;
   /**
+   * The agent it was handed to wrote the criterion.
+   */
+  criterion_by_agent?: boolean;
+  /**
    * Why the read failed, as a code the page words: a `local_issue.*`
    * code, or `issue_detail.read_failed` with `gh`'s words in the
    * `issue_detail.failed` diagnostic.
@@ -13916,6 +13967,10 @@ export interface IssueUpdateSnapshot {
   task_key: string;
   phase: RequestPhase;
   failure: CodedFailure | null;
+  /**
+   * The key it has now, when the edit moved it to another project.
+   */
+  moved_to?: string;
 }
 /**
  * The Overview's issue work in flight. Each is one slot a newer request
@@ -13926,6 +13981,10 @@ export interface IssueWork {
   detail: IssueDetail | null;
   name: WorktreeNameSnapshot | null;
   update: IssueUpdateSnapshot | null;
+  /**
+   * The latest hand over of a to-do; absent from the wire until the first.
+   */
+  start?: TodoStart;
   /**
    * The latest `github_search`; absent from the wire until the first one.
    */
@@ -13967,6 +14026,17 @@ export interface WorktreeNameSnapshot {
   phase: RequestPhase;
   name: string | null;
   message: string | null;
+}
+/**
+ * The answer to a hand over (`todo_start`), matched by the web's own request
+ * id: `working` until its agent took it up, then `ready`, or `failed` with
+ * why, the card back in 할 일.
+ */
+export interface TodoStart {
+  request_id: string;
+  task_key: string;
+  phase: RequestPhase;
+  failure: CodedFailure | null;
 }
 /**
  * What a View was when something linked it, so a row keeps it after the
@@ -16910,11 +16980,29 @@ export interface TodoSnapshot {
   title: string;
   column: TodoColumn;
   /**
-   * What it stands by in its column: when it was written, or ended. None
-   * for one that ended before the store kept when.
+   * What it stands by in its column: when it was written, handed over or
+   * ended. None for one that ended before the store kept when.
    */
   since_unix_ms: number | null;
   updated_at_unix_ms: number;
+  /**
+   * The pane of the agent it was handed to, whose row in the lists of
+   * tasks is this same work: the two are one card, in `column`. None
+   * while no agent works on it.
+   */
+  pane_id?: string;
+  /**
+   * Why it stands there, where the agent's own row does not say it.
+   */
+  why?: TodoWhy;
+  /**
+   * Its agent has not read it as it is now (`명세 바뀜`).
+   */
+  spec_changed?: boolean;
+  /**
+   * The operator had the agent told of that change (`지금 알리기`).
+   */
+  told?: boolean;
 }
 export interface SleepingSession {
   sleep_id: string;

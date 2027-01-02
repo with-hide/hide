@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type UIEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type UIEvent } from "react";
 import type { Actions } from "./actions";
 import { AgentPlace, TodoPlace } from "./BoardPlace";
 import { OwnCard, TaskCard, TodoCard } from "./components/board-card";
@@ -22,15 +22,18 @@ import { machineName } from "./screenMachine";
 import { listedCatalog, localDeviceId, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { boardChips, boardOf, groupCount, ALL_CARDS, type BoardChip, type BoardGroup } from "./boardModel";
+import { dropOf, type Drop } from "./boardDrop";
 import { elsewhereTasks, taskList } from "./taskList";
 import { deviceTodos, lastTodoProject, NO_PROJECT, todoOf, todoProjects, todosUnread, todoWorkspace, type Todo } from "./todos";
+import { flushTodoEdits } from "./todoEdits";
 import { useUiStore, type BoardOpen } from "./ui";
 
 // The task board (docs/ui-behavior/task-board.md): the sidebar's 태스크 list
 // widened over the center into 내 차례, 할 일, 작업 중 and 오늘 끝남. Its cards
 // are the list's rows in the list's order (`boardOf` over the one `taskList`)
 // with the operator's own to-dos, and everything that needs room stands in
-// the one place at its right (`BoardPlace.tsx`).
+// the one place at its right (`BoardPlace.tsx`). A to-do is dragged where a
+// drop means something (`boardDrop.ts`), and each drop has a button there.
 
 /** How many cards a column draws before it is scrolled to its end, and how many more each time it is. */
 const CARDS = 40;
@@ -64,15 +67,38 @@ export function TaskBoard({ actions }: { actions: Actions }) {
   const turnCount = board.turn.reduce((sum, group) => sum + groupCount(group), 0);
   const show = (next: BoardOpen | null) => useUiStore.getState().setBoard({ open: next });
   const openTodo = (todo: Todo) => show({ kind: "todo", workspaceId: todoWorkspace(todo), key: todo.task.key });
+  useFollowMoved(open);
   const shownTodo = open?.kind === "todo" ? todoOf(todos, open) : null;
-  const todoCard = (todo: Todo) => <TodoCard key={todo.task.key} todo={todo} selected={shownTodo?.task.key === todo.task.key} onOpen={() => openTodo(todo)} />;
+  const goesTo = todoProjects(projects, deviceId);
+  const ownMachine = deviceId === localDeviceId(rest);
+  // The to-do being handed over stands in 작업 중 until its start answers or is taken back.
+  const handing = open?.kind === "todo" && open.hand && shownTodo?.column === "todo" ? shownTodo : null;
+  const [dragged, setDragged] = useState<Todo | null>(null);
+  const drag = (todo: Todo) => ({ onDragStart: () => setDragged(todo), onDragEnd: () => setDragged(null) });
+  const drops = (column: "todo" | "working" | "ended") => {
+    const drop = dragged && dragged !== handing ? dropOf(dragged.column, column) : null;
+    return drop ? { onDrop: () => { setDragged(null); act(drop, dragged!); } } : null;
+  };
+  const act = (drop: Drop, todo: Todo) => {
+    const at = { workspaceId: todoWorkspace(todo), key: todo.task.key };
+    if (drop === "hand") return show({ kind: "todo", ...at, hand: "drop" });
+    flushTodoEdits();
+    actions.setIssueOpen(at.workspaceId, at.key, drop === "reopen");
+  };
+  const todoCard = (todo: Todo) => <TodoCard key={todo.task.key} todo={todo} handing={todo === handing} selected={shownTodo?.task.key === todo.task.key} onOpen={() => openTodo(todo)} drag={drag(todo)} />;
   const group = (one: BoardGroup) => [
-    ...one.rows.map((row) => (row.kind === "item"
-      ? <OwnCard key={ownAskKey(row.own)} own={row.own} actions={actions} />
-      : <TaskCard key={row.entry.card.root} entry={row.entry} actions={actions} selected={open?.kind === "agent" && open.paneId === row.entry.agent.pane_id} onOpen={() => openAgentCard(actions, row.entry.agent)} />)),
+    ...one.rows.map((row) => {
+      if (row.kind === "item") return <OwnCard key={ownAskKey(row.own)} own={row.own} actions={actions} />;
+      if (row.kind === "todo") return todoCard(row.todo);
+      const { entry, todo } = row;
+      const selected = todo ? shownTodo?.task.key === todo.task.key : open?.kind === "agent" && open.paneId === entry.agent.pane_id;
+      return <TaskCard key={entry.card.root} entry={entry} todo={todo} actions={actions} selected={selected} onOpen={() => (todo ? openTodo(todo) : openAgentCard(actions, entry.agent))} drag={todo ? drag(todo) : undefined} />;
+    }),
     ...(one.peers.length > 0 && (one.state === "needs_you" || one.state === "done") ? [<PeerWorkRows key={`peers:${one.state}`} group={one.state} list="tasks" actions={actions} />] : []),
   ];
   const folded = open !== null;
+  const waiting = handing ? board.todo.filter((todo) => todo !== handing) : board.todo;
+  const nothing = todos.length === 0 && turnCount === 0 && groupCount(board.working) === 0;
   return (
     <section className="@container/board relative flex min-h-0 min-w-0 flex-1 bg-background text-foreground" aria-label={t("taskBoard.title")} data-task-board={reading ? "loading" : "ready"} data-task-board-device={deviceId}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -81,15 +107,19 @@ export function TaskBoard({ actions }: { actions: Actions }) {
           <Column name={t("taskLens.group.needs_you")} id="turn" count={reading ? null : turnCount} turn={turnCount > 0}>
             {reading ? <Skeleton /> : turnCount === 0 ? [<li key="none" className="px-xs text-caption text-muted-foreground" data-board-empty="turn">{t("taskBoard.emptyTurn")}</li>] : board.turn.flatMap(group)}
           </Column>
-          <Column name={t("taskBoard.column.todo")} id="todo" count={reading ? null : board.todo.length}
-            head={<AddTodo key={deviceId} chip={chip} todos={todos} projects={todoProjects(projects, deviceId)} own={deviceId === localDeviceId(rest)} connected={connected} first={todos.length === 0 && turnCount === 0 && groupCount(board.working) === 0} actions={actions} />}>
-            {reading ? <Skeleton /> : todosUnread(rest) ? [<li key="unread" role="status" className="px-xs text-caption text-warning" data-board-unread="true">{t("taskBoard.unread")}</li>, ...board.todo.map(todoCard)] : board.todo.map(todoCard)}
+          <Column name={t("taskBoard.column.todo")} id="todo" count={reading ? null : waiting.length} drop={drops("todo")}
+            head={<AddTodo key={deviceId} chip={chip} todos={todos} projects={goesTo} own={ownMachine} connected={connected} first={nothing} actions={actions} />}>
+            {reading ? <Skeleton /> : [
+              ...(todosUnread(rest) ? [<li key="unread" role="status" className="px-xs text-caption text-warning" data-board-unread="true">{t("taskBoard.unread")}</li>] : []),
+              ...(nothing && !todosUnread(rest) ? [<li key="how" className="break-keep px-xs text-caption text-muted-foreground" data-board-empty="todo">{t("taskBoard.emptyTodo")}</li>] : []),
+              ...waiting.map(todoCard),
+            ]}
           </Column>
-          <Column name={t("taskLens.group.working")} id="working" count={reading ? null : groupCount(board.working)}>
-            {reading ? <Skeleton /> : group(board.working)}
+          <Column name={t("taskLens.group.working")} id="working" count={reading ? null : groupCount(board.working) + (handing ? 1 : 0)} drop={drops("working")}>
+            {reading ? <Skeleton /> : [...(handing ? [todoCard(handing)] : []), ...group(board.working)]}
           </Column>
-          {folded ? <EndedFold count={board.ended.length} onOpen={() => show(null)} /> : (
-            <Column name={t("taskBoard.column.ended")} id="ended" count={reading ? null : board.ended.length}
+          {folded ? <EndedFold count={board.ended.length} onOpen={() => show(null)} drop={drops("ended")} /> : (
+            <Column name={t("taskBoard.column.ended")} id="ended" count={reading ? null : board.ended.length} drop={drops("ended")}
               foot={board.past.length > 0 ? (
                 <Button variant="text" size="inline" className="px-xs py-xs text-caption" aria-expanded={past} onClick={() => useUiStore.getState().setBoard({ past: !past })} data-board-past={past ? "open" : "folded"}>{t(past ? "taskBoard.pastClose" : "taskBoard.past")}</Button>
               ) : null}>
@@ -98,10 +128,20 @@ export function TaskBoard({ actions }: { actions: Actions }) {
           )}
         </div>
       </div>
-      {open?.kind === "todo" && shownTodo ? <TodoPlace key={open.key} todo={shownTodo} actions={actions} onClose={() => show(null)} />
+      {open?.kind === "todo" && shownTodo ? <TodoPlace key={open.key} todo={shownTodo} open={open} projects={goesTo} ownMachine={ownMachine} actions={actions} onOpen={show} onClose={() => show(null)} />
         : open?.kind === "agent" ? <AgentPlace key={open.paneId} paneId={open.paneId} actions={actions} onOpen={(paneId) => show({ kind: "agent", paneId })} onClose={() => show(null)} /> : null}
     </section>
   );
+}
+
+/** Opens the place by the key the core gave a to-do that moved to another project, in the frame that says so. */
+function useFollowMoved(open: BoardOpen | null) {
+  const moving = open?.kind === "todo" ? open.moving : undefined;
+  const answer = useShellStore((s) => (moving && s.rest?.issue_work?.update?.request_id === moving.request ? s.rest.issue_work.update : null));
+  useLayoutEffect(() => {
+    if (!answer || !moving || open?.kind !== "todo") return;
+    useUiStore.getState().setBoard({ open: { kind: "todo", workspaceId: answer.moved_to ? moving.to : open.workspaceId, key: answer.moved_to ?? open.key, hand: open.hand } });
+  }, [answer]);
 }
 
 /** An agent's card opens its conversation at the right; one Hide has no conversation of opens its pane, as its row does. */
@@ -131,7 +171,7 @@ function Chips({ chip, chips }: { chip: BoardChip; chips: ReturnType<typeof boar
 }
 
 /** A column: its name and count over its cards, which scroll alone and are drawn as far as it was scrolled. */
-function Column({ name, id, count, turn = false, head, foot, children }: { name: string; id: string; count: number | null; turn?: boolean; head?: ReactNode; foot?: ReactNode; children: ReactNode }) {
+function Column({ name, id, count, turn = false, head, foot, drop = null, children }: { name: string; id: string; count: number | null; turn?: boolean; head?: ReactNode; foot?: ReactNode; /** It takes the card that is dragged now, and lights. */ drop?: DropTarget; children: ReactNode }) {
   const [shown, setShown] = useState(CARDS);
   const cards = Array.isArray(children) ? children : null;
   const more = (event: UIEvent<HTMLElement>) => {
@@ -139,8 +179,8 @@ function Column({ name, id, count, turn = false, head, foot, children }: { name:
     if (cards && cards.length > shown && box.scrollTop + box.clientHeight * 2 >= box.scrollHeight) setShown(shown + CARDS);
   };
   return (
-    <section className="flex min-h-0 min-w-(--size-board-column) flex-1 flex-col" aria-label={name} data-board-column-box={id}>
-      <div className={cn("-mx-sm flex max-h-full min-h-0 flex-col gap-sm rounded-xl px-sm py-sm", turn && "bg-warning/10")}>
+    <section className="flex min-h-0 min-w-(--size-board-column) flex-1 flex-col" aria-label={name} data-board-column-box={id} data-board-drop={drop ? "takes" : undefined} {...dropping(drop)}>
+      <div className={cn("-mx-sm flex max-h-full min-h-0 flex-col gap-sm rounded-xl px-sm py-sm", turn && "bg-warning/10", drop && LIT)}>
         <h2 className={cn("flex shrink-0 items-baseline gap-sm px-xs text-body font-semibold", turn ? "text-warning" : "text-foreground")}>
           <span>{name}</span>
           {count === null ? null : <span className="font-normal tabular-nums text-muted-foreground" data-board-count={id}>{count}</span>}
@@ -155,11 +195,24 @@ function Column({ name, id, count, turn = false, head, foot, children }: { name:
   );
 }
 
+type DropTarget = { onDrop: () => void } | null;
+
+/** A column that takes the dragged card. */
+const LIT = "bg-primary/5 ring-1 ring-primary";
+
+/** What makes an element take the card that is dragged; nothing where the drop means nothing, so the pointer says so. */
+function dropping(drop: DropTarget) {
+  return drop ? {
+    onDragOver: (event: DragEvent) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; },
+    onDrop: (event: DragEvent) => { event.preventDefault(); drop.onDrop(); },
+  } : {};
+}
+
 /** 오늘 끝남 while the place at the right is open: its count alone, whose press closes that place. */
-function EndedFold({ count, onOpen }: { count: number; onOpen: () => void }) {
+function EndedFold({ count, onOpen, drop }: { count: number; onOpen: () => void; drop: DropTarget }) {
   const { t } = useInterfaceTranslation();
   return (
-    <RowButton className="h-max w-(--size-task-column) shrink-0 flex-col gap-xxs rounded-sm py-sm text-center" onClick={onOpen} aria-label={`${t("taskBoard.column.ended")} ${count}`} data-board-ended-fold={count}>
+    <RowButton className={cn("h-max w-(--size-task-column) shrink-0 flex-col gap-xxs rounded-sm py-sm text-center", drop && LIT)} {...dropping(drop)} data-board-drop={drop ? "takes" : undefined} onClick={onOpen} aria-label={`${t("taskBoard.column.ended")} ${count}`} data-board-ended-fold={count}>
       <span className="text-body font-semibold tabular-nums text-foreground">{count}</span>
       <span className="w-xxxl break-keep text-caption text-muted-foreground">{t("taskBoard.column.ended")}</span>
     </RowButton>
