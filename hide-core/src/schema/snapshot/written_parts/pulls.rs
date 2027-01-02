@@ -384,6 +384,8 @@ fn issue_detail_snapshot() -> IssueDetailSnapshot {
         task_key: text("task_key"),
         phase: ReadPhase::Reading,
         body: Some(text("body")),
+        work: Some(text("work")),
+        criterion: Some(crate::local_issues::Criterion::Said { text: text("text") }),
         failure: Some(text("failure")),
         labels: vec![task_label()],
         author: Some(text("author")),
@@ -627,6 +629,7 @@ fn task_snapshot() -> TaskSnapshot {
         labels: vec![task_label()],
         author: Some(text("author")),
         assignees: vec![text("assignees")],
+        column: Some(crate::tasks::TodoColumn::Todo),
     }
 }
 

@@ -28,9 +28,12 @@ impl Runtime {
             return false;
         }
         self.work_clock_minute = minute;
-        self.catalog_workspaces()
+        let turned = self.roll_todo_day(at);
+        let judged = self
+            .catalog_workspaces()
             .any(|workspace| !workspace.pull_requests.is_empty())
-            && self.refresh_agent_scopes_at(at)
+            && self.refresh_agent_scopes_at(at);
+        turned || judged
     }
 
     pub(super) fn refresh_agent_scopes(&mut self) -> bool {

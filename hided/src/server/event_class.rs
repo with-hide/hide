@@ -453,6 +453,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("session_fold_toggle", Screen),
     ("session_missed_status", Screen),
     ("session_pin_set", Screen),
+    ("session_read", Screen),
     ("session_record_close", Screen),
     ("session_record_open", Screen),
     // A person names a session (`hide_core::session_names`), as `rename_tab` names a tab.
@@ -491,6 +492,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("suggestion_settings", Screen),
     ("suggestions_intro_seen", Screen),
     ("task_agent_retry", Screen),
+    ("task_board_set", Screen),
     ("task_operation_ack", Screen),
     ("task_pr_only_set", Screen),
     ("task_reveal", Local),

@@ -292,6 +292,7 @@ fn ui_state_snapshot() -> UiStateSnapshot {
         task_view: TaskView::Status,
         sidebar_project: Some(sidebar_project()),
         task_pr_only: true,
+        task_board: true,
         sidebar_sections: sidebar_sections(),
         practice: BTreeMap::from([(text("practice"), practice_progress())]),
         practice_invite_closed: true,

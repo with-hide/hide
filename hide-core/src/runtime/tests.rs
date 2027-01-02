@@ -236,6 +236,7 @@ mod suggestions;
 mod terminal;
 mod thread_look;
 #[path = "tests/tool_work.rs"]
+mod todos;
 mod tool_work;
 #[path = "tests/tree_close.rs"]
 mod tree_close;

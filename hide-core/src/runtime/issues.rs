@@ -199,6 +199,7 @@ impl Runtime {
         let settings = &self.snapshot.ui_state.project_settings;
         let keeps_issues = self.local_keeps_issues();
         let store = &self.local_issues;
+        let day = self.todo_day;
         let github = &self.github;
         for workspace in &mut self.snapshot.navigator.workspaces {
             if workspace.remote_target_id.is_some() {
@@ -227,9 +228,10 @@ impl Runtime {
                 store,
                 None,
                 &self.local_issue_links,
+                day,
             );
         }
-        changed
+        changed | self.sync_own_todos()
     }
 
     pub(super) fn set_checkout_issue(&mut self, payload: SetCheckoutPurposePayload) -> bool {
@@ -664,6 +666,8 @@ fn local_issue_detail(
             .issue(node, path, number)
             .map(|issue| crate::tasks::TaskDetail {
                 body: issue.body.clone(),
+                work: Some(issue.work.clone()),
+                criterion: issue.criterion.clone(),
                 created_at_unix_ms: Some(issue.created_at_unix_ms),
                 ..Default::default()
             })
@@ -1055,6 +1059,16 @@ impl Runtime {
     /// a bounded comment page, for its panel and the Start dialog. A memo
     /// is read from the store at once; GitHub reads run off the lock.
     pub(super) fn request_issue_detail(&mut self, payload: IssueDetailRequestPayload) -> bool {
+        if payload.workspace_id == todos::NO_PROJECT_ID {
+            let own = crate::tasks::parse_local_key(&payload.task_key)
+                .is_some_and(|(path, _)| path == crate::local_issues::NO_PROJECT);
+            return own && self.read_local_issue_detail(
+                None,
+                payload.workspace_id,
+                self.node.as_str().to_owned(),
+                payload.task_key,
+            );
+        }
         let Some((node, workspace)) = self.issue_project(&payload.workspace_id) else {
             return false;
         };
@@ -1094,19 +1108,17 @@ impl Runtime {
                 return false;
             }
         }
+        if key.starts_with("local:") {
+            return self.read_local_issue_detail(
+                node.as_deref(),
+                workspace.id,
+                workspace.device_id,
+                payload.task_key,
+            );
+        }
         self.issue_detail_work.generation = self.issue_detail_work.generation.wrapping_add(1);
         let generation = self.issue_detail_work.generation;
         self.issue_detail_work.pending = None;
-        if key.starts_with("local:") {
-            let answer = local_issue_detail(&self.local_issues, node.as_deref(), key);
-            self.snapshot.issue_work.detail = Some(crate::model::IssueDetailSnapshot::answered(
-                workspace.id,
-                workspace.device_id,
-                key.clone(),
-                answer,
-            ));
-            return true;
-        }
         if payload.comments_after.is_some() {
             if let Some(slot) = self.snapshot.issue_work.detail.as_mut() {
                 slot.comments_loading = true;
@@ -1132,6 +1144,27 @@ impl Runtime {
         } else {
             self.start_issue_detail_read(generation, read);
         }
+        true
+    }
+
+    /// A Local issue's parts, answered from the store at once; an older read
+    /// still on its way lands in nothing.
+    fn read_local_issue_detail(
+        &mut self,
+        node: Option<&str>,
+        workspace_id: String,
+        device_id: String,
+        key: String,
+    ) -> bool {
+        self.issue_detail_work.generation = self.issue_detail_work.generation.wrapping_add(1);
+        self.issue_detail_work.pending = None;
+        let answer = local_issue_detail(&self.local_issues, node, &key);
+        self.snapshot.issue_work.detail = Some(crate::model::IssueDetailSnapshot::answered(
+            workspace_id,
+            device_id,
+            key,
+            answer,
+        ));
         true
     }
 
@@ -1687,6 +1720,9 @@ impl Runtime {
         workspace_id: &str,
         path: &str,
     ) -> Result<Option<String>, String> {
+        if workspace_id == todos::NO_PROJECT_ID && path == crate::local_issues::NO_PROJECT {
+            return Ok(None);
+        }
         match self.issue_project(workspace_id) {
             Some((node, workspace)) if workspace.path == path => Ok(node),
             Some(_) => Err("The issue is not this project's".to_owned()),
@@ -1694,13 +1730,19 @@ impl Runtime {
         }
     }
 
-    /// `local_issue_update`: a Local issue's title and body, edited in its
-    /// panel (PRD overview-lenses-issues D-41). The store changes under the
-    /// lock and is written by the save thread; the answer, or why it was
-    /// refused, is in `issue_work.update` for the web's request id. There is
-    /// no GitHub counterpart.
+    /// `local_issue_update`: the parts of a Local issue edited in its place.
+    /// The store changes under the lock and is written by the save thread;
+    /// the answer, or why it was refused, is in `issue_work.update` for the
+    /// web's request id, and the detail a window shows of it reads the new
+    /// parts at once. There is no GitHub counterpart.
     pub(super) fn update_local_issue(&mut self, payload: LocalIssueUpdatePayload) -> bool {
         let now = unix_milliseconds();
+        let edit = crate::local_issues::IssueEdit {
+            title: payload.title,
+            work: payload.work,
+            body: payload.body,
+            criterion: payload.criterion,
+        };
         let key = crate::tasks::parse_local_key(&payload.task_key);
         let node = key.map(|(path, _)| self.local_issue_project(&payload.workspace_id, path));
         use crate::model::CodedFailure;
@@ -1717,14 +1759,7 @@ impl Runtime {
                 format!("the local issue file could not be read: {reason}"),
             )),
             (Some((path, number)), Some(Ok(node)), Ok(store)) => store
-                .update(
-                    node.as_deref(),
-                    path,
-                    number,
-                    &payload.title,
-                    &payload.body,
-                    now,
-                )
+                .update(node.as_deref(), path, number, &edit, now)
                 .map_err(|error| (error.into(), error.to_string())),
         };
         crate::diagnostic!(serde_json::json!({
@@ -1736,6 +1771,17 @@ impl Runtime {
             self.persist_local_issues();
             let node = node.and_then(Result::ok).flatten();
             self.refresh_issue_rows(node.as_deref());
+            let shown = self.snapshot.issue_work.detail.as_ref().filter(|detail| {
+                detail.workspace_id == payload.workspace_id && detail.task_key == payload.task_key
+            });
+            if let Some(device_id) = shown.map(|detail| detail.device_id.clone()) {
+                self.read_local_issue_detail(
+                    node.as_deref(),
+                    payload.workspace_id,
+                    device_id,
+                    payload.task_key.clone(),
+                );
+            }
         }
         self.snapshot.issue_work.update = Some(crate::model::IssueUpdateSnapshot {
             request_id: payload.request_id,
@@ -1957,6 +2003,7 @@ impl Runtime {
                 &self.local_issues,
                 Some(target),
                 &local_links,
+                self.todo_day,
             );
         }
     }
@@ -2267,7 +2314,9 @@ struct HostIssues {
 /// alike. `issues` is the project's GitHub list when its row does not carry
 /// it (a node's); `local_links` are the Local issue numbers the chain named,
 /// by checkout; a GitHub checkout's task is the issue `sync_issues` or
-/// `project_node_issues` linked it to.
+/// `project_node_issues` linked it to. `day_start_unix_ms` stands the
+/// project's to-dos in their board columns (`runtime/todos.rs`).
+#[allow(clippy::too_many_arguments)]
 fn project_tasks(
     workspace: &mut crate::model::WorkspaceSnapshot,
     issues: Option<&crate::issues::ProjectIssuesSnapshot>,
@@ -2276,6 +2325,7 @@ fn project_tasks(
     store: &Result<crate::local_issues::LocalIssueStore, String>,
     node: Option<&str>,
     local_links: &BTreeMap<String, u32>,
+    day_start_unix_ms: Option<u64>,
 ) -> bool {
     let mut changed = false;
     let status = workspace
@@ -2288,8 +2338,12 @@ fn project_tasks(
         Err(reason) => crate::tasks::LocalRead::Failed(reason),
         Ok(store) => crate::tasks::LocalRead::Ready(store.project(node, &workspace.path)),
     };
-    let mut tasks =
-        crate::tasks::local_tasks(&workspace.path, read, choice == Some(crate::tasks::LOCAL));
+    let mut tasks = crate::tasks::local_tasks(
+        &workspace.path,
+        read,
+        choice == Some(crate::tasks::LOCAL),
+        day_start_unix_ms,
+    );
     if store.is_err() {
         tasks.tasks.extend(
             workspace

@@ -57,6 +57,39 @@ pub struct TaskSnapshot {
     pub labels: Vec<TaskLabel>,
     pub author: Option<String>,
     pub assignees: Vec<String>,
+    /// Where it stands on the task board; only a Local issue's, and only
+    /// while the board is turned on (`ui_state.task_board`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<TodoColumn>,
+}
+
+/// The place of the operator's to-do on the task board, in its four columns
+/// with the agents' tasks (`agent_state::tasks::TaskGroup`) in the other two.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TodoColumn {
+    /// 할 일: open.
+    Todo,
+    /// 오늘 끝남: ended since this machine's midnight.
+    EndedToday,
+    /// 지난 일: ended before it, or at a time no store recorded.
+    Past,
+}
+
+impl TodoColumn {
+    fn of(issue: &crate::local_issues::LocalIssue, day_start_unix_ms: u64) -> Self {
+        if issue.open {
+            Self::Todo
+        } else if issue
+            .closed_at_unix_ms
+            .is_some_and(|at| at >= day_start_unix_ms)
+        {
+            Self::EndedToday
+        } else {
+            Self::Past
+        }
+    }
 }
 
 /// GitHub's `completed` of `total` sub-issues and the sub-issues themselves.
@@ -118,6 +151,9 @@ pub struct TaskSourceSnapshot {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct TaskDetail {
     pub body: String,
+    /// What there is to do, and when it is done; only a Local issue's.
+    pub work: Option<String>,
+    pub criterion: Option<crate::local_issues::Criterion>,
     pub labels: Vec<TaskLabel>,
     pub author: Option<String>,
     pub created_at_unix_ms: Option<u64>,
@@ -316,8 +352,15 @@ pub fn github_tasks(
     }
 }
 
-/// The Local adapter: the project's issues in the store on this Mac.
-pub fn local_tasks(project_path: &str, read: LocalRead<'_>, chosen: bool) -> ProjectTasksSnapshot {
+/// The Local adapter: the project's issues in the store on this Mac. Each
+/// names its board column while the board is on, when `day_start_unix_ms`
+/// is this machine's last midnight.
+pub fn local_tasks(
+    project_path: &str,
+    read: LocalRead<'_>,
+    chosen: bool,
+    day_start_unix_ms: Option<u64>,
+) -> ProjectTasksSnapshot {
     let (failure, project) = match read {
         LocalRead::Failed(reason) => (Some(reason.to_owned()), None),
         LocalRead::Ready(project) => (None, project),
@@ -357,6 +400,7 @@ pub fn local_tasks(project_path: &str, read: LocalRead<'_>, chosen: bool) -> Pro
                         labels: Vec::new(),
                         author: None,
                         assignees: Vec::new(),
+                        column: day_start_unix_ms.map(|day| TodoColumn::of(issue, day)),
                     })
                     .collect()
             })
@@ -412,6 +456,7 @@ fn github_task(issue: &IssueSnapshot, repository: Option<&str>) -> TaskSnapshot 
         labels: issue.labels.clone(),
         author: issue.author.clone(),
         assignees: issue.assignees.clone(),
+        column: None,
     }
 }
 
@@ -646,7 +691,13 @@ mod tests {
         store.create(None, "/p", "첫 이슈", "", 1).unwrap();
         store.create(None, "/p", "둘째", "", 2).unwrap();
         store.set_open(None, "/p", 1, false, 3);
-        let tasks = local_tasks("/p", LocalRead::Ready(store.project(None, "/p")), true);
+        let tasks = local_tasks(
+            "/p",
+            LocalRead::Ready(store.project(None, "/p")),
+            true,
+            None,
+        );
+        assert!(tasks.tasks.iter().all(|task| task.column.is_none()));
         let source = tasks.source.expect("local");
         assert_eq!(
             (source.kind.as_str(), source.chosen, source.reading),
@@ -657,7 +708,7 @@ mod tests {
         assert!(!tasks.tasks[1].open);
         assert_eq!(parse_local_key("local:/p#2"), Some(("/p", 2)));
         assert_eq!(
-            local_tasks("/p", LocalRead::Failed("damaged"), false)
+            local_tasks("/p", LocalRead::Failed("damaged"), false, None)
                 .source
                 .unwrap()
                 .failure

@@ -894,6 +894,31 @@ fn a_star_on_an_unread_question_reads_it_and_puts_it_off_to_revisit() {
     assert!(row.revisit.is_some_and(|r| r.starred && r.read_ask));
 }
 
+/// The board opens a finished turn's conversation beside its card, which reads
+/// it as its pane's focus would; an ask opened there is not read, so it
+/// stays in 내 차례 until it is answered.
+#[test]
+fn a_finished_turn_opened_beside_the_board_is_read_and_an_ask_is_not() {
+    let event = |kind: &str| {
+        serde_json::to_vec(&json!({
+            "schema_version": SCHEMA_VERSION, "kind": kind, "payload": {"pane_id": "session"}
+        }))
+        .unwrap()
+    };
+    let mut runtime = with_session();
+    runtime.refresh_pane_read_state();
+    assert_eq!(runtime.snapshot.navigator.agents[0].group, "done");
+    assert!(runtime.dispatch_json(&event("session_read")));
+    assert_eq!(runtime.snapshot.navigator.agents[0].group, "seen");
+    assert!(!runtime.dispatch_json(&event("session_read")));
+
+    let mut runtime = with_status("blocked");
+    runtime.refresh_pane_read_state();
+    assert_eq!(runtime.snapshot.navigator.agents[0].group, "needs_you");
+    assert!(!runtime.dispatch_json(&event("session_read")));
+    assert_eq!(runtime.snapshot.navigator.agents[0].group, "needs_you");
+}
+
 #[test]
 fn putting_away_a_read_question_records_one_signal_with_ids_only() {
     // needs-you-cleanup B23: 치우기 on an unanswered ask is a sign the
