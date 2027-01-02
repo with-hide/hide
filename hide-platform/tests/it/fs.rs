@@ -2318,6 +2318,30 @@ fn spellings_of_one_place_have_one_canonical_form_without_the_system_prefix() {
     assert_eq!(identity::canonical(&roundabout).unwrap(), direct);
 }
 
+#[test]
+fn a_folder_has_one_path_by_its_volume_whatever_spelling_leads_to_it() {
+    let outer = folder();
+    let real = outer.path().join("real");
+    fs::create_dir(&real).unwrap();
+    let alias = outer.path().join("alias");
+    link::create_link(Path::new("real"), &alias).unwrap();
+    let direct = identity::volume_path(&real).unwrap();
+    assert_eq!(identity::volume_path(&alias).unwrap(), direct);
+    if cfg!(windows) {
+        // The volume's own name, which a change of its drive letter leaves.
+        assert!(
+            direct.to_string_lossy().starts_with(r"\\?\Volume{"),
+            "{}",
+            direct.display()
+        );
+        assert!(direct.ends_with("real"), "{}", direct.display());
+    } else {
+        // Elsewhere a volume has no second name.
+        assert_eq!(direct, identity::canonical(&real).unwrap());
+    }
+    assert!(identity::volume_path(outer.path().join("absent")).is_err());
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn tmp_and_private_tmp_are_one_place() {

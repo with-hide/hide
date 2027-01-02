@@ -64,6 +64,7 @@ pub(crate) static PI: Store = Store {
 pub(crate) static PI_FOLDERS: Checkouts = Checkouts {
     agent: Agent::Pi,
     folder: |root, _, cwd| Ok(root.place.join(absolute_directory_name(cwd))),
+    scoped: Some(|root, cwd| Ok(root.place.join(scoped_directory_name(cwd)?))),
     folder_of: Path::parent,
     files: |folder, _, budget| crate::jsonl_files(folder, budget),
     header: |path, remaining| header(Agent::Pi, path, remaining),
@@ -113,6 +114,7 @@ pub(crate) static OMP: Store = Store {
 };
 
 pub(crate) static OMP_FOLDERS: Checkouts = Checkouts {
+    scoped: None,
     agent: Agent::Omp,
     folder: |root, home, cwd| Ok(root.place.join(omp_directory(home, cwd)?.name)),
     folder_of: Path::parent,
@@ -155,6 +157,51 @@ fn absolute_directory_name(cwd: &Path) -> String {
     let spelling = cwd.to_string_lossy();
     let spelling = spelling.strip_prefix(['/', '\\']).unwrap_or(&spelling);
     format!("--{}--", encode_path(Path::new(spelling)))
+}
+
+/// The name of the folder a program of Pi's family keeps a checkout's
+/// sessions in when it names it by a digest of the checkout's path and not
+/// by the path's own words: `v2-` and the digest (Gajae-Code 0.24.1, whose
+/// folders on macOS the tests below name).
+fn scoped_directory_name(cwd: &Path) -> Result<String> {
+    // On Windows the program takes the path by its volume's name, not its
+    // drive letter: read from its program text, and not measured there.
+    let path = hide_platform::fs::identity::volume_path(cwd)
+        .map_err(|_| anyhow!("label_session_default_directory_unconfirmed"))?;
+    let path = path
+        .to_str()
+        .ok_or_else(|| anyhow!("label_session_default_directory_unconfirmed"))?;
+    let system = if cfg!(windows) { "win32" } else { "posix" };
+    Ok(format!("v2-{}", scope_digest(system, path)))
+}
+
+/// That program's digest of a checkout: SHA-256 of its salt, the system and
+/// the path, in base32's lowercase letters, unpadded.
+fn scope_digest(system: &str, path: &str) -> String {
+    const LETTERS: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+    let mut hash = Sha256::new();
+    for part in [
+        "gjc-managed-session-scope\0identity-v1\0",
+        system,
+        "\0",
+        path,
+    ] {
+        hash.update(part.as_bytes());
+    }
+    let mut name = String::with_capacity(52);
+    let (mut held, mut bits) = (0_u32, 0);
+    for byte in hash.finalize() {
+        held = (held << 8) | u32::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            name.push(char::from(LETTERS[(held >> bits) as usize & 31]));
+        }
+    }
+    if bits > 0 {
+        name.push(char::from(LETTERS[(held << (5 - bits)) as usize & 31]));
+    }
+    name
 }
 
 fn relative_directory_name(prefix: &str, relative: &Path) -> String {
@@ -409,6 +456,16 @@ fn confirm_route(
     Ok(())
 }
 
+/// Whether `item` is a session's header in a version this reader knows. 3 is
+/// Pi's and omp's. 4 to 6 are those of a program of the family whose header
+/// carries the title and is changed by the `header_patch` records after it:
+/// Gajae-Code 0.24.1 writes 5, and its program text says it takes a patch
+/// from 4 on and writes 6 for a session held to its folder; no file of 4 or
+/// 6 was seen.
+pub(crate) fn session_header(item: &Value) -> bool {
+    item["type"] == "session" && matches!(item["version"].as_u64(), Some(3..=6))
+}
+
 /// Only the physical first slot/header may be applied by the parser/cursor.
 /// title_change is audit history and never overrides this current snapshot.
 pub(crate) fn title_snapshot(item: &Value) -> Option<(String, String)> {
@@ -417,7 +474,7 @@ pub(crate) fn title_snapshot(item: &Value) -> Option<(String, String)> {
             return None;
         }
         item.get("source")
-    } else if item["type"] == "session" && item["version"] == 3 {
+    } else if session_header(item) {
         item.get("titleSource")
     } else {
         return None;
@@ -463,7 +520,33 @@ pub(crate) fn parse_line(agent: Agent, item: &Value) -> LineResult {
         return LineResult::TitleSnapshot {
             title,
             custom_title,
+            anywhere: false,
         };
+    }
+    // Pi's own header names no title. One past version 3 does, and a
+    // `header_patch` anywhere after it names the one that took its place.
+    if agent == Agent::Pi {
+        let named = match item["type"].as_str() {
+            Some("session") if item["version"] != 3 && item["title"].is_string() => {
+                title_snapshot(item).map(|titles| (titles, false))
+            }
+            Some("header_patch") if item["patch"]["title"].is_string() => {
+                let title = item["patch"]["title"].as_str().unwrap_or_default().to_owned();
+                Some(if item["patch"]["titleSource"] == "user" {
+                    ((String::new(), title), true)
+                } else {
+                    ((title, String::new()), true)
+                })
+            }
+            _ => None,
+        };
+        if let Some(((title, custom_title), anywhere)) = named {
+            return LineResult::TitleSnapshot {
+                title,
+                custom_title,
+                anywhere,
+            };
+        }
     }
     match item["type"].as_str() {
         Some("session_info") if agent == Agent::Pi => {

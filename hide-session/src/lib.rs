@@ -908,6 +908,9 @@ enum LineResult {
     TitleSnapshot {
         title: String,
         custom_title: String,
+        /// Whether the record names the title wherever it stands, and not
+        /// only as the file's first.
+        anywhere: bool,
     },
     /// A tool's output, which is no turn, and the pull request addresses it
     /// printed.
@@ -1403,7 +1406,8 @@ fn parse_value(
         LineResult::TitleSnapshot {
             title,
             custom_title,
-        } if line_offset == 0 => {
+            anywhere,
+        } if anywhere || line_offset == 0 => {
             parsed.title = Some(title);
             parsed.custom_title = Some(custom_title);
         }

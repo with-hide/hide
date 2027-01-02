@@ -269,7 +269,7 @@ pub(crate) fn native_header(
     } else {
         first
     };
-    if value["type"] != "session" || value["version"] != 3 {
+    if !crate::pi::session_header(&value) {
         return Err(anyhow!("label_session_metadata_unconfirmed"));
     }
     let id = value["id"]

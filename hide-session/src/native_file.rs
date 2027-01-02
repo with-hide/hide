@@ -22,6 +22,10 @@ pub(crate) struct Checkouts {
     /// names it by the node's home too, the group holding each session's
     /// folder for Grok.
     pub(crate) folder: fn(root: &Root, home: &Path, cwd: &Path) -> Result<PathBuf>,
+    /// The other folder a program of the agent's family keeps a checkout's
+    /// sessions in, where it has one: a session file is the checkout's in
+    /// either, and both are searched for one.
+    pub(crate) scoped: Option<fn(root: &Root, cwd: &Path) -> Result<PathBuf>>,
     /// The folder a session file lies in, as `folder` names it.
     pub(crate) folder_of: fn(&Path) -> Option<&Path>,
     /// The session files in that folder that may be the reported id's, or
@@ -174,11 +178,21 @@ impl Checkouts {
             .map_err(|_| SessionError::CwdUnavailable)?;
         let directory = (self.folder)(root, accounts.home(), &expected_cwd)
             .map_err(|error| SessionError::Checkpoint(error.to_string()))?;
-        if inside_root(accounts, agent, &directory).is_err() {
+        let scoped = self
+            .scoped
+            .and_then(|scoped| scoped(root, &expected_cwd).ok());
+        let mut paths = Vec::new();
+        let mut found = false;
+        for directory in std::iter::once(directory).chain(scoped) {
+            if inside_root(accounts, agent, &directory).is_ok() {
+                found = true;
+                paths.extend((self.files)(&directory, reported_id, budget)?);
+            }
+        }
+        if !found {
             return Err(SessionError::SessionFileMissing);
         }
         let mut remaining = crate::SESSION_INCREMENT_READ_LIMIT_BYTES;
-        let paths = (self.files)(&directory, reported_id, budget)?;
         // A header over the record cap cannot say whose session its file is.
         // When no other file is the one asked for, that is the answer, not a
         // session that is missing.
@@ -243,7 +257,17 @@ impl Checkouts {
             |accounts, _, native| {
                 let root = root_holding(accounts, self.agent, path)
                     .ok_or_else(|| anyhow!("label_session_outside_roots"))?;
-                (self.folder)(root, accounts.home(), native)
+                let named = (self.folder)(root, accounts.home(), native)?;
+                // The file says which of the two it lies in; the name each
+                // has for this checkout is still the one it is held to.
+                let canonical = |folder: &Path| hide_platform::fs::identity::canonical(folder).ok();
+                let lies_in = (self.folder_of)(path).and_then(canonical);
+                match self.scoped {
+                    Some(scoped) if lies_in.is_some() && canonical(&named) != lies_in => {
+                        scoped(root, native)
+                    }
+                    _ => Ok(named),
+                }
             },
         )
     }

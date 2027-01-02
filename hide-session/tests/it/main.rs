@@ -13,6 +13,7 @@ mod hermes;
 mod links;
 mod native_listing;
 mod opencode;
+mod pi_family;
 mod session_account;
 mod session_carry;
 mod source;
