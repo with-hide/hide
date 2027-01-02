@@ -192,7 +192,7 @@ export function TaskBoardScene({ theme, scale, state, lang, window, todos, long 
         return draw();
       }
       if (!one) return;
-      const stand = (task: Partial<TodoSnapshot>) => { const { why: _why, spec_changed: _changed, told: _told, ...kept } = one.task; one.task = { ...kept, since_unix_ms: Date.now(), updated_at_unix_ms: Date.now(), ...task }; };
+      const stand = (task: Partial<TodoSnapshot>) => { one.task = { ...one.task, why: undefined, spec_changed: undefined, told: undefined, since_unix_ms: Date.now(), updated_at_unix_ms: Date.now(), ...task }; };
       if (event.kind === "issue_set_open") {
         const open = payload.open === true;
         stand(open ? { column: one.task.pane_id ? "working" : "todo" } : { column: "ended_today", ...ended({ kind: "operator" }) });

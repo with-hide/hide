@@ -408,7 +408,9 @@ export function AgentPlace({ paneId, todo = null, actions, onOpen, onClose }: { 
 function useReadTurn(paneId: string | null, actions: Actions) {
   const turn = useShellStore((s) => {
     const agent = paneId === null ? undefined : allAgents(s.agents, s.rest?.status?.remote).find((row) => row.pane_id === paneId);
-    return agent?.unread && agent.demand === "none" ? (agent.changed_at_unix_ms ?? 0) : null;
+    // A finished turn, or the rest of a to-do's agent, which the core keeps in 내 차례 once read.
+    const ended = agent?.group === "done" || (agent?.group === "needs_you" && agent.unread && agent.demand === "none" && !agent.state.ask);
+    return ended ? (agent.changed_at_unix_ms ?? 0) : null;
   });
   useEffect(() => {
     if (turn === null || paneId === null) return;

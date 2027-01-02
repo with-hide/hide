@@ -270,7 +270,9 @@ impl Runtime {
     /// read as its pane's focus would read it, once; an ask is not, since the
     /// board keeps it in 내 차례 until it is answered.
     pub(super) fn read_finished_turn(&mut self, pane: &str) -> bool {
-        if !self.read_row_now(pane, |row| row.group == "done") {
+        if !self.read_row_now(pane, |row| {
+            row.group == "done" || crate::agent_state::handed_back(row)
+        }) {
             return false;
         }
         self.sync_session_state();

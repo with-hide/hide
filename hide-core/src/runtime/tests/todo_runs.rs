@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::local_issues::{Ender, Ending};
-use crate::model::{PrState, TurnPhase};
+use crate::model::{PrState, RequestPhase, TurnPhase};
 use crate::tasks::{TodoColumn, TodoWhy};
 use crate::todos::{TodoCommand, TodoParts, TodoPlace};
 use crate::workspace_control::Context;

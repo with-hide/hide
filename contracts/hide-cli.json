@@ -4749,6 +4749,32 @@
             "title": "StoreList",
             "type": "object"
         },
+        "todo": {
+            "properties": {
+                "todo": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "todo"
+            ],
+            "type": "object"
+        },
+        "todo_list": {
+            "properties": {
+                "past": {
+                    "type": "object"
+                },
+                "todos": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "todos",
+                "past"
+            ],
+            "type": "object"
+        },
         "wait": {
             "properties": {
                 "id": {
@@ -13378,6 +13404,683 @@
             "retired_for": "task show"
         },
         {
+            "answers": [
+                "todo_list"
+            ],
+            "arguments": [],
+            "command": "todo list",
+            "options": [
+                {
+                    "conflicts": [
+                        "--no-repo"
+                    ],
+                    "name": "--repo",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--repo"
+                    ],
+                    "name": "--no-repo",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "todo_board_off",
+                "todo_none_yours",
+                "todo_unknown",
+                "todo_ambiguous",
+                "todo_project_unknown",
+                "todo_project_needed",
+                "todo_operators_words",
+                "todo_criterion_written",
+                "todo_criterion_needed",
+                "todo_criterion_invalid",
+                "todo_because_needed",
+                "todo_spec_changed",
+                "todo_waits_for_merge",
+                "todo_operators_to_end",
+                "todo_ended",
+                "todo_open",
+                "todo_at_work",
+                "todo_no_agent",
+                "todo_no_change",
+                "todo_line_full",
+                "todo_kind_needed",
+                "todo_kind_unknown",
+                "todo_title_empty",
+                "todo_title_multiline",
+                "todo_title_too_long",
+                "todo_body_too_long",
+                "todo_words_too_long",
+                "todo_issues_full",
+                "todo_projects_full",
+                "todo_store_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "todo"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "required": false,
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "todo show",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "todo_board_off",
+                "todo_none_yours",
+                "todo_unknown",
+                "todo_ambiguous",
+                "todo_project_unknown",
+                "todo_project_needed",
+                "todo_operators_words",
+                "todo_criterion_written",
+                "todo_criterion_needed",
+                "todo_criterion_invalid",
+                "todo_because_needed",
+                "todo_spec_changed",
+                "todo_waits_for_merge",
+                "todo_operators_to_end",
+                "todo_ended",
+                "todo_open",
+                "todo_at_work",
+                "todo_no_agent",
+                "todo_no_change",
+                "todo_line_full",
+                "todo_kind_needed",
+                "todo_kind_unknown",
+                "todo_title_empty",
+                "todo_title_multiline",
+                "todo_title_too_long",
+                "todo_body_too_long",
+                "todo_words_too_long",
+                "todo_issues_full",
+                "todo_projects_full",
+                "todo_store_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "todo"
+            ],
+            "arguments": [
+                {
+                    "name": "title",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "todo add",
+            "options": [
+                {
+                    "conflicts": [
+                        "--no-repo"
+                    ],
+                    "name": "--repo",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--repo"
+                    ],
+                    "name": "--no-repo",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--work",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "any"
+                    }
+                },
+                {
+                    "name": "--memo",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "any"
+                    }
+                },
+                {
+                    "name": "--criterion",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "any"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "todo_board_off",
+                "todo_none_yours",
+                "todo_unknown",
+                "todo_ambiguous",
+                "todo_project_unknown",
+                "todo_project_needed",
+                "todo_operators_words",
+                "todo_criterion_written",
+                "todo_criterion_needed",
+                "todo_criterion_invalid",
+                "todo_because_needed",
+                "todo_spec_changed",
+                "todo_waits_for_merge",
+                "todo_operators_to_end",
+                "todo_ended",
+                "todo_open",
+                "todo_at_work",
+                "todo_no_agent",
+                "todo_no_change",
+                "todo_line_full",
+                "todo_kind_needed",
+                "todo_kind_unknown",
+                "todo_title_empty",
+                "todo_title_multiline",
+                "todo_title_too_long",
+                "todo_body_too_long",
+                "todo_words_too_long",
+                "todo_issues_full",
+                "todo_projects_full",
+                "todo_store_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "todo"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "todo edit",
+            "needs_one_of": [
+                "--title",
+                "--repo",
+                "--no-repo",
+                "--work",
+                "--memo",
+                "--criterion"
+            ],
+            "options": [
+                {
+                    "name": "--title",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--no-repo"
+                    ],
+                    "name": "--repo",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--repo"
+                    ],
+                    "name": "--no-repo",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--work",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "any"
+                    }
+                },
+                {
+                    "name": "--memo",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "any"
+                    }
+                },
+                {
+                    "name": "--criterion",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "any"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "todo_board_off",
+                "todo_none_yours",
+                "todo_unknown",
+                "todo_ambiguous",
+                "todo_project_unknown",
+                "todo_project_needed",
+                "todo_operators_words",
+                "todo_criterion_written",
+                "todo_criterion_needed",
+                "todo_criterion_invalid",
+                "todo_because_needed",
+                "todo_spec_changed",
+                "todo_waits_for_merge",
+                "todo_operators_to_end",
+                "todo_ended",
+                "todo_open",
+                "todo_at_work",
+                "todo_no_agent",
+                "todo_no_change",
+                "todo_line_full",
+                "todo_kind_needed",
+                "todo_kind_unknown",
+                "todo_title_empty",
+                "todo_title_multiline",
+                "todo_title_too_long",
+                "todo_body_too_long",
+                "todo_words_too_long",
+                "todo_issues_full",
+                "todo_projects_full",
+                "todo_store_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "todo"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "todo start",
+            "options": [
+                {
+                    "name": "--kind",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--profile",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--model",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--effort",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--brief",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--no-worktree",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "todo_board_off",
+                "todo_none_yours",
+                "todo_unknown",
+                "todo_ambiguous",
+                "todo_project_unknown",
+                "todo_project_needed",
+                "todo_operators_words",
+                "todo_criterion_written",
+                "todo_criterion_needed",
+                "todo_criterion_invalid",
+                "todo_because_needed",
+                "todo_spec_changed",
+                "todo_waits_for_merge",
+                "todo_operators_to_end",
+                "todo_ended",
+                "todo_open",
+                "todo_at_work",
+                "todo_no_agent",
+                "todo_no_change",
+                "todo_line_full",
+                "todo_kind_needed",
+                "todo_kind_unknown",
+                "todo_title_empty",
+                "todo_title_multiline",
+                "todo_title_too_long",
+                "todo_body_too_long",
+                "todo_words_too_long",
+                "todo_issues_full",
+                "todo_projects_full",
+                "todo_store_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "todo"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "todo tell",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "todo_board_off",
+                "todo_none_yours",
+                "todo_unknown",
+                "todo_ambiguous",
+                "todo_project_unknown",
+                "todo_project_needed",
+                "todo_operators_words",
+                "todo_criterion_written",
+                "todo_criterion_needed",
+                "todo_criterion_invalid",
+                "todo_because_needed",
+                "todo_spec_changed",
+                "todo_waits_for_merge",
+                "todo_operators_to_end",
+                "todo_ended",
+                "todo_open",
+                "todo_at_work",
+                "todo_no_agent",
+                "todo_no_change",
+                "todo_line_full",
+                "todo_kind_needed",
+                "todo_kind_unknown",
+                "todo_title_empty",
+                "todo_title_multiline",
+                "todo_title_too_long",
+                "todo_body_too_long",
+                "todo_words_too_long",
+                "todo_issues_full",
+                "todo_projects_full",
+                "todo_store_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "todo"
+            ],
+            "arguments": [
+                {
+                    "name": "line",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "todo criterion",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "todo_board_off",
+                "todo_none_yours",
+                "todo_unknown",
+                "todo_ambiguous",
+                "todo_project_unknown",
+                "todo_project_needed",
+                "todo_operators_words",
+                "todo_criterion_written",
+                "todo_criterion_needed",
+                "todo_criterion_invalid",
+                "todo_because_needed",
+                "todo_spec_changed",
+                "todo_waits_for_merge",
+                "todo_operators_to_end",
+                "todo_ended",
+                "todo_open",
+                "todo_at_work",
+                "todo_no_agent",
+                "todo_no_change",
+                "todo_line_full",
+                "todo_kind_needed",
+                "todo_kind_unknown",
+                "todo_title_empty",
+                "todo_title_multiline",
+                "todo_title_too_long",
+                "todo_body_too_long",
+                "todo_words_too_long",
+                "todo_issues_full",
+                "todo_projects_full",
+                "todo_store_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "todo"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "required": false,
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "todo done",
+            "options": [
+                {
+                    "name": "--because",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "todo_board_off",
+                "todo_none_yours",
+                "todo_unknown",
+                "todo_ambiguous",
+                "todo_project_unknown",
+                "todo_project_needed",
+                "todo_operators_words",
+                "todo_criterion_written",
+                "todo_criterion_needed",
+                "todo_criterion_invalid",
+                "todo_because_needed",
+                "todo_spec_changed",
+                "todo_waits_for_merge",
+                "todo_operators_to_end",
+                "todo_ended",
+                "todo_open",
+                "todo_at_work",
+                "todo_no_agent",
+                "todo_no_change",
+                "todo_line_full",
+                "todo_kind_needed",
+                "todo_kind_unknown",
+                "todo_title_empty",
+                "todo_title_multiline",
+                "todo_title_too_long",
+                "todo_body_too_long",
+                "todo_words_too_long",
+                "todo_issues_full",
+                "todo_projects_full",
+                "todo_store_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "todo"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "todo reopen",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "todo_board_off",
+                "todo_none_yours",
+                "todo_unknown",
+                "todo_ambiguous",
+                "todo_project_unknown",
+                "todo_project_needed",
+                "todo_operators_words",
+                "todo_criterion_written",
+                "todo_criterion_needed",
+                "todo_criterion_invalid",
+                "todo_because_needed",
+                "todo_spec_changed",
+                "todo_waits_for_merge",
+                "todo_operators_to_end",
+                "todo_ended",
+                "todo_open",
+                "todo_at_work",
+                "todo_no_agent",
+                "todo_no_change",
+                "todo_line_full",
+                "todo_kind_needed",
+                "todo_kind_unknown",
+                "todo_title_empty",
+                "todo_title_multiline",
+                "todo_title_too_long",
+                "todo_body_too_long",
+                "todo_words_too_long",
+                "todo_issues_full",
+                "todo_projects_full",
+                "todo_store_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
             "answers": [],
             "arguments": [
                 {
@@ -15766,7 +16469,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:165a1bd02b98cff523d700aaacd28a8cf8396aaed6702d26b1c9f7f9275f5732",
+    "digest": "sha256:c7045a07aa06fd2a1bb1c3d097f1574407444c69a6e58abf3944ebaa301368aa",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -15884,6 +16587,11 @@
             "ok": "ok"
         },
         "thread": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "todo": {
             "answer": "value",
             "code": "error.code",
             "ok": "ok"
