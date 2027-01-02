@@ -346,6 +346,42 @@
     "line": "Shows an agent's plan, with the status of each of its steps.",
     "example": "hide task show"
   },
+  "todo list": {
+    "line": "Lists the to-dos on the task board with the column each stands in, of every project or of one.",
+    "example": "hide todo list --repo ~/projects/shop"
+  },
+  "todo show": {
+    "line": "Shows a to-do whole: what to do, the notes, when it is done and its runs. Without a name it is the one this agent was handed, and reading it is how the agent takes a change in.",
+    "example": "hide todo show"
+  },
+  "todo add": {
+    "line": "Writes a to-do on the task board, in this project, in another or in none.",
+    "example": "hide todo add \"Change the first photo\" --criterion confirm"
+  },
+  "todo edit": {
+    "line": "Changes the parts of a to-do it names, or moves it to another project while nobody works on it.",
+    "example": "hide todo edit shop:L-3 --memo \"Not the dark one\""
+  },
+  "todo start": {
+    "line": "Hands a to-do to an agent, in a new working folder unless told to use the project's own.",
+    "example": "hide todo start shop:L-3 --kind claude --brief \"Only the first one today\""
+  },
+  "todo tell": {
+    "line": "Tells the agent that works on a to-do that it changed, without waiting for it to look.",
+    "example": "hide todo tell shop:L-3"
+  },
+  "todo criterion": {
+    "line": "Writes when the to-do you were handed is done, where the operator left that open.",
+    "example": "hide todo criterion \"All three photos fit on a phone\""
+  },
+  "todo done": {
+    "line": "Ends a to-do with what you saw. One the operator checks themselves goes to them instead.",
+    "example": "hide todo done --because \"All three photos fit on a phone\""
+  },
+  "todo reopen": {
+    "line": "Brings an ended to-do back, or takes an open one back from its agent.",
+    "example": "hide todo reopen shop:L-3"
+  },
   "wait help": {
     "line": "Prints the guide for waiting on a pull request, its CI, a branch, a mission, a mission's node, free memory or a command's exit code: the targets, the deadline and the notice that ends a wait.",
     "example": "hide wait help"

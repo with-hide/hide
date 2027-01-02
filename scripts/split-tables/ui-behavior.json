@@ -377,15 +377,20 @@
       "code": [
         "web/src/TaskBoard.tsx",
         "web/src/boardModel.ts",
+        "web/src/boardDrop.ts",
         "web/src/BoardPlace.tsx",
+        "web/src/BoardHandOver.tsx",
         "web/src/todos.ts",
         "web/src/todoEdits.ts",
         "web/src/components/board-card.tsx",
         "web/src/TaskLens.tsx",
         "hide-core/src/local_issues.rs",
         "hide-core/src/tasks.rs",
+        "hide-core/src/todos.rs",
         "hide-core/src/runtime/todos.rs",
-        "hide-core/src/runtime/issues.rs"
+        "hide-core/src/runtime/todo_command.rs",
+        "hide-core/src/runtime/issues.rs",
+        "hided/src/todo_cli.rs"
       ],
       "sections": []
     },
