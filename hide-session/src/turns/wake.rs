@@ -581,7 +581,7 @@ pub(crate) fn antigravity(step: &Value) -> Result<Option<TurnMark>, SkipReason> 
 /// When the task a start step names is due on its own: `Some(None)` for a
 /// task that is not, the timer's due time for a timer, and `None` for a timer
 /// whose time cannot be read.
-fn agy_expiry(step: &Value, description: &str) -> Option<Option<u64>> {
+pub(crate) fn agy_expiry(step: &Value, description: &str) -> Option<Option<u64>> {
     let Some(timer) = description.strip_prefix(AGY_TIMER) else {
         return Some(None);
     };

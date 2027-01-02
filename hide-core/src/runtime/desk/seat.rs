@@ -4168,6 +4168,7 @@ pub(super) mod tests {
             description: None,
             call: Some("d".into()),
             at_ms: Some(1),
+            due_ms: None,
         };
         worker.handle(SeatOrder::Running {
             grant,
@@ -4931,6 +4932,7 @@ pub(super) mod tests {
                 description: description.map(str::to_owned),
                 call: Some(call.into()),
                 at_ms: Some(at),
+                due_ms: None,
             }
         };
         let work = running_work(
@@ -4974,6 +4976,7 @@ pub(super) mod tests {
                 description: Some(format!("job {at}")),
                 call: None,
                 at_ms: Some(at),
+                due_ms: None,
             })
             .collect();
         let unlisted = super::super::record::Unlisted {
