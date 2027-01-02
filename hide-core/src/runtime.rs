@@ -169,6 +169,7 @@ mod tab_focus;
 mod temporary_projects;
 mod terminal;
 mod terminal_input;
+mod todo_command;
 mod todos;
 mod tree_close;
 mod tree_reopen;
@@ -1913,6 +1914,7 @@ pub struct Runtime {
     /// This machine's last midnight, which the ended to-dos stand by while
     /// the task board is on (`runtime/todos.rs`).
     todo_day: Option<u64>,
+    todo_runs: todos::TodoRuns,
     /// Project Memory's background pass, receipts and analysis state
     /// (`runtime/memory_analysis.rs`).
     memory_work: memory_analysis::MemoryWork,
@@ -2927,6 +2929,7 @@ impl Runtime {
             issue_detail_work: issues::IssueDetailWork::default(),
             work_clock_minute: 0,
             todo_day,
+            todo_runs: todos::TodoRuns::default(),
             memory_work: Default::default(),
             project_memory: Default::default(),
             suggestions_work: Default::default(),

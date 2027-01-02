@@ -219,6 +219,7 @@ impl Runtime {
             resume_session_path: None,
             stay_behind: true,
             profile: None,
+            task_key: None,
         });
         let refused = self
             .snapshot

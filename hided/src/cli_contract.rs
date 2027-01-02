@@ -61,6 +61,7 @@ const TOPICS: &[&str] = &[
     "watch",
     "mission",
     "task",
+    "todo",
     "wait",
     "automation",
     "device",
@@ -383,6 +384,49 @@ const fn clearing(name: &'static str, conflicts: &'static [&'static str]) -> Opt
         repeats: None,
     }
 }
+
+/// A to-do as `hide todo list` prints it.
+const TODO_ID: &[Arg] = &[Arg {
+    name: "id",
+    value: Text,
+    required: true,
+    value_with: None,
+}];
+
+/// Why a to-do command is refused, beside the start's own codes
+/// (`worktree_create_*`, `agent_start_*`).
+const TODO_REFUSALS: &[&str] = &[
+    "todo_board_off",
+    "todo_none_yours",
+    "todo_unknown",
+    "todo_ambiguous",
+    "todo_project_unknown",
+    "todo_project_needed",
+    "todo_operators_words",
+    "todo_criterion_written",
+    "todo_criterion_needed",
+    "todo_criterion_invalid",
+    "todo_because_needed",
+    "todo_spec_changed",
+    "todo_waits_for_merge",
+    "todo_operators_to_end",
+    "todo_ended",
+    "todo_open",
+    "todo_at_work",
+    "todo_no_agent",
+    "todo_no_change",
+    "todo_line_full",
+    "todo_kind_needed",
+    "todo_kind_unknown",
+    "todo_title_empty",
+    "todo_title_multiline",
+    "todo_title_too_long",
+    "todo_body_too_long",
+    "todo_words_too_long",
+    "todo_issues_full",
+    "todo_projects_full",
+    "todo_store_unreadable",
+];
 
 /// An automation named by its id or its exact name.
 const AUTOMATION_ID: &[Arg] = &[Arg {
@@ -3927,6 +3971,132 @@ pub const COMMANDS: &[Spec] = &[
         answers: &["plan"],
         refusals: &["plan_agent_unknown"],
     },
+    Spec {
+        refusals: TODO_REFUSALS,
+        ..spec(
+            &["todo", "list"],
+            &[],
+            &[
+                cleared("--repo", Text, &["--no-repo"]),
+                clearing("--no-repo", &["--repo"]),
+                switch("--json"),
+            ],
+            &["todo_list"],
+        )
+    },
+    Spec {
+        refusals: TODO_REFUSALS,
+        ..spec(
+            &["todo", "show"],
+            &[Arg {
+                name: "id",
+                value: Text,
+                required: false,
+                value_with: None,
+            }],
+            &[switch("--json")],
+            &["todo"],
+        )
+    },
+    Spec {
+        refusals: TODO_REFUSALS,
+        ..spec(
+            &["todo", "add"],
+            &[Arg {
+                name: "title",
+                value: Text,
+                required: true,
+                value_with: None,
+            }],
+            &[
+                cleared("--repo", Text, &["--no-repo"]),
+                clearing("--no-repo", &["--repo"]),
+                optional("--work", Any),
+                optional("--memo", Any),
+                optional("--criterion", Any),
+                switch("--json"),
+            ],
+            &["todo"],
+        )
+    },
+    Spec {
+        needs_one_of: &[
+            "--title",
+            "--repo",
+            "--no-repo",
+            "--work",
+            "--memo",
+            "--criterion",
+        ],
+        refusals: TODO_REFUSALS,
+        ..spec(
+            &["todo", "edit"],
+            TODO_ID,
+            &[
+                optional("--title", Text),
+                cleared("--repo", Text, &["--no-repo"]),
+                clearing("--no-repo", &["--repo"]),
+                optional("--work", Any),
+                optional("--memo", Any),
+                optional("--criterion", Any),
+                switch("--json"),
+            ],
+            &["todo"],
+        )
+    },
+    Spec {
+        refusals: TODO_REFUSALS,
+        ..spec(
+            &["todo", "start"],
+            TODO_ID,
+            &[
+                optional("--kind", Text),
+                optional("--profile", Text),
+                optional("--model", Text),
+                optional("--effort", Text),
+                optional("--brief", Body),
+                switch("--no-worktree"),
+                switch("--json"),
+            ],
+            &["todo"],
+        )
+    },
+    Spec {
+        refusals: TODO_REFUSALS,
+        ..spec(&["todo", "tell"], TODO_ID, &[switch("--json")], &["todo"])
+    },
+    Spec {
+        refusals: TODO_REFUSALS,
+        ..spec(
+            &["todo", "criterion"],
+            &[Arg {
+                name: "line",
+                value: Text,
+                required: true,
+                value_with: None,
+            }],
+            &[switch("--json")],
+            &["todo"],
+        )
+    },
+    Spec {
+        refusals: TODO_REFUSALS,
+        ..spec(
+            &["todo", "done"],
+            &[Arg {
+                name: "id",
+                value: Text,
+                required: false,
+                value_with: None,
+            }],
+            &[optional("--because", Body), switch("--json")],
+            &["todo"],
+        )
+    },
+    Spec {
+        refusals: TODO_REFUSALS,
+        ..spec(&["todo", "reopen"], TODO_ID, &[switch("--json")], &["todo"])
+    },
     // `browser`, `file`, `diff`, `view`, `links`, `session` and `memory`:
     // their words, arguments and options, and their topics' envelopes. They
     // name no answer schema yet (`docs/delivery/commands.md`).
@@ -4636,10 +4806,15 @@ pub const VERBS: &[(&str, &str)] = &[
     ("connect", "attach a page's display for driving"),
     ("console", "show a page's console messages"),
     ("create", "create a mission"),
+    (
+        "criterion",
+        "write when the to-do you were handed is done, where the operator left it blank",
+    ),
     ("decide", "put a decision in front of the operator"),
     ("default", "make a profile the agent's default"),
     ("defect", "record a defect one node found in another"),
     ("delay", "say why a mission waits, and until when"),
+    ("done", "say a thing is done, with what you saw"),
     (
         "drag",
         "drag from one element or point of a page to another",
@@ -4707,7 +4882,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("release", "end the hold a stale report put on a card"),
     ("remove", "remove a thing from the topic's list"),
     ("rename", "change a thing's name"),
-    ("reopen", "open a closed mission again"),
+    (
+        "reopen",
+        "open a closed mission or an ended to-do again, or take a to-do back from its agent",
+    ),
     ("reply", "answer a letter, or write on in a Hide Bot thread"),
     ("report", "tell how one run of an automation ended"),
     ("request", "ask to be let in"),
@@ -4751,6 +4929,7 @@ pub const VERBS: &[(&str, &str)] = &[
         "move a thing to another of what it runs on: a device to another connection, an agent to another profile",
     ),
     ("take", "take a mission over as its Conductor"),
+    ("tell", "tell a to-do's agent at once that it changed"),
     ("type", "type text into a page or an app window"),
     (
         "unbuilt",
@@ -5071,6 +5250,7 @@ const ENVELOPE_TOPICS: &[&str] = &[
     "watch",
     "mission",
     "task",
+    "todo",
     "automation",
     "device",
     "pane",
@@ -5358,6 +5538,10 @@ fn core_answers() -> Value {
     // The plan's own record and, for the caller's own plan, the summary its
     // hook keeps (`contracts/delivery-envelope.json`, `plan_context`).
     map.insert("plan".into(), shape(&["session", "plan"]));
+    // The to-dos on the board and how many ended before today, and one whole
+    // with its written parts and its runs.
+    map.insert("todo_list".into(), shape(&["todos", "past"]));
+    map.insert("todo".into(), shape(&["todo"]));
     // An agent's wait (PRD core-wait D-21): its id, target, the target in
     // words and its deadline; `existing` when the same wait was open,
     // `ended` when it ended at once, and `unread` for free memory on a
@@ -5663,6 +5847,7 @@ mod tests {
                 | CommandKind::DeliveryTextFile { .. }
                 | CommandKind::Mission(_)
                 | CommandKind::Plan(_)
+                | CommandKind::Todo(_)
                 | CommandKind::Wait(_)
                 | CommandKind::Automation(_)
                 | CommandKind::AgentCatalog { .. }

@@ -1754,6 +1754,7 @@ impl Runtime {
                 // A descendant opens behind the root resumed before it (B23).
                 stay_behind: !front,
                 profile: None,
+                task_key: None,
             },
             member.cwd.clone(),
             super::projects::StartProfile::Recorded(member.profile.as_ref()),

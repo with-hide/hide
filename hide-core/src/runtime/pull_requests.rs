@@ -909,6 +909,7 @@ impl Runtime {
                 resume_session_path: None,
                 stay_behind: payload.stay_behind,
                 profile: None,
+                task_key: None,
             }),
             None => self.start_answered_worktree_task(
                 CreateWorktreePayload {

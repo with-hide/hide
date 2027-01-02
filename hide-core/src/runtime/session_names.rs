@@ -174,6 +174,11 @@ impl Runtime {
     /// for a name a read just settled. A read of the saved names that failed
     /// is tried again here once its wait has passed.
     pub(super) fn lay_session_names(&mut self, device: &str, payload: &mut SessionSnapshotPayload) {
+        self.lay_given_names(device, payload);
+        self.lay_todo_titles(device, payload);
+    }
+
+    fn lay_given_names(&mut self, device: &str, payload: &mut SessionSnapshotPayload) {
         if self.session_names.load == Load::Idle
             && super::memory::now_ms() >= self.session_names.retry_at_ms
         {

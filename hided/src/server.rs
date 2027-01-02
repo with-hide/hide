@@ -2330,6 +2330,9 @@ enum ScopedRequest {
     Mission(Box<hide_core::missions::MissionCommand>),
     /// `hide task`: the caller's session's own plan, the core's record.
     Plan(hide_core::plans::PlanCommand),
+    /// `hide todo`: the operator's to-dos on the task board, the core's own
+    /// store.
+    Todo(Box<hide_core::todos::TodoCommand>),
     /// `hide automation`: the operator's automations, the core's book
     /// (`automation_cli`).
     Automation(Box<hide_core::automations::Call>),
@@ -2406,6 +2409,7 @@ impl ScopedRequest {
                 | Self::MemoryHook(..)
                 | Self::Mission(..)
                 | Self::Plan(..)
+                | Self::Todo(..)
                 | Self::Automation(..)
                 | Self::FoldAsk { .. }
                 | Self::AgentCatalog(..)
@@ -2462,6 +2466,7 @@ impl ScopedRequest {
             | Self::Store(..)
             | Self::AgentProfile(..)
             | Self::Automation(..)
+            | Self::Todo(..)
             | Self::ProjectOpen(..)
             | Self::AppAct(..) => Need::Work,
             Self::Memory(command) => access::memory_need(command),
@@ -2629,6 +2634,12 @@ async fn scoped_client_loop(
                         .ok()
                         .filter(hide_core::plans::PlanCommand::valid)
                         .map(ScopedRequest::Plan),
+                        Some("todo") => serde_json::from_value::<hide_core::todos::TodoCommand>(
+                            value["command"].clone(),
+                        )
+                        .ok()
+                        .filter(hide_core::todos::TodoCommand::valid)
+                        .map(|command| ScopedRequest::Todo(Box::new(command))),
                         Some("automation") => crate::automation_cli::from_wire(&value["call"])
                             .map(|call| ScopedRequest::Automation(Box::new(call))),
                         Some("fold_ask") => {
@@ -2749,15 +2760,17 @@ async fn scoped_client_loop(
                         Some("access_list") => Some(ScopedRequest::AccessList),
                         _ => None,
                     };
-                    // A plan carries its whole node list, an automation its
-                    // task and an app act the text it writes, so a mission,
-                    // plan, automation or app act command may use the
-                    // frame's full size like a letter.
+                    // A plan carries its whole node list, a to-do its
+                    // written parts, an automation its task and an app act
+                    // the text it writes, so a mission, plan, to-do,
+                    // automation or app act command may use the frame's full
+                    // size like a letter.
                     if command.is_none()
                         || (value["type"] != "delivery"
                             && value["type"] != "thread"
                             && value["type"] != "mission"
                             && value["type"] != "plan"
+                            && value["type"] != "todo"
                             && value["type"] != "automation"
                             && value["type"] != "pane"
                             && value["type"] != "app_act"
@@ -3107,6 +3120,18 @@ async fn scoped_client_loop(
                                             let next = hide_core::plans::next_action(
                                                 hide_core::coordination::split_refusal(&code).0,
                                             );
+                                            (code, next)
+                                        })?,
+                                    ScopedRequest::Todo(command) => core
+                                        .todo(
+                                            &cap.context.device_id,
+                                            &cap.pane_id,
+                                            &cap.context,
+                                            &command_request_id,
+                                            *command,
+                                        )
+                                        .map_err(|code| {
+                                            let next = hide_core::todos::next_action(&code);
                                             (code, next)
                                         })?,
                                     ScopedRequest::Automation(call) => {

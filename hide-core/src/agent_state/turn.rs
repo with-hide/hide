@@ -1260,7 +1260,14 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
         super::axes::look_unread(agent),
     );
     let raised = raise_calls(agent);
-    let group = if raised || human {
+    // The operator's own to-do is handed back by its agent's rest or word, and
+    // stays theirs until they answer, whether or not they read it.
+    let handed_back = agent.todo.is_some_and(|todo| {
+        todo.said
+            || activity == AgentActivity::Stopped
+                && matches!(group, AgentGroup::Done | AgentGroup::Seen)
+    });
+    let group = if raised || human || handed_back {
         AgentGroup::NeedsYou
     } else {
         group
@@ -1270,7 +1277,7 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
     agent.look = look_of(agent, |agent| {
         // Where the row would stand with nothing to look at, which tells the
         // notifications a View to look at from the row's own ask.
-        if raised || human {
+        if raised || human || handed_back {
             return AgentGroup::NeedsYou;
         }
         agent_group_for(

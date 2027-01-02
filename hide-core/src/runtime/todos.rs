@@ -5,10 +5,22 @@
 //! module owns when that is done: the board's switch, each change of the
 //! store, and this machine's midnight; and the place an event names a to-do
 //! of no project by, which is no project's id.
+//!
+//! It also owns the hand over. A start is one event carried through here to
+//! the same two starts every surface uses, and its run is kept on the to-do.
+//! Nothing says a run stopped: what the core sees of it is read again with
+//! the agents' rows ([`Runtime::follow_todo_runs`]), so an agent that closes,
+//! comes back in another pane or starts a new conversation moves its card
+//! with no event of its own, and a restart finds it where it was.
+
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
 use super::*;
+use crate::local_issues::{Criterion, Ender, Ending, LocalIssue, Run, RunPlace};
+use crate::model::{CodedFailure, PrState, TodoHold, TodoStartSnapshot};
+use crate::tasks::TodoRunNow;
 
 /// The `workspace_id` an event names a to-do of no project with.
 pub(super) const NO_PROJECT_ID: &str = "";
@@ -18,6 +30,86 @@ pub(super) const NO_PROJECT_ID: &str = "";
 pub(super) struct TaskBoardPayload {
     pub(super) on: bool,
 }
+
+/// `todo_start`: a to-do handed to an agent. One press is one event: the
+/// core makes the folder, starts the agent with its first words and keeps the
+/// run, and answers in `issue_work.start` by `request_id`, which a repeated
+/// press sends again.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TodoStartPayload {
+    pub(super) request_id: String,
+    pub(super) workspace_id: String,
+    pub(super) task_key: String,
+    pub(super) agent_kind: String,
+    #[serde(default)]
+    pub(super) model: Option<String>,
+    #[serde(default)]
+    pub(super) effort: Option<String>,
+    /// The words for this time only.
+    #[serde(default)]
+    pub(super) words: String,
+    /// A new working folder from the project's base, or the project's own
+    /// folder as it is.
+    pub(super) worktree: bool,
+}
+
+/// `todo_take_back` and `todo_tell`: the to-do a press is about.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TodoPayload {
+    pub(super) workspace_id: String,
+    pub(super) task_key: String,
+}
+
+/// A to-do by where the store keeps it; `machine` is none for the core's own.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct TodoId {
+    pub(super) machine: Option<String>,
+    pub(super) path: String,
+    pub(super) number: u32,
+}
+
+impl TodoId {
+    pub(super) fn key(&self) -> String {
+        crate::tasks::local_key(&self.path, self.number)
+    }
+}
+
+/// How a hand over starts its agent.
+pub(super) struct HandOver {
+    pub(super) request_id: String,
+    pub(super) kind: String,
+    pub(super) profile: Option<String>,
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) words: String,
+    pub(super) worktree: bool,
+}
+
+/// The start a to-do's newest run waits on: the task that carries it.
+pub(super) struct TodoStarting {
+    id: TodoId,
+    task: u64,
+}
+
+/// The to-dos' runs as the core follows them, none of it saved.
+#[derive(Default)]
+pub(super) struct TodoRuns {
+    /// The to-dos whose newest run is followed, made again with each change
+    /// of the store, so an agent's row costs nothing while none is.
+    followed: Vec<TodoId>,
+    /// What was seen of each by the last pass over the rows.
+    seen: BTreeMap<(String, String), TodoRunNow>,
+    /// The same with the groups their cards stand in, as the board has them.
+    stood: BTreeMap<(String, String), TodoRunNow>,
+    /// The titles laid on the rows of each machine, by pane.
+    titles: BTreeMap<String, BTreeMap<String, String>>,
+    starting: Option<TodoStarting>,
+}
+
+/// The one reason every door refuses with while the board is off.
+pub(super) const BOARD_OFF: &str = "todo_board_off";
 
 /// This machine's last midnight while the board is `on`; none while it is
 /// off, which publishes nothing of it.
@@ -44,6 +136,7 @@ impl Runtime {
         self.snapshot.ui_state.task_board = payload.on;
         self.persist_ui_state();
         self.roll_todo_day(unix_milliseconds());
+        self.refresh_todos();
         true
     }
 
@@ -62,15 +155,871 @@ impl Runtime {
     /// Stands the to-dos again from the store, in memory; nothing while the
     /// board is off.
     pub(super) fn sync_task_board(&mut self) {
+        self.todo_runs.followed = self
+            .local_issues
+            .as_ref()
+            .map(followed_runs)
+            .unwrap_or_default();
+        self.stand_task_board();
+    }
+
+    fn stand_task_board(&mut self) {
         self.snapshot.navigator.task_board = self.todo_day.map(|day| {
-            crate::tasks::task_board(self.local_issues.as_ref(), self.node.as_str(), day)
+            crate::tasks::task_board(
+                self.local_issues.as_ref(),
+                self.node.as_str(),
+                day,
+                &self.todo_runs.stood,
+            )
         });
     }
+
+    /// Reads the rows, the lists and the board again after a to-do changed
+    /// hands.
+    pub(super) fn refresh_todos(&mut self) -> bool {
+        self.sync_session_state() | self.refresh_agent_scopes()
+    }
+
+    pub(super) fn todo(&self, id: &TodoId) -> Option<&LocalIssue> {
+        self.local_issues.as_ref().ok()?.issue(
+            id.machine.as_deref(),
+            &id.path,
+            id.number,
+        )
+    }
+
+    pub(super) fn todo_mut(&mut self, id: &TodoId) -> Option<&mut LocalIssue> {
+        self.local_issues.as_mut().ok()?.issue_mut(
+            id.machine.as_deref(),
+            &id.path,
+            id.number,
+        )
+    }
+
+    fn todo_device(&self, id: &TodoId) -> String {
+        id.machine
+            .clone()
+            .unwrap_or_else(|| self.node.as_str().to_owned())
+    }
+
+    /// What the last pass saw of `id`'s run.
+    pub(super) fn todo_seen(&self, id: &TodoId) -> TodoRunNow {
+        self.todo_runs
+            .stood
+            .get(&(self.todo_device(id), id.key()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Follows each run to its agent's row and lays on that row that it works
+    /// on an open to-do. Called with every machine's rows before their groups
+    /// are decided; what only the core saw (the conversation moved, the agent
+    /// began) is kept on the run.
+    pub(super) fn follow_todo_runs(&mut self, rows: &mut [SidebarAgentSnapshot]) {
+        for row in &mut *rows {
+            row.todo = None;
+        }
+        self.todo_runs.seen.clear();
+        if self.todo_day.is_none() || self.todo_runs.followed.is_empty() {
+            self.lay_todo_titles_again(BTreeMap::new());
+            return;
+        }
+        let by_pane: HashMap<String, usize> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.pane_id.clone(), index))
+            .collect();
+        let mut moved = false;
+        let mut titles: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        for id in self.todo_runs.followed.clone() {
+            let Some(todo) = self.todo(&id) else { continue };
+            let Some(run) = todo.run() else { continue };
+            let device = self.todo_device(&id);
+            let Some(place) = &run.place else {
+                let starting = self
+                    .todo_runs
+                    .starting
+                    .as_ref()
+                    .is_some_and(|start| start.id == id);
+                let now = TodoRunNow {
+                    starting: starting && todo.open,
+                    ..TodoRunNow::default()
+                };
+                self.todo_runs.seen.insert((device, id.key()), now);
+                continue;
+            };
+            let found = by_pane
+                .get(&place.pane_id)
+                .copied()
+                .filter(|&index| self.is_runs_agent(run, place, &rows[index]))
+                .or_else(|| {
+                    // Its conversation goes on in another pane: reopened,
+                    // resumed or moved there.
+                    let session = place.session_id.as_deref()?;
+                    rows.iter().position(|row| {
+                        crate::address::pane_device(&row.pane_id).unwrap_or(self.node.as_str())
+                            == device
+                            && row.session_id.as_deref() == Some(session)
+                            && same_kind(&run.agent, &row.agent_kind)
+                    })
+                });
+            let Some(index) = found else {
+                // A pane made for an agent the engine has not listed yet.
+                let making = todo.open
+                    && !run.begun
+                    && run.failure.is_none()
+                    && self.pane_listed(&place.pane_id);
+                let now = TodoRunNow {
+                    starting: making,
+                    ..TodoRunNow::default()
+                };
+                self.todo_runs.seen.insert((device, id.key()), now);
+                continue;
+            };
+            let row = &mut rows[index];
+            let asks = row.demand != "none" || row.declared_human_turn.is_some();
+            let begun = run.begun
+                || crate::agent_state::is_running(row)
+                || row.turn.number >= run.started_at_unix_ms;
+            // Words given after it spoke started another turn, which takes
+            // its word back.
+            let said = run
+                .said
+                .as_ref()
+                .is_some_and(|said| said.at_unix_ms >= row.turn.number);
+            let starting = todo.open && !begun && !asks && run.failure.is_none();
+            // Past its end the agent is this to-do's until it is given other
+            // work or asks something.
+            let over = !todo.open
+                && (asks
+                    || todo
+                        .closed_at_unix_ms
+                        .is_none_or(|closed| row.turn.number > closed));
+            if todo.open && !starting {
+                row.todo = Some(TodoHold { said });
+            }
+            if !over {
+                titles
+                    .entry(device.clone())
+                    .or_default()
+                    .insert(row.pane_id.clone(), todo.title.clone());
+            }
+            let now = TodoRunNow {
+                starting,
+                pane_id: (!over).then(|| row.pane_id.clone()),
+                asks,
+                said,
+                group: None,
+            };
+            let place = RunPlace {
+                pane_id: row.pane_id.clone(),
+                session_id: row.session_id.clone().or_else(|| place.session_id.clone()),
+            };
+            self.todo_runs.seen.insert((device, id.key()), now);
+            if let Some(run) = self.todo_mut(&id).and_then(LocalIssue::run_mut)
+                && (run.place.as_ref() != Some(&place) || run.begun != begun)
+            {
+                run.place = Some(place);
+                run.begun = begun;
+                if begun {
+                    // It works whatever its start answered.
+                    run.failure = None;
+                }
+                moved = true;
+            }
+        }
+        self.lay_todo_titles_again(titles);
+        if moved {
+            self.persist_local_issues();
+        }
+    }
+
+    /// Whether `row`, in the pane `run`'s agent was last seen in, is that
+    /// agent: the first of its kind there, the same conversation, or the one
+    /// Hide started or restarted there, which its launch record follows
+    /// through `/clear`. One started by hand where it ended is another.
+    fn is_runs_agent(&self, run: &Run, place: &RunPlace, row: &SidebarAgentSnapshot) -> bool {
+        let launched = self
+            .snapshot
+            .ui_state
+            .pane_launches
+            .get(&row.pane_id)
+            .is_some_and(|launch| {
+                agent_choice::launch_describes(
+                    launch,
+                    &row.agent_kind,
+                    row.started_name.as_deref(),
+                    row.session_id.as_deref(),
+                )
+            });
+        launched
+            || same_kind(&run.agent, &row.agent_kind)
+                && (place.session_id.is_none() || place.session_id == row.session_id)
+    }
+
+    /// Stands the followed to-dos by the groups their agents' cards are in,
+    /// once the lists were made; true when a card moved.
+    pub(super) fn stand_followed_todos(&mut self) -> bool {
+        let mut stood = self.todo_runs.seen.clone();
+        if stood.values().any(|now| now.pane_id.is_some()) {
+            let groups: HashMap<&str, crate::agent_state::tasks::TaskGroup> = self
+                .snapshot
+                .navigator
+                .devices
+                .iter()
+                .flat_map(|device| &device.agent_scope.tasks.cards)
+                .map(|card| (card.root.as_str(), card.group))
+                .collect();
+            for now in stood.values_mut() {
+                now.group = now
+                    .pane_id
+                    .as_deref()
+                    .and_then(|pane| groups.get(pane).copied());
+            }
+        }
+        if stood == self.todo_runs.stood {
+            return false;
+        }
+        self.todo_runs.stood = stood;
+        self.stand_task_board();
+        true
+    }
+
+    /// Ends each to-do whose run's pull request merged (`PR이 합쳐지면`); true
+    /// when one did. The pull requests are those Hide reads already: the ones
+    /// its agent's session holds, and the one of the folder it was started
+    /// in, which outlives the agent.
+    pub(super) fn end_merged_todos(&mut self, now_unix_ms: u64) -> bool {
+        if self.todo_day.is_none() {
+            return false;
+        }
+        let waits: Vec<TodoId> = self
+            .todo_runs
+            .followed
+            .iter()
+            .filter(|id| {
+                self.todo(id)
+                    .is_some_and(|todo| todo.open && todo.criterion == Some(Criterion::Merge))
+            })
+            .cloned()
+            .collect();
+        let mut ended = false;
+        for id in waits {
+            let Some((label, merged)) = self.merged_pulls(&id) else {
+                continue;
+            };
+            if let Some(run) = self.todo_mut(&id).and_then(LocalIssue::run_mut) {
+                run.merged = merged;
+            }
+            let ending = Ending {
+                by: Ender::Merge,
+                text: Some(label),
+            };
+            ended |= self.end_todo(&id, ending, now_unix_ms);
+        }
+        ended
+    }
+
+    /// How the newest merged pull request of `id`'s run is written and every
+    /// merged one's address, once one it has not ended by merged and none is
+    /// still open.
+    fn merged_pulls(&self, id: &TodoId) -> Option<(String, Vec<String>)> {
+        let run = self.todo(id)?.run()?;
+        let device = self.todo_device(id);
+        let seen = self.todo_runs.seen.get(&(device.clone(), id.key()));
+        let row = seen
+            .and_then(|now| now.pane_id.as_deref())
+            .and_then(|pane| self.session_rows().find(|row| row.pane_id == pane));
+        let held = row
+            .and_then(|row| row.pulls.as_ref())
+            .into_iter()
+            .flat_map(|pulls| &pulls.pulls)
+            .filter(|pull| !pull.stale)
+            .map(|pull| {
+                let label = match &pull.reference {
+                    Some(reference) if !reference.label.is_empty() => reference.label.clone(),
+                    _ => format!("#{}", pull.number),
+                };
+                (pull.url.clone(), pull.number, label, pull.state)
+            });
+        let key = id.key();
+        let folder = self
+            .catalog_workspaces()
+            .filter(|workspace| workspace.device_id == device && workspace.path == id.path)
+            .flat_map(|workspace| &workspace.checkouts)
+            .filter(|checkout| checkout.task_key.as_deref() == Some(key.as_str()))
+            .filter_map(|checkout| checkout.pull_request.as_ref())
+            .map(|pull| {
+                let label = match &pull.reference {
+                    Some(reference) if !reference.label.is_empty() => reference.label.clone(),
+                    _ => format!("#{}", pull.number),
+                };
+                (pull.url.clone(), pull.number, label, pull.state())
+            });
+        let pulls: BTreeMap<String, (u32, String, PrState)> = held
+            .chain(folder)
+            .map(|(url, number, label, state)| (url, (number, label, state)))
+            .collect();
+        if pulls
+            .values()
+            .any(|(.., state)| !matches!(state, PrState::Merged | PrState::Closed))
+        {
+            return None;
+        }
+        let merged: Vec<(&String, &(u32, String, PrState))> = pulls
+            .iter()
+            .filter(|(_, (.., state))| *state == PrState::Merged)
+            .collect();
+        let (_, (_, label, _)) = merged
+            .iter()
+            .filter(|(url, _)| !run.merged.contains(url))
+            .max_by_key(|(_, (number, ..))| *number)?;
+        Some((
+            label.clone(),
+            merged.iter().map(|(url, _)| (*url).clone()).collect(),
+        ))
+    }
+
+    /// Ends an open to-do; true when it was open. The caller reads the rows
+    /// again.
+    pub(super) fn end_todo(&mut self, id: &TodoId, ending: Ending, now_unix_ms: u64) -> bool {
+        let Ok(store) = self.local_issues.as_mut() else {
+            return false;
+        };
+        let by = ending.by.clone();
+        if !store.end(
+            id.machine.as_deref(),
+            &id.path,
+            id.number,
+            ending,
+            now_unix_ms,
+        ) {
+            return false;
+        }
+        crate::diagnostic!(serde_json::json!({
+            "component": "todos", "kind": "todo.ended", "task": id.key(), "by": by,
+        }));
+        self.persist_local_issues();
+        self.refresh_issue_rows(id.machine.as_deref());
+        true
+    }
+
+    /// A press on a to-do that answers nothing of its own: what refuses it is
+    /// the one reason the screen shows.
+    pub(super) fn press_todo(
+        &mut self,
+        payload: TodoPayload,
+        press: impl FnOnce(&mut Self, &TodoId) -> Result<(), String>,
+    ) -> bool {
+        let pressed = match self.todo_id(&payload.workspace_id, &payload.task_key) {
+            Some(id) => press(self, &id),
+            None => Err("local_issue.missing".into()),
+        };
+        if let Err(code) = pressed {
+            self.set_error(code.clone(), format!("{}: {code}", payload.task_key), false);
+        }
+        true
+    }
+
+    /// The to-do an event names: its project has to be the one its key names.
+    pub(super) fn todo_id(&self, workspace_id: &str, task_key: &str) -> Option<TodoId> {
+        let (path, number) = crate::tasks::parse_local_key(task_key)?;
+        let machine = self.local_issue_project(workspace_id, path).ok()?;
+        let id = TodoId {
+            machine,
+            path: path.to_owned(),
+            number,
+        };
+        self.todo(&id).is_some().then_some(id)
+    }
+
+    /// `todo_start`, answered in `issue_work.start`.
+    pub(super) fn start_todo(&mut self, payload: TodoStartPayload) -> bool {
+        let running = self.snapshot.issue_work.start.as_ref().is_some_and(|last| {
+            last.request_id == payload.request_id && last.phase != RequestPhase::Failed
+        });
+        if running {
+            return false;
+        }
+        let started = match self.todo_id(&payload.workspace_id, &payload.task_key) {
+            None => Err("local_issue.missing".to_owned()),
+            Some(id) => self.hand_over(
+                &id,
+                HandOver {
+                    request_id: payload.request_id.clone(),
+                    kind: payload.agent_kind,
+                    profile: None,
+                    model: payload.model,
+                    effort: payload.effort,
+                    words: payload.words,
+                    worktree: payload.worktree,
+                },
+            ),
+        };
+        // A start that failed on the spot answered the slot already.
+        let answered = self.snapshot.issue_work.start.as_ref().is_some_and(|last| {
+            last.request_id == payload.request_id && started.is_ok()
+        });
+        if !answered {
+            self.snapshot.issue_work.start = Some(TodoStartSnapshot {
+                request_id: payload.request_id,
+                task_key: payload.task_key,
+                phase: if started.is_ok() {
+                    RequestPhase::Working
+                } else {
+                    RequestPhase::Failed
+                },
+                failure: started.err().map(|code| CodedFailure::new(&code)),
+            });
+        }
+        true
+    }
+
+    /// Hands `id` to an agent: the spec and the words for this time as its
+    /// first words, in a new folder of the to-do's own or in the project's.
+    /// `Err` names why, with nothing made; what fails after this is the run's
+    /// (`settle_todo_start`).
+    pub(super) fn hand_over(&mut self, id: &TodoId, hand: HandOver) -> Result<(), String> {
+        if self.todo_day.is_none() {
+            return Err(BOARD_OFF.to_owned());
+        }
+        let todo = self.todo(id).ok_or("local_issue.missing")?.clone();
+        if !todo.open {
+            return Err("todo_ended".into());
+        }
+        if id.path == crate::local_issues::NO_PROJECT {
+            return Err("todo_project_needed".into());
+        }
+        let now = self.todo_seen(id);
+        if now.starting || now.pane_id.is_some() {
+            return Err("todo_at_work".into());
+        }
+        let words = crate::local_issues::validated_words(&hand.words)
+            .map_err(|error| CodedFailure::from(error).code)?;
+        let device = self.todo_device(id);
+        let project = self
+            .catalog_workspaces()
+            .find(|project| project.device_id == device && project.path == id.path)
+            .ok_or("local_issue.project_unknown")?
+            .clone();
+        let key = id.key();
+        let prompt = Some(crate::todos::brief(&todo, &words));
+        // The folder a start that then failed made for it is used, not
+        // another made beside it.
+        let left = project.checkouts.iter().find(|checkout| {
+            checkout.task_key.as_deref() == Some(key.as_str())
+                && checkout.exists
+                && todo.run().is_some_and(|run| run.failure.is_some())
+                && !self.agent_in(checkout)
+        });
+        let folder = if hand.worktree && project.is_git {
+            left.map(|checkout| checkout.path.clone())
+        } else {
+            let own = project.checkouts.iter().find(|checkout| checkout.is_primary);
+            Some(own.map_or_else(|| project.path.clone(), |checkout| checkout.path.clone()))
+        };
+        let before = self.snapshot.task_operation.as_ref().map(|task| task.id);
+        let error = self.snapshot.status.last_error.take();
+        let request_id = Some(hand.request_id.clone());
+        match folder {
+            Some(path) => self.agent_start_in_checkout(AgentStartInCheckoutPayload {
+                confirm_only: false,
+                target: None,
+                checkout_path: Some(path),
+                device_id: id.machine.clone(),
+                provider: hand.kind,
+                prompt,
+                model: hand.model,
+                effort: hand.effort,
+                request_id,
+                resume_session_id: None,
+                resume_session_path: None,
+                // The board stays in front of the operator.
+                stay_behind: true,
+                profile: hand.profile,
+                task_key: Some(key),
+            }),
+            None => {
+                let base = project
+                    .default_branch
+                    .clone()
+                    .filter(|base| project.branches.contains(base))
+                    .or_else(|| project.branches.first().cloned());
+                self.create_project_worktree(CreateWorktreePayload {
+                    request_id,
+                    device_id: id.machine.clone(),
+                    repository_root: project.path.clone(),
+                    branch: folder_branch(&todo, &project.branches),
+                    base_branch: base,
+                    agent_kind: Some(hand.kind),
+                    purpose: None,
+                    task_key: Some(key),
+                    prompt,
+                    model: hand.model,
+                    effort: hand.effort,
+                    stay_behind: true,
+                    profile: hand.profile,
+                })
+            }
+        };
+        let began = self.snapshot.task_operation.as_ref().map(|task| task.id) != before;
+        let refused = std::mem::replace(&mut self.snapshot.status.last_error, error);
+        if !began {
+            return Err(refused.map_or_else(|| "todo_unavailable".to_owned(), |error| error.kind));
+        }
+        if let Some(run) = self.todo_mut(id).and_then(LocalIssue::run_mut) {
+            run.words = words;
+        }
+        self.persist_local_issues();
+        self.refresh_todos();
+        Ok(())
+    }
+
+    fn agent_in(&self, checkout: &CheckoutSnapshot) -> bool {
+        let panes: HashSet<&str> = checkout
+            .tabs
+            .iter()
+            .flat_map(|tab| &tab.panes)
+            .map(|pane| pane.id.as_str())
+            .collect();
+        self.session_rows()
+            .any(|row| panes.contains(row.pane_id.as_str()))
+    }
+
+    /// The first words of an agent started on the to-do `task_key` names, in
+    /// whichever start it is: with how the to-do ends while the board is on.
+    pub(super) fn todo_prompt(
+        &self,
+        device: Option<&str>,
+        task_key: Option<&str>,
+        prompt: Option<String>,
+    ) -> Option<String> {
+        let todo = self
+            .todo_day
+            .and(task_key)
+            .and_then(|key| self.todo_of(device, key))
+            .and_then(|id| self.todo(&id));
+        match todo {
+            Some(todo) => prompt.map(|prompt| crate::todos::with_end(&prompt, todo)),
+            None => prompt,
+        }
+    }
+
+    fn todo_of(&self, device: Option<&str>, task_key: &str) -> Option<TodoId> {
+        let (path, number) = crate::tasks::parse_local_key(task_key)?;
+        Some(TodoId {
+            machine: device
+                .filter(|device| *device != self.node.as_str())
+                .map(str::to_owned),
+            path: path.to_owned(),
+            number,
+        })
+    }
+
+    /// Keeps the run of an agent the task `task` starts on the to-do
+    /// `task_key` names, whichever surface started it, so the work is one
+    /// card.
+    pub(super) fn record_todo_run(
+        &mut self,
+        task: u64,
+        device: Option<&str>,
+        task_key: Option<&str>,
+        agent: Option<&str>,
+        launch: &hide_agent_adapter::LaunchChoice,
+    ) {
+        let Some(agent) = agent else { return };
+        let Some(id) = task_key.and_then(|key| self.todo_of(device, key)) else {
+            return;
+        };
+        let Some(read) = self.todo(&id).filter(|todo| todo.open).map(LocalIssue::spec) else {
+            return;
+        };
+        let run = Run {
+            agent: agent.to_owned(),
+            model: launch.model.clone(),
+            effort: launch.effort.clone(),
+            started_at_unix_ms: unix_milliseconds(),
+            read,
+            ..Run::default()
+        };
+        if let Ok(store) = self.local_issues.as_mut() {
+            store.begin_run(id.machine.as_deref(), &id.path, id.number, run);
+        }
+        self.todo_runs.starting = Some(TodoStarting { id, task });
+        self.persist_local_issues();
+    }
+
+    /// Takes what the task a run waits on has come to: its pane, and then
+    /// that its agent started or why it did not. The card stands by it at
+    /// once, and the surface that sent the start reads its answer.
+    pub(super) fn settle_todo_start(&mut self) -> bool {
+        let Some(start) = &self.todo_runs.starting else {
+            return false;
+        };
+        let id = start.id.clone();
+        let Some(task) = self
+            .snapshot
+            .task_operation
+            .clone()
+            .filter(|task| task.id == start.task)
+        else {
+            self.todo_runs.starting = None;
+            return false;
+        };
+        let agent = task.agent_phase.as_deref();
+        let (place, failure, over) = match (task.phase.as_str(), agent) {
+            ("failed", _) => (None, Some(task.failure), true),
+            ("ready", Some("starting")) => (task.pane_id, None, false),
+            ("ready", Some("started")) => (task.pane_id, None, true),
+            // No agent runs there; whoever is started in that pane by hand
+            // later is another.
+            ("ready", Some("failed")) => (None, Some(task.agent_reason), true),
+            // The engine did not say, so the pane is watched.
+            ("ready", Some(_)) => (task.pane_id, Some(task.agent_reason), true),
+            _ => return false,
+        };
+        let failure = failure.map(|code| code.unwrap_or_else(|| "task_operation.failed".into()));
+        if let Some(run) = self.todo_mut(&id).and_then(LocalIssue::run_mut) {
+            match place {
+                Some(pane_id) if run.place.is_none() => {
+                    run.place = Some(RunPlace {
+                        pane_id,
+                        session_id: None,
+                    });
+                }
+                Some(_) => {}
+                None => run.place = None,
+            }
+            run.failure.clone_from(&failure);
+        }
+        if over {
+            self.todo_runs.starting = None;
+        }
+        if let Some(answer) = self
+            .snapshot
+            .issue_work
+            .start
+            .as_mut()
+            .filter(|answer| Some(&answer.request_id) == task.request_id.as_ref())
+        {
+            answer.phase = match (&failure, over) {
+                (Some(_), _) => RequestPhase::Failed,
+                (None, true) => RequestPhase::Ready,
+                (None, false) => RequestPhase::Working,
+            };
+            answer.failure = failure.as_deref().map(CodedFailure::new);
+        } else if let (Some(code), Some(request_id)) = (&failure, task.request_id) {
+            // Failed before the event that sent it was done with it.
+            self.snapshot.issue_work.start = Some(TodoStartSnapshot {
+                request_id,
+                task_key: id.key(),
+                phase: RequestPhase::Failed,
+                failure: Some(CodedFailure::new(code)),
+            });
+        }
+        self.persist_local_issues();
+        self.refresh_todos();
+        true
+    }
+
+    /// `todo_take_back` (`할 일로`): an open to-do leaves its agent, which
+    /// goes on as an agent of its own.
+    pub(super) fn take_todo_back(&mut self, id: &TodoId) -> Result<(), &'static str> {
+        let now = self.todo_seen(id);
+        if now.pane_id.is_none() && !now.starting {
+            return Err("todo_open");
+        }
+        let run = self
+            .todo_mut(id)
+            .and_then(LocalIssue::run_mut)
+            .ok_or("todo_open")?;
+        run.off = true;
+        self.persist_local_issues();
+        self.refresh_todos();
+        Ok(())
+    }
+
+    /// `todo_tell` (`지금 알리기`): the agent is told the to-do changed, as a
+    /// reply in its conversation goes: at once while it rests, in its waiting
+    /// line while it works. Told of one change once.
+    pub(super) fn tell_todo(&mut self, id: &TodoId) -> Result<(), String> {
+        let pane = self.todo_seen(id).pane_id.ok_or("todo_no_agent")?;
+        let todo = self.todo(id).ok_or("local_issue.missing")?;
+        let spec = todo.spec();
+        let run = todo.run().ok_or("todo_no_agent")?;
+        if run.read == spec {
+            return Err("todo_no_change".into());
+        }
+        if run.told.as_ref() == Some(&spec) {
+            return Ok(());
+        }
+        self.queue_input(
+            &pane,
+            crate::todos::CHANGED.to_owned(),
+            Vec::new(),
+            0,
+            String::new(),
+        )
+        .map_err(|reason| match reason {
+            "pane_gone" => "todo_no_agent".to_owned(),
+            _ => "todo_line_full".to_owned(),
+        })?;
+        if let Some(run) = self.todo_mut(id).and_then(LocalIssue::run_mut) {
+            run.told = Some(spec);
+        }
+        self.persist_local_issues();
+        Ok(())
+    }
+
+    /// Brings an ended to-do back to where it was: with its agent when that
+    /// is still there, else in 할 일.
+    pub(super) fn reopen_todo(&mut self, id: &TodoId, now_unix_ms: u64) -> bool {
+        let Ok(store) = self.local_issues.as_mut() else {
+            return false;
+        };
+        if !store.set_open(
+            id.machine.as_deref(),
+            &id.path,
+            id.number,
+            true,
+            now_unix_ms,
+        ) {
+            return false;
+        }
+        self.persist_local_issues();
+        self.refresh_issue_rows(id.machine.as_deref());
+        true
+    }
+
+    /// Lays each to-do's title on the rows of the agent it was handed to, so
+    /// the work has one name wherever it is listed; a name a person gave the
+    /// session, in Hide or in the agent, stands before it.
+    pub(super) fn lay_todo_titles(
+        &self,
+        device: &str,
+        payload: &mut crate::sidebar::SessionSnapshotPayload,
+    ) {
+        let Some(titles) = self.todo_runs.titles.get(device) else {
+            return;
+        };
+        for agent in &mut payload.agents {
+            if agent.hide_name.is_some() {
+                continue;
+            }
+            let Some(title) = agent
+                .pane_id
+                .as_deref()
+                .or(agent.id.as_deref())
+                .map(|pane| crate::address::named_pane_id(self.node.as_str(), device, pane))
+                .and_then(|pane| titles.get(&pane))
+            else {
+                continue;
+            };
+            let manual = crate::session_names::agent_manual(
+                agent.facts.as_ref(),
+                agent.record.as_ref().map(|record| &record.metadata),
+            );
+            if manual.flatten().is_some() {
+                continue;
+            }
+            agent.hide_name = Some(crate::session_names::HideName {
+                name: title.clone(),
+                over: crate::session_names::Settled::Unread,
+            });
+        }
+    }
+
+    /// Has each machine whose rows' to-dos or titles moved draw them again.
+    fn lay_todo_titles_again(&mut self, titles: BTreeMap<String, BTreeMap<String, String>>) {
+        if self.todo_runs.titles == titles {
+            return;
+        }
+        let before = std::mem::replace(&mut self.todo_runs.titles, titles);
+        let machines: Vec<String> = before
+            .keys()
+            .chain(self.todo_runs.titles.keys())
+            .filter(|machine| before.get(*machine) != self.todo_runs.titles.get(*machine))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for machine in machines {
+            self.read_machine_again(&machine);
+        }
+    }
+}
+
+/// Every to-do whose newest run is followed: handed over, and not taken back.
+/// One that ended is followed too, since its agent's row is the same work
+/// until it is given other work.
+fn followed_runs(store: &crate::local_issues::LocalIssueStore) -> Vec<TodoId> {
+    let own = std::iter::once((None, &store.projects));
+    let devices = store.devices.iter().map(|(id, kept)| (Some(id), kept));
+    own.chain(devices)
+        .flat_map(|(machine, projects)| {
+            projects.iter().flat_map(move |(path, project)| {
+                project
+                    .issues
+                    .iter()
+                    .filter(|todo| todo.run().is_some())
+                    .map(move |todo| TodoId {
+                        machine: machine.cloned(),
+                        path: path.clone(),
+                        number: todo.number,
+                    })
+            })
+        })
+        .collect()
+}
+
+fn same_kind(one: &str, other: &str) -> bool {
+    hide_agent_adapter::canonical_kind(one) == hide_agent_adapter::canonical_kind(other)
+}
+
+/// The branch of a to-do's new folder, which names the to-do as the Start
+/// dialog's does (`web/src/issueStart.ts`): its number and its title's ASCII
+/// words, the number alone when it has none, as a Korean one; the next free
+/// one when an earlier run's branch has it.
+fn folder_branch(todo: &LocalIssue, branches: &[String]) -> String {
+    let id = crate::local_issues::display_id(todo.number);
+    let slug = crate::ai::branch_slug(&todo.title);
+    let name = if slug.is_empty() {
+        id
+    } else {
+        format!("{id}-{slug}")
+    };
+    let taken = |name: &str| {
+        branches
+            .iter()
+            .any(|branch| branch.eq_ignore_ascii_case(name))
+    };
+    std::iter::once(name.clone())
+        .chain((2..).map(|next| format!("{name}-{next}")))
+        .find(|name| !taken(name))
+        .expect("a number past every branch is free")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::day_start_in;
+    use super::{LocalIssue, day_start_in, folder_branch};
+
+    /// A Korean title has no word a branch takes, so its number names it, and
+    /// a second hand over of the same to-do takes the next free name.
+    #[test]
+    fn a_to_dos_folder_is_named_by_its_number_and_never_a_taken_name() {
+        let named = |title: &str, branches: &[&str]| {
+            let todo = LocalIssue {
+                number: 7,
+                title: title.into(),
+                ..LocalIssue::default()
+            };
+            let branches: Vec<String> = branches.iter().map(|&name| name.to_owned()).collect();
+            folder_branch(&todo, &branches)
+        };
+        assert_eq!(named("첫 화면 사진 바꾸기", &["main"]), "L-7");
+        assert_eq!(named("Fix the login", &["main"]), "L-7-fix-the-login");
+        assert_eq!(named("첫 화면", &["main", "l-7", "L-7-2"]), "L-7-3");
+    }
 
     /// The day is this machine's: two hours after Seoul's midnight it is
     /// still the day before in UTC, and the day a clock change shortens

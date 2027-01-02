@@ -687,6 +687,7 @@ impl Runtime {
                 deadline = deadline.min(leaves);
             }
         }
+        self.follow_todo_runs(&mut rows);
         let ledger = self.delivery_ledger.as_ref().ok();
         escalation::lift(&mut rows, &mission_workers, |id| {
             ledger?

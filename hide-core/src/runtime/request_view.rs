@@ -42,6 +42,7 @@ impl Runtime {
 
     fn refresh_agent_scopes_at(&mut self, now: u64) -> bool {
         self.read_worktrees_after_turns();
+        let merged = self.end_merged_todos(now) && self.sync_session_state();
         let scopes = self.agent_scope_cache.refresh(&mut self.snapshot, now);
         // A task's result reads what the scopes read: the agents, the pull
         // requests and the checkouts' Git facts (PRD project-panel-results
@@ -52,7 +53,7 @@ impl Runtime {
             self.tasks_scope_input = input;
             self.publish_project_tasks()
         };
-        scopes | tasks | self.refresh_pane_headers() | self.refresh_overview_graph_sessions()
+        merged | scopes | tasks | self.stand_followed_todos() | self.refresh_pane_headers() | self.refresh_overview_graph_sessions()
     }
 
     /// Has the checkout an agent stops working in measured again, so changes

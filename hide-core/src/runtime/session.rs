@@ -4037,7 +4037,7 @@ impl Runtime {
     ) -> bool {
         let (changed, read) =
             self.change_look(|runtime| runtime.ingest_task_operation_result_steps(id, result));
-        changed || read
+        changed | read | self.settle_todo_start()
     }
 
     /// The steps of `ingest_task_operation_result`, which runs them as one selection (`look.rs`).
@@ -5299,6 +5299,7 @@ impl Runtime {
             None => self.discard_input_request(&origin, phase),
         }
         self.save_group_agent_result(id, phase);
+        self.settle_todo_start();
         true
     }
 

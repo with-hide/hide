@@ -18,6 +18,10 @@
 //! and memo it holds what there is to do and when it is done. One of no
 //! project is kept under [`NO_PROJECT`], which no project's path is, so an
 //! older Hide keeps it and shows it nowhere.
+//!
+//! What it says ([`LocalIssue::spec`]) is one and kept; each hand over of it
+//! to an agent is a [`Run`] of its own beside it, newest last. Who runs, how
+//! a run is followed and where the card stands is `runtime/todos.rs`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -37,6 +41,11 @@ pub const NO_PROJECT: &str = "";
 pub const TITLE_LIMIT: usize = 256;
 /// A body is at most this many bytes.
 pub const BODY_LIMIT: usize = 64 * 1024;
+/// The runs a to-do keeps; past it the oldest goes.
+pub const RUNS_KEPT: usize = 10;
+/// The words for one run alone, and what an agent or the operator says of its
+/// end, are each at most this many bytes.
+pub const WORDS_LIMIT: usize = 8 * 1024;
 
 /// When a to-do is done (`완료 기준`): once the operator looked at it, once
 /// its pull request merged, or the operator's own sentence.
@@ -47,6 +56,92 @@ pub enum Criterion {
     Confirm,
     Merge,
     Said { text: String },
+}
+
+/// Who ended a to-do.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema), schemars(rename = "TodoEnder"))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Ender {
+    Operator,
+    /// An agent, by its kind.
+    Agent {
+        agent: String,
+    },
+    /// A Hide Bot bot or a connected program, by its name.
+    Bot {
+        name: String,
+    },
+    /// Hide, once the run's pull request merged.
+    Merge,
+}
+
+/// Who ended a to-do and what they said of it; when is its
+/// `closed_at_unix_ms`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Ending {
+    pub by: Ender,
+    /// What the agent saw, the operator's own words, or the pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// Where a run's agent is: the pane it was last seen in and the conversation
+/// it had there. The pane is enough before it names its conversation.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RunPlace {
+    pub pane_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+}
+
+/// What a run's agent asks the operator to look at.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Said {
+    pub at_unix_ms: u64,
+    pub text: String,
+}
+
+/// One hand over of a to-do to an agent, which nothing of the to-do's spec is
+/// mixed into.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Run {
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The operator's words for this time only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub words: String,
+    pub started_at_unix_ms: u64,
+    /// The spec the agent read last ([`LocalIssue::spec`]).
+    pub read: String,
+    /// The spec the operator had the agent told of (`지금 알리기`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
+    /// None until its pane is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<RunPlace>,
+    /// Its agent was seen at work or asking, so one at rest now stopped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub begun: bool,
+    /// Why its start did not come through, as the code the screen words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<Said>,
+    /// The operator took the to-do back from it; its agent works on alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
+    /// How the to-do ended while this was its run, kept when it is brought
+    /// back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<Ending>,
+    /// The merged pull requests, by address, that ended it, so the same merge
+    /// ends it once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -61,11 +156,51 @@ pub struct LocalIssue {
     /// The memo.
     pub body: String,
     pub criterion: Option<Criterion>,
+    /// The agent it was handed to wrote the criterion, which the operator had
+    /// left blank.
+    pub criterion_by_agent: bool,
     pub open: bool,
     pub created_at_unix_ms: u64,
     pub updated_at_unix_ms: u64,
     /// Actual closure, unchanged by edits; absent in older stores.
     pub closed_at_unix_ms: Option<u64>,
+    /// Who ended it and why; absent while it is open and in older stores.
+    pub ended: Option<Ending>,
+    /// Newest last, at most [`RUNS_KEPT`].
+    pub runs: Vec<Run>,
+}
+
+impl LocalIssue {
+    /// The spec as an agent read it, as a digest of its words: an edit that
+    /// puts back what the agent read is no change, and nothing keeps count.
+    pub fn spec(&self) -> String {
+        use sha2::Digest;
+        let criterion = match &self.criterion {
+            None => String::new(),
+            Some(Criterion::Confirm) => "confirm".into(),
+            Some(Criterion::Merge) => "merge".into(),
+            Some(Criterion::Said { text }) => format!("said {text}"),
+        };
+        let mut hash = sha2::Sha256::new();
+        for part in [&self.title, &self.work, &self.body, &criterion] {
+            hash.update((part.len() as u64).to_le_bytes());
+            hash.update(part.as_bytes());
+        }
+        hash.finalize()[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// The run its agent is followed by: the newest, unless the operator took
+    /// the to-do back from it.
+    pub fn run(&self) -> Option<&Run> {
+        self.runs.last().filter(|run| !run.off)
+    }
+
+    pub fn run_mut(&mut self) -> Option<&mut Run> {
+        self.runs.last_mut().filter(|run| !run.off)
+    }
 }
 
 /// An issue as the file holds it. A Hide from before to-dos reads the fields
@@ -86,11 +221,17 @@ struct StoredIssue {
     work: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     criterion: Option<Criterion>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    criterion_by_agent: bool,
     open: bool,
     created_at_unix_ms: u64,
     updated_at_unix_ms: u64,
     #[serde(default)]
     closed_at_unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ended: Option<Ending>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    runs: Vec<Run>,
 }
 
 impl From<StoredIssue> for LocalIssue {
@@ -102,10 +243,13 @@ impl From<StoredIssue> for LocalIssue {
             work: stored.work,
             body: stored.memo.unwrap_or(stored.body),
             criterion: stored.criterion,
+            criterion_by_agent: stored.criterion_by_agent,
             open: stored.open,
             created_at_unix_ms: stored.created_at_unix_ms,
             updated_at_unix_ms: stored.updated_at_unix_ms,
             closed_at_unix_ms: stored.closed_at_unix_ms,
+            ended: stored.ended,
+            runs: stored.runs,
         }
     }
 }
@@ -129,10 +273,13 @@ impl From<LocalIssue> for StoredIssue {
             body: whole,
             work: issue.work,
             criterion: issue.criterion,
+            criterion_by_agent: issue.criterion_by_agent,
             open: issue.open,
             created_at_unix_ms: issue.created_at_unix_ms,
             updated_at_unix_ms: issue.updated_at_unix_ms,
             closed_at_unix_ms: issue.closed_at_unix_ms,
+            ended: issue.ended,
+            runs: issue.runs,
         }
     }
 }
@@ -199,6 +346,8 @@ pub enum LocalIssueError {
     BodyTooLong(usize),
     /// A criterion is one line of at most this many characters.
     CriterionInvalid(usize),
+    /// The most KiB the words of a run or of an end hold.
+    WordsTooLong(usize),
     /// The most projects the store keeps issues for.
     ProjectsFull(usize),
     /// The most issues one project keeps.
@@ -215,6 +364,7 @@ impl LocalIssueError {
             Self::TitleTooLong(_) => "title_too_long",
             Self::BodyTooLong(_) => "body_too_long",
             Self::CriterionInvalid(_) => "criterion_invalid",
+            Self::WordsTooLong(_) => "words_too_long",
             Self::ProjectsFull(_) => "projects_full",
             Self::IssuesFull(_) => "issues_full",
             Self::Missing => "missing",
@@ -226,6 +376,7 @@ impl LocalIssueError {
             Self::TitleTooLong(limit)
             | Self::BodyTooLong(limit)
             | Self::CriterionInvalid(limit)
+            | Self::WordsTooLong(limit)
             | Self::ProjectsFull(limit)
             | Self::IssuesFull(limit) => Some(limit as u64),
             Self::TitleEmpty | Self::TitleMultiline | Self::Missing => None,
@@ -248,6 +399,7 @@ impl std::fmt::Display for LocalIssueError {
                     "the criterion is not one line of at most {limit} characters"
                 )
             }
+            Self::WordsTooLong(limit) => write!(formatter, "the words are over {limit} KiB"),
             Self::ProjectsFull(limit) => {
                 write!(
                     formatter,
@@ -284,6 +436,14 @@ pub fn validated_body(body: &str) -> Result<String, LocalIssueError> {
     Ok(body.trim_end().to_owned())
 }
 
+/// The words of a run or of an end as the store keeps them.
+pub fn validated_words(words: &str) -> Result<String, LocalIssueError> {
+    if words.len() > WORDS_LIMIT {
+        return Err(LocalIssueError::WordsTooLong(WORDS_LIMIT / 1024));
+    }
+    Ok(words.trim().to_owned())
+}
+
 /// A criterion as the store keeps it; a blank sentence is none.
 fn validated_criterion(criterion: &Criterion) -> Result<Option<Criterion>, LocalIssueError> {
     let Criterion::Said { text } = criterion else {
@@ -312,7 +472,7 @@ impl LocalIssueStore {
         }
     }
 
-    fn issue_mut(
+    pub fn issue_mut(
         &mut self,
         machine: Option<&str>,
         path: &str,
@@ -398,6 +558,17 @@ impl LocalIssueStore {
         Ok(number)
     }
 
+    /// Whether a to-do of `title` with the parts `edit` names would be taken,
+    /// with nothing made.
+    pub fn judge(title: &str, edit: &IssueEdit) -> Result<(), LocalIssueError> {
+        validated_title(title)?;
+        for part in [&edit.work, &edit.body].into_iter().flatten() {
+            validated_body(part)?;
+        }
+        edit.criterion.as_ref().map(validated_criterion).transpose()?;
+        Ok(())
+    }
+
     /// Rewrites the parts of an issue `edit` names, all of them or, when one
     /// is refused, none; `Ok(false)` when they are already these.
     pub fn update(
@@ -423,6 +594,7 @@ impl LocalIssueStore {
         }
         if let Some(criterion) = &edit.criterion {
             next.criterion = validated_criterion(criterion)?;
+            next.criterion_by_agent = false;
         }
         if next == *issue {
             return Ok(false);
@@ -430,6 +602,62 @@ impl LocalIssueStore {
         next.updated_at_unix_ms = now_unix_ms;
         *issue = next;
         Ok(true)
+    }
+
+    /// Moves a to-do to another project of `to`'s machine, which numbers it
+    /// anew, its runs with it; refused as an add there is.
+    pub fn relocate(
+        &mut self,
+        machine: Option<&str>,
+        path: &str,
+        number: u32,
+        to: (Option<&str>, &str),
+        now_unix_ms: u64,
+    ) -> Result<u32, LocalIssueError> {
+        let mut moved = self
+            .issue(machine, path, number)
+            .ok_or(LocalIssueError::Missing)?
+            .clone();
+        let next = self.create(to.0, to.1, &moved.title, "", now_unix_ms)?;
+        moved.number = next;
+        moved.updated_at_unix_ms = now_unix_ms;
+        *self.issue_mut(to.0, to.1, next).expect("just made there") = moved;
+        self.delete(machine, path, number)?;
+        Ok(next)
+    }
+
+    /// Ends an open to-do by `ending`, its run with it.
+    pub fn end(
+        &mut self,
+        machine: Option<&str>,
+        path: &str,
+        number: u32,
+        ending: Ending,
+        now_unix_ms: u64,
+    ) -> bool {
+        if !self.set_open(machine, path, number, false, now_unix_ms) {
+            return false;
+        }
+        let issue = self
+            .issue_mut(machine, path, number)
+            .expect("just closed here");
+        if let Some(run) = issue.run_mut() {
+            run.ended = Some(ending.clone());
+        }
+        issue.ended = Some(ending);
+        true
+    }
+
+    /// Hands a to-do over: its newest run, the oldest past [`RUNS_KEPT`]
+    /// going.
+    pub fn begin_run(&mut self, machine: Option<&str>, path: &str, number: u32, run: Run) -> bool {
+        let Some(issue) = self.issue_mut(machine, path, number) else {
+            return false;
+        };
+        issue.runs.push(run);
+        let over = issue.runs.len().saturating_sub(RUNS_KEPT);
+        issue.runs.drain(..over);
+        true
     }
 
     /// Removes a memo the backlog just made (`되돌리기`, PRD
@@ -470,6 +698,7 @@ impl LocalIssueStore {
         issue.open = open;
         issue.updated_at_unix_ms = now_unix_ms;
         issue.closed_at_unix_ms = (!open).then_some(now_unix_ms);
+        issue.ended = None;
         true
     }
 }
