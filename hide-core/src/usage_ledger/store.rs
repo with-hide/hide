@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use hide_session::{
     Agent,
-    usage::{Candidate, Checkpoint, Event, Step, Tokens},
+    usage::{Candidate, Checkpoint, Event, Step, Tokens, UNNAMED_MODEL},
 };
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use super::{DAILY_DAYS, DAILY_LIMIT, DAY_MS, EVENT_DAYS, EVENT_LIMIT, local_day};
 mod ai;
 pub use ai::{AiPart, AiRecorded, AiRow, AiUnknown};
+mod named;
 mod peer;
 pub use peer::{Received, Updated};
 mod stream;
@@ -171,6 +172,33 @@ fn plus(a: &mut u64, b: u64) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn minus(a: &mut u64, b: u64) -> Result<(), &'static str> {
+    *a = a.checked_sub(b).ok_or("usage_total_inconsistent")?;
+    Ok(())
+}
+
+fn minus_tokens(a: &mut Tokens, b: &Tokens) -> Result<(), &'static str> {
+    minus(&mut a.input, b.input)?;
+    minus(&mut a.output, b.output)?;
+    minus(&mut a.cache_read, b.cache_read)?;
+    minus(&mut a.cache_write, b.cache_write)?;
+    minus(&mut a.cache_write_1h, b.cache_write_1h)?;
+    if let Some(n) = b.reasoning {
+        minus(a.reasoning.as_mut().ok_or("usage_total_inconsistent")?, n)?;
+    }
+    Ok(())
+}
+
+/// The price band a call's whole prompt selects.
+fn price_band(tokens: &Tokens) -> Result<usize, &'static str> {
+    tokens
+        .input
+        .checked_add(tokens.cache_read)
+        .and_then(|n| n.checked_add(tokens.cache_write))
+        .map(super::prices::prompt_band)
+        .ok_or("usage_total_overflow")
+}
+
 impl Totals {
     fn add(&mut self, event: &Event) -> Result<(), &'static str> {
         self.add_call(
@@ -179,6 +207,22 @@ impl Totals {
             event.incomplete,
             event.provider.as_deref(),
         )
+    }
+
+    /// Takes out a call [`Self::add`] put in. The provider it named stays
+    /// named: how many calls named it is not kept.
+    fn remove(&mut self, event: &Event) -> Result<(), &'static str> {
+        minus_tokens(&mut self.tokens, &event.tokens)?;
+        minus_tokens(
+            &mut self.price_bands[price_band(&event.tokens)?],
+            &event.tokens,
+        )?;
+        minus(&mut self.calls, 1)?;
+        match event.recorded_cost_micro_usd.filter(|_| !event.incomplete) {
+            Some(cost) => minus(&mut self.recorded_cost_micro_usd, cost)?,
+            None => minus(&mut self.missing_cost_calls, 1)?,
+        }
+        minus(&mut self.incomplete_calls, u64::from(event.incomplete))
     }
 
     /// One call's tokens into the totals and into the price band its prompt
@@ -199,12 +243,7 @@ impl Totals {
         if let Some(n) = tokens.reasoning {
             plus(self.tokens.reasoning.get_or_insert(0), n)?;
         }
-        let prompt = tokens
-            .input
-            .checked_add(tokens.cache_read)
-            .and_then(|n| n.checked_add(tokens.cache_write))
-            .ok_or("usage_total_overflow")?;
-        let band = &mut self.price_bands[super::prices::prompt_band(prompt)];
+        let band = &mut self.price_bands[price_band(tokens)?];
         plus(&mut band.input, tokens.input)?;
         plus(&mut band.output, tokens.output)?;
         plus(&mut band.cache_read, tokens.cache_read)?;
@@ -609,8 +648,20 @@ impl Store {
                     outcome.repeated += 1;
                     continue;
                 }
+                let counted = Counted {
+                    device,
+                    node,
+                    agent: agent.as_str(),
+                    day: &day,
+                    call: &original,
+                };
+                if original.at_ms >= frozen_at && named::take_name(&tx, &counted, event)? {
+                    outcome.updated += 1;
+                    outcome.newest_ms = outcome.newest_ms.max(Some(original.at_ms));
+                    continue;
+                }
                 let merged = if agent.repeats_calls() {
-                    stream::merge(&tx, device, node, &day, &original, event, frozen_at)?
+                    stream::merge(&tx, &counted, event, frozen_at)?
                 } else {
                     None
                 };
@@ -635,27 +686,10 @@ impl Store {
                 outcome.limited += 1;
                 continue;
             }
-            let totals: Option<String> = tx
-                .query_row(
-                    "SELECT totals FROM daily WHERE device=?1 AND agent=?2 AND day=?3 AND model=?4",
-                    params![device, agent.as_str(), day, event.model],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(failed)?;
-            if totals.is_none() {
-                let count: usize = tx
-                    .query_row("SELECT count(*) FROM daily", [], |r| r.get(0))
-                    .map_err(failed)?;
-                if count >= DAILY_LIMIT {
-                    outcome.limited += 1;
-                    continue;
-                }
+            if !add_to_day(&tx, device, agent.as_str(), &day, event)? {
+                outcome.limited += 1;
+                continue;
             }
-            let mut totals: Totals = totals.map(|v| decode(&v)).transpose()?.unwrap_or_default();
-            totals.add(event)?;
-            tx.execute("INSERT INTO daily VALUES(?1,?2,?3,?4,?5) ON CONFLICT(device,agent,day,model) DO UPDATE SET totals=excluded.totals",
-                params![device,agent.as_str(),day,event.model,encode(&totals)?]).map_err(failed)?;
             insert_call(&tx, node, agent.as_str(), &day, event)?;
             calls += 1;
             outcome.added += 1;
@@ -1000,6 +1034,75 @@ impl Store {
         self.budget();
         compacted
     }
+}
+
+/// A stored call and the day it was counted on.
+struct Counted<'a> {
+    device: &'a str,
+    node: i64,
+    agent: &'a str,
+    day: &'a str,
+    call: &'a Event,
+}
+
+/// The totals of one agent's one model on one day.
+fn day_totals(
+    tx: &rusqlite::Transaction<'_>,
+    device: &str,
+    agent: &str,
+    day: &str,
+    model: &str,
+) -> Result<Option<Totals>, &'static str> {
+    let totals: Option<String> = tx
+        .query_row(
+            "SELECT totals FROM daily WHERE device=?1 AND agent=?2 AND day=?3 AND model=?4",
+            params![device, agent, day, model],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(failed)?;
+    totals.map(|totals| decode(&totals)).transpose()
+}
+
+fn write_day_totals(
+    tx: &rusqlite::Transaction<'_>,
+    device: &str,
+    agent: &str,
+    day: &str,
+    model: &str,
+    totals: &Totals,
+) -> Result<(), &'static str> {
+    tx.execute(
+        "INSERT INTO daily VALUES(?1,?2,?3,?4,?5) \
+         ON CONFLICT(device,agent,day,model) DO UPDATE SET totals=excluded.totals",
+        params![device, agent, day, model, encode(totals)?],
+    )
+    .map_err(failed)?;
+    Ok(())
+}
+
+/// Counts `event` on `day` under its model; `false`, with nothing written,
+/// when that takes a row the table has no room for.
+fn add_to_day(
+    tx: &rusqlite::Transaction<'_>,
+    device: &str,
+    agent: &str,
+    day: &str,
+    event: &Event,
+) -> Result<bool, &'static str> {
+    let totals = day_totals(tx, device, agent, day, &event.model)?;
+    if totals.is_none() {
+        let count: usize = tx
+            .query_row("SELECT count(*) FROM daily", [], |r| r.get(0))
+            .map_err(failed)?;
+        if count >= DAILY_LIMIT {
+            return Ok(false);
+        }
+    }
+    let mut totals = totals.unwrap_or_default();
+    totals.add(event)?;
+    write_day_totals(tx, device, agent, day, &event.model, &totals)?;
+    Ok(true)
 }
 
 /// A call's key as the 32 bytes its 64 hex digits spell (`validate`

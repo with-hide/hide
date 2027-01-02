@@ -263,24 +263,12 @@
         "detail": "antigravity_transcript"
       },
       "cost": {
-        "support": "unsupported",
-        "detail": {
-          "kind": {
-            "kind": "no_such_data"
-          },
-          "reason": "Google publishes no price table for the agent's models.",
-          "would_change": "A public price table for the agent's models."
-        }
+        "support": "supported",
+        "detail": "public_table"
       },
       "models": {
-        "support": "unsupported",
-        "detail": {
-          "kind": {
-            "kind": "no_such_data"
-          },
-          "reason": "The transcript does not name the model of a call.",
-          "would_change": "The agent records the model beside each call's tokens."
-        }
+        "support": "supported",
+        "detail": "usage_record"
       },
       "attribution": {
         "session": {

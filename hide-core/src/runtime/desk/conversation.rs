@@ -2,7 +2,7 @@
 //! allocating their own post numbers when they reopen the same store.
 use crate::desk::{
     AdapterId, Initial,
-    thread_store::{ThreadBody, ThreadLine},
+    thread_store::{ThreadBody, ThreadLine, in_room::InRoom},
 };
 use crate::model::{
     DeskAgentState, DeskItem, DeskStartingMessage, DeskThreadAskedIn, DeskThreadCall,
@@ -448,6 +448,7 @@ impl Runtime {
             at_ms: crate::links::now_ms(),
         });
         line.session = None;
+        self.desk_answers_passed(room);
         crate::diagnostic!(serde_json::json!({
             "component": "desk",
             "kind": "desk.topic_placed",
@@ -602,6 +603,17 @@ impl Runtime {
                 DeskThreadOpenedBy::Operator
             },
         });
+        line.in_room = match line.origin {
+            Some(DeskThreadOrigin {
+                asked_in: DeskThreadAskedIn::Conversation,
+                opened_by: DeskThreadOpenedBy::Operator,
+                ..
+            }) if line.lead.is_some() => Some(InRoom {
+                asks: line.head_item.into_iter().collect(),
+                ..InRoom::default()
+            }),
+            _ => None,
+        };
         line.head_is_start = initial.start.is_none();
         body.conversation.initial = initial.carried;
         Ok(())
@@ -671,20 +683,30 @@ impl Runtime {
         {
             return None;
         }
-        let author = DeskThreadOpener::Bot {
+        let named = |id: &str, name: String| DeskThreadOpener::Bot {
             id: id.to_owned(),
-            name: self.desk_bot_name(id)?,
+            name,
         };
+        let mut bots = vec![named(id, self.desk_bot_name(id)?)];
+        bots.extend(
+            self.desk
+                .bots
+                .list
+                .live()
+                .map(|bot| named(&bot.id, bot.name.clone())),
+        );
+        let away = self.snapshot.desk.iter().flat_map(|desk| &desk.device_bots);
+        bots.extend(away.map(|bot| named(&bot.id, bot.name.clone())));
         let live = room
             .conversation
             .items
             .iter()
             .any(|item| item.id() == origin.item);
-        let recent = live.then(|| room.starting_message(None, origin.item, author.clone()));
+        let recent = live.then(|| room.starting_message(None, origin.item, &bots));
         let older = (!live).then(|| room.parts_only());
         let dir = self.desk.threads.dir();
         Some(move || {
-            recent.unwrap_or_else(|| older?.starting_message(dir.as_deref(), origin.item, author))
+            recent.unwrap_or_else(|| older?.starting_message(dir.as_deref(), origin.item, &bots))
         })
     }
 }

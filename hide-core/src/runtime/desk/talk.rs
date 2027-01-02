@@ -1822,6 +1822,9 @@ impl Runtime {
         if !talked.done {
             return;
         }
+        if !room {
+            self.desk_room_answered(host);
+        }
         if room {
             for (target, item) in talked.taken {
                 let last = self.desk_talk_last_turn_ended(target, item);
@@ -1878,6 +1881,9 @@ impl Runtime {
         reply: Option<u64>,
         done: bool,
     ) {
+        if done {
+            self.desk_room_answered(thread);
+        }
         if !done || said.called {
             return;
         }
@@ -2113,6 +2119,12 @@ impl Runtime {
             line.lead = None;
             line.session = None;
             line.guide = None;
+            // It was that bot who was called from the room, so nothing is
+            // owed there any more: what it said stays, and the thread's talk
+            // goes on in the thread.
+            if line.in_room.take().is_some() {
+                line.reporting = false;
+            }
         }
         for left in line.away.iter_mut().filter(|left| left.id == bot) {
             left.seat = None;
@@ -2451,7 +2463,7 @@ impl Runtime {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::mpsc::Receiver;
 
     use super::super::Report;
@@ -2464,7 +2476,7 @@ mod tests {
     use crate::model::DeskThreadCommand;
 
     /// Hide Bot with bots `b1` (마케팅) and `b2` (개발) made, and no seat cap.
-    fn bots(root: &std::path::Path) -> (Runtime, Receiver<Order>) {
+    pub(in crate::runtime::desk) fn bots(root: &std::path::Path) -> (Runtime, Receiver<Order>) {
         let (mut runtime, received) = started(root);
         runtime.desk.stored.settings.threads_cap = None;
         for name in ["마케팅", "개발"] {
@@ -2475,7 +2487,7 @@ mod tests {
     }
 
     /// The process id a seat's calls come from, once its session opened.
-    fn caller_in(runtime: &mut Runtime, seat: usize) -> String {
+    pub(in crate::runtime::desk) fn caller_in(runtime: &mut Runtime, seat: usize) -> String {
         crate::workspace_control::desk_caller_id(opened_in(runtime, seat, AdapterId::CLAUDE))
     }
 
@@ -2504,7 +2516,7 @@ mod tests {
     }
 
     /// Seat `seat`'s turn `tag` says `text`, if any, and ends done.
-    fn said(runtime: &mut Runtime, seat: usize, tag: u64, text: &str) {
+    pub(in crate::runtime::desk) fn said(runtime: &mut Runtime, seat: usize, tag: u64, text: &str) {
         if !text.is_empty() {
             runtime.desk_report(Report::Seat(
                 seat,

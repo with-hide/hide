@@ -82,6 +82,7 @@ pub(crate) static STORE: Store = Store {
         folders: |accounts, agent| vec![kept::folder(accounts.home(), agent)],
         files: SessionFiles::Named(is_jsonl),
         begin: |_, _, _, _| Ok(kept::begin()),
+        ..CountedFiles::RECORDS
     })),
     title: |_, _, _, parsed| parsed.title.clone(),
     unread_forms: &[SCHEMA_UNKNOWN],

@@ -618,16 +618,8 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 ),
             },
             tokens: Support::Supported(TokenSource::AntigravityTranscript),
-            cost: absent(
-                AbsenceKind::NoSuchData,
-                "Google publishes no price table for the agent's models.",
-                "A public price table for the agent's models.",
-            ),
-            models: absent(
-                AbsenceKind::NoSuchData,
-                "The transcript does not name the model of a call.",
-                "The agent records the model beside each call's tokens.",
-            ),
+            cost: Support::Supported(CostBasis::PublicTable),
+            models: Support::Supported(ModelFrom::UsageRecord),
             attribution: Attribution {
                 session: Support::Supported(AttributionFrom::UsageRecord),
                 project: Support::Supported(AttributionFrom::UsageRecord),

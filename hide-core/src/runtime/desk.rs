@@ -33,6 +33,7 @@ mod delegate;
 mod deliver;
 mod give_back;
 mod glance;
+mod in_room;
 pub(super) mod jobs;
 pub(crate) mod labels;
 mod limit;
@@ -1514,10 +1515,15 @@ impl Runtime {
         };
         let through = through.min(allocated.max(line.newest_read()).unwrap_or(0));
         let ends = line.read_mission_ends();
-        if !line.read_through(through) && !ends {
+        let mut read = Vec::new();
+        if line.read_through(through) || ends {
+            read.push(thread);
+        }
+        read.extend(self.desk_read_room_answers(thread, Some(through)));
+        if read.is_empty() {
             return false;
         }
-        self.desk.threads.line_changed(thread);
+        self.desk.threads.lines_changed(read);
         self.compose_desk_threads();
         true
     }
@@ -1538,8 +1544,9 @@ impl Runtime {
             let newest = line.newest_read();
             if newest.is_some_and(|newest| line.read_through(newest)) || ends {
                 read.push(thread);
-                self.keep_unseen_thread_read(thread, before);
+                self.keep_unseen_thread_read(thread, thread, before);
             }
+            read.extend(self.desk_read_room_answers(thread, None));
         }
         if read.is_empty() {
             return false;
@@ -3181,7 +3188,7 @@ impl Runtime {
         agent: AdapterId,
         message: Option<DeskQueuedMessage>,
         sent: Option<String>,
-        read: parent::Read,
+        mut read: parent::Read,
     ) {
         let attachments = message
             .as_ref()
@@ -3257,8 +3264,11 @@ impl Runtime {
                 .as_ref()
                 .filter(|one| checks::takes_checks(&one.author, one.to_agent.as_deref()))
                 .map(|message| message.id);
+            let resumed = open || opening.resume.is_some();
             let sent = self.desk_with_checks(thread, sent, said);
-            self.desk_with_changes(thread, sent, open || opening.resume.is_some())
+            let (sent, answers) = self.desk_with_answers(thread, sent, resumed, &[]);
+            read.results.extend(answers);
+            self.desk_with_changes(thread, sent, resumed)
         } else {
             sent
         };
@@ -4590,7 +4600,10 @@ impl Runtime {
             if !kept.read.results.is_empty()
                 && let Some(body) = self.desk.threads.body_mut(thread)
             {
-                for receipt in &mut body.conversation.results {
+                let results = &mut body.conversation.results;
+                // A called bot's answer was read, and no result waits on it.
+                results.retain(|one| !(one.answered && kept.read.results.contains(&one.item)));
+                for receipt in results {
                     if kept.read.results.contains(&receipt.item) {
                         receipt.text = None;
                     }

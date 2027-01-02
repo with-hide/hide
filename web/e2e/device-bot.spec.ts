@@ -111,9 +111,16 @@ async function callBuild(page: Page, here: Daemon, build: { id: string; device: 
   const side = page.locator("[data-desk-thread-drop]");
   await expect(side.locator("[data-conversation-text]").filter({ hasText: "Done" })).toBeVisible({ timeout: 30_000 }); // wait-ok: the seat on the other device answers
   await expect(side.locator("[data-desk-message-device]")).toHaveText(build.device);
+  // The answer stands in this room too, on the bots' side under the same name and device (ADR 0071, Called from the room).
+  const answered = inRoom(room);
+  await expect(answered).toHaveText(["Done"]);
+  await expect(room.locator("[data-desk-message-device]")).toHaveText(build.device);
   await screenshot(page, "device-bot-2-answer");
-  return { line, side };
+  return { line, side, room };
 }
+
+/** What the called bot has said in `room`, oldest first. */
+const inRoom = (room: Locator) => room.locator("[data-desk-message]:not([data-desk-message-mine]) [data-conversation-text]");
 
 const CLEANS: SeatTurn = { run: "rm -rf nightly/build-12-10", options: [{ optionId: "always", name: "Yes, and don't ask again", kind: "allow_always" }, { optionId: "once", name: "Yes", kind: "allow_once" }, { optionId: "no", name: "No", kind: "reject_once" }] };
 
@@ -129,7 +136,7 @@ test("@ calls another device's bot, and its answer, its card and its question co
   try {
     const { here, there, seat, build } = stack;
     await asksFirst(there);
-    const { line, side } = await callBuild(page, here, build, "어젯밤 빌드 왜 실패했어?");
+    const { line, side, room } = await callBuild(page, here, build, "어젯밤 빌드 왜 실패했어?");
     const answer = side.locator("[data-conversation-text]");
 
     nextTurn(seat, CLEANS);
@@ -158,6 +165,8 @@ test("@ calls another device's bot, and its answer, its card and its question co
     await asked.locator('[data-desk-ask-choice="1"]').click();
     await expect(side.locator('[data-desk-ask-card="answered"]')).toHaveCount(1);
     await expect(done).toHaveCount(3, { timeout: 30_000 }); // wait-ok: the choice crosses as a message and the seat answers
+    // What was said in the thread stayed there: the room still holds the first answer alone.
+    await expect(inRoom(room)).toHaveText(["Done"]);
   } finally {
     stack.stop();
   }

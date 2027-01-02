@@ -140,11 +140,17 @@ impl Runtime {
         self.read_look.holds(pane) || self.reading_look().holds(pane)
     }
 
-    /// The same for thread `thread`.
-    pub(in crate::runtime) fn keep_unseen_thread_read(&mut self, thread: u64, before: ReadState) {
-        if self.look.shown_threads.contains(&thread)
+    /// The same for thread `thread`, read where thread `shown` shows: itself,
+    /// or the room that holds its bot's answer.
+    pub(in crate::runtime) fn keep_unseen_thread_read(
+        &mut self,
+        thread: u64,
+        shown: u64,
+        before: ReadState,
+    ) {
+        if self.look.shown_threads.contains(&shown)
             && self.look.views.is_empty()
-            && !self.look.phone_threads.contains(&thread)
+            && !self.look.phone_threads.contains(&shown)
         {
             keep(self.look.unseen.threads.entry(thread).or_default(), before);
         }

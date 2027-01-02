@@ -11,6 +11,8 @@ fn table() -> Table {
         "cache_creation_input_token_cost_above_12hr":0.000005,"cache_creation_input_token_cost_above_12hr_above_272k_tokens":0.00001,"cache_creation_input_token_cost_above_12hr_above_272k_tokens_priority":0.00002,
         "input_cost_per_token_priority":0.000004,"input_cost_per_token_above_272k_tokens_priority":0.000008},
       "unsupported-tier": {"litellm_provider":"anthropic","input_cost_per_token":0.000003,"output_cost_per_token":0.000015,"input_cost_per_token_above_999k_tokens":0.000006},
+      "gemini/gemini-4-neon": {"litellm_provider":"gemini","input_cost_per_token":0.000003,"output_cost_per_token":0.000015,"cache_read_input_token_cost":0.00000015},
+      "gemini-hosted": {"litellm_provider":"vertex_ai-language-models","input_cost_per_token":0.000001,"output_cost_per_token":0.000001},
       "routed": {"litellm_provider":"bedrock","input_cost_per_token":0.000001,"output_cost_per_token":0.000001}
     }"#, 100).unwrap()
 }
@@ -95,6 +97,49 @@ fn usage_prices_do_not_guess_aliases_missing_rates_or_new_thresholds() {
     let value = cost(&day, Some(&table), 100).unwrap();
     assert_eq!(value.micro_usd, 200);
     assert!(value.unpriced);
+}
+
+/// agy writes the effort into its model's name and the list writes Google's
+/// models under `gemini/` (LiteLLM, 2027-01): a call of any effort has the
+/// model's price, and a name that leads to no row of Google's has none.
+#[test]
+fn usage_prices_find_an_agy_model_by_its_name_without_the_effort() {
+    let table = table();
+    let mut day = daily(
+        Tokens {
+            input: 2236,
+            output: 517,
+            cache_read: 12_032,
+            ..Tokens::default()
+        },
+        0,
+    );
+    day.agent = "agy".into();
+    for model in ["gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-neon"] {
+        day.model = model.into();
+        // $0.006708 input + $0.007755 output + $0.0018048 read.
+        let value = cost(&day, Some(&table), 100).unwrap();
+        assert_eq!(
+            (value.micro_usd, value.unpriced),
+            (16_268, false),
+            "{model}"
+        );
+    }
+    for model in [
+        "gemini-4-neon-tiered-high",
+        "gemini-4-neonhigh",
+        "gemini-hosted-high",
+        "fixture-high",
+        hide_session::usage::UNNAMED_MODEL,
+    ] {
+        day.model = model.into();
+        let value = cost(&day, Some(&table), 100).unwrap();
+        assert_eq!((value.micro_usd, value.unpriced), (0, true), "{model}");
+    }
+    // Codex names its model alone, so `-max` there is another model.
+    day.agent = "codex".into();
+    day.model = "open-fixture-max".into();
+    assert!(cost(&day, Some(&table), 100).unwrap().unpriced);
 }
 
 /// The OpenAI rows Codex's models use also price 12-hour cache writes at

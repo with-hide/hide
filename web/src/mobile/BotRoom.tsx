@@ -4,10 +4,15 @@
 // message with its thread's line under it, and a box whose message starts a thread, as that computer takes it.
 
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
-import { asksIn } from "../botTalk";
+import { asksIn, canCallBots } from "../botTalk";
 import { DeskChat, DeskEmpty, type DeskChatActions, type MessageLines } from "../components/desk/desk-chat";
 import { NowButton } from "../components/desk/glance-now";
+import { calledDeviceBots, calledLines, calledPost } from "../components/desk/called-answer";
+import { useTalkBots } from "../components/desk/bot-talk";
+import type { PostAction, QuotedPost } from "../components/desk/post-menu";
 import { ResultHead } from "../components/desk/result-head";
+import { calledThread, roomThreads } from "../calledAnswers";
+import { quoteOf } from "../deskQuote";
 import { ThreadLineReads, ThreadLines, type ThreadLineActions, type ThreadLineSource } from "../components/desk/thread-lines";
 import type { RowPulls } from "../components/desk/thread-child-work";
 import { Button } from "../components/ui/button";
@@ -163,23 +168,39 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
   const drafts = useMemo(() => new Set(written.split(" ").filter(Boolean).map(Number)), [written]);
   const onStart = useCallback((item: number) => openStart(bot.id, item), [bot.id]);
   const cards = usePhoneAutomationCards(bot.id, number, messages);
+  const held = page?.page ?? null;
+  const more = (page?.olderMore ?? held?.more) === true;
+  const threads = useMemo(() => roomThreads(started, messages, held?.newer === true), [started, messages, held?.newer]);
+  const bots = useTalkBots(useMemo(() => ({ device_bots: [...calledDeviceBots(started)] }), [started]));
   const lines = useMemo<MessageLines>(() => {
+    const called = calledLines({ threads, items: messages, head: more ? null : (held?.head.item ?? null), jobs: NO_JOBS, names: (_, one) => bots.find((face) => face.id === one)?.name ?? "", size: "phone", line: (row) => <Lines rows={[row]} draft={null} actions={actions} onDraft={onStart} /> });
     const draw = (item: number): ReactNode => {
-      const rows = started.get(item) ?? [];
+      const rows = threads.under.get(item) ?? [];
       const draft = number !== null && drafts.has(item) ? { conversation: number, item } : null;
       const own = cards(item);
-      return rows.length === 0 && draft === null ? own : <>{own}<Lines rows={rows} draft={draft} actions={actions} onDraft={onStart} /></>;
+      const answered = called.under(item);
+      return <>{own}{answered}{rows.length === 0 && draft === null ? null : <Lines rows={rows} draft={draft} actions={actions} onDraft={onStart} />}</>;
     };
     // A line of a message the page does not hold yet, the answer still being written, stands under that answer.
-    const held = page?.page;
     const last = held ? held.items.at(-1)?.id ?? held.head.item : null;
-    const coming = last === null || held?.newer ? [] : [...started.keys()].filter((item) => item > last).sort((a, b) => a - b);
+    const coming = last === null || held?.newer ? [] : [...threads.under.keys()].filter((item) => item > last).sort((a, b) => a - b);
     const over = (item: number): ReactNode => {
       const reply = messages.find((one) => one.id === item);
+      if (calledThread(reply) !== null) return called.over(item);
       return reply?.kind === "reply" && reply.automation_threads ? <ResultHead threads={reply.automation_threads} titles={titles} onOpen={actions.onOpen} size="phone" /> : null;
     };
-    return { over, under: draw, tail: coming.length > 0 ? coming.map((item) => <div key={item}>{draw(item)}</div>) : null };
-  }, [started, titles, messages, drafts, number, actions, onStart, page?.page, cards]);
+    return { over, under: draw, after: called.after, tail: coming.length > 0 ? coming.map((item) => <div key={item}>{draw(item)}</div>) : null, bots: calledDeviceBots(started) };
+  }, [started, threads, bots, titles, messages, drafts, number, actions, onStart, held, more, cards]);
+  // Talk with a called bot goes on in its thread, so a press on its answer goes there, as the desktop's does.
+  const onCalled = useCallback((post: QuotedPost, action: PostAction): boolean => {
+    const called = action === "copy" ? null : calledPost(threads, messages, post.item);
+    if (!called) return false;
+    const key = boxKey({ kind: "reply", thread: called.thread });
+    if (action === "quote" && called.reply !== null) setBotDraft(key, { quote: quoteOf(called.reply, post.who, post.at_ms, post.text, post.mentions) });
+    openThread(bot.id, called.thread);
+    return true;
+  }, [threads, messages, bot.id]);
+  const calls = usePhone((s) => canCallBots({ bots: s.bots?.bots, device_bots: s.bots?.device_bots, bot_talk: s.botTalks }, bot.id));
   const box = useMemo(() => ({ kind: "talk" as const, bot: bot.id }), [bot.id]);
   const finds = usePhone((s) => s.finds) && number !== null;
   const [finding, setFinding] = useFinding();
@@ -193,8 +214,8 @@ function TalkRoom({ bot, conversation }: { bot: PhoneBot; conversation: NonNulla
       <BotTalk
         onFindClose={finds && finding ? () => setFinding(false) : null}
         bot={bot} thread={number} row={live ?? page?.page?.row ?? null} page={page} box={box} lasting scrollKey={`phone:${host ?? ""}:talk:${bot.id}`}
-        lines={lines} foot={checks.answered} main={bot.checks !== undefined} checks={checks.tray} asked={checks.own} onStart={onStart} empty={<EmptyRoom bot={bot} box={box} sends={sends} />}
-        placeholder={t("desk.talk.to", { name: bot.name })} label={t("desk.composer.labelOf", { name: bot.name })}
+        lines={lines} foot={checks.answered} main={bot.checks !== undefined} checks={checks.tray} asked={checks.own} onStart={onStart} onCalled={onCalled} empty={<EmptyRoom bot={bot} box={box} sends={sends} />}
+        placeholder={t(calls ? "desk.talk.toOrCall" : "desk.talk.to", { name: bot.name })} label={t("desk.composer.labelOf", { name: bot.name })}
       />
     </main>
   );

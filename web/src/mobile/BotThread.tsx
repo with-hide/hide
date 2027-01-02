@@ -143,6 +143,7 @@ export function BotStart({ bot, conversation, item }: { bot: PhoneBot; conversat
 /** The message a thread starts from, as the bot's conversation holds it. */
 function StartQuote({ bot, start: { conversation, item } }: { bot: PhoneBot; start: ThreadStart }) {
   const talk = usePhone((s) => (s.botTalk?.thread === conversation ? s.botTalk : null));
+  const names = useTalkNames();
   const connected = usePhone((s) => s.connected);
   // The conversation it was opened from holds the message; opened again by the back record, its page is read first.
   useEffect(() => {
@@ -150,8 +151,8 @@ function StartQuote({ bot, start: { conversation, item } }: { bot: PhoneBot; sta
   }, [connected, talk === null, conversation]);
   const message = useMemo(() => {
     if (!talk?.page) return null;
-    return startFrom(deskItemsOf(pageItems(talk)).items, firstPostOf(talk.page, talk.olderMore ?? talk.page.more, true), item, bot);
-  }, [talk, item, bot]);
+    return startFrom(deskItemsOf(pageItems(talk)).items, firstPostOf(talk.page, talk.olderMore ?? talk.page.more, true), item, bot, names);
+  }, [talk, item, bot, names]);
   return <OriginQuote size="phone" message={message} opened={null} bot={bot.name} onShow={() => showInTalk(bot.id, conversation, item)} />;
 }
 

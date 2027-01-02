@@ -19,11 +19,10 @@ fn declared_usage_sources_have_native_accounting_contracts() {
             continue;
         };
         assert_eq!(source.format(), agent);
-        // Google publishes no price for agy's calls, and agy records none;
-        // nor does Hermes, which runs on any provider's models.
+        // Hermes records no price and runs on any provider's models.
         assert_eq!(
             matches!(row.usage.cost, Support::Supported(_)),
-            !matches!(agent, Agent::Antigravity | Agent::Hermes)
+            agent != Agent::Hermes
         );
         // An added declaration must choose an actual fixture here. These
         // assertions read each source through the public usage boundary.
@@ -43,8 +42,12 @@ fn declared_usage_sources_have_native_accounting_contracts() {
     }
 }
 
+/// Two calls as agy 1.6.6 recorded them, prompts left out (with-hide/hide#4735).
+const AGY_NAMED: &str = include_str!("../fixtures/usage/antigravity-1.6.6/transcript_full.jsonl");
+
 /// Each planner step is one call; its input count already leaves out the
-/// cache read, and the index row places the conversation in its checkout.
+/// cache read, and it is the model's its record names, or no model's for
+/// one before agy 1.5.19.
 fn antigravity_usage() {
     let home = tempfile::tempdir().unwrap();
     let id = "a9c0e2f4-0000-4000-8000-000000000008";
@@ -56,7 +59,7 @@ fn antigravity_usage() {
     fs::write(&file, concat!(
         "{\"step_index\":0,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"created_at\":\"2026-10-01T12:00:00Z\",\"content\":\"PRIVATE_BODY_SENTINEL\"}\n",
         "{\"step_index\":1,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-10-01T12:00:01Z\",\"input_tokens\":2525,\"cache_read_tokens\":15528,\"output_tokens\":100,\"content\":\"PRIVATE_BODY_SENTINEL\"}\n",
-    )).unwrap();
+    ).to_owned() + AGY_NAMED).unwrap();
     let listed = usage::list(
         &hide_session::Accounts::new(home.path()),
         Agent::Antigravity,
@@ -65,7 +68,17 @@ fn antigravity_usage() {
     .unwrap();
     assert_eq!(listed.files.len(), 1);
     let (events, checkpoint) = usage_drain(home.path(), Agent::Antigravity, &file, None);
-    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| (event.model.as_str(), event.tokens.output))
+            .collect::<Vec<_>>(),
+        [
+            (usage::UNNAMED_MODEL, 100),
+            ("gemini-4-neon-high", 517),
+            ("gemini-4-carbon-medium", 1415),
+        ]
+    );
     let event = &events[0];
     assert_eq!(
         (

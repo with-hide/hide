@@ -2002,6 +2002,26 @@ impl DeskItem {
         )
     }
 
+    /// Whether it is, in a room's conversation, the answer of a bot the
+    /// operator called there with `@`: a copy of a reply of the thread that
+    /// bot answers in, which `told_threads` names, under that bot's own name.
+    /// A screen reads the same two fields by the same rule (`calledThread`,
+    /// web/src/calledAnswers.ts).
+    pub fn called_answer(&self) -> bool {
+        matches!(
+            self,
+            Self::Reply { bot: Some(_), told_threads, .. } if !told_threads.is_empty()
+        )
+    }
+
+    /// Whether it is a reply of the conversation's own turns that holds more
+    /// than its end. What a conversation counts, previews, reads and judges
+    /// of its replies goes by these: a called bot's answer is counted and
+    /// judged in its thread, and ends no turn here.
+    pub fn is_own_reply(&self) -> bool {
+        matches!(self, Self::Reply { .. }) && !self.holds_only_its_end() && !self.called_answer()
+    }
+
     /// Whether it is the thread's question card still waiting for the
     /// operator: neither answered nor replaced by a newer one.
     pub fn waits_for_answer(&self) -> bool {
@@ -3073,6 +3093,12 @@ pub struct DeskThreadRow {
     /// core before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,
+    /// The operator called its lead with `@` in the room's conversation,
+    /// where that bot answers under its own name: a screen draws the thread
+    /// under that bot's message there, not under the operator's. Absent on
+    /// every other thread, and from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_room: Option<DeskThreadInRoom>,
     /// The bots taking part in it, its lead first, while more than its
     /// room's own bot alone does: at most two (PRD 3). Absent otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3115,6 +3141,29 @@ impl DeskThreadRow {
             .unwrap_or(self.last_at_unix_ms)
             .max(self.ended_at_unix_ms.unwrap_or_default())
     }
+}
+
+/// What a thread answered in its room's conversation
+/// ([`DeskThreadRow::in_room`]).
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct DeskThreadInRoom {
+    /// Its answers there, the newest last; absent until one came.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<DeskRoomAnswer>,
+    /// Its last reply is that answer, so a line under it has nothing new to
+    /// say of a reply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub current: bool,
+}
+
+/// Item `item` of a room's conversation is a copy of reply `reply` of the
+/// thread.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct DeskRoomAnswer {
+    pub item: u64,
+    pub reply: u64,
 }
 
 /// The device a thread waits for ([`DeskThreadRow::reconnecting`]).

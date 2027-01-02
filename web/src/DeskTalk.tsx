@@ -375,7 +375,10 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // Where its box writes, whose `@` menu offers the other bots (PRD bot-to-bot-talk 3), and the talk between bots its
   // messages carry: the bots' faces and names, each message's tag and what a used-up talk's question adds.
   const mentionPlace = useMemo<MentionPlace | null>(() => (target.kind === "conversation" ? { room: target.bot } : target.kind === "thread" && row ? { row } : null), [target.kind, target.kind === "conversation" ? target.bot : null, row]);
-  const chatTalk = useChatTalk(row, items, thread);
+  // The answers of bots called in a room wear the faces their threads name them by, a bot of another device's too.
+  const calledBots = lines?.bots;
+  const talkRow = useMemo(() => (row && calledBots?.length ? { ...row, device_bots: [...(row.device_bots ?? []), ...calledBots] } : row), [row, calledBots]);
+  const chatTalk = useChatTalk(talkRow, items, thread);
   const botWords = useBotWords(useShellStore((s) => s.desk?.bot_talk === true), row);
   // An approval card says only Hide answers it while an outside connection can read this bot's threads (PRD external-connections B13).
   const outside = useShellStore((s) => outsideReaches(s.access, bot));

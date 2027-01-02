@@ -19,6 +19,7 @@
 
 pub(crate) mod archive;
 pub(crate) mod away;
+pub(crate) mod in_room;
 pub(crate) mod talk;
 pub(crate) mod turn;
 
@@ -348,6 +349,11 @@ pub(crate) struct ThreadLine {
     /// the operator says in the thread never acquire this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reporting: bool,
+    /// Its bot was called with `@` from the room's conversation, and answers
+    /// there ([`in_room::InRoom`]). None on every other thread, one from
+    /// before it included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_room: Option<in_room::InRoom>,
     /// Kept beside the origin, even when an older host rewrites the post.
     #[serde(skip)]
     pub head_is_start: bool,
@@ -937,6 +943,7 @@ impl ThreadLine {
             continued: None,
             origin: None,
             reporting: false,
+            in_room: None,
             head_is_start: false,
             moving: false,
             took_back: None,
@@ -1540,7 +1547,13 @@ impl ThreadLine {
     /// runtime's `has_work` adds what its seat and sessions hold; at a start,
     /// before any seat, this is the whole rule.
     pub(crate) fn has_own_work(&self) -> bool {
-        (self.reporting && self.last_reply.is_some())
+        // One whose bot answers in the room owes nothing once its last reply
+        // was judged, though work it left running may still come back.
+        let owed = self
+            .in_room
+            .as_ref()
+            .is_none_or(|room| room.settled != self.last_reply);
+        (self.reporting && self.last_reply.is_some() && owed)
             || self.queued > 0
             || self.stopped.is_some()
             || self.line_since_ms.is_some()
@@ -1576,15 +1589,13 @@ impl ThreadLine {
                     .iter()
                     .filter(|item| match item {
                         DeskItem::User { id, .. } => *id != body.head.item,
-                        DeskItem::Reply { .. } => !item.holds_only_its_end(),
+                        DeskItem::Reply { .. } => item.is_own_reply(),
                         _ => false,
                     })
                     .count() as u32,
             );
         let last = items.iter().rev().find_map(|item| match item {
-            DeskItem::Reply { id, at_ms, .. } if !item.holds_only_its_end() => {
-                Some((*id, *at_ms, item))
-            }
+            DeskItem::Reply { id, at_ms, .. } if item.is_own_reply() => Some((*id, *at_ms, item)),
             _ => None,
         });
         let previous = self.last_answer.or(self.last_reply);
@@ -1595,7 +1606,7 @@ impl ThreadLine {
         let answer = items.iter().rev().find_map(|item| match item {
             DeskItem::Reply {
                 id, wake: false, ..
-            } if !item.holds_only_its_end() => Some(*id),
+            } if item.is_own_reply() => Some(*id),
             _ => None,
         });
         // The answer before a wake's reply may be in the archive already.
@@ -1629,9 +1640,7 @@ impl ThreadLine {
             .unwrap_or(self.at_ms);
         self.last_at_ms = self.last_at_ms.max(newest);
         let last_said = items.iter().rev().find_map(|item| match item {
-            DeskItem::Reply { id, text, .. } if !item.holds_only_its_end() => {
-                Some((*id, text.len()))
-            }
+            DeskItem::Reply { id, text, .. } if item.is_own_reply() => Some((*id, text.len())),
             _ => None,
         });
         // With every reply in the archive none was said since; with none at
@@ -1823,6 +1832,9 @@ impl ThreadLine {
         }
         self.seen = before.seen;
         self.bot_told = before.bot_told;
+        if let Some(room) = &mut self.in_room {
+            room.unshown_past(before.seen);
+        }
         self.ended_missions = before.ended_missions;
         true
     }

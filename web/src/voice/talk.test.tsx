@@ -539,6 +539,25 @@ describe("the answers a talk reads", () => {
     }
   });
 
+  it("reads the bot's own answer, never one a bot called there left while it works", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const view = await conversation();
+    try {
+      await talking();
+      const now = Date.now();
+      const before = reply(1, now - 60_000, "예전 답이에요.");
+      await view.show([before]);
+      const called = { ...reply(3, now + 2_000, "부른 봇의 답이에요."), bot: "mk", automation_threads: [7] } as DeskItem;
+      await view.show([before, user(2, now + 1_000, "질문"), called]);
+      expect(voice.queue).toEqual([]);
+      await view.show([before, user(2, now + 1_000, "질문"), called, reply(4, now + 3_000, "내 답이에요.")]);
+      expect(readOn()).toBe("내 답이에요.");
+    } finally {
+      await view.close();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reads the first answer in a conversation that was empty when the talk started, and nothing of a page drawn into it later", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const view = await conversation();

@@ -21,6 +21,12 @@ home = "~/.gemini/config"
 hooks = "agy"
 # The reasoning efforts it takes, in its own order.
 efforts = ["low", "medium", "high", "xhigh", "max"]
+# Its transcript names a call's model this way (`gemini-4-neon-high`), from
+# 1.5.19 on.
+effort_in_model = true
+# The price table lists the Gemini API's prices under this name. Another
+# maker's model it runs (`claude-opus-5-5-high`) has no price under it.
+price_provider = "gemini"
 
 # How Hide starts, forks, quits and first types to this agent
 # (docs/adr/0018-agent-definition-files.md).
