@@ -298,8 +298,6 @@ const HERMES_UPDATES: &[UpdateRoute] = &[
     },
 ];
 
-/// The supported order is also the stable Settings order, the three most used
-/// first (operator, 2026-12-30).
 /// The composer of a program of Pi's family that draws a box for it and not
 /// Pi's two rules, read where those rules are not on the screen (Gajae-Code
 /// 0.24.1, `tests/fixtures/composer/gjc-*.ansi`).
@@ -331,6 +329,8 @@ const PI_FAMILY_BOX: Composer = Composer {
     other: None,
 };
 
+/// The supported order is also the stable Settings order, the three most used
+/// first (operator, 2026-12-30).
 pub const ADAPTERS: &[AgentAdapter] = &[
     AgentAdapter {
         key: AgentId::ClaudeCode,
