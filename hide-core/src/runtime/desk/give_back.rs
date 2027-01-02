@@ -116,7 +116,7 @@ impl Runtime {
             return Some(false);
         }
         let alone = line.replies as usize <= messages.len() - 1 + usize::from(reply.is_some())
-            && line.guest.is_none()
+            && line.guests().next().is_none()
             && line.away.is_empty()
             && body.queued.is_empty()
             && body.conversation.items.iter().all(|item| {

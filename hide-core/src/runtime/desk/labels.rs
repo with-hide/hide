@@ -268,6 +268,9 @@ impl Runtime {
             .copied()
             .filter(|one| one.asked || self.desk_mission_asked_since(thread, one.began_ms))
             .map(|one| one.reply);
+        let asks_no_one = label.reply.is_some_and(|(reply, _)| {
+            carded == Some(reply) || self.desk_reply_to_lead(thread, reply)
+        });
         let mut changed = false;
         // A newer reply supersedes the row's summary, but it cannot unsay a
         // question an earlier reply conveyed.
@@ -296,7 +299,7 @@ impl Runtime {
         if let Some((reply, LabelEnd::Question)) = label.reply
             && (running || label.line.is_none() || held.last_reply != Some(reply))
             && !answered
-            && carded != Some(reply)
+            && !asks_no_one
             && !label.again
             && let Some(line) = asked
         {
@@ -324,7 +327,7 @@ impl Runtime {
             let verdict = ThreadVerdict {
                 reply,
                 line,
-                question: asks && !running && !answered && carded != Some(reply),
+                question: asks && !running && !answered && !asks_no_one,
                 end: Some(end),
                 ids,
             };
@@ -341,6 +344,9 @@ impl Runtime {
             self.desk.threads.line_changed(thread);
             changed = true;
         }
+        if !running {
+            changed |= self.desk_room_judged(thread);
+        }
         if let (Some((reply, end)), Some((host, copied))) = (label.reply, copy)
             && copied.reply == reply
         {
@@ -355,6 +361,35 @@ impl Runtime {
             changed = true;
         }
         changed
+    }
+
+    /// Whether reply `reply`, in a guest's own seat `thread` or in the thread
+    /// it takes part in, answers a call of the bot that leads that thread and
+    /// no words of the operator's: what it asks is that bot's to answer or to
+    /// ask on, since it alone asks the operator (mission-194, M4).
+    fn desk_reply_to_lead(&self, thread: u64, reply: u64) -> bool {
+        use crate::model::DeskItem;
+        let Some((line, body)) = self.desk.threads.parts(thread) else {
+            return false;
+        };
+        let items = body.conversation.items.iter().rev();
+        let mut before = items.skip_while(|item| item.id() != reply);
+        let Some(DeskItem::Reply { bot, .. }) = before.next() else {
+            return false;
+        };
+        let seat = line.is_guest_seat();
+        let guest = bot.as_deref().filter(|bot| line.guest_of(bot).is_some());
+        (seat || guest.is_some())
+            && before
+                .find_map(|item| match item {
+                    DeskItem::User { author, .. } if author.is_operator() => Some(false),
+                    DeskItem::User { call, .. } => {
+                        let to = call.as_ref().map(|call| call.to.as_str());
+                        (seat || to == guest).then_some(true)
+                    }
+                    _ => None,
+                })
+                .unwrap_or(false)
     }
 
     /// Hide AI read the guest's reply that stands in thread `host` as `item`

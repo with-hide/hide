@@ -158,10 +158,10 @@ pub use model::{
     SnapshotDeltaPayload,
 };
 pub use model::{
-    DESK_ASK_OPTIONS_MAX, DESK_CONNECTION_IN_FLIGHT, DESK_THREAD_LIST_MAX, DESK_WAIT_MS,
-    DeskAttachment, DeskCallerConversation, DeskMention, DeskPicked, DeskReplyFile, DeskThreadCall,
-    DeskThreadCommand, DeskThreadOpener, DeskThreadSend, DeskThreadsSearch, DeskWaitEnd,
-    ScreenAnswer, ScreenAsk, ScreenConfirm,
+    DESK_ASK_OPTIONS_MAX, DESK_CONNECTION_IN_FLIGHT, DESK_THREAD_BOTS_MAX, DESK_THREAD_LIST_MAX,
+    DESK_WAIT_MS, DeskAttachment, DeskCallerConversation, DeskMention, DeskPicked, DeskReplyFile,
+    DeskThreadCall, DeskThreadCommand, DeskThreadOpener, DeskThreadSend, DeskThreadsSearch,
+    DeskWaitEnd, ScreenAnswer, ScreenAsk, ScreenConfirm,
 };
 pub use persistence::dialing_nodes;
 pub use runtime::AskedCall;

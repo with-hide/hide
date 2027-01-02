@@ -36,7 +36,7 @@ import { ThreadMark } from "./thread-mark";
 import { TalkFace, useTalkNames } from "./bot-talk";
 import { lineFaceBot } from "../../botTalk";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
-import { unsaidTurn } from "./working-line";
+import { unsaidTurn, WorkingLine } from "./working-line";
 
 /** What a press on a line does, each for its thread; the phone has no menu and takes nothing back, so it gives neither. */
 export type ThreadLineActions = {
@@ -154,26 +154,59 @@ const ThreadLine = memo(function ThreadLine({ row, first, last, selected, arrive
   );
 }, sameData);
 
+/** What thread `row` says now, as its line does and as the message of a called bot that has not answered yet does over that line. */
+function useSays(row: DeskThreadRow, facts: LineFacts, jobs: Readonly<Record<string, DeskJob>>, inMessage = false) {
+  const { t, i18n } = useInterfaceTranslation();
+  const names = useTalkNames(row, true);
+  const limit = useLimitWords(row.limit);
+  const own = lineWords(row, { ...facts, limit, agent: agentProductName(row.agent) ?? "", jobs, said: row.in_room?.current, inMessage, talk: { names, language: i18n.language } }, t);
+  const words = overWork(own, facts.mission ?? null);
+  const { ask } = facts;
+  const work = useStandingWork(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session") ? undefined : row.child_work);
+  const wordless = work !== null && (words.yields === "work" || (words.yields === "ask" && askSaidBelow(facts.resting, row, work)));
+  return { words, work, wordless };
+}
+
+/**
+ * A called bot's message before its first answer (`CalledMessage`): what its thread's line would say, in the message's own
+ * size, `mark` before the words while its turn runs, and that it ended with no answer once nothing is left to say. Nothing
+ * where the lines of its work say it.
+ */
+export function ThreadSays({ row, jobs, mark }: { row: DeskThreadRow; jobs: Readonly<Record<string, DeskJob>>; mark: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const facts = useContext(ThreadLineReads).useFacts(row.number);
+  const { words, wordless } = useSays(row, facts, jobs, true);
+  if (wordless) return null;
+  // Its turn is over, as one stopped with ■ before its first word, and the message says so rather than stand with a name alone; an answer the row names is on its way to the page.
+  if (!words.text && words.turn === null) return row.in_room?.answers?.length ? null : <p className="text-subhead text-muted-foreground" data-desk-called-says="none">{t("desk.called.none")}</p>;
+  return (
+    <div className="flex min-w-0 items-center gap-sm text-subhead" data-desk-called-says={words.tone}>
+      {words.turn ? mark : null}
+      {words.text !== null ? <span className={cn("min-w-0 break-keep", SAYS_TONE[words.tone])}>{words.text}</span>
+        : words.turn ? <WorkingLine dense className="text-subhead" phase={words.turn.phase} since={null} place={words.turn.place} line={words.turn.line} /> : null}
+    </div>
+  );
+}
+
+const SAYS_TONE = { ask: "text-warning", stop: "text-destructive", read: "text-muted-foreground", quiet: "text-muted-foreground" } as const;
+
 /** The line as drawn, from what it is given alone: a picture of one (the What's new window) gives it an example's. */
 export function ThreadLineView({ row, first = true, last, selected = false, slides = false, jobs, failure = null, facts, actions }: { row: DeskThreadRow; first?: boolean; last: boolean; selected?: boolean; slides?: boolean; jobs: Readonly<Record<string, DeskJob>>; failure?: string | null; facts: LineFacts; actions: Pick<ThreadLineActions, "onOpen" | "onCancel" | "onRetry" | "child" | "pulls"> }) {
-  const { t, i18n } = useInterfaceTranslation();
+  const { t } = useInterfaceTranslation();
   const number = row.number;
   const source = useContext(ThreadLineReads);
-  const names = useTalkNames(row, true);
   // Another bot leading it wears that bot's face in place of its agent's logo (PRD bot-to-bot-talk 3, frames 2, 3).
   const face = lineFaceBot(row);
   const phone = source.size === "phone";
   const logos = source.useLogos();
   const { ask } = facts;
   const child = useSteady(actions.child)!;
-  const limit = useLimitWords(row.limit);
-  const own = lineWords(row, { ...facts, limit, agent: agentProductName(row.agent) ?? "", jobs, talk: { names, language: i18n.language } }, t);
-  const words = overWork(own, facts.mission ?? null);
+  const { words, work, wordless: byWork } = useSays(row, facts, jobs);
+  // Under a called bot's message with no answer yet, that message says it, but for how a talk ended that never answered there.
+  const wordless = byWork || (row.in_room !== undefined && !row.in_room.answers?.length && row.talk?.ended === undefined);
   const action = useFaceAction(row, actions);
   const pulls = actions.pulls.of(row) ?? NO_PULLS;
-  const work = useStandingWork(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session") ? undefined : row.child_work);
   const lines = useMemo(() => (work ? child(number) : null), [child, work !== null, number]);
-  const wordless = work !== null && (words.yields === "work" || (words.yields === "ask" && askSaidBelow(facts.resting, row, work)));
   const doing = unsaidTurn(t, words, wordless);
   const logo = face !== null ? <TalkFace bot={face} row={row} size="line" /> : logos && row.agent ? <span className="flex shrink-0" data-desk-line-agent={row.agent}><AgentMark kind={row.agent} /></span> : null;
   const strong = words.tone === "ask" || words.tone === "read";

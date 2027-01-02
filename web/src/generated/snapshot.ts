@@ -1847,6 +1847,7 @@ export type DeskNotice =
   | "guest_joined"
   | "guest_left"
   | "seats_full"
+  | "bot_held"
   | "bot_refused";
 export type DeskJobLocationKind = "checkout" | "worktree";
 /**
@@ -2503,6 +2504,21 @@ export type InputRequestState = "pending" | "ready" | "discarded";
  * Explicit interface languages shared by every client of this core.
  */
 export type InterfaceLanguage = "en" | "ko" | "zh-CN" | "ja";
+/**
+ * When a to-do is done (`완료 기준`): once the operator looked at it, once
+ * its pull request merged, or the operator's own sentence.
+ */
+export type TodoCriterion =
+  | {
+      kind: "confirm";
+    }
+  | {
+      kind: "merge";
+    }
+  | {
+      kind: "said";
+      text: string;
+    };
 export type IssueSourceChoice = "auto" | "github" | "local";
 export type LandingProof =
   | {
@@ -3089,6 +3105,11 @@ export type PeerTakes = "auto" | "manual" | "source";
  * Why an SSH route waits for the operator: what they do about it.
  */
 export type PeerSshBlocked = "sign_in" | "check_host_key" | "reopen_hide" | "update_there" | "retry" | "not_saved";
+/**
+ * The place of the operator's to-do on the task board, in its four columns
+ * with the agents' tasks (`agent_state::tasks::TaskGroup`) in the other two.
+ */
+export type TodoColumn = "todo" | "ended_today" | "past";
 export type NewWorkLocation = "checkout" | "worktree";
 /**
  * Which sessions the map lights.
@@ -3923,6 +3944,7 @@ export interface SnapshotTypes {
   DeskReplyEnd?: DeskReplyEnd;
   DeskReplyFile?: DeskReplyFile;
   DeskReplyState?: DeskReplyState;
+  DeskRoomAnswer?: DeskRoomAnswer;
   DeskSection?: DeskSection;
   DeskSelection?: DeskSelection;
   DeskSessionChip?: DeskSessionChip;
@@ -3942,6 +3964,7 @@ export interface SnapshotTypes {
   DeskThreadEndingSession?: DeskThreadEndingSession;
   DeskThreadHead?: DeskThreadHead;
   DeskThreadHit?: DeskThreadHit;
+  DeskThreadInRoom?: DeskThreadInRoom;
   DeskThreadListPage?: DeskThreadListPage;
   DeskThreadMade?: DeskThreadMade;
   DeskThreadOpenedBy?: DeskThreadOpenedBy;
@@ -4605,6 +4628,7 @@ export interface SnapshotTypes {
   TabState?: TabState;
   Tally?: Tally;
   Task?: Task;
+  TaskBoardSnapshot?: TaskBoardSnapshot;
   TaskCardScope?: TaskCardScope;
   TaskGroup?: TaskGroup;
   TaskOperation?: TaskOperation;
@@ -4633,6 +4657,9 @@ export interface SnapshotTypes {
   ThreadSource?: ThreadSource;
   ThreadUpdate?: ThreadUpdate;
   ThreadViewKind?: ThreadViewKind;
+  TodoColumn?: TodoColumn;
+  TodoCriterion?: TodoCriterion;
+  TodoSnapshot?: TodoSnapshot;
   ToolWork?: ToolWork;
   TraySnapshot?: TraySnapshot;
   TurnAnswer?: TurnAnswer;
@@ -8155,6 +8182,10 @@ export interface BacklogItem {
    */
   failure: BacklogFailure | null;
   /**
+   * The store's own reason a memo was refused, beside `refused`.
+   */
+  reason?: CodedFailure;
+  /**
    * Whether `backlog_retry` can make it again: a failed item whose job
    * is kept and whose failure a retry does not repeat.
    */
@@ -8164,6 +8195,15 @@ export interface BacklogItem {
    */
   missed?: MissedSource;
   at_unix_ms: number;
+}
+/**
+ * Why an operation failed, as a code the web words (`local_issue.*`,
+ * `pr_link.*`, `explorer.*`, `host.*`, `link.*`) with the one limit its
+ * sentence names; the core's own words go to that operation's diagnostic.
+ */
+export interface CodedFailure {
+  code: string;
+  limit?: number;
 }
 export interface MissedSource {
   session: WorkSession;
@@ -9578,15 +9618,6 @@ export interface CleanupRow {
   bytes: number | null;
 }
 /**
- * Why an operation failed, as a code the web words (`local_issue.*`,
- * `pr_link.*`, `explorer.*`, `host.*`, `link.*`) with the one limit its
- * sentence names; the core's own words go to that operation's diagnostic.
- */
-export interface CodedFailure {
-  code: string;
-  limit?: number;
-}
-/**
  * One row of the operator's agent list (D-31, D-34): an agent item (the agent and one of
  * its profiles on the mission's machine, PRD agent-profiles-phase2 D-08),
  * its model or the CLI's default, a fixed effort or none for the Conductor
@@ -10331,9 +10362,10 @@ export interface DeskThreadRow {
   background_rows?: SubagentRow[];
   state: DeskThreadState;
   /**
-   * Its seat runs a turn, a card it waits on and its opening included:
-   * it is in `desk_live`, which a phone is not sent and whose box draws
-   * ■ by this. Absent otherwise and from a core before it.
+   * ■ stops something in it on this machine: its seat runs a turn, a card
+   * it waits on and its opening included, as `desk_live` says, which a
+   * phone is not sent, or a guest's seat runs one or is about to. Absent
+   * otherwise and from a core before it.
    */
   answering?: boolean;
   /**
@@ -10440,8 +10472,16 @@ export interface DeskThreadRow {
    */
   lead?: string;
   /**
+   * The operator called its lead with `@` in the room's conversation,
+   * where that bot answers under its own name: a screen draws the thread
+   * under that bot's message there, not under the operator's. Absent on
+   * every other thread, and from a core before it.
+   */
+  in_room?: DeskThreadInRoom;
+  /**
    * The bots taking part in it, its lead first, while more than its
-   * room's own bot alone does: at most two (PRD 3). Absent otherwise.
+   * room's own bot alone does: at most [`DESK_THREAD_BOTS_MAX`]. Absent
+   * otherwise.
    */
   participants?: DeskThreadParticipant[];
   /**
@@ -10680,6 +10720,29 @@ export interface DeskThreadChildSession {
   started_at_unix_ms: number;
 }
 /**
+ * What a thread answered in its room's conversation
+ * ([`DeskThreadRow::in_room`]).
+ */
+export interface DeskThreadInRoom {
+  /**
+   * Its answers there, the newest last; absent until one came.
+   */
+  answers?: DeskRoomAnswer[];
+  /**
+   * Its last reply is that answer, so a line under it has nothing new to
+   * say of a reply.
+   */
+  current?: boolean;
+}
+/**
+ * Item `item` of a room's conversation is a copy of reply `reply` of the
+ * thread.
+ */
+export interface DeskRoomAnswer {
+  item: number;
+  reply: number;
+}
+/**
  * A bot taking part in a thread (PRD bot-to-bot-talk 3, 4).
  */
 export interface DeskThreadParticipant {
@@ -10687,7 +10750,7 @@ export interface DeskThreadParticipant {
   role: DeskParticipantRole;
   /**
    * What it does there now, its own seat's state; the thread's `state`
-   * is the two together.
+   * is all of them together.
    */
   state: DeskThreadState;
 }
@@ -11636,6 +11699,13 @@ export interface DeskSection {
    * `desk_talk_more` only then, since an older core refuses them.
    */
   bot_talk: boolean;
+  /**
+   * The bots that take part in one thread at most, its lead among them
+   * ([`DESK_THREAD_BOTS_MAX`]), which a message may name as many of. A
+   * core from before it says none and takes two in a thread and one in a
+   * room.
+   */
+  thread_bots: number;
   /**
    * The bots of the devices this one opens that run a Hide of their own
    * (PRD bot-other-device), which the `@` menu lists after this machine's
@@ -13812,6 +13882,11 @@ export interface IssueDetail {
   phase: ReadPhase;
   body: string | null;
   /**
+   * A Local issue's `할 것` and `완료 기준` (`local_issues::LocalIssue`).
+   */
+  work?: string;
+  criterion?: TodoCriterion;
+  /**
    * Why the read failed, as a code the page words: a `local_issue.*`
    * code, or `issue_detail.read_failed` with `gh`'s words in the
    * `issue_detail.failed` diagnostic.
@@ -13844,7 +13919,7 @@ export interface IssueSettings {
   closes_instruction: boolean;
 }
 /**
- * The answer to a Local issue's title and body edit (`local_issue_update`),
+ * The answer to an edit of a Local issue's parts (`local_issue_update`),
  * matched by the web's own request id.
  */
 export interface IssueUpdateSnapshot {
@@ -16103,6 +16178,7 @@ export interface NavigatorSections {
   guest_panes: GuestPanes[];
   peer_work: PeerWork[];
   workspaces: Workspace[];
+  task_board: TaskBoardSnapshot | null;
   inactive_projects: InactiveProjectGroup[];
   agents: AgentRow[];
   hide_ai_checkouts: HideAiCheckout[];
@@ -16807,6 +16883,49 @@ export interface ProjectDiskLayers {
   source: number;
   other: number;
   shared_git: number;
+}
+/**
+ * The operator's to-dos as the task board stands them: every Local issue
+ * this core keeps, in the board's order. Published only while the board is
+ * on (`ui_state.task_board`).
+ */
+export interface TaskBoardSnapshot {
+  /**
+   * The open ones, newest written first, then the ended ones, newest
+   * ended first; whichever project or device each is of.
+   */
+  todos: TodoSnapshot[];
+  /**
+   * The file they are kept in could not be read, so none here says
+   * nothing.
+   */
+  unread: boolean;
+}
+/**
+ * One to-do on the board: a Local issue and where it stands.
+ */
+export interface TodoSnapshot {
+  /**
+   * The machine whose project it is of; the core's own for one of no
+   * project.
+   */
+  device_id: string;
+  /**
+   * Its project's folder, `""` for one of no project (`내 일`).
+   */
+  project_path: string;
+  /**
+   * The key its project's task has (`local_key`).
+   */
+  key: string;
+  title: string;
+  column: TodoColumn;
+  /**
+   * What it stands by in its column: when it was written, or ended. None
+   * for one that ended before the store kept when.
+   */
+  since_unix_ms: number | null;
+  updated_at_unix_ms: number;
 }
 export interface SleepingSession {
   sleep_id: string;
@@ -18393,6 +18512,11 @@ export interface UiState {
    * like `sidebar_project` so it survives a reload.
    */
   task_pr_only: boolean;
+  /**
+   * Whether the 태스크 list widens into the task board (Settings › Labs),
+   * off until the operator turns it on.
+   */
+  task_board: boolean;
   /**
    * Order, folded and hidden state for the sidebar's sections (`바로가기`,
    * `봇`, `목록`), kept per device in `core-state.json` (mission-170).

@@ -33,16 +33,17 @@ use crate::model::{
     DeskOpenedCounts, DeskOpening, DeskOutputKind, DeskOutsidePlace, DeskPartThread,
     DeskParticipantRole, DeskPicked, DeskProfileRefusal, DeskPullRequest, DeskQueuedMessage,
     DeskReconnecting, DeskRecordSnapshot, DeskReplyEnd, DeskReplyFile, DeskReplyState,
-    DeskRunningWork, DeskSessionChip, DeskSettings, DeskSnapshot, DeskStartingMessage,
-    DeskStepKind, DeskThreadAsk, DeskThreadAskKind, DeskThreadAskMenu, DeskThreadAskedIn,
-    DeskThreadBlocked, DeskThreadCancelled, DeskThreadChildSession, DeskThreadChildWork,
-    DeskThreadCounts, DeskThreadEnding, DeskThreadEndingSession, DeskThreadHeadSnapshot,
-    DeskThreadHit, DeskThreadListPage, DeskThreadMade, DeskThreadOpenedBy, DeskThreadOpener,
-    DeskThreadOrigin, DeskThreadOutput, DeskThreadPage, DeskThreadParticipant, DeskThreadPreview,
-    DeskThreadProject, DeskThreadPull, DeskThreadRow, DeskThreadSource, DeskThreadSpawnedSnapshot,
-    DeskThreadSpot, DeskThreadState, DeskThreadStopped, DeskThreadTalk, DeskThreadsOpened,
-    DeskThreadsPage, DeskThreadsSection, DeskTurnLine, DeskWaitEnd, DeskWaitingMessage,
-    GlanceFolds, GlanceTab, PanelTab, PrState, SessionCardsSnapshot, SessionEnd,
+    DeskRoomAnswer, DeskRunningWork, DeskSessionChip, DeskSettings, DeskSnapshot,
+    DeskStartingMessage, DeskStepKind, DeskThreadAsk, DeskThreadAskKind, DeskThreadAskMenu,
+    DeskThreadAskedIn, DeskThreadBlocked, DeskThreadCancelled, DeskThreadChildSession,
+    DeskThreadChildWork, DeskThreadCounts, DeskThreadEnding, DeskThreadEndingSession,
+    DeskThreadHeadSnapshot, DeskThreadHit, DeskThreadInRoom, DeskThreadListPage, DeskThreadMade,
+    DeskThreadOpenedBy, DeskThreadOpener, DeskThreadOrigin, DeskThreadOutput, DeskThreadPage,
+    DeskThreadParticipant, DeskThreadPreview, DeskThreadProject, DeskThreadPull, DeskThreadRow,
+    DeskThreadSource, DeskThreadSpawnedSnapshot, DeskThreadSpot, DeskThreadState,
+    DeskThreadStopped, DeskThreadTalk, DeskThreadsOpened, DeskThreadsPage, DeskThreadsSection,
+    DeskTurnLine, DeskWaitEnd, DeskWaitingMessage, GlanceFolds, GlanceTab, PanelTab, PrState,
+    SessionCardsSnapshot, SessionEnd,
 };
 use hide_desk::commands::Command;
 
@@ -591,6 +592,7 @@ fn desk_snapshot() -> DeskSnapshot {
         bots: vec![desk_bot_snapshot()],
         spoken_posts: true,
         bot_talk: true,
+        thread_bots: crate::model::DESK_THREAD_BOTS_MAX,
         device_bots: vec![desk_device_bot()],
     }
 }
@@ -1047,6 +1049,10 @@ fn desk_thread_row() -> DeskThreadRow {
         ended_at_unix_ms: Some(1),
         child_work: desk_thread_child_work(),
         lead: Some(text("lead")),
+        in_room: Some(DeskThreadInRoom {
+            answers: vec![DeskRoomAnswer { item: 1, reply: 1 }],
+            current: true,
+        }),
         participants: vec![desk_thread_participant()],
         talk: Some(desk_thread_talk()),
         device_bots: vec![desk_device_bot()],

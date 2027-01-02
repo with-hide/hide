@@ -121,7 +121,12 @@ pub fn own_dir(path: &Path) -> io::Result<OwnDir> {
         Err(error) => return Err(at(error)),
     };
     if !handle_owned_by_current_user(&folder).map_err(at)? {
-        return Err(directory_refused(path, "belongs to another account"));
+        let why = if sys::handle_made_as_administrator(&folder).map_err(at)? {
+            "was made by a process running as administrator, and this one does not run as administrator"
+        } else {
+            "belongs to another account"
+        };
+        return Err(directory_refused(path, why));
     }
     if !sys::handle_access_of_others(&folder, false).map_err(at)? {
         return Ok(if made { OwnDir::Made } else { OwnDir::Private });
@@ -602,9 +607,7 @@ fn own_file(mut open: impl FnMut() -> io::Result<fs::File>) -> io::Result<fs::Fi
     // A second name would be another account's hard link to one of this
     // account's files, planted where the caller looks.
     if !file.metadata()?.is_file() || !handle_owned_by_current_user(&file)? || names != 1 {
-        let why = if sys::owned_by_administrators(&file)? {
-            // Only a token that is not elevated refuses what its account's
-            // elevated processes made, which the Administrators group owns.
+        let why = if sys::handle_made_as_administrator(&file)? {
             "a process running as administrator made the file, and this one does not run as administrator"
         } else {
             "the file is not the account's own regular file with one name"
@@ -651,6 +654,32 @@ pub fn owned_by_current_user(path: &Path) -> io::Result<bool> {
 /// Whether the open file or folder belongs to the current account.
 pub fn handle_owned_by_current_user(handle: &impl Handle) -> io::Result<bool> {
     sys::handle_owned_by_current_user(handle)
+}
+
+/// Whether a process running as administrator made the file or folder at
+/// `path` while this one does not run as administrator, so that it is not
+/// this one's own: Windows gives what an elevated process makes to the
+/// Administrators group unless the process names an owner. Hide names the
+/// account for its private files and folders, which an earlier build did not
+/// do, and nobody for a listener's pipe and marker, so that a process that is
+/// not elevated never drives one that is. Never so on Unix.
+pub fn made_as_administrator(path: &Path) -> io::Result<bool> {
+    sys::made_as_administrator(path)
+}
+
+/// Whether this process runs as administrator (Windows): its token may give
+/// what it makes to the Administrators group, which a token not elevated
+/// holds for denying alone. Never so on Unix, where root is an account of
+/// its own.
+pub fn runs_as_administrator() -> io::Result<bool> {
+    sys::runs_as_administrator()
+}
+
+/// What gives the account a folder [`made_as_administrator`] answers for,
+/// with all in it but what a link in it leads to: one line for a terminal
+/// opened as administrator, read alike by PowerShell and cmd.
+pub fn give_back_command(folder: &Path) -> String {
+    format!("takeown /F \"{}\" /R /SKIPSL", folder.display())
 }
 
 /// One authenticated directory entry. The caller still validates every
@@ -789,7 +818,15 @@ mod sys {
     }
 
     /// Unix has no group that owns what an elevated process makes.
-    pub(super) fn owned_by_administrators(_: &impl Handle) -> io::Result<bool> {
+    pub(super) fn made_as_administrator(_: &Path) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    pub(super) fn handle_made_as_administrator(_: &impl Handle) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    pub(super) fn runs_as_administrator() -> io::Result<bool> {
         Ok(false)
     }
 
@@ -1203,13 +1240,16 @@ mod sys {
         attributes: SECURITY_ATTRIBUTES,
     }
 
-    /// An access list that gives the current account everything and nobody
-    /// else anything, with inheritance cut off. A folder's children inherit
-    /// it.
+    /// The current account as the owner, and an access list that gives it
+    /// everything and nobody else anything, with inheritance cut off. A
+    /// folder's children inherit the list. The owner is named because an
+    /// elevated process's work otherwise goes to the Administrators group,
+    /// and the account's next process, not elevated, would refuse it as
+    /// another's ([`super::made_as_administrator`]).
     fn private_descriptor(folder: bool) -> io::Result<Descriptor> {
         let user = account()?.user.text()?;
         let inherit = if folder { "OICI" } else { "" };
-        let text = U16CString::from_str(format!("D:P(A;{inherit};FA;;;{user})"))
+        let text = U16CString::from_str(format!("O:{user}D:P(A;{inherit};FA;;;{user})"))
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
         // SAFETY: `text` is NUL-terminated and `descriptor` receives a
@@ -1598,11 +1638,29 @@ mod sys {
         owned(&security_of_handle(handle)?)
     }
 
-    /// Whether the Administrators group owns the open file, as it owns what
-    /// an elevated process makes by default.
-    pub(super) fn owned_by_administrators(handle: &impl Handle) -> io::Result<bool> {
-        let security = security_of_handle(handle)?;
-        Ok(Sid::well_known(WinBuiltinAdministratorsSid)?.same_as(security.owner))
+    pub(super) fn made_as_administrator(path: &Path) -> io::Result<bool> {
+        administrators_alone(&security_of_path(path)?)
+    }
+
+    pub(super) fn handle_made_as_administrator(handle: &impl Handle) -> io::Result<bool> {
+        administrators_alone(&security_of_handle(handle)?)
+    }
+
+    pub(super) fn runs_as_administrator() -> io::Result<bool> {
+        let administrators = Sid::well_known(WinBuiltinAdministratorsSid)?;
+        Ok(account()?
+            .owner_groups
+            .iter()
+            .any(|group| administrators.same_as(group.as_psid())))
+    }
+
+    /// Whether the Administrators group owns it and this process, whose token
+    /// may not name that group as an owner, does not.
+    fn administrators_alone(security: &Security) -> io::Result<bool> {
+        Ok(
+            Sid::well_known(WinBuiltinAdministratorsSid)?.same_as(security.owner)
+                && !owned(security)?,
+        )
     }
 
     pub(super) fn inspect_directory_entry(path: &Path) -> io::Result<InspectionDirectory> {

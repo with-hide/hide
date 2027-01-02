@@ -2023,6 +2023,53 @@ it("lists the three bots called last for an @ and opens the rest from the list's
     expect(picks()).toEqual(["four", "one", "two", "three"]);
     await click("[data-phone-bot-picks-more]");
     expect(picks()).toHaveLength(3);
+
+    // Who takes the message stands under the box before it goes, as on the desktop (mission-194, M7).
+    const takes = () => q("[data-phone-bot-takes]")?.textContent ?? null;
+    const dimmed = () => [...document.body.querySelectorAll<HTMLButtonElement>("[data-phone-bot-pick]:disabled")].length;
+    expect(takes()).toBeNull();
+    await click('[data-phone-bot-pick="four"]');
+    expect(takes()).toBe("Bot four takes it");
+    await type('[data-phone-bot-input="bot:deploy"]', "@Bot four @");
+    expect(dimmed(), "a computer that takes one in a room").toBe(2);
+    await act(async () => store.patch({ threadBots: 5 }));
+    expect(dimmed()).toBe(0);
+    await click('[data-phone-bot-pick="one"]');
+    expect(takes()).toMatch(/takes it and shares it out to both$/);
+  } finally {
+    await unmount();
+  }
+});
+
+// A bot called with `@` answers in the room on the phone as on the desktop; a computer from before sends neither `in_room`
+// nor the answer, and its thread stands under my message as it did.
+it("draws a called bot's answer in the room with its thread's line under it, and goes on with that bot in the thread", async () => {
+  const phone = await connect(false, { thread_look: true });
+  const { q, serve, store, unmount } = phone;
+  const led = (over: Partial<PhoneThreadRow> = {}) => started(12, 2, { lead: "four", participants: [{ bot: "four", role: "lead", state: "done" }], origin: { conversation: TALK, item: 2, opened_by: "operator", asked_in: "conversation" }, state: "done", mark: "quiet", text: "@Bot four Look at the signing", ...over });
+  const withBots = (frame: ServerFrame) => ({ ...frame, bots: [...(frame as { bots: PhoneBot[] }).bots, bot("four")] }) as ServerFrame;
+  const answer = { ...replied(6, "The signing is fine."), bot: "four", automation_threads: [12] } as PhoneThreadPage["items"][number];
+  try {
+    await openTalk(phone, withBots(talking({ rows: [led()] })), talkPage({ items: [said(2, "@Bot four Look at the signing")] }));
+    expect(q('[data-desk-message-mine] [data-desk-line="12"]'), "a computer from before").not.toBeNull();
+
+    await serve(withBots(talking({ rows: [led({ rev: 4, state: "thinking", mark: "going", working_line: "Reading the keys", in_room: {} })] })));
+    expect(q('[data-desk-called="12"] [data-desk-called-says]')?.textContent).toBe("Reading the keys");
+    expect(q("[data-desk-message-mine] [data-desk-line]")).toBeNull();
+
+    await serve(withBots(talking({ talk: { rev: 2 }, rows: [led({ rev: 5, in_room: { answers: [{ item: 6, reply: 40 }], current: true } })] })));
+    await act(async () => store.patch({ botTalk: { ...store.usePhone.getState().botTalk!, page: talkPage({ items: [said(2, "@Bot four Look at the signing"), replied(3, "I will check it."), answer] }) } }));
+    expect(q("[data-desk-called]")).toBeNull();
+    const held = q('[data-desk-message-hold="6"]')!;
+    expect(held.textContent).toContain("Bot four");
+    expect(held.querySelector("[data-desk-called-ask]")?.textContent).toBe("Me · Look at the signing");
+    expect(held.querySelector('[data-desk-line="12"]')).not.toBeNull();
+    expect(q("[data-desk-result-head]")).toBeNull();
+
+    await hold(q, 6);
+    await pick("quote");
+    expect(store.usePhone.getState().threadOpen).toBe(12);
+    expect(store.usePhone.getState().botDrafts["thread:12"]?.quote).toMatchObject({ item: 40, who: "Bot four" });
   } finally {
     await unmount();
   }

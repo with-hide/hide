@@ -450,15 +450,10 @@ impl Runtime {
         if send.new_conversation && (!hotkey || send.thread.is_some()) {
             return Err("invalid_request");
         }
-        // A person's `@` of bots comes from a window's box, in a room for
-        // one bot to lead a new thread or in a thread for at most its two
-        // (PRD bot-to-bot-talk 3); an outside program speaks to one bot.
-        if !send.to.is_empty()
-            && (source.is_some()
-                || surface.is_none()
-                || send.to.len() > 2
-                || send.thread.is_none() && send.to.len() > 1)
-        {
+        // A person's `@` of bots comes from a window's box (PRD
+        // bot-to-bot-talk 3): one takes the message, several are the lead's
+        // to hand the work to; an outside program speaks to one bot.
+        if !send.to.is_empty() && (source.is_some() || surface.is_none()) {
             return Err("invalid_request");
         }
         if let Some(source) = source {
@@ -550,6 +545,14 @@ impl Runtime {
         {
             return Ok(sent);
         }
+        let named = match send.thread {
+            _ if send.to.len() < 2 => Vec::new(),
+            Some(thread) => self.desk_thread_named(thread, &send.to)?,
+            None => {
+                let room = self.desk.bots.live(send.bot.as_deref())?.id.clone();
+                self.desk_talk_named(&room, &send.to, 1, |_| false)?
+            }
+        };
         let mut files = send.files;
         files.extend(kept);
         // A hotkey message goes on the agent, profile, model and effort its
@@ -665,6 +668,11 @@ impl Runtime {
                     .line(thread)
                     .and_then(|line| line.ask.as_ref())
                     .is_some_and(|ask| ask.by.is_some() || ask.lost.is_some());
+                let asking = self
+                    .desk
+                    .threads
+                    .line(thread)
+                    .is_some_and(|line| line.ask.is_some());
                 let follows = person
                     .then(|| self.desk_result_follows(thread, send.from_conversation))
                     .flatten();
@@ -688,6 +696,12 @@ impl Runtime {
                     };
                     self.desk_talk_person(thread, words, answering, &send.to)
                 };
+                let answered_ask = asking
+                    && self
+                        .desk
+                        .threads
+                        .line(thread)
+                        .is_some_and(|line| line.ask.is_none());
                 // Words that were refused said nothing.
                 if item.is_err()
                     && let Some((told, was)) = follows
@@ -696,6 +710,12 @@ impl Runtime {
                     line.reporting = was;
                 }
                 let item = item?;
+                if person {
+                    self.desk_room_said(thread, item, send.from_conversation, answered_ask);
+                }
+                if let Some(again) = send.again {
+                    self.desk_room_asked_again(thread, again, item);
+                }
                 // A person's word starts the thread's talk anew (PRD 4), but
                 // for the answer to a bot's question, which goes on in it.
                 let answered_bot = asked_by_bot
@@ -704,8 +724,11 @@ impl Runtime {
                         .threads
                         .line(thread)
                         .is_none_or(|line| line.ask.is_none());
-                if person && !answered_bot {
+                if person && (!answered_bot || !named.is_empty()) {
                     self.desk_talk_spoke(thread, item, !send.to.is_empty());
+                }
+                if !named.is_empty() {
+                    self.desk_talk_hands_out(thread, item, named);
                 }
                 (thread, Some(item))
             }
@@ -736,7 +759,8 @@ impl Runtime {
                         context: send.context.as_deref(),
                         pick: pick.clone(),
                         spoken: send.spoken,
-                        lead: send.to.first().cloned(),
+                        lead: send.to.first().filter(|_| send.to.len() == 1).cloned(),
+                        named,
                     },
                 )?;
                 let item = self
@@ -1338,11 +1362,14 @@ impl Runtime {
             more,
             // What only the agent reads of a waiting message (an answer's
             // question, a source message's context) stays in the thread's
-            // file and the seat, never in a read (review S11).
+            // file and the seat, never in a read (review S11). One that
+            // stands in the conversation already (a bot's call, what its lead
+            // is told) is listed only while the operator has to let it go.
             queued: body
                 .queued
                 .iter()
                 .filter(|message| message.id != body.head.item)
+                .filter(|message| !message.placed || line.paused || line.held())
                 .map(|message| self.desk_waiting_message(line, message))
                 .collect(),
             queued_max: DESK_QUEUED_MAX,

@@ -24,7 +24,7 @@
     "example": "hide contract --json"
   },
   "letter send": {
-    "line": "Sends a letter from an agent's pane to another agent and keeps its reply; sending again with the same --intent retries that letter without delivering it twice, and a new letter needs a new --intent. When the letter does not wake a sleeping recipient, the answer says so in waits, with what reads it.",
+    "line": "Sends a letter from an agent's pane to another agent and keeps its reply; sending again with the same --intent retries that letter without delivering it twice, and a new letter needs a new --intent. When the letter does not wake a sleeping recipient, the answer says so in waits, with what reads it. Give text with quotes or line breaks in a UTF-8 file with --body-file: Windows PowerShell 5.1 drops the double quotes of a --body.",
     "example": "hide letter send parent-name --kind progress --intent task-plan-1 --body 'Plan: core first, then web.'"
   },
   "letter reply": {
@@ -610,7 +610,7 @@
     "example": "hide thread answer '#12:40'"
   },
   "thread call": {
-    "line": "Run by Hide Bot's agent only: wakes another bot by its id with a message. From the bot's conversation it opens a thread that bot leads; from a thread it speaks there, the second bot joining as its guest. Each call costs one from the talk's count; the same intent counts once.",
+    "line": "Run by Hide Bot's agent only: wakes another bot by its id with a message. From the bot's conversation it opens a thread that bot leads; from a thread the bot that leads it calls up to four others, and each of them calls it back. Each call costs one from the talk's count; the same intent counts once.",
     "example": "hide thread call b2 --body \"Write the release note in one line\" --intent note-1 --expect \"one line\""
   },
   "session fold-ask": {

@@ -138,7 +138,7 @@ export function StartIssueDialog({ actions, workspace, task, onClose }: { action
   const catalog = useStartCatalog(agent.kind, workspace);
   const [prompt, setPrompt] = useState(() => firstPrompt(task, null, settings.closes_instruction, t));
   const promptEdited = useRef(false);
-  const detail = useIssueDetail(actions, workspace, task.key);
+  const { detail } = useIssueDetail(actions, workspace, task.key, task.updated_at_unix_ms ?? null);
   const origin = useShellStore((s) => originOf(s.rest, workspace, task.key));
   const nameAnswer = useShellStore((s) => (s.rest?.issue_work?.name?.request_id === requestId ? s.rest.issue_work.name : null));
   const asked = useRef(false);

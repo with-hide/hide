@@ -603,21 +603,11 @@ impl Runtime {
     }
 
     /// Closes the cards of the thread `thread`'s cards stand in that no agent
-    /// waits on, once neither its own seat nor its guest's is being taken
-    /// over: a start left them all standing for this.
+    /// waits on, once neither its own seat nor a guest's is being taken over:
+    /// a start left them all standing for this.
     fn desk_close_left_cards(&mut self, thread: u64) {
         let shown = self.desk_card_thread(thread);
-        let guest = self
-            .desk
-            .threads
-            .line(shown)
-            .and_then(|line| line.guest.as_ref())
-            .map(|guest| guest.line);
-        let seats: Vec<usize> = [Some(shown), guest]
-            .into_iter()
-            .flatten()
-            .filter_map(|number| self.desk.seats.of(number))
-            .collect();
+        let seats: Vec<usize> = self.desk_seats_in(shown).collect();
         if seats.iter().any(|seat| self.desk_taking_over(*seat)) {
             return;
         }

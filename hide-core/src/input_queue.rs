@@ -118,8 +118,11 @@ pub struct Queue {
     /// The state the agent's turn stood in
     /// (`AgentTurnSnapshot::since_unix_ms`) when the line last started waiting: a
     /// turn interrupted at or before it was seen already and pauses nothing.
-    #[serde(default)]
-    pub baseline_seq: Option<u64>,
+    /// None until a look finds the agent's turn ([`Queues::follow`]). The file
+    /// does not keep it: a start of the core can date the state an agent
+    /// stands in anew, so a line it reads back waits from its first look.
+    #[serde(skip)]
+    pub waits_from: Option<u64>,
     /// The line on its way to the pane, kept in the file before it is
     /// typed: a restart that finds it there does not know whether it landed,
     /// so the line comes back paused as uncertain and is not typed again
@@ -315,7 +318,7 @@ impl Queues {
         let queue = self.queue_of(pane, kind, seq);
         if queue.lines.is_empty() && !queue.paused {
             queue.kind = kind.to_owned();
-            queue.baseline_seq = seq;
+            queue.waits_from = seq;
         }
         queue.lines.push(line);
         Ok(id)
@@ -328,7 +331,7 @@ impl Queues {
             kind: kind.to_owned(),
             paused: false,
             lines: Vec::new(),
-            baseline_seq: seq,
+            waits_from: seq,
             typing: None,
             typed: None,
             stalled: false,
@@ -382,7 +385,7 @@ impl Queues {
         if queue.lines.is_empty() {
             queue.kind = kind.to_owned();
         }
-        queue.baseline_seq = seq;
+        queue.waits_from = seq;
         queue.lines.insert(0, line);
         Ok(id)
     }
@@ -456,7 +459,7 @@ impl Queues {
         }
         queue.paused = false;
         queue.kind = kind.to_owned();
-        queue.baseline_seq = seq;
+        queue.waits_from = seq;
         for line in &mut queue.lines {
             line.failure = None;
         }
@@ -744,11 +747,18 @@ impl Queues {
         true
     }
 
-    /// Follows the agent in `pane`: another kind there, or none, pauses its
-    /// line (D-15, B26); a turn the agent reports interrupted at a sequence
-    /// past the line's start pauses it too (D-08, B13). The same agent's new
-    /// session goes on. Whether it changed.
-    pub fn follow(&mut self, pane: &str, kind: Option<&str>, interrupted_at: Option<u64>) -> bool {
+    /// Follows the agent in `pane`, whose turn stands in the state `stands`:
+    /// another kind there, or none, pauses its line (D-15, B26); a turn the
+    /// agent reports `interrupted` in a state past the line's start pauses it
+    /// too (D-08, B13). The same agent's new session goes on. Whether it
+    /// changed.
+    pub fn follow(
+        &mut self,
+        pane: &str,
+        kind: Option<&str>,
+        stands: Option<u64>,
+        interrupted: bool,
+    ) -> bool {
         let Some(queue) = self.panes.get_mut(pane) else {
             return false;
         };
@@ -759,9 +769,8 @@ impl Queues {
             hide_agent_adapter::canonical_kind(kind)
                 != hide_agent_adapter::canonical_kind(&queue.kind)
         });
-        let interrupted = interrupted_at
-            .is_some_and(|seq| queue.baseline_seq.is_none_or(|baseline| seq > baseline));
-        if gone || interrupted {
+        queue.waits_from = queue.waits_from.or(stands);
+        if gone || (interrupted && stands > queue.waits_from) {
             queue.pause();
             self.forget_empty();
             return true;
@@ -1113,7 +1122,7 @@ mod tests {
             let mut queues = decode(&encode(&queues).unwrap()).unwrap();
             assert_eq!(texts(&queues).len(), LINES_MAX + 1);
             // The turn the stop cut was seen before it.
-            assert!(!queues.follow(PANE, Some("claude"), Some(4)));
+            assert!(!queues.follow(PANE, Some("claude"), Some(4), true));
             assert!(queues.due(PANE, Some(5)));
             assert_eq!(queues.take(PANE, None, Some(5)).unwrap().id, id);
             assert!(queues.settle(PANE, id, Sent::Taken, Some(5), 1));
@@ -1148,7 +1157,7 @@ mod tests {
             .push_taking_over(PANE, "codex", "take over".into(), Some(4), 0)
             .unwrap();
         assert_eq!(queues.taking_over(PANE), Some("codex"));
-        assert!(!queues.follow(PANE, Some("codex"), None));
+        assert!(!queues.follow(PANE, Some("codex"), None, false));
         assert_eq!(queues.take(PANE, None, Some(5)).unwrap().id, id);
         assert!(queues.settle(PANE, id, Sent::Taken, Some(5), 1));
         assert_eq!(texts(&queues), ["for the one before"]);
@@ -1271,20 +1280,23 @@ mod tests {
         let mut queues = Queues::default();
         push(&mut queues, "first").unwrap();
         assert!(
-            !queues.follow(PANE, Some("claude"), Some(1)),
+            !queues.follow(PANE, Some("claude"), Some(1), true),
             "seen when the line started"
         );
-        assert!(queues.follow(PANE, Some("claude"), Some(2)));
+        assert!(queues.follow(PANE, Some("claude"), Some(2), true));
         assert!(queues.panes[PANE].paused);
         assert!(
             queues.take(PANE, None, Some(2)).is_none(),
             "a paused line does not go"
         );
         assert!(queues.resume(PANE, "claude", Some(2)));
-        assert!(!queues.follow(PANE, Some("claude"), Some(2)));
-        assert!(queues.follow(PANE, Some("codex"), None), "another agent");
+        assert!(!queues.follow(PANE, Some("claude"), Some(2), true));
+        assert!(
+            queues.follow(PANE, Some("codex"), None, false),
+            "another agent"
+        );
         assert!(queues.resume(PANE, "claude", Some(2)));
-        assert!(queues.follow(PANE, None, None), "no agent");
+        assert!(queues.follow(PANE, None, None, false), "no agent");
     }
 
     /// B16: a paused line's `보내기` sends that line alone, and the rest stay
@@ -1499,7 +1511,6 @@ mod tests {
         for queue in queues.panes.values_mut() {
             queue.typing = queue.lines.first().map(|line| line.id);
             queue.paused = true;
-            queue.baseline_seq = Some(u64::MAX);
             for line in &mut queue.lines {
                 line.failure = Some(Failure::DeviceUnreachable);
             }

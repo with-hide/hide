@@ -22,10 +22,11 @@ pub enum HideCall {
         intent: Option<String>,
         agent_id: Option<String>,
     },
-    /// `hide letter send <to>`: a letter, with its body when it was written
-    /// on the command line, its `--kind` as typed (`request`, `report`,
-    /// `progress`, `block`; `letter_kind`, since `kind` names the part),
-    /// and the letter it answers (`--reply-to`). `hide letter reply <id>` is
+    /// `hide letter send <to>`: a letter, with its body, the one written on
+    /// the command line or else the one its answer printed (`letter_body`),
+    /// its `--kind` as typed (`request`, `report`, `progress`, `block`;
+    /// `letter_kind`, since `kind` names the part), and the letter it
+    /// answers (`--reply-to`). `hide letter reply <id>` is
     /// a letter of kind `reply` to `<id>`: it names no addressee (`to` is none).
     /// The reply's intent identifies its retained envelope in the ledger
     /// (`address_replies` in hide-core) until the addressee is known. The intent
@@ -136,6 +137,25 @@ pub fn letter_addressee(output: &str) -> Option<String> {
             .or_else(|| letter["to"].as_str())
             .filter(|to| !to.is_empty())
             .map(str::to_owned)
+    })
+}
+
+/// The words a `hide letter send` or `hide letter reply` call's output says
+/// went, as their writer gave them (`written` counts those of a report Hide
+/// added its Views to): what a command that named a file with `--body-file`
+/// does not show itself.
+pub fn letter_body(output: &str) -> Option<String> {
+    output.lines().find_map(|line| {
+        let answer = printed(line)?;
+        if answer["ok"] != true {
+            return None;
+        }
+        let letter = answered(&answer);
+        let body = letter["body"].as_str()?;
+        let written = letter["written"]
+            .as_u64()
+            .and_then(|written| body.get(..usize::try_from(written).ok()?));
+        Some(written.unwrap_or(body).to_owned())
     })
 }
 
@@ -291,7 +311,13 @@ fn read(args: &[String]) -> Option<HideCall> {
             agent_id: None,
         }),
         ("letter", Some("send")) => Some(HideCall::Letter {
-            to: Some(positional(tail, &["--intent", "--body", "--kind", "--reply-to"])?.to_owned()),
+            to: Some(
+                positional(
+                    tail,
+                    &["--intent", "--body", "--body-file", "--kind", "--reply-to"],
+                )?
+                .to_owned(),
+            ),
             body: option(tail, "--body"),
             letter_kind: option(tail, "--kind"),
             reply_to: option(tail, "--reply-to"),
@@ -301,7 +327,7 @@ fn read(args: &[String]) -> Option<HideCall> {
             to: None,
             body: option(tail, "--body"),
             letter_kind: Some("reply".to_owned()),
-            reply_to: Some(positional(tail, &["--intent", "--body"])?.to_owned()),
+            reply_to: Some(positional(tail, &["--intent", "--body", "--body-file"])?.to_owned()),
             intent: option(tail, "--intent"),
         }),
         ("browser" | "file" | "diff", Some("open")) => Some(HideCall::View {
@@ -403,6 +429,11 @@ mod tests {
                     reply_to: Some("letter-5".to_owned()),
                     intent: None,
                 }),
+            ),
+            // A body in a file is not on the line; its name is no addressee.
+            (
+                "hide letter send --kind report --intent m:a --body-file notes.md agent-7",
+                Some(letter("agent-7", None, Some("report"))),
             ),
             // A reply names the letter it answers, not its addressee.
             (

@@ -1293,6 +1293,136 @@ describe("a bot's lasting conversation", () => {
     expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-ask-card]")].map((card) => card.dataset.deskAskCard), "a card the core no longer lists is whole again").toEqual(["waiting", "waiting"]);
   });
 
+  describe("a bot called with @ in the room", () => {
+    const CALLED = "b2";
+    const TWO = { ...DESK, bot_talk: true, bots: [BOT_ROW, { ...BOT_ROW, id: CALLED, name: "개발", look: { animal: "penguin", color: "teal" } }] } as unknown as DeskSection;
+    const called = (extra: Partial<DeskThreadRow> = {}) => row(7, "출시 전 점검", { lead: CALLED, participants: [{ bot: CALLED, role: "lead", state: "done" }], text: "@개발 점검해 줘", preview: { kind: "text", text: "출시해도 돼요." }, origin: { conversation: TALK, item: 3, opened_by: "operator", asked_in: "conversation" }, in_room: {}, ...extra });
+    const answer = (id: number, text: string): DeskItem => ({ ...(bot(id, text) as Extract<DeskItem, { kind: "reply" }>), bot: CALLED, automation_threads: [7] });
+    const openTwo = async () => {
+      await open();
+      await act(async () => useShellStore.setState({ desk: TWO }));
+      await draw();
+    };
+    const message = (selector: string) => find(selector)?.closest<HTMLElement>("li");
+
+    it("stands after my message as its own while it works, and its answer takes that place with the thread's one line and no head of its name", async () => {
+      talk.push(me(3, "@개발 점검해 줘"));
+      rows = [called({ state: "thinking", mark: "going", replies: 0, working_line: "인증서를 보는 중" })];
+      await openTwo();
+      const waiting = find("[data-desk-called='7']")!;
+      expect(waiting.querySelector("[data-desk-message-head]")?.textContent).toContain("개발");
+      expect(waiting.querySelector("[data-desk-called-says]")?.textContent).toBe("인증서를 보는 중");
+      expect(waiting.querySelector("[data-desk-line='7'] [data-desk-line-words]"), "the message says it, so its line does not").toBeNull();
+      expect(find("[data-desk-message-mine] [data-desk-line]"), "nothing of it stands under my bubble").toBeNull();
+      expect(lines()).toEqual(["7"]);
+
+      rows = [called({ state: "stopped", replies: 0, rev: 2 })];
+      await draw();
+      expect(find("[data-desk-called-says='stop']")?.textContent, "the message names its bot already").toBe("답을 끝내지 못했어요");
+      expect(find("[data-desk-line='7'] [data-desk-line-action='retry']")).not.toBeNull();
+
+      // ■ before its first word leaves a reply with none.
+      rows = [called({ replies: 1, rev: 3, unread: true, mark: "done", preview: { kind: "text", text: "" } })];
+      await draw();
+      expect(find("[data-desk-called='7'] [data-desk-called-says='none']")?.textContent).toBe("답 없이 끝났어요");
+      expect(find("[data-desk-line='7'] [data-desk-line-words]"), "said once").toBeNull();
+
+      // The row names the answer a moment before the page that holds it is read.
+      rows = [called({ rev: 4, preview: { kind: "text", text: "" }, in_room: { answers: [{ item: 4, reply: 2 }], current: true } })];
+      await draw();
+      expect(find("[data-desk-called-says]"), "nothing, rather than that none came").toBeNull();
+
+      talk.push(answer(4, "출시해도 돼요."));
+      rows = [called({ rev: 2, summary: "출시해도 된다고 했어요", in_room: { answers: [{ item: 4, reply: 2 }], current: true } })];
+      talkRow = { rev: 2 };
+      await draw();
+      expect(find("[data-desk-called='7']")).toBeNull();
+      expect(find("[data-desk-result-head]")).toBeNull();
+      expect(find("[data-desk-called-ask]"), "right after what it answers").toBeNull();
+      expect(message("[data-desk-line='7']")?.textContent).toContain("출시해도 돼요.");
+      expect(message("[data-desk-line='7']")?.querySelector("[data-desk-message-head]")?.textContent).toContain("개발");
+      expect(find("[data-desk-line='7'] [data-desk-line-words]"), "the answer is right over it").toBeNull();
+
+      rows = [called({ rev: 3, summary: "더 짧게 고쳤어요", unread: true, mark: "done", in_room: { answers: [{ item: 4, reply: 2 }] } })];
+      await draw();
+      expect(find("[data-desk-line='7'] [data-desk-line-words]")?.textContent).toBe("개발 · 더 짧게 고쳤어요");
+    });
+
+    it("says my words over an answer that came after other talk, and keeps one line under the newest of two", async () => {
+      talk.push(me(3, "@개발 점검해 줘"), answer(4, "볼게요."), me(5, "오늘 일정은?"), answer(6, "다 봤어요."));
+      rows = [called({ in_room: { answers: [{ item: 4, reply: 2 }, { item: 6, reply: 5 }], current: true } })];
+      await openTwo();
+      const quotes = [...document.body.querySelectorAll("[data-desk-called-ask]")];
+      expect(quotes.map((one) => one.textContent)).toEqual(["나 · 점검해 줘"]);
+      expect(quotes[0]!.closest("li")?.textContent).toContain("다 봤어요.");
+      expect(lines()).toEqual(["7"]);
+      expect(message("[data-desk-line='7']")?.textContent).toContain("다 봤어요.");
+    });
+
+    it("goes on with the called bot in its thread, its answer quoted there, while the room's box still speaks to the room's bot", async () => {
+      talk.push(me(3, "@개발 점검해 줘"), answer(4, "출시해도 돼요."));
+      rows = [called({ in_room: { answers: [{ item: 4, reply: 2 }], current: true } })];
+      await openTwo();
+      expect(input(CENTRE).getAttribute("aria-placeholder")).toBe("마케팅에게 말하기 · @로 다른 봇 부르기");
+      await act(async () => message("[data-desk-line='7']")!.querySelector<HTMLElement>("[data-desk-post-tool='quote']")!.click());
+      await settle();
+      expect(useUiStore.getState().deskRoom.thread).toBe(7);
+      expect(box(threadBox(7))?.quote).toMatchObject({ item: 2, who: "개발", line: "출시해도 돼요." });
+      expect(box(botBox(BOT))?.quote ?? null).toBeNull();
+    });
+
+    it("draws the room's own bot answering for several it called, and says under the box who takes a message before it goes", async () => {
+      talk.push(me(3, "@개발 @운영 1.6 준비 어때?"));
+      const THREE = { ...TWO, thread_bots: 5, bots: [...TWO.bots, { ...BOT_ROW, id: "b3", name: "운영" }] } as unknown as DeskSection;
+      const guests = (state: "working" | "done") => [{ bot: BOT, role: "lead" as const, state: "done" as const }, { bot: CALLED, role: "guest" as const, state }, { bot: "b3", role: "guest" as const, state }];
+      const shared = (extra: Partial<DeskThreadRow>) => called({ lead: undefined, text: "@개발 @운영 1.6 준비 어때?", ...extra });
+      rows = [shared({ state: "working", mark: "going", replies: 0, participants: guests("working"), talk: { used: 2, total: 6, starter: BOT } })];
+      await open();
+      await act(async () => useShellStore.setState({ desk: THREE }));
+      await draw();
+      const waiting = find("[data-desk-called='7']")!;
+      expect(waiting.querySelector("[data-desk-message-head]")?.textContent).toContain("마케팅");
+      expect(waiting.querySelector("[data-desk-called-says]")?.textContent).toBe("개발, 운영이 함께하는 중");
+
+      // Stopped here and concluded in the thread alone: the message says that no answer came, its line how the talk went on.
+      const ended = { replies: 4, participants: guests("done"), talk: { used: 2, total: 6, starter: BOT, ended: 9 } };
+      rows = [shared({ ...ended, rev: 2 })];
+      talkRow = { rev: 2 };
+      await draw();
+      expect(find("[data-desk-called='7'] [data-desk-called-says='none']")?.textContent).toBe("답 없이 끝났어요");
+      expect(find("[data-desk-line='7'] [data-desk-line-words]")?.textContent).toBe("개발, 운영과 함께함");
+
+      talk.push({ ...answer(4, "내보낼 수 있어요."), bot: BOT } as DeskItem);
+      rows = [shared({ ...ended, rev: 3, in_room: { answers: [{ item: 4, reply: 9 }], current: true } })];
+      talkRow = { rev: 3 };
+      await draw();
+      expect(find("[data-desk-called='7']")).toBeNull();
+      expect(message("[data-desk-line='7']")?.textContent).toContain("내보낼 수 있어요.");
+      expect(find("[data-desk-line='7'] [data-desk-line-words]")?.textContent).toBe("개발, 운영과 함께함");
+      expect(find(`[data-desk-line='7'] [data-desk-talk-face='${BOT}']`)).not.toBeNull();
+
+      const mention = (id: string, name: string) => ({ kind: "bot" as const, id, name });
+      const write = (text: string, ...mentions: ReturnType<typeof mention>[]) => act(async () => useUiStore.getState().setDeskBox(botBox(BOT), { draft: { text, mentions } }));
+      const hint = () => find("[data-desk-composer-hint]")?.textContent ?? null;
+      expect(hint()).toBeNull();
+      await write("@개발 봐 줘", mention(CALLED, "개발"));
+      expect(hint()).toBe("개발이 받아요");
+      await write("@개발 @운영 봐 줘", mention(CALLED, "개발"), mention("b3", "운영"));
+      expect(hint()).toBe("마케팅이 받아서 둘에게 나눠 줘요");
+    });
+
+    it("keeps a deleted thread's answer under its bot's name with no line, and names a deleted bot as one", async () => {
+      talk.push(me(3, "@개발 점검해 줘"), me(5, "응"), answer(4, "출시해도 돼요."));
+      await openTwo();
+      expect(lines()).toEqual([]);
+      const last = () => [...document.body.querySelectorAll("[data-desk-message-head]")].at(-1)?.textContent;
+      expect(last()).toContain("개발");
+      await act(async () => useShellStore.setState({ desk: { ...TWO, bots: [BOT_ROW] } as never }));
+      expect(last()).toContain("지워진 봇");
+    });
+  });
+
+
   // Decisions 11 and 23.
   it("heads a message that tells threads' results with their names, which open them, and keeps the line where one started", async () => {
     rows = [row(7, "모바일 목록"), row(8, "릴리스", { origin: undefined })];

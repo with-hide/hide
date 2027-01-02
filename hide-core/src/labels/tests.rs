@@ -32,6 +32,8 @@ mod record_tests;
 
 #[path = "notification_tests.rs"]
 mod notification_tests;
+#[path = "settled_end_tests.rs"]
+mod settled_end_tests;
 
 #[path = "thread_tests.rs"]
 mod thread_tests;
@@ -86,6 +88,11 @@ impl Scripted {
         self.answers.lock().unwrap().push_back(json!({
             "goal": goal, "goal_update": "replace", "line": format!("{goal} 진행"),
         }));
+    }
+
+    /// The next answer never comes: its call times out when it is let go.
+    fn time_out_in_turn(&self) {
+        self.answers.lock().unwrap().push_back(Value::Null);
     }
 
     fn time_out(&self, times: usize) {
@@ -149,6 +156,9 @@ impl AiBackend for Scripted {
             .unwrap()
             .pop_front()
             .ok_or_else(|| AiError::Transient("no scripted answer".to_owned()))?;
+        if value.is_null() {
+            return Err(AiError::Timeout);
+        }
         // An answer that does not script its request summaries summarizes
         // every request the input owes one, as a provider is asked to.
         let mut value = value;
@@ -8353,5 +8363,109 @@ fn what_is_typed_into_a_running_turn_takes_no_answer_from_the_request() {
             .as_ref()
             .and_then(|answer| answer.head.as_deref());
         assert_eq!(head, Some("다 만들었습니다"), "{words}");
+    }
+}
+
+/// A turn that ends while Hide AI cannot be asked is judged once it can, with
+/// one call, and the question it ended on is in the session's record as any
+/// other is: whether the call was refused or none was made, as in a pause at
+/// the usage limit.
+#[test]
+fn an_end_judged_once_hide_ai_is_back_is_in_the_sessions_record() {
+    use crate::links::ledger::{LedgerAnswer, LedgerCall};
+    let question = "A와 B 중 어느 쪽으로 할까요?";
+    for (refused, paused) in [(false, false), (true, false), (false, true)] {
+        let away = format!("refused: {refused}, paused: {paused}");
+        let limits = Arc::new(hide_ai::UsageLimits::new());
+        let used = |percent| {
+            let reading = hide_ai::UsageReading {
+                used_percent: percent,
+                resets_at_unix_ms: None,
+            };
+            let item = hide_ai::Item::agent(ProviderId::CLAUDE);
+            limits.set(
+                hide_ai::UsageLimit::Percent(90),
+                &std::collections::BTreeMap::from([(item, reading)]),
+            );
+        };
+        used(if refused { 95.0 } else { 0.0 });
+        let harness = Harness::with_usage_gate(Some(Arc::clone(&limits)));
+        harness.respond(json!({
+            "goal": "배포 방법 결정 작업", "goal_update": "replace", "line": question,
+            "end": "question",
+            "work": {"missed": [{"kind": "ask", "text": question, "same_as": null,
+                "quote": question, "ask_type": "decision", "addressed_to": "operator"}],
+                "resolved": []},
+        }));
+        let (client, _links) = harness.links();
+        let (mut worker, woken) = harness.spawn_with_ledger(
+            harness.store(),
+            LOCAL_TARGET,
+            "local.sock",
+            harness.counting_source(),
+            Arc::new(Mutex::new(Some(client.clone()))),
+        );
+        // Asked once there is a record to write, and before Hide AI is back.
+        let path = harness.session(
+            "a",
+            "native-a",
+            &[("user", "배포 방법을 정해줘"), ("assistant", question)],
+        );
+        let at = client.ledger_started_at().unwrap() as i64;
+        let at = jiff::Timestamp::from_millisecond(at).unwrap().to_string();
+        let dated = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("2026-10-01T00:00:00Z", &at)
+            .replace("2026-10-01T00:00:01Z", &at);
+        std::fs::write(&path, dated).unwrap();
+        let rests = agent(&path, "idle", 3);
+        let mut now = Instant::now();
+        worker.set_paused(paused, now);
+        observe(&mut worker, &rests);
+        if refused {
+            let deadline = now + Duration::from_secs(20);
+            loop {
+                let (_, logged) = crate::diagnostics::capture(|| {
+                    let _ = woken.recv_timeout(Duration::from_millis(50));
+                    now += Duration::from_millis(500);
+                    worker.drain(now, unix_now_ms());
+                    worker.tick(now);
+                });
+                let unavailable = "analysis.provider_unavailable";
+                if logged.iter().any(|entry| entry["kind"] == unavailable) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "the call was not refused");
+            }
+            used(0.0);
+            now += Duration::from_secs(600);
+        }
+        if paused {
+            settle(&mut worker, &woken);
+            worker.set_paused(false, now);
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while shown(&worker, &rests).is_none_or(|label| !label.question) {
+            assert!(Instant::now() < deadline, "the end was not judged: {away}");
+            let _ = woken.recv_timeout(Duration::from_millis(50));
+            now += Duration::from_millis(500);
+            worker.drain(now, unix_now_ms());
+            worker.tick(now);
+        }
+        // The links worker writes on its own thread.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let asks = loop {
+            let read = client.call(LedgerCall::Record(claude_session("native-a")));
+            let Ok(LedgerAnswer::Record(record)) = read else {
+                panic!("{read:?}");
+            };
+            let asks: Vec<_> = record.asks.into_iter().map(|ask| ask.text).collect();
+            if !asks.is_empty() || Instant::now() >= deadline {
+                break asks;
+            }
+            let _ = woken.recv_timeout(Duration::from_millis(50));
+        };
+        assert_eq!(asks, [question], "{away}");
+        assert_eq!(harness.backend.calls(), 1, "{away}");
     }
 }

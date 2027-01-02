@@ -11,7 +11,7 @@ import { threadRow } from "../../deskThreads";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { allAgents } from "../../paneAgents";
 import { fileWords, keepSent, mentionAt, pickCommand, pickWords, sessionTrayKey, useComposerTray } from "../../deskComposer";
-import { sessionBarSlots, sessionMentions, sessionWords, switchCommand, useMentionFiles } from "../../sessionInput";
+import { sessionBarSlots, sessionMentions, sessionWords, switchCommand, useComposerWrite, useMentionFiles } from "../../sessionInput";
 import { checkoutOfPane, localDeviceId, type DeskAgentId, type SessionThreadSection, type SleepingSession } from "../../snapshot";
 import { threadRowReference } from "../../agentReference";
 import { conversationSleep } from "../../sleep";
@@ -234,22 +234,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   };
   const at = mentionAt(text, caret);
   const files = useMentionFiles(actions.requestFileIndex, place, at?.query ?? null);
-  // A pick's words land on the next render, and the caret is placed after them in that render's layout pass.
-  const placed = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const at = placed.current;
-    if (at === null) return;
-    placed.current = null;
-    // A text box scrolls to its caret when it takes the keyboard, not when a caret is set from code, so it takes it anew.
-    box.current?.blur();
-    box.current?.setSelectionRange(at, at);
-    box.current?.focus();
-  }, [text]);
-  const write = (next: { text: string; caret: number }) => {
-    placed.current = next.caret;
-    setText(next.text);
-    setCaret(next.caret);
-  };
+  const write = useComposerWrite(box, text, caret, setText, setCaret);
   const menus = useComposerMenus({
     text,
     caret,

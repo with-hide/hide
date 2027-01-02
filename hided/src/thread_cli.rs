@@ -171,7 +171,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
 }
 
 /// A text option's value: one line of words that is no option.
-fn text(value: &str) -> bool {
+pub(crate) fn text(value: &str) -> bool {
     !value.is_empty() && !value.starts_with("--") && !value.chars().any(char::is_control)
 }
 
@@ -275,13 +275,20 @@ pub(crate) fn draw(
         DeskThreadCommand::Open { .. } => format!("opened thread #{}\n", value["thread"]),
         DeskThreadCommand::Stop { .. } => format!("stopped thread #{}\n", value["thread"]),
         DeskThreadCommand::Call { bot, device, .. } => format!(
-            "called {bot}{} in thread #{} (talk {} of {}); end your turn, its answer comes back to you\n",
+            "called {bot}{} in thread #{} (talk {} of {}); {}\n",
             device
                 .as_ref()
                 .map_or_else(String::new, |device| format!(" on {device}")),
             value["thread"],
             value["call"],
-            value["total"]
+            value["total"],
+            match value["waiting"].as_u64() {
+                Some(out @ 2..) => format!(
+                    "{out} calls are out: end your turn once every bot you need is called, and you are woken once, with what each said"
+                ),
+                Some(1) => "call any other bot you need in this turn too, then end it: you are woken once, with what each said".to_owned(),
+                _ => "end your turn, its answer comes back to you".to_owned(),
+            }
         ),
         DeskThreadCommand::Ask { no_result, .. } => format!(
             "asked the operator in thread #{0} (its name: #{0}:{1}); {2}end your turn, their answer comes as your next message\n",
@@ -388,8 +395,15 @@ pub fn next_action(code: &str) -> &'static str {
         "desk_talk_none" => {
             "Call a bot while answering the operator's message, or while answering a call of the talk"
         }
+        "desk_call_not_lead" => {
+            "Only the bot that leads this thread calls others: say in your reply which bot is needed and for what, and end your turn"
+        }
+        "desk_thread_bots_full" => {
+            "As many bots take part there as a thread takes, the lead among them: go on with those, or ask one that takes part"
+        }
+        // From the older Hide of a device this bot works for.
         "desk_thread_two_bots" => {
-            "Two bots already take part there: ask in your room conversation for a new thread instead"
+            "Two bots already take part there: say in your reply which other bot is needed and for what"
         }
         "desk_call_self" => "Call another bot's id from hide bot list, not your own",
         "desk_call_third_device" => {
@@ -406,6 +420,9 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "desk_queued_full" => {
             "That bot has as many messages waiting as it may: go on without it, or call it again after its next reply"
+        }
+        "desk_ask_not_lead" => {
+            "Only the bot that leads this thread asks the operator: put your question in your reply and end your turn, and that bot hears it with your answer; when the operator wrote to you themselves, they read it there"
         }
         "desk_ask_other_device" => {
             "You work for a conversation on another device, and this question cannot stand there: its Hide is too old to show one, or it is about using this computer's screen. Write it in your reply"
@@ -1065,6 +1082,14 @@ mod tests {
             ),
             "called b2 in thread #4 (talk 2 of 6); end your turn, its answer comes back to you\n"
         );
+        // A thread's lead hears of all its calls at once.
+        let out = |waiting: u64| {
+            let value = json!({"thread": 4, "call": 3, "total": 6, "left": 3, "waiting": waiting});
+            let zone = &jiff::tz::TimeZone::UTC;
+            draw(&call.command, &value, Spelling::Thread, 0, zone)
+        };
+        assert!(out(1).contains("call any other bot you need in this turn too"));
+        assert!(out(3).contains("3 calls are out") && out(3).contains("woken once"));
         assert!(matches!(
             parse(args(&["call", "b2", "--body", "hi", "--intent", "k"]).iter())
                 .unwrap()
@@ -1142,7 +1167,10 @@ mod tests {
         }
         assert!(next_action("desk_talk_used_up").contains("hide thread ask"));
         assert!(next_action("desk_talk_off").contains("own words"));
-        assert!(next_action("desk_thread_two_bots").contains("new thread"));
+        assert!(next_action("desk_thread_bots_full").contains("go on with those"));
+        assert!(next_action("desk_thread_two_bots").contains("in your reply"));
+        assert!(next_action("desk_call_not_lead").contains("in your reply"));
+        assert!(next_action("desk_ask_not_lead").contains("in your reply"));
         assert!(next_action("desk_call_self").contains("hide bot list"));
         assert!(next_action("machine_unavailable").contains("nothing was counted"));
         assert!(next_action("desk_call_third_device").contains("third device"));

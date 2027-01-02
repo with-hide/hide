@@ -25,11 +25,9 @@ import { browserBridge, CHECK_UPDATES_COMMAND, COPY_DIAGNOSTICS_COMMAND, hostBri
 import { readViewer, remoteCommands, subscribeViewer } from "./remoteView";
 import { useSetupWalk } from "./FirstRunWizard";
 import { DEFAULT_BOT } from "./deskRoom";
-import { numberedTabs, sidebarNumbers, type NumberedState } from "./numbering";
+import { numberedOwnAsks, numberedTabs, sidebarNumbers, type NumberedState } from "./numbering";
 import { numberedBots } from "./deskBots";
-import { frontDeviceId } from "./devices";
 import { ownAskRowId, pressOwnAsk } from "./ownAsks";
-import { frontOwnAsks } from "./useSidebarAsks";
 import { computerTiles, numberedComputers } from "./computers";
 import { areaFrame } from "./areaFrames";
 import { adjacentDisplay } from "./areaLayout";
@@ -141,10 +139,10 @@ export function numberedTarget(family: NumberedFamily, number: Digit, state: Num
 
 /**
  * ⌥n on a numbered line does what pressing it does: a session row opens its pane, and a mission's, an automation's or
- * a Hide Bot thread's own line in 내 차례 or 읽을 것 goes where its row goes (`pressOwnAsk`).
+ * a Hide Bot thread's own line goes where its row goes (`pressOwnAsk`).
  */
-function openNumberedLine(actions: Actions, target: string, state: NumberedState): void {
-  const own = frontOwnAsks({ rest: state.rest, automations: state.automations ?? null, deskThreads: state.deskThreads ?? null }, frontDeviceId(state.rest)).find((item) => ownAskRowId(item) === target);
+export function openNumberedLine(actions: Actions, target: string, state: NumberedState): void {
+  const own = numberedOwnAsks(state).find((item) => ownAskRowId(item) === target);
   if (own) pressOwnAsk(actions, own);
   else actions.openListedAgent(target);
 }
@@ -607,7 +605,7 @@ export function installKeyboard(actions: Actions): () => void {
   // what a chord would select, and a sheet, a menu, a dialog or a cycle
   // is what the keyboard now belongs to.
   const layerOpen = (state: ReturnType<typeof ui>) =>
-    state.overlay !== "none" || state.escapeLayers.length > 0 || state.workspaceDialog !== null || state.pendingClose !== null || state.pendingTrash !== null || state.cycle !== null;
+    state.overlay !== "none" || coveringLayer(state.escapeLayers) !== null || state.workspaceDialog !== null || state.pendingClose !== null || state.pendingTrash !== null || state.cycle !== null;
   // On another computer's screen the keys are the showing window's set
   // (`screenShortcuts`), heard from the start; a new set redraws the keycaps
   // a hold reveals, since they name its chords.

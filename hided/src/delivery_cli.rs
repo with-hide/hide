@@ -12,7 +12,7 @@ macro_rules! needs_hide {
 }
 
 pub const LETTER_USAGE: &str = concat!(
-    "hide letter send <target> --intent <key> --body <text> [--kind request|block|report|progress] [--now | --force]\nhide letter reply <id> --intent <key> --body <text>\nhide letter ack|cancel|show <id>\nA send repeated with the same intent, kind and body answers the first letter; with --force, one still waiting is read for and forced, or refused.\n",
+    "hide letter send <target> --intent <key> (--body <text> | --body-file <path>) [--kind request|block|report|progress] [--now | --force]\nhide letter reply <id> --intent <key> (--body <text> | --body-file <path>)\nhide letter ack|cancel|show <id>\nA body with quotes or line breaks goes whole through every shell as a UTF-8 file: --body-file <path>. Windows PowerShell 5.1 drops the double quotes of a --body.\nA send repeated with the same intent, kind and body answers the first letter; with --force, one still waiting is read for and forced, or refused.\n",
     needs_hide!()
 );
 
@@ -33,10 +33,124 @@ pub fn usage(topic: &str) -> &'static str {
     }
 }
 
-pub fn parse<'a>(
-    topic: &str,
-    mut args: impl Iterator<Item = &'a String>,
-) -> Result<Command, String> {
+/// A parsed command, and the file a letter's body is read from when it runs
+/// (`--body-file`): the file is the caller's and is read in its account,
+/// after the arguments were admitted and before the daemon is asked.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Parsed {
+    pub command: Command,
+    pub body_file: Option<String>,
+}
+
+impl From<Command> for Parsed {
+    fn from(command: Command) -> Self {
+        Self {
+            command,
+            body_file: None,
+        }
+    }
+}
+
+pub fn parse<'a>(topic: &str, args: impl Iterator<Item = &'a String>) -> Result<Parsed, String> {
+    let mut args = args.peekable();
+    match args.peek().map(|verb| verb.as_str()) {
+        Some(verb @ ("send" | "reply")) if !matches!(topic, "inbox" | "watch") => {
+            args.next();
+            letter(verb == "send", args)
+        }
+        _ => command(topic, args).map(Parsed::from),
+    }
+}
+
+/// `hide letter send` (`sends`) or `hide letter reply`, after its verb.
+fn letter<'a>(sends: bool, mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, String> {
+    let usage = LETTER_USAGE;
+    let subject = args.next().filter(|value| key(value)).ok_or(usage)?.clone();
+    let mut intent = None;
+    let mut body = None;
+    let mut body_file = None;
+    let mut kind = None;
+    let mut now = false;
+    let mut force = false;
+    while let Some(flag) = args.next() {
+        if flag == "--now" && sends && !now && !force {
+            now = true;
+            continue;
+        }
+        if flag == "--force" && sends && !force && !now {
+            force = true;
+            continue;
+        }
+        let value = args.next().ok_or(usage)?.clone();
+        match flag.as_str() {
+            "--intent" if intent.is_none() && key(&value) => intent = Some(value),
+            "--body" if body.is_none() && body_file.is_none() => body = Some(value),
+            "--body-file"
+                if body.is_none() && body_file.is_none() && crate::thread_cli::text(&value) =>
+            {
+                body_file = Some(value);
+            }
+            "--kind"
+                if kind.is_none()
+                    && sends
+                    && matches!(value.as_str(), "request" | "block" | "report" | "progress") =>
+            {
+                kind = Some(value)
+            }
+            _ => return Err(usage.into()),
+        }
+    }
+    let intent = intent.ok_or("--intent is required")?;
+    let body = match (body, &body_file) {
+        // Put in once the file is read.
+        (None, Some(_)) => String::new(),
+        (body, _) => checked_body(body.ok_or("--body or --body-file is required")?)?,
+    };
+    Ok(Parsed {
+        command: if sends {
+            Command::Send {
+                target: subject,
+                intent,
+                body,
+                kind: kind.unwrap_or_else(|| "request".into()),
+                now,
+                force,
+            }
+        } else {
+            Command::Reply {
+                id: subject,
+                intent,
+                body,
+                now: false,
+            }
+        },
+        body_file,
+    })
+}
+
+/// A letter's body: not blank, and within the size a letter holds.
+fn checked_body(body: String) -> Result<String, String> {
+    if body.trim().is_empty() {
+        return Err("the letter body cannot be blank".into());
+    }
+    if body.len() > BODY_LIMIT {
+        return Err(format!("the letter body is over {} KiB", BODY_LIMIT / 1024));
+    }
+    Ok(body)
+}
+
+/// The letter with the body its `--body-file` names, without the line end a
+/// file closes with, as a shell's own `$(cat <file>)` gives it.
+pub fn with_body_from(mut command: Command, path: &str) -> Result<Command, String> {
+    let text = crate::text_file::read(path).map_err(|reason| format!("--body-file: {reason}"))?;
+    let read = checked_body(text.trim_end_matches('\n').to_owned())?;
+    if let Command::Send { body, .. } | Command::Reply { body, .. } = &mut command {
+        *body = read;
+    }
+    Ok(command)
+}
+
+fn command<'a>(topic: &str, mut args: impl Iterator<Item = &'a String>) -> Result<Command, String> {
     let usage = usage(topic);
     let verb = args.next().map(String::as_str);
     if topic == "inbox" {
@@ -102,63 +216,6 @@ pub fn parse<'a>(
         };
     }
     match verb {
-        Some("send" | "reply") => {
-            let mut intent = None;
-            let mut body = None;
-            let mut kind = None;
-            let mut now = false;
-            let mut force = false;
-            while let Some(flag) = args.next() {
-                if flag == "--now" && verb == Some("send") && !now && !force {
-                    now = true;
-                    continue;
-                }
-                if flag == "--force" && verb == Some("send") && !force && !now {
-                    force = true;
-                    continue;
-                }
-                let value = args.next().ok_or(usage)?.clone();
-                match flag.as_str() {
-                    "--intent" if intent.is_none() && key(&value) => intent = Some(value),
-                    "--body" if body.is_none() => body = Some(value),
-                    "--kind"
-                        if kind.is_none()
-                            && verb == Some("send")
-                            && matches!(
-                                value.as_str(),
-                                "request" | "block" | "report" | "progress"
-                            ) =>
-                    {
-                        kind = Some(value)
-                    }
-                    _ => return Err(usage.into()),
-                }
-            }
-            let intent = intent.ok_or("--intent is required")?;
-            let body = body
-                .filter(|body: &String| !body.trim().is_empty())
-                .ok_or("--body is required and cannot be blank")?;
-            if body.len() > BODY_LIMIT {
-                return Err(format!("the letter body is over {} KiB", BODY_LIMIT / 1024));
-            }
-            if verb == Some("send") {
-                Ok(Command::Send {
-                    target: subject,
-                    intent,
-                    body,
-                    kind: kind.unwrap_or_else(|| "request".into()),
-                    now,
-                    force,
-                })
-            } else {
-                Ok(Command::Reply {
-                    id: subject,
-                    intent,
-                    body,
-                    now: false,
-                })
-            }
-        }
         Some("ack" | "cancel" | "show") if args.next().is_none() => match verb {
             Some("ack") => Ok(Command::Ack { id: subject }),
             Some("cancel") => Ok(Command::Cancel { id: subject }),
@@ -225,10 +282,45 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn parse_line(line: &[&str]) -> Result<Command, String> {
+    fn parsed(line: &[&str]) -> Result<Parsed, String> {
         let args: Vec<_> = line.iter().map(|value| (*value).to_owned()).collect();
         parse(&args[0], args.iter().skip(1))
     }
+    fn parse_line(line: &[&str]) -> Result<Command, String> {
+        parsed(line).map(|parsed| parsed.command)
+    }
+
+    /// The file is named at parse time and read when the command runs; its
+    /// text is held to a `--body`'s rules, and one of the two is given.
+    #[test]
+    fn a_letters_body_comes_from_its_file_whole_and_under_the_same_rules() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("letter.md");
+        let path = file.to_str().unwrap();
+        for verb in ["send", "reply"] {
+            let line = ["letter", verb, "letter-1", "--intent", "k"];
+            let named = parsed(&[&line[..], &["--body-file", path]].concat()).unwrap();
+            assert_eq!(named.body_file.as_deref(), Some(path));
+            std::fs::write(&file, "첫 줄 \"a b\"\n\n--body 'x' $y `z`\n").unwrap();
+            let words = "첫 줄 \"a b\"\n\n--body 'x' $y `z`";
+            assert_eq!(
+                with_body_from(named.command.clone(), path),
+                parse_line(&[&line[..], &["--body", words]].concat())
+            );
+            std::fs::write(&file, " \n").unwrap();
+            assert!(with_body_from(named.command.clone(), path).is_err());
+            std::fs::write(&file, "x".repeat(BODY_LIMIT + 1)).unwrap();
+            assert!(with_body_from(named.command, path).is_err());
+            for wrong in [
+                &["--body", "x", "--body-file", path][..],
+                &["--body-file", path, "--body", "x"],
+                &[],
+            ] {
+                assert!(parsed(&[&line[..], wrong].concat()).is_err(), "{wrong:?}");
+            }
+        }
+    }
+
     #[test]
     fn typed_cli_requires_intent_and_has_no_wait_or_dispatch_surface() {
         assert_eq!(

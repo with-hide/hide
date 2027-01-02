@@ -732,6 +732,7 @@ const TAKEN_HERE: &[Kind] = &[
     Kind::AttachmentStage,
     Kind::AttachmentCancel,
     Kind::AttachmentCommit,
+    Kind::StartWords,
     Kind::Key,
     Kind::CoreLink,
 ];

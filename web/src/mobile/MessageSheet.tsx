@@ -41,11 +41,12 @@ function MenuTitle({ onLift, children }: { onLift: (pixels: number) => void; chi
 }
 
 /** `box` is the box a quote goes over; `onStart` opens a thread from the message, in a bot's lasting conversation alone (threads go one level deep). */
-export function MessageSheet({ post, box, onStart, onLift, onClose }: { post: QuotedPost | null; box: string; onStart?: (item: number) => void; /** Told how far the raised message moves up, once the sheet stands. */ onLift: (pixels: number) => void; onClose: () => void }) {
+export function MessageSheet({ post, box, onStart, onCalled, onLift, onClose }: { post: QuotedPost | null; box: string; onStart?: (item: number) => void; /** An action on a called bot's answer, taken in its thread (`BotRoom`); whether it was. */ onCalled?: (post: QuotedPost, action: PostAction) => boolean; /** Told how far the raised message moves up, once the sheet stands. */ onLift: (pixels: number) => void; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
   const act = (action: PostAction) => {
     if (!post) return;
     onClose();
+    if (onCalled?.(post, action)) return;
     switch (action) {
       case "start":
         return onStart?.(post.item);

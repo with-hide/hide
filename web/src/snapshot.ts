@@ -97,7 +97,7 @@ export type {
   SuggestionImprovementKind, SuggestionLocal, SuggestionLocalFailure, SuggestionOutcome,
   SuggestionPlan, SuggestionQuantity, SuggestionRow, SuggestionSettings, SuggestionSignal, SuggestionSignalSetting,
   SuggestionState, SuggestionsSection, SuggestionsStatus, Tab, TabAgent, Task, TaskOperation, TaskRef, TaskSource,
-  TaskSubIssue, TaskSubIssues, TaskView, TerminalPane, ThemePreference, ThreadCapability, ThreadChoice,
+  TaskSubIssue, TaskSubIssues, TaskView, TodoColumn, TodoCriterion, TodoSnapshot, TerminalPane, ThemePreference, ThreadCapability, ThreadChoice,
   ThreadChoiceValue, ThreadFindHit, ThreadLeftover, ThreadPage, ThreadPart, ThreadSession, ThreadSource,
   ThreadUpdate, ToolWork, TurnAnswer, TurnAnswerRead, TurnOutcome, UserTurnFact, ViewAreaSnapshot, ViewComment,
   ViewCommentAnchor, ViewDisplaySnapshot, ViewDisplayState, ViewFeedback, ViewFeedbackGroup, ViewFeedbackSend,

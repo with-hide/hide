@@ -1,7 +1,7 @@
 // A long message folded (Doop 16): words that run past seven lines show six, the sixth fading, with `더 보기` under them;
 // unfolded they end with `접기`. What a person wrote or an outside writer posted folds (the operator's words, a connection's
-// or an automation's post), never the bot's answer, on the desktop and the phone, measured by the lines they take where
-// they stand, so a narrow column folds what a wide one shows whole.
+// or an automation's post) and what a bot called into another's room answers there, never the bot's own answer, on the
+// desktop and the phone, measured by the lines they take where they stand, so a narrow column folds what a wide one shows whole.
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";

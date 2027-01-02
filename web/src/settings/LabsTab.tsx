@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { Actions } from "../actions";
 import { chooseAskHotkey, pauseAskHotkey, setAskHotkey, useAskHotkey } from "../askHotkey";
 import { Group, Note, Row } from "../components/settings-rows";
 import { Button } from "../components/ui/button";
@@ -7,16 +8,43 @@ import { keySystem } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
 import { chordRefusalText, useScreenShortcuts, type ChordRefusal } from "../shortcutLabels";
 import { globalChordProblem } from "../shortcuts";
+import { useShellStore } from "../store";
+import { taskBoardOn } from "../todos";
 import { AppNotes } from "./AppNotes";
 import { ChordButton } from "./ChordButton";
 
 /**
- * Features a person turns on themselves before they are everyone's (operator decision, 2026-12-15). One now: Ask with a
- * hotkey, shown as Hide & Peek, whose switch and chord the desktop app holds. Under its note the chord is its own
- * control, checked by the rules Settings › Shortcuts uses (`globalChordProblem`) before the app takes it; a chord another
- * app holds leaves the switch off, or the old chord in place, and says so on its row.
+ * Features a person turns on themselves before they are everyone's (operator decision, 2026-12-15): the task board,
+ * whose switch the core keeps, so every window has it, and Hide & Peek where the desktop app has it.
  */
-export function LabsTab() {
+export function LabsTab({ actions }: { actions: Pick<Actions, "setTaskBoard"> }) {
+  return (
+    <Group data-settings-group="labs">
+      <TaskBoardRow actions={actions} />
+      <HidePeekRows />
+    </Group>
+  );
+}
+
+/** The switch of the task board (docs/ui-behavior/task-board.md); off, nothing of it is seen. */
+function TaskBoardRow({ actions }: { actions: Pick<Actions, "setTaskBoard"> }) {
+  const { t } = useInterfaceTranslation();
+  const on = useShellStore((s) => taskBoardOn(s.rest));
+  const connected = useShellStore((s) => s.connection === "live");
+  const name = t("taskBoard.title");
+  return (
+    <Row label={name} detail={<Note>{t("taskBoard.note")}</Note>}>
+      <Switch aria-label={name} checked={on} disabled={!connected} onCheckedChange={actions.setTaskBoard} data-task-board-switch="true" />
+    </Row>
+  );
+}
+
+/**
+ * Ask with a hotkey, shown as Hide & Peek, whose switch and chord the desktop app holds. Under its note the chord is its
+ * own control, checked by the rules Settings › Shortcuts uses (`globalChordProblem`) before the app takes it; a chord
+ * another app holds leaves the switch off, or the old chord in place, and says so on its row.
+ */
+function HidePeekRows() {
   const { t } = useInterfaceTranslation();
   const hotkey = useAskHotkey();
   const { registry } = useScreenShortcuts();
@@ -39,7 +67,7 @@ export function LabsTab() {
   if (!hotkey) return null;
   const name = t("settings.labs.askHotkey");
   return (
-    <Group data-settings-group="labs">
+    <>
       <Row
         label={name}
         detail={
@@ -82,6 +110,6 @@ export function LabsTab() {
         <Switch aria-label={name} checked={hotkey.on} onCheckedChange={setAskHotkey} data-ask-hotkey-switch="true" />
       </Row>
       {hotkey.on ? <AppNotes /> : null}
-    </Group>
+    </>
   );
 }

@@ -49,7 +49,9 @@ export function deskSendRefusal(code: string, agent: string | null, t: TFunction
       return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
     case "no_agent":
       return t("desk.composer.pickAgent");
-    // Bots talking to bots (PRD bot-to-bot-talk 5): a third bot, calls turned off, `3번 더` with calls left, a bot gone.
+    // Bots talking to bots (PRD bot-to-bot-talk 5): one bot too many, calls turned off, `3번 더` with calls left, a bot gone.
+    // `desk_thread_two_bots` is the same from a core that takes two.
+    case "desk_thread_bots_full":
     case "desk_thread_two_bots":
     case "desk_talk_off":
     case "desk_talk_not_out":

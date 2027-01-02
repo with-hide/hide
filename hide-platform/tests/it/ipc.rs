@@ -1648,11 +1648,11 @@ fn a_listener_made_elevated_is_never_read_as_gone_by_a_reader_that_is_not() {
 /// administrator" has. The test runs elevated, as `ActingOwner`'s does.
 /// Dropping it ends the act on every exit; it never leaves its thread.
 #[cfg(windows)]
-struct ActingUnelevated(std::marker::PhantomData<*const ()>);
+pub(crate) struct ActingUnelevated(std::marker::PhantomData<*const ()>);
 
 #[cfg(windows)]
 impl ActingUnelevated {
-    fn act() -> Self {
+    pub(crate) fn act() -> Self {
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::Security::{
             CreateRestrictedToken, CreateWellKnownSid, DuplicateTokenEx, SID_AND_ATTRIBUTES,
@@ -1789,7 +1789,7 @@ fn token_information(token: windows_sys::Win32::Foundation::HANDLE, class: i32) 
 /// Whom the acting thread's new objects belong to by default.
 #[cfg(windows)]
 #[derive(Clone, Copy)]
-enum Owner {
+pub(crate) enum Owner {
     /// The user, as Git Bash's runtime sets it.
     User,
     /// The Administrators group, an elevated token's usual default.
@@ -1802,11 +1802,11 @@ enum Owner {
 /// owner. Dropping it ends the act on every exit; it never leaves its
 /// thread.
 #[cfg(windows)]
-struct ActingOwner(std::marker::PhantomData<*const ()>);
+pub(crate) struct ActingOwner(std::marker::PhantomData<*const ()>);
 
 #[cfg(windows)]
 impl ActingOwner {
-    fn act(owner: Owner) -> Self {
+    pub(crate) fn act(owner: Owner) -> Self {
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::Security::{
             CreateWellKnownSid, DuplicateTokenEx, SecurityImpersonation, SetTokenInformation,

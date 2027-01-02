@@ -59,6 +59,68 @@ pub struct TaskSnapshot {
     pub assignees: Vec<String>,
 }
 
+/// The operator's to-dos as the task board stands them: every Local issue
+/// this core keeps, in the board's order. Published only while the board is
+/// on (`ui_state.task_board`).
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct TaskBoardSnapshot {
+    /// The open ones, newest written first, then the ended ones, newest
+    /// ended first; whichever project or device each is of.
+    pub todos: Vec<TodoSnapshot>,
+    /// The file they are kept in could not be read, so none here says
+    /// nothing.
+    pub unread: bool,
+}
+
+/// One to-do on the board: a Local issue and where it stands.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+pub struct TodoSnapshot {
+    /// The machine whose project it is of; the core's own for one of no
+    /// project.
+    pub device_id: String,
+    /// Its project's folder, `""` for one of no project (`내 일`).
+    pub project_path: String,
+    /// The key its project's task has (`local_key`).
+    pub key: String,
+    pub title: String,
+    pub column: TodoColumn,
+    /// What it stands by in its column: when it was written, or ended. None
+    /// for one that ended before the store kept when.
+    pub since_unix_ms: Option<u64>,
+    pub updated_at_unix_ms: u64,
+}
+
+/// The place of the operator's to-do on the task board, in its four columns
+/// with the agents' tasks (`agent_state::tasks::TaskGroup`) in the other two.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(test, derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TodoColumn {
+    /// 할 일: open.
+    Todo,
+    /// 오늘 끝남: ended since this machine's midnight.
+    EndedToday,
+    /// 지난 일: ended before it, or at a time no store recorded.
+    Past,
+}
+
+impl TodoColumn {
+    fn of(issue: &crate::local_issues::LocalIssue, day_start_unix_ms: u64) -> Self {
+        if issue.open {
+            Self::Todo
+        } else if issue
+            .closed_at_unix_ms
+            .is_some_and(|at| at >= day_start_unix_ms)
+        {
+            Self::EndedToday
+        } else {
+            Self::Past
+        }
+    }
+}
+
 /// GitHub's `completed` of `total` sub-issues and the sub-issues themselves.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema), schemars(rename = "TaskSubIssues"))]
@@ -118,6 +180,9 @@ pub struct TaskSourceSnapshot {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct TaskDetail {
     pub body: String,
+    /// What there is to do, and when it is done; only a Local issue's.
+    pub work: Option<String>,
+    pub criterion: Option<crate::local_issues::Criterion>,
     pub labels: Vec<TaskLabel>,
     pub author: Option<String>,
     pub created_at_unix_ms: Option<u64>,
@@ -313,6 +378,51 @@ pub fn github_tasks(
             .map(|issue| github_task(issue, repository))
             .collect(),
         overflow: issues.overflow,
+    }
+}
+
+/// Every to-do `store` keeps, in the board's one order; `node` is the core's
+/// own machine and `day_start_unix_ms` its last midnight.
+pub fn task_board(
+    store: Result<&crate::local_issues::LocalIssueStore, &String>,
+    node: &str,
+    day_start_unix_ms: u64,
+) -> TaskBoardSnapshot {
+    let Ok(store) = store else {
+        return TaskBoardSnapshot {
+            unread: true,
+            ..Default::default()
+        };
+    };
+    let own = std::iter::once((node, &store.projects));
+    let devices = store.devices.iter().map(|(id, kept)| (id.as_str(), kept));
+    let mut todos: Vec<TodoSnapshot> = own
+        .chain(devices)
+        .flat_map(|(device, projects)| {
+            projects.iter().flat_map(move |(path, project)| {
+                project.issues.iter().map(move |issue| TodoSnapshot {
+                    device_id: device.to_owned(),
+                    project_path: path.clone(),
+                    key: local_key(path, issue.number),
+                    title: issue.title.clone(),
+                    column: TodoColumn::of(issue, day_start_unix_ms),
+                    since_unix_ms: if issue.open {
+                        Some(issue.created_at_unix_ms)
+                    } else {
+                        issue.closed_at_unix_ms
+                    },
+                    updated_at_unix_ms: issue.updated_at_unix_ms,
+                })
+            })
+        })
+        .collect();
+    // A project's issues come oldest first, so two of one moment stand with
+    // the later written first too.
+    todos.reverse();
+    todos.sort_by_key(|todo| (todo.column, std::cmp::Reverse(todo.since_unix_ms)));
+    TaskBoardSnapshot {
+        todos,
+        unread: false,
     }
 }
 
@@ -674,5 +784,44 @@ mod tests {
         };
         let tasks = github_tasks(&ProjectIssuesSnapshot::default(), None, &status, false);
         assert!(tasks.source.expect("reading").reading);
+    }
+
+    /// The board's one order: what is open, newest written first, then what
+    /// ended today and before, newest ended first, across projects and
+    /// devices; one whose end no store recorded stands last.
+    #[test]
+    fn the_board_stands_every_projects_to_dos_in_one_order() {
+        let mut store = crate::local_issues::LocalIssueStore::default();
+        for (machine, path, title, at) in [
+            (None, "/p", "open old", 10),
+            (None, "/p", "ended today", 20),
+            (Some("macbook"), "/p", "open new", 30),
+            (None, "", "own", 20),
+            (None, "", "ended first today", 5),
+            (None, "", "ended before", 5),
+        ] {
+            store.create(machine, path, title, "", at).unwrap();
+        }
+        store.set_open(None, "/p", 2, false, 110);
+        store.set_open(None, "", 2, false, 105);
+        store.set_open(None, "", 3, false, 99);
+        let board = task_board(Ok(&store), "mac", 100);
+        let stands: Vec<_> = board
+            .todos
+            .iter()
+            .map(|todo| (todo.device_id.as_str(), todo.title.as_str(), todo.column))
+            .collect();
+        assert_eq!(
+            stands,
+            [
+                ("macbook", "open new", TodoColumn::Todo),
+                ("mac", "own", TodoColumn::Todo),
+                ("mac", "open old", TodoColumn::Todo),
+                ("mac", "ended today", TodoColumn::EndedToday),
+                ("mac", "ended first today", TodoColumn::EndedToday),
+                ("mac", "ended before", TodoColumn::Past),
+            ]
+        );
+        assert!(task_board(Err(&"damaged".to_owned()), "mac", 100).unread);
     }
 }

@@ -27,6 +27,7 @@ import { threadStateWord } from "./deskThreads";
 import type { DeskSection } from "./snapshot";
 import type { Notices } from "./notices";
 import { peerReasonKey, type PeerRow } from "./guestWork";
+import { taskBoardOn } from "./todos";
 
 /** The header an entry is drawn under: one per kind of thing; `label` is the catalog key the palette translates where it draws the header. */
 export type SearchGroup = { id: string; label: MessageKey };
@@ -116,7 +117,7 @@ export type SearchEntry = {
   depth?: number;
   tag?: "parent";
   /** The commands ⌘K keeps; `more` folds and unfolds the rest of its group. */
-  command?: "start_agent" | "open_url" | "more";
+  command?: "start_agent" | "open_url" | "task_board" | "more";
   /** A GitHub search result: its row is opened on GitHub, never in Hide. */
   external?: boolean;
   /** A row that cannot be opened here: drawn dimmed, found by arrows, and ↵ does nothing. */
@@ -161,6 +162,11 @@ export function startAgentEntry(t: TFunction<"translation">, compact = false): S
     group: COMMANDS_GROUP,
     command: "start_agent",
   };
+}
+
+/** `태스크 보드 열기`, there while the operator has the board on (docs/ui-behavior/task-board.md), which has no chord of its own. */
+function taskBoardEntry(t: TFunction<"translation">): SearchEntry {
+  return { id: "command:task-board", title: t("taskBoard.open"), subtitle: t("taskBoard.openSubtitle"), kind: "command", group: COMMANDS_GROUP, command: "task_board" };
 }
 
 /**
@@ -396,7 +402,7 @@ export function githubEntries(results: readonly GithubSearchResult[], held: read
  */
 export function searchEntries(rest: SnapshotRest | null, t: TFunction<"translation">, peers: readonly PeerRow[] = []): SearchEntry[] {
   if (!rest) return [];
-  const entries: SearchEntry[] = [startAgentEntry(t)];
+  const entries: SearchEntry[] = [startAgentEntry(t), ...(taskBoardOn(rest) ? [taskBoardEntry(t)] : [])];
   const front = frontDeviceId(rest);
   const devices = searchDevices(rest);
   for (const scope of devices) {

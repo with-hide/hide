@@ -48,12 +48,17 @@ fn main() {
         let constant = parsed.id.to_uppercase().replace('-', "_");
         writeln!(
             out,
-            "pub(crate) const {constant}: Builtin = Builtin {{ id: {id:?}, name: {display:?}, executables: &{executables:?}, aliases: &{aliases:?}, home: {home}, hooks: Hooks::{hooks:?}, title_command: {title:?}, price_provider: {price:?}, launch: {launch}, find: {find}, input: {input}, session: {session}, shared: {shared}, start_args: &{start:?}, resume_session: {resume}, resume_last: {last}, text: include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/agents/{name}\")) }};",
+            "pub(crate) const {constant}: Builtin = Builtin {{ id: {id:?}, name: {display:?}, executables: &{executables:?}, aliases: &{aliases:?}, home: {home}, hooks: Hooks::{hooks:?}, title_command: {title:?}, price_provider: {price:?}, model_efforts: &{model_efforts:?}, launch: {launch}, find: {find}, input: {input}, session: {session}, shared: {shared}, start_args: &{start:?}, resume_session: {resume}, resume_last: {last}, text: include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/agents/{name}\")) }};",
             id = parsed.id,
             aliases = parsed.aliases.unwrap_or_default(),
             home = option(parsed.home),
             title = parsed.title_command,
             price = parsed.price_provider,
+            model_efforts = if parsed.effort_in_model {
+                parsed.efforts.as_slice()
+            } else {
+                &[]
+            },
             launch = launch(name, parsed.launch, &parsed.efforts, parsed.resume_session.as_deref())
                 .unwrap_or_else(|e| fail(e)),
             find = find(parsed.find),

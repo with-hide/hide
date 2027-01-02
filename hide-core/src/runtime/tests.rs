@@ -209,6 +209,7 @@ mod remote_spawn;
 mod remote_views;
 #[path = "tests/repository_clone.rs"]
 mod repository_clone;
+mod saved_line;
 #[path = "tests/session_archive.rs"]
 mod session_archive;
 #[path = "tests/session_names.rs"]
@@ -234,6 +235,7 @@ mod suggestions;
 #[path = "tests/terminal.rs"]
 mod terminal;
 mod thread_look;
+mod todos;
 #[path = "tests/tool_work.rs"]
 mod tool_work;
 #[path = "tests/tree_close.rs"]

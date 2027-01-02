@@ -30,13 +30,14 @@ Ask first only before a step that is hard to undo and that the operator did not 
 A letter is stored delivery from your pane to another agent's, with an answer, a receipt and a retry that never sends twice.
 
 ```
-hide letter send <target> --intent <key> --body <text> [--kind request|block|report|progress] [--now | --force]
-hide letter reply <id> --intent <key> --body <text>
+hide letter send <target> --intent <key> (--body <text> | --body-file <path>) [--kind request|block|report|progress] [--now | --force]
+hide letter reply <id> --intent <key> (--body <text> | --body-file <path>)
 hide letter ack|cancel|show <id>
 hide inbox
 ```
 
 - A target is an agent's name or registration id from `hide agent list`, a pane id on your own machine, or `parent` for the agent that answers for you (refused `no_parent` when none does, and `participant_registering` for the few seconds the spawn that started you takes to register you: send the same letter again shortly); use a new `--intent` for each new letter, including the same text to another agent, and the same one only to retry that exact letter; a reused intent with another recipient, kind or body (for a reply, another letter replied to or another body) is refused `intent_conflict`.
+- Give a body with quotes or more than one line in a new UTF-8 file with `--body-file <path>`, which carries it whole through every shell; Windows PowerShell 5.1 drops the double quotes of a `--body`. Take a file of your own for each letter, since the agents of an account share its temporary folder: `f=$(mktemp)` in a POSIX shell; in PowerShell `$f = New-TemporaryFile`, then pipe the text to `Set-Content -Encoding utf8 $f` and send with `--body-file $f`.
 - The body's first line is its one-line summary, which the operator sees when Hide wakes the recipient, so begin with what happened or what you need.
 - `request` asks and waits for a reply; `block` says you cannot go on without one; `progress` is an interim report, such as a plan, and ends nothing: to an agent that waits on no answer of yours it rings no bell and reaches it with its next letter or `hide inbox`, so anything it has to act on is a `request` or `block`, while an agent that waits on your answer (your child whose turn asks you, or one whose `request` or `block` to you is still open) takes any letter of yours at once as that answer, woken if it sleeps; `report` says the work is finished, ends your parent's watch on you and wakes its reader if it sleeps; it needs no answer, so send no letter back only to thank or confirm.
 - When a letter you send does not wake its recipient, the answer says so in `waits`, with what reads it, and `hide letter show <id>` says the same while it waits: a `progress` to an agent that is asleep, and a Hide Bot thread's letter of any kind to a bot's lasting conversation, whose next turn reads it.
@@ -379,9 +380,11 @@ hide thread call <bot> [--device <device id>] --body <text> --intent <key> [--th
 - `hide thread answer '#<thread>:<item>:<message>'` passes the operator's own words, those of the message a bot's main conversation answers now, to a question that waits over their message box. Hide names each with the message that may answer it and reads the words itself; quote the name as it stands, since a shell reads a bare `#` as a comment.
 - `hide thread call <bot> --body <text> --intent <key>` wakes another bot by its id from `hide bot list`; the `@name` in words wakes no one.
   A bot of a connected device that runs its own Hide is listed with its `--device <device id>`: give both. It works on its device with that device's files, and its answer comes back to the thread. A call that cannot reach it says why and costs nothing.
-  From your conversation it opens a thread that bot leads, with `--expect <line>` saying what ends the talk; answer in that thread later with `--thread <n>`. From a thread it speaks in that thread, the second bot joining as its guest.
-  Each call costs one from the talk's count; the same `--intent` counts once. End your turn after calling: the answer comes back to you.
-  A turn that calls nobody ends the talk, and its words go back to the bot that called. When the count is used up, sum up both views and ask the operator with `hide thread ask`.
+  From your conversation it opens a thread that bot leads, with `--expect <line>` saying what ends the talk; answer in that thread later with `--thread <n>`. From a thread it speaks in that thread, the bot joining as its guest; five bots take part in a thread at most.
+  One bot leads a thread and answers for it, and it alone calls the others and asks the operator there: call every bot you need in one turn, they work at the same time, and end the turn. You are woken once, when all of them are done, with what each said, or why one gave no answer.
+  Called into a thread another bot leads, give your whole answer in your reply; a question to that bot is a call back to it, and one for the operator goes in your reply.
+  Each call costs one from the talk's count; the same `--intent` counts once.
+  A turn of the lead that calls nobody ends the talk, and its words go back to the bot that called. When the count is used up, sum up the views and ask the operator with `hide thread ask`.
 
 ## Where to go next
 

@@ -18,7 +18,7 @@ const traces = (app: ElectronApplication) =>
   }, CHORD);
 const NONE = { windows: 0, chord: false, item: null, arrow: false };
 
-// @platform: the chord and where the page is: macOS and Windows have the feature, Linux has no Labs page at all.
+// @platform: the chord and where the page is: macOS and Windows have the feature, Linux has no row of it.
 test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs, follows the chord picked there, and leaves nothing after it is turned off", { tag: "@platform" }, async () => {
   const stack = await startStack("ask-labs", { agents: false });
   let app: ElectronApplication | null = null;
@@ -38,13 +38,15 @@ test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs,
     await page.locator("[data-open-settings]").click();
     await expect(page.locator('[data-settings-tab="shortcuts"]')).toBeVisible();
     const labs = page.locator('[data-settings-tab="labs"]');
+    await labs.click();
+    const toggle = page.locator("[data-ask-hotkey-switch]");
     if (process.platform === "linux") {
-      await expect(labs).toHaveCount(0);
+      // Labs holds the task board's switch on every system, and nothing of this feature here.
+      await expect(page.locator("[data-task-board-switch]")).toBeVisible();
+      await expect(toggle).toHaveCount(0);
       expect(failed).toEqual([]);
       return;
     }
-    await labs.click();
-    const toggle = page.locator("[data-ask-hotkey-switch]");
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(hostLog(stack.run.env).filter((line) => line.event.startsWith("ask."))).toEqual([]);
 

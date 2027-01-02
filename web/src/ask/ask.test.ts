@@ -169,4 +169,7 @@ it("starts the small window's talk at the question the last answer came to", () 
   // No answer yet: the newest question, else the head.
   expect(lastExchangeStart([said("user", 7)], 1)).toBe(7);
   expect(lastExchangeStart([], 1)).toBe(1);
+  // A called bot's answer, a copy of its thread's, is no answer to the newest question.
+  const called = { kind: "reply", id: 8, bot: "mk", automation_threads: [3] } as unknown as DeskItem;
+  expect(lastExchangeStart([said("user", 2), said("reply", 3), said("user", 4), called], 1)).toBe(2);
 });

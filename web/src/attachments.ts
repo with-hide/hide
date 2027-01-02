@@ -135,6 +135,43 @@ export function submitThreadInput(generation: number, paneId: string, text: stri
   return requestId;
 }
 
+/** The first instruction with the files' paths before the words, or why there is none (`refusalText`, `inputRefusal`). */
+export type AttachedWords = { text: string } | { refused: string };
+
+/** The starts whose files are on their way, by request id. Each ends once: with its words, a refusal, or the connection. */
+const waitingWords = new Map<string, (answer: AttachedWords) => void>();
+
+/**
+ * The start panel's files: staged as a thread input's are, then one `start_words` asks for the first instruction that
+ * names them on the machine `deviceId`. Nothing starts here, so a connection lost before the answer is a plain refusal
+ * and the panel can ask again.
+ */
+export function attachedWords(deviceId: string, text: string, files: AttachmentInput[]): Promise<AttachedWords> {
+  const reason = preflightRefusal(files);
+  if (reason) return Promise.resolve({ refused: reason });
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve) => {
+    const unsubscribe = useShellStore.subscribe((state) => {
+      if (state.connection !== "live") waitingWords.get(requestId)?.({ refused: "forward_failed" });
+    });
+    waitingWords.set(requestId, (answer) => {
+      waitingWords.delete(requestId);
+      unsubscribe();
+      resolve(answer);
+    });
+    const stages = files.map((_, index) => `${requestId}-${index}`);
+    const sent =
+      useShellStore.getState().connection === "live" &&
+      files.every((file, index) => stageFile(stages[index]!, file)) &&
+      sender?.dispatch({ schema_version: 2, kind: "start_words", payload: { request_id: requestId, device_id: deviceId, text, stages } }) !== false;
+    if (!sent) waitingWords.get(requestId)?.({ refused: "forward_failed" });
+  });
+}
+
+export function receiveStartWords(payload: { request_id: string; text: string }): void {
+  waitingWords.get(payload.request_id)?.({ text: payload.text });
+}
+
 /**
  * `그대로 보내기` on the strip over a thread's input box: the words the strip shows, submitted where the terminal's
  * input holds them, one `thread_input` with `leftover` and no files. Answers its request id, or null when there is no
@@ -226,6 +263,9 @@ export function fileRefusal(reason: string, t: TFunction<"translation">): string
 }
 
 export function receiveAttachmentRefusal(payload: { request_id: string; reason: string }): void {
+  for (const [id, answer] of waitingWords) {
+    if (payload.request_id === id || payload.request_id.startsWith(`${id}-`)) return answer({ refused: payload.reason });
+  }
   const thread = [...composerRequests].find((id) => payload.request_id === id || payload.request_id.startsWith(`${id}-`));
   if (thread) {
     composerRequests.delete(thread);

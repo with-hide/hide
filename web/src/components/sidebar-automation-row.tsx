@@ -4,12 +4,11 @@ import { deviceScope } from "../agentScope";
 import { LookLine } from "../automationMarks";
 import { isOnce, pauseReasonText } from "../automationWords";
 import { AgentRowMark } from "../AgentRowMark";
-import { useShallow } from "zustand/react/shallow";
-import { frontDeviceId, tileDevices } from "../devices";
+import { frontDeviceId } from "../devices";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { AutomationMark } from "./automation-mark";
-import { automationAsks, frontLooks, pressOwnAsk, quotedAnswer, type AutomationAsk, type AutomationLook } from "../ownAsks";
+import { automationAsks, pressOwnAsk, quotedAnswer, type AutomationAsk, type AutomationLook } from "../ownAsks";
 import type { Digit } from "../shortcuts";
 import { Keycap } from "./ui/keycap";
 import { machineName } from "../screenMachine";
@@ -27,20 +26,6 @@ export function useAutomationAsks(deviceId: string | null | undefined): Automati
   const ids = useShellStore((s) => (deviceId ? deviceScope(s.rest, deviceId)?.automation_asks : undefined));
   const section = useShellStore((s) => s.automations);
   return useMemo(() => (deviceId && ids ? automationAsks(section, ids, deviceId) : []), [section, ids, deviceId]);
-}
-
-/** The automations the front device's tile counts (`tileDevices`), its own first, which the sidebar's Needs You lists. */
-export function useFrontAutomationAsks(frontId: string): AutomationAsk[] {
-  const devices = useShellStore(useShallow((s) => tileDevices(s.rest, frontId)));
-  const section = useShellStore((s) => s.automations);
-  return useMemo(() => devices.flatMap((device) => automationAsks(section, device.agent_scope.automation_asks ?? [], device.id)), [devices, section]);
-}
-
-/** The once automations' results to read the front device's tile counts (mission-104 S-4), as `useFrontAutomationAsks` lists the asks. */
-export function useFrontAutomationLooks(frontId: string): AutomationLook[] {
-  const rest = useShellStore((s) => s.rest);
-  const section = useShellStore((s) => s.automations);
-  return useMemo(() => frontLooks(rest, section, frontId), [rest, section, frontId]);
 }
 
 /** `useAutomationAsks` read once from a snapshot, for a count drawn outside a render's subscription. */

@@ -1,12 +1,11 @@
 import { AgentRecordTitle } from "./components/agent-record-title";
 import { SessionNameField, useSessionRename } from "./components/session-name-field";
 import { botStarter } from "./bots";
-import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, GitBranchIcon, GitPullRequestIcon, PlusIcon, ServerIcon, StarIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, GitBranchIcon, GitPullRequestIcon, Maximize2Icon, PlusIcon, ServerIcon, StarIcon } from "lucide-react";
 import { useBesideDesk } from "./components/sidebar-agent-row";
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { Actions } from "./actions";
-import { deviceScope } from "./agentScope";
 import { AgentRowMark } from "./AgentRowMark";
 import { agentProductName } from "./agentAdapters";
 import { QUIET_LINE_TONE, taskLineTone, agentWithProfile, detailLine, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
@@ -19,13 +18,13 @@ import { childrenOf } from "./components/agent-tree-popover";
 import { AgentPrMark } from "./components/pr-mark";
 import { MissionChip } from "./components/mission-chip";
 import { RowDevice, RowPlace, SessionRowBody } from "./components/session-row";
-import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
+import { SidebarMissionRow } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
-import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
-import { automationOwnAsks, deskOwnAsks, listedRests, listedWorks, missionOwnAsks, ownAskKey, peerUpdateAsks, peerUpdateOwnAsks, type OwnAsk } from "./ownAsks";
-import { noticesOf } from "./notices";
+import { SidebarAutomationLookRow, SidebarAutomationRow } from "./components/sidebar-automation-row";
+import { ownAskKey, ownAskRowId, type OwnAsk } from "./ownAsks";
+import { frontTasks } from "./frontTasks";
 import { SidebarPeerUpdateRow } from "./components/sidebar-peer-update-row";
-import { SidebarDeskAskRow, SidebarDeskThreadRow, useFrontDeskAsks, useFrontDeskReads } from "./components/sidebar-desk-ask-row";
+import { SidebarDeskAskRow, SidebarDeskThreadRow } from "./components/sidebar-desk-ask-row";
 import { RowLineText } from "./components/row-line-text";
 import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
@@ -37,7 +36,7 @@ import { taskRowSince } from "./rowSince";
 import { EntryContextMenu, type MenuEntry } from "./components/entry-menu";
 import { PartsMark } from "./components/pr-mark";
 import { archivedProject, archivedRows } from "./archive";
-import { SidebarProjectFilter, useSidebarProject } from "./SidebarProjectFilter";
+import { SidebarProjectFilter } from "./SidebarProjectFilter";
 import { prMarkParts } from "./prMark";
 import { Hint } from "./components/ui/tooltip";
 import { deviceConnected, frontDeviceId, tileDevices } from "./devices";
@@ -56,15 +55,17 @@ import { revealRow, sidebarFocusPane } from "./sidebarFocus";
 import { siblingsShown, type SidebarTreeLine } from "./sidebarTree";
 import { catalogWorkspaces, listedCatalog, localDeviceId, SIDEBAR_LENSES, sidebarLensOf, type AgentRow, type TaskView } from "./snapshot";
 import { useShellStore } from "./store";
-import { useShallow } from "zustand/react/shallow";
-import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
+import { drawnRows, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskRowId, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
 import { useUiStore } from "./ui";
 import { ToolLabel } from "./components/tool-mark";
 import { PeerWorkRows, usePeerMachines } from "./GuestWorkRows";
 import { peerCount } from "./guestWork";
 import { ListMotion, motionKey } from "./components/list-motion";
+import { FoldRow } from "./components/fold-row";
+import { deviceTodos, taskBoardOn, todoWorkspace, type Todo } from "./todos";
 
 const NO_FOLDS: string[] = [];
+const NO_TODOS: readonly Todo[] = [];
 const NO_PANES: ReadonlySet<string> = new Set();
 /** A mission row's mark stands on a task row's mark column, past the chevron's lane. */
 const MISSION_INSET = "calc(var(--size-lineage-chevron) + var(--spacing-xs))";
@@ -75,20 +76,24 @@ const askMotion = (own: OwnAsk) => motionKey("ask", ownAskKey(own));
 /** A row's second line by the task's state: a question and a block are the operator's turn, both in the warning colour (B8; status-marks B32). */
 
 /** A group's name. */
-function groupLabel(state: TaskGroupState, t: TFunction<"translation">): string {
+export function groupLabel(state: TaskGroupState, t: TFunction<"translation">): string {
   return t(`taskLens.group.${state}`);
 }
 
 /**
  * The sidebar's 프로젝트 | 태스크 switch (PRD sidebar-task-lens B1):
  * under the head, right above the list, with one stored choice. ⇧⌘B turns it.
+ * While the operator has the task board on, one button at its right widens the
+ * 태스크 list into it and narrows it back (docs/ui-behavior/task-board.md).
  */
 export function SidebarLensSwitch({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const lens = useShellStore((s) => sidebarLensOf(s.rest?.ui_state?.sidebar_lens));
   const chord = useShellStore((s) => commandLabel("toggle_sidebar_lens", s.rest?.ui_state));
+  const board = useShellStore((s) => taskBoardOn(s.rest));
+  const widened = useUiStore((s) => s.screen?.kind === "board" && !s.overviewOpen);
   return (
-    <div className="shrink-0 px-sm pt-xs pb-xxs">
+    <div className="flex shrink-0 items-center gap-xs px-sm pt-xs pb-xxs">
       <Hint label={t("taskLens.switch")} shortcut={chord || null}>
         <ToggleGroup type="single" value={lens} onValueChange={(id) => { const next = SIDEBAR_LENSES.find((l) => l === id); if (next && next !== lens) actions.setSidebarLens(next); }} aria-label={t("taskLens.switch")} className="flex w-full min-w-0" data-sidebar-lens={lens}>
           {SIDEBAR_LENSES.map((id) => (
@@ -98,6 +103,13 @@ export function SidebarLensSwitch({ actions }: { actions: Actions }) {
           ))}
         </ToggleGroup>
       </Hint>
+      {board ? (
+        <Hint label={t(widened ? "taskBoard.narrow" : "taskBoard.widen")}>
+          <Button variant={widened ? "tint" : "ghost"} size="icon-sm" aria-label={t(widened ? "taskBoard.narrow" : "taskBoard.widen")} aria-pressed={widened} onClick={() => actions.toggleTaskBoard()} data-task-board-toggle={widened ? "on" : "off"}>
+            <Maximize2Icon />
+          </Button>
+        </Hint>
+      ) : null}
     </div>
   );
 }
@@ -113,9 +125,10 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const rest = useShellStore((s) => s.rest);
   const localAgents = useShellStore((s) => s.agents);
   const deviceId = frontDeviceId(rest);
-  // The project chip, or a 현황 tile, narrows the list to a project, read from that project's own scope (PRD lane-two-columns B27).
-  const filter = useSidebarProject(deviceId);
-  const scope = filter ? (catalogWorkspaces(rest).find((row) => row.id === filter.workspace_id && row.device_id === deviceId)?.agent_scope ?? null) : deviceScope(rest, deviceId);
+  const automations = useShellStore((s) => s.automations);
+  const deskThreads = useShellStore((s) => s.deskThreads);
+  // The project chip, or a 현황 tile, narrows the list to a project.
+  const { project: filter, scope, lines, rests } = useMemo(() => frontTasks({ rest, automations, deskThreads }, deviceId), [rest, automations, deskThreads, deviceId]);
   const view: TaskView = rest?.ui_state?.task_view ?? "status";
   const prOnly = rest?.ui_state?.task_pr_only === true;
   const folds = rest?.ui_state?.sessions_expanded_agent_pane_ids ?? NO_FOLDS;
@@ -131,35 +144,6 @@ export function TaskLens({ actions }: { actions: Actions }) {
     const rows = archivedRows(rest, deviceId);
     return filter ? rows.filter((row) => archivedProject(row, catalogWorkspaces(rest))?.id === filter.workspace_id) : rows;
   }, [rest, deviceId, filter]);
-  // A mission that is its own Needs You item stands in 내 차례 as it does in the 프로젝트 list, counted with the tasks.
-  // 내 차례 lists the tasks and missions the device's tile counts (`tileDevices`), any other device's named on its row, unless a project narrows the list.
-  const ownAsks = useMissionAsks(deviceId, filter?.workspace_id ?? null);
-  const everyAsk = useFrontMissionAsks(deviceId);
-  // An automation stopped for a person stands in 내 차례 beside them (PRD automations B23); it is no project's, so a project filter leaves it out.
-  // A once automation whose run ended stands there after them (mission-104 S-4).
-  const everyAutomation = useFrontAutomationAsks(deviceId);
-  const everyLook = useFrontAutomationLooks(deviceId);
-  // A Hide Bot thread that asks stands there too (PRD hide-bot-threads D-29, B54); it is no project's either.
-  const everyDesk = useFrontDeskAsks(deviceId);
-  // A thread whose finished reply is not read stands in 읽을 것 as a session's finished turn does (mission-132 bot-reads).
-  const everyDeskRead = useFrontDeskReads(deviceId);
-  const ownGroups = deviceScope(rest, deviceId)?.own_groups;
-  // A paired machine's failed update stands there too (issue 3786); it is no project's.
-  const devices = useShellStore(useShallow((s) => tileDevices(s.rest, deviceId)));
-  const everyPeerUpdate = useMemo(() => peerUpdateAsks(devices), [devices]);
-  const asks = useMemo(() => (filter ? missionOwnAsks(ownGroups, ownAsks) : [...peerUpdateOwnAsks(ownGroups, everyPeerUpdate), ...missionOwnAsks(ownGroups, everyAsk), ...automationOwnAsks(ownGroups, everyAutomation, everyLook), ...deskOwnAsks(ownGroups, everyDesk, everyDeskRead)]), [ownGroups, filter, ownAsks, everyPeerUpdate, everyAsk, everyAutomation, everyLook, everyDesk, everyDeskRead]);
-  // An automation's run looked at after it came to 내 차례, and a Hide Bot thread's line read there, rest in 쉬는 중 on
-  // the machine that runs them, whose core keeps the automations and the threads this window reads; they are no
-  // project's, so a project filter leaves them out.
-  const section = useShellStore((s) => s.automations);
-  const threads = useShellStore((s) => s.deskThreads);
-  const local = deviceId === localDeviceId(rest);
-  const notices = useShellStore((s) => noticesOf(s.rest));
-  const rests = useMemo(() => (filter || !local ? [] : listedRests(notices, section, threads, deviceId)), [filter, local, notices, section, threads, deviceId]);
-  // A Hide Bot thread at work stands in 작업 중 as its one row, for itself and the sessions it started, which have no
-  // row of their own (operator decision 2026-12-11), on the machine that runs Hide Bot; no project's, as its lines.
-  const works = useMemo(() => (filter || !local ? [] : listedWorks(notices, threads, deviceId)), [filter, local, notices, threads, deviceId]);
-  const lines = useMemo(() => (works.length === 0 ? asks : [...asks, ...works]), [asks, works]);
   const elsewhere = useMemo(() => (filter ? [] : elsewhereTasks(tileDevices(rest, deviceId), deviceId, (id) => machineName(rest?.navigator?.devices, id, t))), [filter, rest, deviceId, t]);
   const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, prOnly), [scope?.tasks, deviceId, byPane, projects, view, archived, lines, elsewhere, rests, prOnly]);
   const prCount = list.prCount;
@@ -171,7 +155,9 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const otherMachines = !prOnly && peersTurn.length + peersDone.length > 0;
   const noProject = rest !== null && projects.every((project) => project.device_id !== deviceId);
   const unresponsive = rest !== null && !connected ? (rest.navigator?.devices?.find((device) => device.id === deviceId) ? machineName(rest.navigator?.devices, deviceId, t) : deviceId) : null;
-  const listEmpty = list.total === 0 && list.groups.length === 0 && list.resting.length === 0 && list.rests.length === 0 && list.cleanup.length === 0 && list.archived.length === 0 && !otherMachines;
+  // The to-dos nobody works on, behind one line under the open groups while the task board is on; none carries a pull request.
+  const todos = useMemo(() => (prOnly ? NO_TODOS : deviceTodos(rest, projects, deviceId).filter((todo) => todo.column === "todo" && (!filter || todo.project?.id === filter.workspace_id))), [rest, projects, deviceId, filter, prOnly]);
+  const listEmpty = todos.length === 0 && list.total === 0 && list.groups.length === 0 && list.resting.length === 0 && list.rests.length === 0 && list.cleanup.length === 0 && list.archived.length === 0 && !otherMachines;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-task-lens={view}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-xs gap-y-xxs px-md py-xs text-micro text-muted-foreground">
@@ -202,7 +188,7 @@ export function TaskLens({ actions }: { actions: Actions }) {
         </p>
       ) : null}
       {rest === null || !scope ? <TaskSkeleton /> : noProject && !otherMachines ? <NoProject actions={actions} /> : listEmpty ? (prOnly ? <NoPrTasks actions={actions} /> : <NoTasks actions={actions} />) : (
-        <TaskGroups list={list} view={view} showProject={view === "status" && !filter} prOnly={prOnly} byPane={byPane} agents={agents} folds={folds} focusedPane={inWorkspace ? focusedPane : null} disabled={!connected} actions={actions} />
+        <TaskGroups list={list} todos={todos} view={view} showProject={view === "status" && !filter} prOnly={prOnly} byPane={byPane} agents={agents} folds={folds} focusedPane={inWorkspace ? focusedPane : null} disabled={!connected} actions={actions} />
       )}
     </div>
   );
@@ -280,8 +266,8 @@ function NoProject({ actions }: { actions: Actions }) {
 /** A row as the list draws it: a task with its tree, or an item with no agent row of its own. */
 type DrawnRow = { kind: "task"; tree: { entry: TaskEntry; lines: SidebarTreeLine[] } } | { kind: "item"; own: OwnAsk };
 
-const TaskGroups = memo(function TaskGroups({ list, view, showProject, prOnly, byPane, agents, folds, focusedPane, disabled, actions }: {
-  list: ReturnType<typeof taskList>; view: TaskView; showProject: boolean; prOnly: boolean; byPane: ReadonlyMap<string, AgentRow>; agents: readonly AgentRow[]; folds: string[]; focusedPane: string | null; disabled: boolean; actions: Actions;
+const TaskGroups = memo(function TaskGroups({ list, todos, view, showProject, prOnly, byPane, agents, folds, focusedPane, disabled, actions }: {
+  list: ReturnType<typeof taskList>; todos: readonly Todo[]; view: TaskView; showProject: boolean; prOnly: boolean; byPane: ReadonlyMap<string, AgentRow>; agents: readonly AgentRow[]; folds: string[]; focusedPane: string | null; disabled: boolean; actions: Actions;
 }) {
   const { t } = useInterfaceTranslation();
   const [shownAll, setShownAll] = useState<ReadonlySet<string>>(NO_PANES);
@@ -305,9 +291,9 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, prOnly, b
   const openFolds = useMemo(() => new Set(foldsOpen), [foldsOpen]);
   const opened = useMemo(() => new Set(folds), [folds]);
   const shown = taskSections(list, view, openFolds);
-  // An ⌥ hold numbers the task rows top to bottom, nine at most, and ⌥n opens that row (electron-digit-shortcuts-hints D-02).
+  // An ⌥ hold numbers the rows top to bottom, a mission's, an automation's and a bot's among the tasks, nine at most, and ⌥n opens that row (electron-digit-shortcuts-hints D-02).
   const numbered = useUiStore((s) => s.hint === "agents");
-  const numbers = numbered ? numberedPanes(drawnTasks(shown).map(({ agent }) => agent.pane_id)) : null;
+  const numbers = numbered ? numberedPanes(drawnRows(shown).map(taskRowId)) : null;
   const siblings = useShellStore((s) => siblingsShown(s.rest));
   const treesOf = (entries: TaskEntry[]) => entries.map((entry) => ({ entry, lines: sessionTreeLines(entry.agent, byPane, opened, shownAll, siblings) }));
   // A band's rows and 쉬는 중's, its tasks with their trees and the items with no agent row among them.
@@ -336,18 +322,19 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, prOnly, b
     <TaskTree key={entry.card.root} entry={entry} lines={lines} byPane={byPane} opened={opened} selected={selected} number={numbers ? numberOf(numbers, entry.agent.pane_id) : null} showProject={showProject} disabled={disabled} actions={actions} onShowAll={showAll} />
   ));
   const archivedList = (entries: ArchivedEntry[]) => entries.map((entry) => <ArchivedRow key={entry.row.id} entry={entry} showProject={showProject} disabled={disabled} actions={actions} />);
+  const numberOfItem = (own: OwnAsk) => (numbers ? numberOf(numbers, ownAskRowId(own)) : null);
   const item = (own: OwnAsk) => (own.kind === "peer_update"
-    ? <SidebarPeerUpdateRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
+    ? <SidebarPeerUpdateRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} task inset={MISSION_INSET} actions={actions} number={numberOfItem(own)} data-task-focus="row" />
     : own.kind === "mission"
-    ? <SidebarMissionRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} place={showProject} data-task-focus="row" />
+    ? <SidebarMissionRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} number={numberOfItem(own)} place={showProject} data-task-focus="row" />
     : own.kind === "automation"
-      ? <SidebarAutomationRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} data-task-focus="row" />
+      ? <SidebarAutomationRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} number={numberOfItem(own)} data-task-focus="row" />
       : own.kind === "desk"
-        ? <SidebarDeskAskRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} rest={own.group === null} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
+        ? <SidebarDeskAskRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} rest={own.group === null} task inset={MISSION_INSET} actions={actions} number={numberOfItem(own)} data-task-focus="row" />
         : own.kind === "desk_thread"
-          ? <SidebarDeskThreadRow key={ownAskKey(own)} motionKey={askMotion(own)} line={own.ask} work={own.group === "working"} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
-          : <SidebarAutomationLookRow key={ownAskKey(own)} motionKey={askMotion(own)} look={own.ask} rest={own.kind === "automation_rest"} inset={MISSION_INSET} actions={actions} data-task-focus="row" />);
-  const drawRows = (drawnRows: DrawnRow[]) => drawnRows.map((row) => (row.kind === "item" ? item(row.own) : rows([row.tree])[0]));
+          ? <SidebarDeskThreadRow key={ownAskKey(own)} motionKey={askMotion(own)} line={own.ask} work={own.group === "working"} task inset={MISSION_INSET} actions={actions} number={numberOfItem(own)} data-task-focus="row" />
+          : <SidebarAutomationLookRow key={ownAskKey(own)} motionKey={askMotion(own)} look={own.ask} rest={own.kind === "automation_rest"} inset={MISSION_INSET} actions={actions} number={numberOfItem(own)} data-task-focus="row" />);
+  const drawRows = (drawn: DrawnRow[]) => drawn.map((row) => (row.kind === "item" ? item(row.own) : rows([row.tree])[0]));
   // In 상태별 a section draws no box of its own, so its head sticks beside the
   // heads of the groups above it rather than leaving with its rows: each head
   // stacks under the ones already passed, and pressing one goes back to its rows.
@@ -381,12 +368,13 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, prOnly, b
           {peerOnly("needs_you")}
           {peerOnly("done")}
           {sections.map(drawSection)}
+          <TodoFold todos={todos} open={openFolds.has(TODO_FOLD)} onToggle={() => toggleFold(TODO_FOLD)} actions={actions} />
           {view === "status" ? <Folds group={{ key: "", resting: list.resting, rests: list.rests, cleanup: list.cleanup, archived: list.archived }} resting={drawRows(restingTrees.rows)} cleanup={rows(cleanupTrees)} archived={archivedList(shown.archived)} open={openFolds} onToggle={toggleFold} stackFrom={sections.length} /> : null}
         </ListMotion>
       </div>
     </div>
   );
-}, (before, after) => before.list === after.list && before.view === after.view && before.showProject === after.showProject && before.prOnly === after.prOnly && before.byPane === after.byPane && before.folds === after.folds && before.focusedPane === after.focusedPane && before.disabled === after.disabled && before.actions === after.actions);
+}, (before, after) => before.list === after.list && before.todos === after.todos && before.view === after.view && before.showProject === after.showProject && before.prOnly === after.prOnly && before.byPane === after.byPane && before.folds === after.folds && before.focusedPane === after.focusedPane && before.disabled === after.disabled && before.actions === after.actions);
 
 /** Another machine's rows of a state this computer has none in: the state's name, their count and the rows (PRD device-connect-iroh D-50). */
 function PeerSection({ state, actions }: { state: "needs_you" | "done"; actions: Actions }) {
@@ -403,6 +391,38 @@ function PeerSection({ state, actions }: { state: "needs_you" | "done"; actions:
       <ul className="flex min-w-0 flex-col">
         <PeerWorkRows group={state} list="tasks" actions={actions} treeIndent />
       </ul>
+    </section>
+  );
+}
+
+/** The line's key in the page's open folds, and how many to-dos it shows before more are asked for. */
+const TODO_FOLD = "todo:";
+const TODO_ROWS = 50;
+
+/**
+ * `할 일 N`, one folded line under the list's open groups while the task board is on: the board's 할 일 column in the
+ * list's width, the same to-dos in the same order. A press on one opens it in the board's place at the right.
+ */
+function TodoFold({ todos, open, onToggle, actions }: { todos: readonly Todo[]; open: boolean; onToggle: () => void; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const [shown, setShown] = useState(TODO_ROWS);
+  if (todos.length === 0) return null;
+  return (
+    <section data-task-todos={todos.length}>
+      <FoldRow label={t("taskBoard.fold")} count={todos.length} expanded={open} inset="var(--spacing-xs)" onToggle={onToggle} data-task-focus="fold" data-task-todo-fold="true" />
+      {open ? (
+        <ul className="flex min-w-0 flex-col" aria-label={t("taskBoard.fold")}>
+          {todos.slice(0, shown).map((todo) => (
+            <li key={todo.task.key}>
+              <RowButton className="flex-col items-start gap-none" style={{ paddingLeft: MISSION_INSET }} onClick={() => actions.openTaskBoard({ kind: "todo", workspaceId: todoWorkspace(todo), key: todo.task.key })} data-task-focus="row" data-task-todo={todo.task.key}>
+                <span className="w-full truncate text-caption font-medium text-foreground">{todo.task.title}</span>
+                <span className="w-full truncate text-caption text-muted-foreground">{todo.project?.label ?? t("taskBoard.own")}</span>
+              </RowButton>
+            </li>
+          ))}
+          {todos.length > shown ? <li><FoldRow label={t("taskBoard.more")} count={todos.length - shown} expanded={null} inset={MISSION_INSET} onToggle={() => setShown(shown + TODO_ROWS)} data-task-focus="tree-more" data-task-todo-more="true" /></li> : null}
+        </ul>
+      ) : null}
     </section>
   );
 }
@@ -717,7 +737,7 @@ function RevisitButton({ agent, on, disabled, actions }: { agent: AgentRow; on: 
  * times read in order down the list (operator decisions 2026-11-14,
  * 2026-11-23); elsewhere its latest actual prompt.
  */
-function waitedSince({ agent, card }: TaskEntry): number | null | undefined {
+export function waitedSince({ agent, card }: TaskEntry): number | null | undefined {
   return taskRowSince({ needsYou: card.state === "needs_you", read: card.read === true, request: agent.state.request_since, revisit: agent.revisit?.since_unix_ms, prompt: agent.last_prompt_at_unix_ms });
 }
 
@@ -751,7 +771,7 @@ function TimeSlot({ agent, since = agent.last_prompt_at_unix_ms, record, menu, r
  * device of another device's task and the View it opened; the mission it conducts stands on line one, before
  * the time. A person's turn keeps its Done under them (PRD ask-human B10, B19).
  */
-function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions): { detail: ReactNode; foot: ReactNode; below: ReactNode } {
+export function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions): { detail: ReactNode; foot: ReactNode; below: ReactNode; place: ReactNode; chips: ReactNode } {
   const { t } = useInterfaceTranslation();
   const { agent, card, project } = entry;
   const names = useShellStore((s) => automationNames(s.automations));
@@ -770,12 +790,11 @@ function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions):
       <RowLineText parts={parts} className={cn("min-w-0 flex-1", taskLineTone(card.state))} title={partsTitle(parts)} />
       {ask ? <DecisionViewsCount subject={ask.subject} /> : null}
     </span> : null;
-  const foot = place || entry.device || look ? <>
-    {place}
+  const chips = entry.device || look ? <>
     {entry.device ? <RowDevice label={entry.device} /> : null}
     {look ? <LookChip look={look} onOpen={() => actions.openLook(agent.pane_id, look)} /> : null}
   </> : null;
-  return { detail, foot, below: human ? <HumanTurnDone turn={human} actions={actions} className="mt-xxs" /> : null };
+  return { detail, place, chips, foot: place || chips ? <>{place}{chips}</> : null, below: human ? <HumanTurnDone turn={human} actions={actions} className="mt-xxs" /> : null };
 }
 
 /**
@@ -805,7 +824,7 @@ function agentLineParts(t: ReturnType<typeof useInterfaceTranslation>["t"], agen
  * A row's sentence for its hover, with what its line would say when that is no question or result, such as the
  * work a read stop left (mission-132 ②), so nothing the row stopped drawing is lost.
  */
-function heldWords(t: ReturnType<typeof useInterfaceTranslation>["t"], agent: AgentRow): string {
+export function heldWords(t: ReturnType<typeof useInterfaceTranslation>["t"], agent: AgentRow): string {
   const held = detailShown(agent) ? null : agentLineParts(t, agent);
   return [rowSentence(t, agent), held ? partsTitle(held) : null].filter((words, index, all) => words && all.indexOf(words) === index).join("\n");
 }

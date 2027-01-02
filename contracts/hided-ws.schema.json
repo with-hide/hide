@@ -182,7 +182,7 @@
       "additionalProperties": false,
       "required": ["type", "payload"],
       "properties": {
-        "type": { "type": "string", "enum": ["daemon", "snapshot", "delta", "terminal", "error", "directory_list", "directory_unavailable", "path_refused", "project_target", "file_bytes_error", "directory_changed", "file_changed", "file_index_result", "file_index_all_result", "pane_ask", "pane_choice_result", "attachment_refused", "thread_input_result", "open_external_result", "clone_target", "home_folder_list", "importable_projects", "core_link", "agent_notice", "browser_comment", "window_call", "clipboard", "automation_result", "desk_thread_result", "access_result", "guest_pane_close_result", "viewer", "pairing", "pairing_result", "refused", "voice_model", "voice_phrase", "voice_utterance_end", "voice_final", "voice_error"] },
+        "type": { "type": "string", "enum": ["daemon", "snapshot", "delta", "terminal", "error", "directory_list", "directory_unavailable", "path_refused", "project_target", "file_bytes_error", "directory_changed", "file_changed", "file_index_result", "file_index_all_result", "pane_ask", "pane_choice_result", "attachment_refused", "start_words", "thread_input_result", "open_external_result", "clone_target", "home_folder_list", "importable_projects", "core_link", "agent_notice", "browser_comment", "window_call", "clipboard", "automation_result", "desk_thread_result", "access_result", "guest_pane_close_result", "viewer", "pairing", "pairing_result", "refused", "voice_model", "voice_phrase", "voice_utterance_end", "voice_final", "voice_error"] },
         "payload": {
           "type": "object",
           "properties": {
@@ -1758,6 +1758,16 @@
         "leftover": { "type": "boolean", "description": "`그대로 보내기` on the strip above the box: `text` is the words the strip shows, which the terminal's input holds. They are submitted there with one Enter while the terminal still shows them, with no stages and no words typed; a terminal that shows other words answers `terminal_holds` and the strip shows them, one that shows none `terminal_empty` (`docs/delivery.md`, Words left in the terminal's input)." }
       }
     },
+    "startWords": {
+      "description": "The start panel's files. `start_words` {request_id, device_id, text, stages} asks for the first instruction of an agent about to start on `device_id` with the files staged under `stages` (staged as an attachment's are, `clipboard` false, each `<request_id>-<index>`): hided commits them, stages them on that device first when it is another machine, and answers this payload in a `start_words` frame, `text` being each file's quoted path as that machine spells it and then the text asked with. Nothing starts and the core is told nothing: the window then sends its start (`agent_start_in_checkout`, `create_worktree`) with these words as the prompt, or hands them to a paired computer's own screen. A refusal is an `attachment_refused` {request_id, reason}, `device_unreachable` when the device's link is down and `attachment_failed` when a file could not be staged there among its reasons. A connection lost before the answer started nothing, and the window asks again under a new request id.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id", "text"],
+      "properties": {
+        "request_id": { "type": "string" },
+        "text": { "type": "string" }
+      }
+    },
     "attachmentRefused": {
       "description": "Payload of an attachment_refused frame: the request that failed and why nothing was staged.",
       "type": "object",
@@ -2112,11 +2122,12 @@
       }
     },
     "fileIndex": {
-      "description": "A client `file_index` event asks for the files of a registered checkout that match a query: {root, query}. The daemon walks the checkout once, honoring .gitignore (and .git/info/exclude and the global ignore file) without a git process, caps the index at 50,000 files, and answers with a file_index_result frame: {root_path, query, files: [{path, relative_path}], truncated, indexing}. `files` is ranked by the palette's fuzzy score, best first, at most 80; `path` is absolute so the client can open it, `relative_path` is what the palette shows. The first query for a root answers `indexing: true` while the walk runs; `truncated` marks a checkout whose index hit the cap. A root that is not a registered checkout is the usual path_refused frame with kind file_index. With `device_id` naming an SSH device, `root` is a checkout the core's catalog carries for that device, the walk is that device's helper's, `path` is spelled on that device, and a walk the helper could not make is answered with `unavailable` naming why for five seconds, and a query after that walks again.",
+      "description": "A client `file_index` event asks for the files of a registered checkout that match a query: {root, query}. Optional browse=true asks for file and inferred folder names across the index, or direct children for an empty query or one containing a slash. The daemon walks the checkout once, honoring .gitignore (and .git/info/exclude and the global ignore file) without a git process, caps the index at 50,000 files, and answers with a file_index_result frame: {root_path, query, files: [{path, relative_path}], truncated, indexing}. `files` is ranked by the palette's fuzzy score, best first, at most 80; `path` is absolute so the client can open it, `relative_path` is what the palette shows. The first query for a root answers `indexing: true` while the walk runs; `truncated` marks a checkout whose index hit the cap. A root that is not a registered checkout is the usual path_refused frame with kind file_index. With `device_id` naming an SSH device, `root` is a checkout the core's catalog carries for that device, the walk is that device's helper's, `path` is spelled on that device, and a walk the helper could not make is answered with `unavailable` naming why for five seconds, and a query after that walks again.",
       "type": "object",
       "required": ["root", "query"],
       "properties": {
         "root": { "type": "string" },
+        "browse": { "type": "boolean" },
         "query": { "type": "string" },
         "device_id": { "type": "string" }
       }
@@ -2200,7 +2211,7 @@
       }
     },
     "fileIndexResult": {
-      "description": "Payload of a file_index_result frame: the device and root that were searched, the query, the ranked files, whether the index is truncated, whether the walk is still running, and why a device walk was unavailable, as a code the palette words (`host.<code>` for the helper's refusal, `link.not_connected`, `link.busy` or `link.unknown`); the helper's sentence goes to hided's `device.index_unavailable` log line.",
+      "description": "Payload of a file_index_result frame: the device and root that were searched, the query, the ranked files, whether the index is truncated, whether the walk is still running, and why a device walk was unavailable, as a code the palette words (`host.<code>` for the helper's refusal, `link.not_connected`, `link.busy` or `link.unknown`); a browse=true answer echoes that flag, marks folders by a trailing slash on relative_path, sets truncated also for more than 80 matches, and answers a refused root with unavailable=path.outside_checkout. The helper's sentence goes to hided's `device.index_unavailable` log line.",
       "type": "object",
       "additionalProperties": false,
       "required": ["device_id", "root_path", "query", "files", "truncated", "indexing"],
@@ -2208,6 +2219,7 @@
         "device_id": { "type": "string" },
         "unavailable": { "type": ["string", "null"] },
         "root_path": { "type": "string" },
+        "browse": { "type": "boolean" },
         "query": { "type": "string" },
         "files": {
           "type": "array",

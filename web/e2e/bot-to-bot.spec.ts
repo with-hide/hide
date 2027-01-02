@@ -2,8 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import type { DeskSection } from "../src/snapshot";
-import { deskCall } from "./bot-calls";
-import { prepareBotSeat } from "./bot-seat";
+import { deskCall, look } from "./bot-calls";
+import { nextTurn, prepareBotSeat } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
 import type { Stack } from "./hide-bot-stack";
 import { connectControl, useControl } from "./hided-control.mjs";
@@ -12,18 +12,19 @@ import { enterWorkspace } from "./wire";
 
 // Bots talking to bots (PRD bot-to-bot-talk 3, 4) on an isolated engine and hided, the bots' agent the stand-in seat
 // (`bot-seat.ts`), which answers every turn: a person's `@` of another bot in Hide's room opens a thread that bot leads,
-// an `@` inside a thread brings that bot in as its guest and dims a third, and `3번 더` on a talk that used its count up
-// adds three and sends the call it held. Every bot is picked from the box's `@` menu and goes to the core by its id.
+// an `@` inside a thread brings that bot in as its guest, two bots named at once are Hide's to hand the work to and to
+// answer for once, and `3번 더` on a talk that used its count up adds three and sends the call it held. Every bot is picked from the box's `@` menu and goes to the core by its id.
 
 const POSTED = 1_796_000_000_000;
 
 /** Hide Bot on with its stand-in seat, 마케팅 (b1) and 개발 (b2) beside Hide, each with its role; `seed` writes threads before the last start. */
-async function startBots(page: Page, name: string, seed?: (threads: string) => void): Promise<Stack> {
+async function startBots(page: Page, name: string, seed?: (threads: string) => void): Promise<Stack & { seat: string }> {
   const engine = await startFixture({ agents: false });
   let daemon = await startHided(engine, name, undefined, {}, true);
   try {
-    daemon = (await prepareBotSeat(engine, daemon)).daemon;
-    const stack = { page, engine, daemon, agent: null };
+    const ready = await prepareBotSeat(engine, daemon);
+    daemon = ready.daemon;
+    const stack = { page, engine, daemon, agent: null, seat: ready.seat };
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     expect(await deskCall(stack, { bot_create: { name: "마케팅", agent: "claude", words: "영상, 공지, 블로그 글을 맡아요. 공지는 세 줄 안쪽으로." } })).toEqual({ bot: "b1" });
@@ -44,20 +45,26 @@ async function startBots(page: Page, name: string, seed?: (threads: string) => v
   }
 }
 
-/** Picks bot `bot` from box `box`'s `@` menu by the first letter of its name, as the operator does, and writes `words` after it. */
-async function callBot(page: Page, box: ReturnType<Page["locator"]>, bot: string, letter: string, words: string) {
-  await box.click();
+/** Picks bot `bot` from box `box`'s `@` menu by the first letter of its name, as the operator does. */
+async function pickBot(page: Page, box: ReturnType<Page["locator"]>, bot: string, letter: string) {
+  const picked = await box.locator('[data-mention-chip="bot"]').count();
   await page.keyboard.type(`@${letter}`);
   const row = page.locator(`[data-desk-mention-bot="${bot}"]`);
   await expect(row).toBeVisible();
   await expect(row.locator("[data-desk-mention-bot-role]")).not.toHaveText("");
   await page.keyboard.press("Enter");
-  await expect(box.locator('[data-mention-chip="bot"]')).toHaveCount(1);
+  await expect(box.locator('[data-mention-chip="bot"]')).toHaveCount(picked + 1);
+}
+
+/** Picks bot `bot` in box `box` and sends it `words`. */
+async function callBot(page: Page, box: ReturnType<Page["locator"]>, bot: string, letter: string, words: string) {
+  await box.click();
+  await pickBot(page, box, bot, letter);
   await page.keyboard.type(words);
   await page.keyboard.press("Enter");
 }
 
-test("@마케팅 in Hide's room opens a thread 마케팅 leads, and @ inside a thread brings a guest and dims a third", async ({ page }) => {
+test("@마케팅 in Hide's room opens a thread 마케팅 leads, and @ inside a thread brings a guest beside others that may still join", async ({ page }) => {
   const stack = await startBots(page, "bot-to-bot-room");
   try {
     await page.locator('[data-sidebar-bot="hide"]').click();
@@ -79,16 +86,48 @@ test("@마케팅 in Hide's room opens a thread 마케팅 leads, and @ inside a t
     await own.click();
     await callBot(page, side.locator("[data-desk-composer-input]"), "b2", "개", "출시 전에 점검할 것만 봐 줘");
     await expect(page.locator("[data-desk-thread-with]")).toContainText("개발");
-    // Two bots take part now: Hide, which leads, stands first so `@Hide @개발` can be written, and 마케팅 stands dimmed with why.
+    // Two bots take part now: Hide, which leads, stands first so `@Hide @개발` can be written, and 마케팅 may join them.
     await side.locator("[data-desk-composer-input]").click();
     await page.keyboard.type("@");
     const lead = page.locator("[data-desk-mention-bot]").first();
     await expect(lead).toHaveAttribute("data-desk-mention-bot", "hide");
     await expect(lead).not.toHaveAttribute("data-desk-mention-bot-dimmed", "true");
     const third = page.locator('[data-desk-mention-bot="b1"]');
-    await expect(third).toHaveAttribute("data-desk-mention-bot-dimmed", "true");
-    // Its reason (`방에서 부르면 새 스레드로 열려요`) stands where its role would.
-    await expect(third.locator("[data-desk-mention-bot-role]")).toHaveAttribute("data-desk-mention-bot-role", "full");
+    await expect(third).toBeVisible();
+    await expect(third).not.toHaveAttribute("data-desk-mention-bot-dimmed", "true");
+  } finally {
+    stack.daemon.stop();
+    stack.engine.stop();
+  }
+});
+
+test("@마케팅 @개발 in Hide's room go to Hide, which hands each its part and answers the room once when both are done", async ({ page }) => {
+  const stack = await startBots(page, "bot-to-bot-many");
+  try {
+    await look(page, "light");
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    const room = page.locator('[data-desk-find-scope="room"]');
+    const box = room.locator("[data-desk-composer-input]");
+    await box.click();
+    await pickBot(page, box, "b1", "마");
+    await pickBot(page, box, "b2", "개");
+    await page.keyboard.type("1.6 준비 어때?");
+    await expect(room.locator("[data-desk-composer-hint]"), "who takes it, before it goes").toHaveText("Hide가 받아서 둘에게 나눠 줘요");
+    const call = (bot: string) => ["thread", "call", bot, "--body", "맡은 쪽을 봐 주세요", "--intent", `part-${bot}`];
+    nextTurn(stack.seat, { hide: [call("b1"), call("b2")], says: "둘에게 물어볼게요." });
+    await page.keyboard.press("Enter");
+
+    // One thread, and one answer in the room: what Hide says once both are done, under its thread's line.
+    const line = room.locator("[data-desk-line]");
+    await expect(line).toHaveCount(1);
+    await expect(line).toContainText("마케팅, 개발과 함께함");
+    await expect(room.getByText("Done", { exact: true })).toHaveCount(1);
+    await expect(room.getByText("둘에게 물어볼게요."), "a step of the work stays in the thread").toHaveCount(0);
+    // The thread holds the talk: both answered, and Hide said the last word.
+    const thread = Number(await line.getAttribute("data-desk-line"));
+    const { items } = (await deskCall(stack, { read: { thread } })) as unknown as { items: { kind: string; bot?: string; text?: string }[] };
+    const replies = items.filter((item) => item.kind === "reply").map((item) => item.bot ?? "hide");
+    expect([[...replies].sort(), replies.at(-1)]).toEqual([["b1", "b2", "hide", "hide"], "hide"]);
   } finally {
     stack.daemon.stop();
     stack.engine.stop();

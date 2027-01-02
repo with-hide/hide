@@ -524,18 +524,40 @@ pub fn remove_leftover(path: &Path, wait: Duration) -> io::Result<bool> {
 /// means none does. It creates, removes and waits for nothing, and holds the
 /// lock shared for one try, which a bind or a cleaner waits out
 /// ([`Presence::claim`]), so asking never makes either fail. An error when the
-/// lock file is there but is not the account's own to open: on Windows, one a
-/// process running as administrator made, asked from one that is not.
+/// lock file is there but is not the account's own to open, and when the
+/// listener that holds it runs as administrator and this process does not
+/// (Windows): that one lives and takes no connection of this one's, so the
+/// caller may neither use it nor take it for gone.
 pub fn listener_lives(endpoint: &Path) -> io::Result<bool> {
     use crate::fs::lock::held_exclusively;
-    use crate::fs::private::open_own_file;
+    use crate::fs::private::{made_as_administrator, open_own_file};
 
     let path = Presence::path(endpoint);
-    match open_own_file(&path, false) {
-        Ok(file) => held_exclusively(&file).map_err(|error| at(&path, error)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(at(&path, error)),
+    let file = match open_own_file(&path, false) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(at(&path, error)),
+    };
+    let held = held_exclusively(&file).map_err(|error| at(&path, error))?;
+    // The lock file is the account's whichever of its processes made it; the
+    // marker the listener left at its path is its maker's, as its pipe is.
+    let elevated = match held.then(|| made_as_administrator(endpoint)) {
+        Some(Ok(elevated)) => elevated,
+        // Not left there yet: the listener takes its lock first.
+        Some(Err(error)) if error.kind() == io::ErrorKind::NotFound => false,
+        Some(Err(error)) => return Err(at(endpoint, error)),
+        None => false,
+    };
+    if elevated {
+        return Err(at(
+            endpoint,
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "its listener is running as administrator, and this process is not",
+            ),
+        ));
     }
+    Ok(held)
 }
 
 /// An exclusive lock on `<endpoint>.lock`, held by a listener from before it

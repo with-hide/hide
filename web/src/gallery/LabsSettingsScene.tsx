@@ -1,9 +1,11 @@
 // Settings › Labs over an invented desktop bridge: Hide & Peek's row with its
 // chord at the default, a chord of the person's own, or one another app holds,
 // on macOS or Windows, for review captures (mockup peek-key, 2026-12-16).
+// `board=on` has the task board turned on.
 // Recording and a refusal are pressed on the scene itself. What the app does
 // with a chord is the desktop's and is tested in `desktop/src/main/ask/hotkey.test.ts`.
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useMemo } from "react";
+import { createActions } from "../actions";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { AskHotkeyStatus, HostBridge } from "../host";
 import { InterfaceLanguageBoundary } from "../i18n/client";
@@ -43,8 +45,11 @@ export function LabsSettingsScene({ params }: { params: URLSearchParams }) {
   if (!["en", "ko", "ja", "zh-CN"].includes(lang)) throw new Error(`Unknown Labs settings language ${lang}`);
   // Before the page's first read of the switch, which subscribes once.
   (window as { hideHost?: HostBridge }).hideHost = bridge(platform, status);
+  const actions = useMemo(() => createActions((event) => {
+    if (event.kind === "task_board_set") useShellStore.setState((s) => ({ rest: { ...s.rest, ui_state: { ...s.rest?.ui_state, task_board: event.payload.on === true } } }));
+  }), []);
   useLayoutEffect(() => {
-    useShellStore.setState({ connection: "live", rest: { status: {}, ui_state: { interface_language: lang } } } as never);
+    useShellStore.setState({ connection: "live", rest: { status: {}, ui_state: { interface_language: lang, task_board: params.get("board") === "on" } } } as never);
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
   }, [theme, lang]);
@@ -52,7 +57,7 @@ export function LabsSettingsScene({ params }: { params: URLSearchParams }) {
     <TooltipProvider>
       <InterfaceLanguageBoundary />
       <div className="w-[calc(var(--size-settings-sheet-w)-var(--size-settings-nav-w))] bg-background px-xl py-lg" data-gallery-scene="labs-settings" data-scene-ready="true">
-        <LabsTab />
+        <LabsTab actions={actions} />
       </div>
     </TooltipProvider>
   );

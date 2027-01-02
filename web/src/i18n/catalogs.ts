@@ -11,6 +11,7 @@ import { projectToolCatalogs, projectToolEnglish } from "./resources/projectTool
 import { usageCatalogs, usageEnglish } from "./resources/usage";
 import { commandsCatalogs, commandsEnglish } from "./resources/commands";
 import { agentSessionsCatalogs, agentSessionsEnglish } from "./resources/agentSessions";
+import { taskBoardCatalogs, taskBoardEnglish } from "./resources/taskBoard";
 import { taskLensCatalogs, taskLensEnglish } from "./resources/taskLens";
 import { missionsCatalogs, missionsEnglish } from "./resources/missions";
 import { mobileAutomationsCatalogs, mobileAutomationsEnglish } from "./resources/mobileAutomations";
@@ -101,6 +102,7 @@ export const english = {
   ...overviewHistoryEnglish,
   ...overviewGraphEnglish,
   ...agentSessionsEnglish,
+  ...taskBoardEnglish,
   ...taskLensEnglish,
   ...missionsEnglish,
   ...mobileAutomationsEnglish,
@@ -197,6 +199,7 @@ export const catalogs = {
     ...overviewHistoryCatalogs.ko,
     ...overviewGraphCatalogs.ko,
     ...agentSessionsCatalogs.ko,
+    ...taskBoardCatalogs.ko,
     ...taskLensCatalogs.ko,
     ...missionsCatalogs.ko,
     ...mobileAutomationsCatalogs.ko,
@@ -288,6 +291,7 @@ export const catalogs = {
     ...overviewHistoryCatalogs["zh-CN"],
     ...overviewGraphCatalogs["zh-CN"],
     ...agentSessionsCatalogs["zh-CN"],
+    ...taskBoardCatalogs["zh-CN"],
     ...taskLensCatalogs["zh-CN"],
     ...missionsCatalogs["zh-CN"],
     ...mobileAutomationsCatalogs["zh-CN"],
@@ -379,6 +383,7 @@ export const catalogs = {
     ...overviewHistoryCatalogs.ja,
     ...overviewGraphCatalogs.ja,
     ...agentSessionsCatalogs.ja,
+    ...taskBoardCatalogs.ja,
     ...taskLensCatalogs.ja,
     ...missionsCatalogs.ja,
     ...mobileAutomationsCatalogs.ja,

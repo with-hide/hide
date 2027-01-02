@@ -100,6 +100,13 @@ pub(crate) fn events_after(
     let mut asked = true;
     for item in items {
         let read = after.is_some_and(|after| item.id() <= after);
+        // A called bot's answer is judged in its thread, where it was asked.
+        if item.called_answer() {
+            if !read {
+                last = Some(last.map_or(item.id(), |last| last.max(item.id())));
+            }
+            continue;
+        }
         let own_turn = matches!(item, DeskItem::Reply { wake: true, .. }) && !asked;
         match item {
             DeskItem::User { .. } | DeskItem::Letter { .. } | DeskItem::SessionEnd { .. } => {
@@ -317,6 +324,20 @@ mod tests {
             [6]
         );
         assert_eq!(last, Some(6));
+    }
+
+    /// A called bot's answer in its room is read past, never judged there,
+    /// and the message before it still waits for the room's own reply.
+    #[test]
+    fn a_called_bot_s_answer_is_judged_in_its_thread_alone() {
+        let called: DeskItem = serde_json::from_value(serde_json::json!({
+            "kind": "reply", "id": 2, "agent": AdapterId::CLAUDE, "text": "어느 쪽으로 할까요?",
+            "at_ms": 2, "state": "done", "bot": "b1", "automation_threads": [7],
+        }))
+        .unwrap();
+        let (events, last, _) = events_after(&[user(1, "오늘 일정"), called], None);
+        let read: Vec<_> = events.iter().map(|event| event.offset).collect();
+        assert_eq!((read, last), (vec![1], Some(2)));
     }
 
     /// A reply the operator stopped, or one with no words, leaves its turn

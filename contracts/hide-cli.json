@@ -9552,6 +9552,10 @@
                 }
             ],
             "command": "letter send",
+            "needs_one_of": [
+                "--body",
+                "--body-file"
+            ],
             "options": [
                 {
                     "name": "--intent",
@@ -9562,11 +9566,25 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--body-file"
+                    ],
                     "name": "--body",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "body"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--body"
+                    ],
+                    "name": "--body-file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
                     }
                 },
                 {
@@ -9635,6 +9653,10 @@
                 }
             ],
             "command": "request send",
+            "needs_one_of": [
+                "--body",
+                "--body-file"
+            ],
             "options": [
                 {
                     "name": "--intent",
@@ -9645,11 +9667,25 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--body-file"
+                    ],
                     "name": "--body",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "body"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--body"
+                    ],
+                    "name": "--body-file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
                     }
                 },
                 {
@@ -9718,6 +9754,10 @@
                 }
             ],
             "command": "letter reply",
+            "needs_one_of": [
+                "--body",
+                "--body-file"
+            ],
             "options": [
                 {
                     "name": "--intent",
@@ -9728,11 +9768,25 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--body-file"
+                    ],
                     "name": "--body",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "body"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--body"
+                    ],
+                    "name": "--body-file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
                     }
                 }
             ],
@@ -9752,6 +9806,10 @@
                 }
             ],
             "command": "request reply",
+            "needs_one_of": [
+                "--body",
+                "--body-file"
+            ],
             "options": [
                 {
                     "name": "--intent",
@@ -9762,11 +9820,25 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--body-file"
+                    ],
                     "name": "--body",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "body"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--body"
+                    ],
+                    "name": "--body-file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
                     }
                 }
             ],
@@ -14861,6 +14933,7 @@
             ],
             "refusals": [
                 "desk_ask_not_bot",
+                "desk_ask_not_lead",
                 "desk_pane_not_own",
                 "desk_ask_unsaved",
                 "desk_ask_full",
@@ -14975,7 +15048,8 @@
                 "desk_not_running",
                 "desk_bot_unknown",
                 "desk_call_self",
-                "desk_thread_two_bots",
+                "desk_call_not_lead",
+                "desk_thread_bots_full",
                 "desk_talk_off",
                 "desk_talk_used_up",
                 "desk_talk_none",
@@ -15692,7 +15766,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:f5ad978f81e6fc15a991271a3bb777315eed0ac298ed2e1d4f9befba123e3594",
+    "digest": "sha256:165a1bd02b98cff523d700aaacd28a8cf8396aaed6702d26b1c9f7f9275f5732",
     "envelopes": {
         "access": {
             "answer": "value",

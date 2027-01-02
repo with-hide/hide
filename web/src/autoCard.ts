@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import { onceText, onceTaken, pauseReasonText, scheduleText, wallDay, wallTime, whenText } from "./automationWords";
+import { ownReply } from "./calledAnswers";
 import type { InterfaceLanguage } from "./i18n/locale";
 import { withParticle } from "./i18n/particle";
 import type { Automation, AutomationDraftCard, AutomationRunMark, DeskItem, AutomationNotify, AutomationOutcome, AutomationPauseReason } from "./snapshot";
@@ -380,7 +381,7 @@ export function runShow(items: readonly DeskItem[], sameDay: (a: number, b: numb
     const end = span.rest.at(-1);
     // A run whose thread still asks the operator has not ended, whatever it said before the question.
     const asking = span.rest.some((item) => item.kind === "ask" && item.answer === null && !item.replaced);
-    const answered = !asking && span.rest.some((item) => item.kind === "reply");
+    const answered = !asking && span.rest.some(ownReply);
     const foot: RunFoot | null = span.run.outcome === "unchecked" ? { kind: "miss", note: span.run.note ?? null }
       : span.run.outcome === "done" ? { kind: "done", note: span.run.note ?? null }
         : span.run.outcome === undefined && answered ? { kind: "unreported", note: null } : null;

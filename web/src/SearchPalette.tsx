@@ -195,6 +195,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
       case "session":
         return entry.session ? actions.openSessionRecord(entry.session) : undefined;
       case "command":
+        if (entry.command === "task_board") return actions.openTaskBoard();
         return entry.command === "open_url" && entry.url ? actions.openBrowser(entry.url) : actions.openStartPanel();
       case "device":
         return entry.deviceId ? actions.focusDevice(entry.deviceId) : undefined;

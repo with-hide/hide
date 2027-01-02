@@ -169,6 +169,7 @@ mod tab_focus;
 mod temporary_projects;
 mod terminal;
 mod terminal_input;
+mod todos;
 mod tree_close;
 mod tree_reopen;
 pub(crate) mod turn_answer;
@@ -1909,6 +1910,9 @@ pub struct Runtime {
     /// The minute the PRs tool's list was last judged against the clock
     /// (`runtime/request_view.rs`, `tick_work_clock`).
     work_clock_minute: u64,
+    /// This machine's last midnight, which the ended to-dos stand by while
+    /// the task board is on (`runtime/todos.rs`).
+    todo_day: Option<u64>,
     /// Project Memory's background pass, receipts and analysis state
     /// (`runtime/memory_analysis.rs`).
     memory_work: memory_analysis::MemoryWork,
@@ -2438,6 +2442,7 @@ impl Runtime {
         let (ui_state, pane_terminal_sizes, disposition) = persistence::load(&state_path);
         let local_issues_path = options.local_issues_path.as_ref().map(PathBuf::from);
         snapshot.ui_state = ui_state;
+        let todo_day = todos::day_start(snapshot.ui_state.task_board, unix_milliseconds());
         snapshot.navigator.sleeping_sessions = snapshot.ui_state.agent_sleep.dormant_snapshots();
         snapshot.navigator.archived_sessions =
             snapshot.ui_state.session_archive.snapshots(&|_| None);
@@ -2921,6 +2926,7 @@ impl Runtime {
             backlog_work: backlog::BacklogWork::default(),
             issue_detail_work: issues::IssueDetailWork::default(),
             work_clock_minute: 0,
+            todo_day,
             memory_work: Default::default(),
             project_memory: Default::default(),
             suggestions_work: Default::default(),
@@ -3108,6 +3114,7 @@ impl Runtime {
             #[cfg(test)]
             test_dirs: Vec::new(),
         };
+        runtime.sync_task_board();
         runtime.refresh_start_profiles();
         // A device that dials in and a paused paired machine are connected by
         // nothing at the start, so the first frame's rows are read here.

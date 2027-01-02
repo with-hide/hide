@@ -152,7 +152,8 @@ export function ThreadFace({ name, place, mark, logo = null, title, weight = "pl
   const time = at === undefined ? null : (
     <span className={cn("shrink-0 whitespace-nowrap tabular-nums", look.small)} {...part("end", running ? "worked" : "ago")}>{look.inline && !running ? <AgoWords at={at} /> : <ThreadTime at={at} running={running} />}</span>
   );
-  const replies = look.inline && row && row.replies > 0 ? (
+  // A called bot's line counts from the first, since its message stands there before any reply does.
+  const replies = look.inline && row && (row.replies > 0 || row.in_room) ? (
     <span className="shrink-0 font-semibold text-subtle-foreground" {...part("replies", String(row.replies))}>{t("desk.list.replies", { count: row.replies })}</span>
   ) : null;
   const dot = <span aria-hidden="true">·</span>;

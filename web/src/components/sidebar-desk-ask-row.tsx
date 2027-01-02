@@ -25,7 +25,7 @@ import type { DeskBotFaceOf } from "./bot-mark";
 import { HIDE_FACE } from "../deskBots";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
-import { askBotLine, deskAskLine, deskAsks, frontDeskAsks, frontDeskReads, pressOwnAsk, type DeskAsk, type DeskThreadLine } from "../ownAsks";
+import { askBotLine, deskAskLine, deskAsks, pressOwnAsk, type DeskAsk, type DeskThreadLine } from "../ownAsks";
 import type { Digit } from "../shortcuts";
 import { Keycap } from "./ui/keycap";
 import { useShellStore } from "../store";
@@ -45,20 +45,6 @@ import { ThreadMark } from "./desk/thread-mark";
 import { Button } from "./ui/button";
 import { ThreadPostHint } from "./desk/thread-post-hint";
 import { threadPost } from "../threadTabs";
-
-/** The Hide Bot asks the front device's tile counts (`frontDeskAsks`). */
-export function useFrontDeskAsks(frontId: string): DeskAsk[] {
-  const rest = useShellStore((s) => s.rest);
-  const section = useShellStore((s) => s.deskThreads);
-  return useMemo(() => frontDeskAsks(rest, section, frontId), [rest, section, frontId]);
-}
-
-/** The Hide Bot threads to read the front device's tile counts (`frontDeskReads`, mission-132 bot-reads). */
-export function useFrontDeskReads(frontId: string): DeskThreadLine[] {
-  const rest = useShellStore((s) => s.rest);
-  const section = useShellStore((s) => s.deskThreads);
-  return useMemo(() => frontDeskReads(rest, section, frontId), [rest, section, frontId]);
-}
 
 /** One device's Hide Bot asks, as a map of that device lists them beside its automations. */
 export function useDeskAsks(deviceId: string | null | undefined): DeskAsk[] {

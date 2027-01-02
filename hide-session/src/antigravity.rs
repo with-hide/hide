@@ -22,7 +22,7 @@ use crate::source::facts::Header;
 use crate::sqlite::SEARCH_ROWS;
 use crate::store::{Records, SessionFiles, Store};
 use crate::turns::{ToolTurnMark, TurnEnded, TurnMark, TurnMode};
-use crate::usage::{Calls, Counted, CountedFiles, Refusal};
+use crate::usage::{Calls, Counted, CountedFiles, PARSER_VERSION, Refusal};
 use crate::{
     Agent, ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
     SkipReason,
@@ -83,6 +83,9 @@ pub(crate) static STORE: Store = Store {
     usage: Some(Counted::Files(CountedFiles {
         folders: crate::session_roots,
         files: SessionFiles::InEach(listed),
+        // One past the others since a call's own model is read, so a
+        // transcript counted without it is read again (with-hide/hide#4735).
+        parser_version: PARSER_VERSION + 1,
         begin: |accounts, agent, path, context| {
             let id = id_of(path).ok_or(Refusal::OutsideRoot)?;
             // The checkout attributes the calls; a conversation the index does

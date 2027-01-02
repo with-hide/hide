@@ -66,6 +66,7 @@ import {
   checkoutOfPane,
   nextSidebarLens,
   sameDetailItem,
+  sidebarLensOf,
   visibleTab,
   type AgentRow,
   type BotConversation,
@@ -117,7 +118,9 @@ import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
 import { stripToClose } from "./stripClose";
-import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
+import { ALL_CARDS } from "./boardModel";
+import { sidebarProjectOf } from "./frontTasks";
+import { AUTOMATION_ENTRY, BOARD_ENTRY, MISSION_ENTRY, coveringLayer, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { submitPaneAnswers, submitTakeBack } from "./attachments";
 import { type AnswersOwner, dropReturned, refuseAnswers, sendAnswers, visitAnswersTerminal, type WaitingAnswers } from "./paneAnswers";
 import { visitSessionTerminal } from "./sessionDrafts";
@@ -847,7 +850,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     // From the mission screen's `← <pane>` the pane is often the focused one
     // already, so the core moves nothing: the Workspace comes back at once
     // and the terminal takes the keys once it is drawn (PRD mission-screen B14).
-    else if (ui().screen?.kind === "missions" && useShellStore.getState().focusedPaneId === paneId) {
+    // The task board's 터미널로 is the same way back.
+    else if ((ui().screen?.kind === "missions" || ui().screen?.kind === "board") && useShellStore.getState().focusedPaneId === paneId) {
       ui().setScreen({ kind: "workspace" });
       requestAnimationFrame(() => focusTerminal(paneId));
     }
@@ -1112,9 +1116,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
   /**
    * Where a link is pressed now: the screen and its Views; in a bot's room the desk the press lands on (`tabFor`), the
-   * conversation's for one pressed in the room (`from`), whatever thread stands in 스레드.
+   * conversation's for one pressed in the room (`from`), whatever thread stands in 스레드. Beside the task board, where
+   * an agent's conversation stands with no Views, they are the ones its pane has (`conversation`).
    */
-  const linkPlace = (from?: PressPlace): LinkPlace => {
+  const linkPlace = (from?: PressPlace, conversation?: string): LinkPlace => {
+    const beside = ui().screen?.kind === "board" && conversation !== undefined ? checkoutOfPane(rest(), conversation) : null;
+    if (beside) return { screen: { kind: "workspace" }, front: { device_id: beside.device, path: beside.checkout.path }, desk: null };
     const view = workspaceViewOf(rest());
     const front = view ? { device_id: view.device_id, path: view.path } : null;
     const thread = from === "room" ? deskThread({ ...ui().deskRoom, thread: null }, useShellStore.getState().deskThreads) : deskThreadNow();
@@ -1122,7 +1129,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   };
 
   /** Where a link pressed now opens (`linkWhere`): the one decision every link open asks. */
-  const linkHere = (pressed: LinkPressed, external: boolean, from?: PressPlace): LinkWhere => linkWhere(pressed, external, linkPlace(from));
+  const linkHere = (pressed: LinkPressed, external: boolean, from?: PressPlace, conversation?: string): LinkWhere => linkWhere(pressed, external, linkPlace(from, conversation));
 
   /** The frame an action acts on, or null with a diagnostic naming the action. */
   const frameFor = (action: string): ViewFrame | null => {
@@ -2484,9 +2491,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "issue_settings_set", payload: patch });
     },
 
-    /** A Local issue's title and body, edited in its panel; answered in `issue_work.update` by `requestId`. The project is named since a key names only a path. */
-    updateLocalIssue(requestId: string, workspaceId: string, taskKey: string, title: string, body: string) {
-      dispatch({ schema_version: 2, kind: "local_issue_update", payload: { request_id: requestId, workspace_id: workspaceId, task_key: taskKey, title, body } });
+    /** The parts of a Local issue edited in their place (`todoEdits.ts`), a part left out staying as it is; answered in `issue_work.update` by `requestId`. The project is named since a key names only a path, and `""` names no project. False when nothing could be sent. */
+    updateLocalIssue(requestId: string, workspaceId: string, taskKey: string, parts: import("./todoEdits").TodoParts): boolean {
+      return dispatch({ schema_version: 2, kind: "local_issue_update", payload: { request_id: requestId, workspace_id: workspaceId, task_key: taskKey, ...parts } }) !== false;
     },
 
     /**
@@ -2590,6 +2597,39 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       leaveDirectDevice();
       ui().setMissions(MISSION_ENTRY);
       ui().setScreen({ kind: "missions" });
+    },
+
+    /** Settings › Labs' switch for the task board; off, nothing of it shows and no to-do is lost. */
+    setTaskBoard(on: boolean) {
+      dispatch({ schema_version: 2, kind: "task_board_set", payload: { on } });
+    },
+
+    /**
+     * The button beside `프로젝트 | 태스크` and ⌘K's entry: the 태스크 list widens into the board over the center, or
+     * narrows back to the screen it was widened over (docs/ui-behavior/task-board.md). It opens on the project the
+     * list is narrowed to, so what was in sight stays in sight.
+     */
+    toggleTaskBoard() {
+      const { screen, overviewOpen } = ui();
+      if (screen?.kind === "board" && !overviewOpen) return ui().restoreScreen(screen.back ?? { kind: "main" });
+      this.openTaskBoard();
+    },
+
+    /** The board in front, with `open` in the place at its right. */
+    openTaskBoard(open: import("./ui").BoardOpen | null = null) {
+      const { screen } = ui();
+      if (sidebarLensOf(rest()?.ui_state?.sidebar_lens) !== "tasks") this.setSidebarLens("tasks");
+      if (screen?.kind === "board") ui().setBoard({ open });
+      else {
+        const narrowed = sidebarProjectOf(rest(), frontDeviceId(rest()));
+        ui().setBoard({ ...BOARD_ENTRY, chip: narrowed ? { kind: "project", id: narrowed.workspace_id } : ALL_CARDS, open });
+      }
+      ui().setScreen({ kind: "board", back: screen?.kind === "board" ? screen.back : screen });
+    },
+
+    /** A finished turn whose conversation the board shows is read, as its pane's focus would read it; the core leaves an ask as it is. */
+    readSession(paneId: string) {
+      dispatch({ schema_version: 2, kind: "session_read", payload: { pane_id: paneId } });
     },
 
     /**
@@ -4724,7 +4764,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const state = ui();
       if (state.overviewOpen) return state.setOverviewOpen(false);
       if (state.overlay !== "none" && (state.overlay !== "search" || state.searchOver !== "none")) return;
-      if (state.workspaceDialog || state.pendingClose || (state.overlay !== "search" && state.escapeLayers.length > 0)) return;
+      // What covers the screen keeps it; a place, a filter or a box inside it does not.
+      if (state.workspaceDialog || state.pendingClose || (state.overlay !== "search" && coveringLayer(state.escapeLayers) !== null)) return;
       if (state.overlay === "search") state.closeOverlay();
       if (state.screen?.kind === "main") {
         if (frontCheckout(rest()) && rest()?.workspace_view) state.setScreen({ kind: "workspace" });
@@ -5120,8 +5161,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** Asks for the index of `root` on `device`; a device's is walked by its helper. */
-    requestFileIndex(root: string, query: string, device: string) {
-      dispatch({ schema_version: 2, kind: "file_index", payload: { root, query, ...deviceField(device, localDeviceId(rest())) } });
+    requestFileIndex(root: string, query: string, device: string, browse = false) {
+      dispatch({ schema_version: 2, kind: "file_index", payload: { root, query, ...(browse ? { browse } : {}), ...deviceField(device, localDeviceId(rest())) } });
     },
 
     /** Reads what the agent in `paneId` asks on its own screen now; a `pane_ask` frame answers (PRD desk-2-ui B14). */
@@ -5387,9 +5428,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * mission). The default browser is reached the way a page's own link is:
      * the desktop host routes `window.open` to the system, and a browser tab
      * opens a tab. `openerPane` is the pane whose terminal or conversation
-     * holds the link.
+     * holds the link; beside the task board that pane comes forward first, as
+     * a page opens in its Workspace (`linkPlace`).
      */
     openLink(url: string, external: boolean, openerPane?: string, from?: PressPlace) {
+      const page = (workspace: ViewWorkspace) => {
+        if (openerPane !== undefined && ui().screen?.kind === "board") openAgent(openerPane);
+        this.openBrowser(url, workspace, undefined, undefined, openerPane);
+      };
       // A device's local-network link opens beside its pane, through the
       // device, just as a host's local link opens inside its paired screen.
       // A public modified click keeps the showing computer's browser.
@@ -5400,13 +5446,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // machine's browser or loopback.
       const onDevice = openerPane !== undefined && remoteTargetOfPane(rest(), openerPane) !== null;
       if ((isRemoteView() || onDevice) && localNetworkLink(url)) {
-        const there = linkHere("page", false);
+        const there = linkHere("page", false, undefined, openerPane);
         if (there.to !== "workspace") return diagnostic("open link: another machine's local address with no Workspace in front");
-        this.openBrowser(url, there.workspace, undefined, undefined, openerPane);
-        return;
+        return page(there.workspace);
       }
-      const where = linkHere(isMailAddress(url) ? "mail" : "page", external, from);
-      if (where.to === "workspace") return this.openBrowser(url, where.workspace, undefined, undefined, openerPane);
+      const where = linkHere(isMailAddress(url) ? "mail" : "page", external, from, openerPane);
+      if (where.to === "workspace") return page(where.workspace);
       if (where.to === "desk") {
         // Pressed in the room, the page lands in 파일 (`tabFor`), a thread in 스레드 set aside.
         if (from !== undefined) ui().setDeskRoom((room) => showDesk(room, from));

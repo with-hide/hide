@@ -33,6 +33,7 @@ mod delegate;
 mod deliver;
 mod give_back;
 mod glance;
+mod in_room;
 pub(super) mod jobs;
 pub(crate) mod labels;
 mod limit;
@@ -48,6 +49,7 @@ mod preload;
 mod profiles;
 mod record;
 mod results;
+mod round;
 mod seat;
 mod seats;
 mod summary;
@@ -102,6 +104,9 @@ struct Post<'a> {
     /// The bot that leads the thread when it is not `bot`, its room's (PRD
     /// bot-to-bot-talk 3): its seat runs as that bot.
     lead: Option<&'a str>,
+    /// The bots the operator named for its lead to hand the work to
+    /// (mission-194, M2).
+    named: Vec<String>,
     text: &'a str,
     mentions: Vec<DeskMention>,
     files: Vec<DeskAttachment>,
@@ -1063,6 +1068,9 @@ pub(super) struct PostFrom<'a> {
     /// The bot a person's `@` picked to lead the new thread (PRD
     /// bot-to-bot-talk 3); none for the room's own bot.
     pub lead: Option<String>,
+    /// The bots they picked when they picked several, which the room's own
+    /// bot hands the work to.
+    pub named: Vec<String>,
 }
 
 /// What reaches a source message's agent (mission-156, E2; round 2 A5): its
@@ -1219,6 +1227,7 @@ impl Runtime {
                 }
                 self.desk.worker = Some(handle);
                 self.desk_take_over();
+                self.desk_talk_settle_start();
             }
             Err(error) => crate::diagnostic!(json!({
                 "component": "desk",
@@ -1522,10 +1531,15 @@ impl Runtime {
         };
         let through = through.min(allocated.max(line.newest_read()).unwrap_or(0));
         let ends = line.read_mission_ends();
-        if !line.read_through(through) && !ends {
+        let mut read = Vec::new();
+        if line.read_through(through) || ends {
+            read.push(thread);
+        }
+        read.extend(self.desk_read_room_answers(thread, Some(through)));
+        if read.is_empty() {
             return false;
         }
-        self.desk.threads.line_changed(thread);
+        self.desk.threads.lines_changed(read);
         self.compose_desk_threads();
         true
     }
@@ -1546,8 +1560,9 @@ impl Runtime {
             let newest = line.newest_read();
             if newest.is_some_and(|newest| line.read_through(newest)) || ends {
                 read.push(thread);
-                self.keep_unseen_thread_read(thread, before);
+                self.keep_unseen_thread_read(thread, thread, before);
             }
+            read.extend(self.desk_read_room_answers(thread, None));
         }
         if read.is_empty() {
             return false;
@@ -1904,6 +1919,7 @@ impl Runtime {
             pick,
             spoken,
             lead,
+            named,
         } = from;
         let bot = self.desk.bots.live(bot)?.id.clone();
         // A person's `@` of another bot in the room makes that bot the new
@@ -1927,6 +1943,7 @@ impl Runtime {
             initial,
             bot: &bot,
             lead: lead.as_deref(),
+            named,
             text,
             mentions,
             files,
@@ -1970,6 +1987,7 @@ impl Runtime {
         let thread = self.desk_thread_from_post(Post {
             bot: &bot,
             lead: None,
+            named: Vec::new(),
             // The thread starts from the reply holding the automation's
             // card, else in no message: no run is posted up front in the
             // bot's conversation (round-3 decision 13).
@@ -2080,6 +2098,7 @@ impl Runtime {
             initial,
             bot,
             lead,
+            named: hands_to,
             text,
             mentions,
             files,
@@ -2246,9 +2265,12 @@ impl Runtime {
             line.number = conversation::number(line.bot.as_deref())?;
         }
         if let Some(initial) = initial {
-            self.desk_place_post(&mut line, &mut body, *initial)?;
+            self.desk_place_post(&mut line, &mut body, *initial, !hands_to.is_empty())?;
         }
         let thread = self.desk.threads.create(line, body);
+        if !hands_to.is_empty() {
+            self.desk_talk_hands_out(thread, id, hands_to);
+        }
         if let Some(away) = away {
             self.desk_away_join(thread, away)?;
             self.desk_away_hand(thread, away, id)?;
@@ -2915,6 +2937,9 @@ impl Runtime {
         };
         let thread = turn.thread;
         let began = turn.message;
+        // A message that stands in the conversation already, a bot's call or
+        // what Hide tells a bot, goes back as it left the line.
+        let placed = turn.kept.message.clone().filter(|kept| kept.placed);
         let first = began.map(|message| {
             let kept = turn.kept.message.as_ref();
             (
@@ -2938,6 +2963,17 @@ impl Runtime {
         // A message that went ahead of its stopped line goes back marked so.
         let once = line.paused;
         for (message, order, to_agent, hotkey) in messages.into_iter().rev() {
+            if began == Some(message)
+                && let Some(placed) = &placed
+            {
+                line.turn_untaken(message);
+                let placed = DeskQueuedMessage {
+                    once,
+                    ..placed.clone()
+                };
+                body.queued.insert(0, placed);
+                continue;
+            }
             let Some(DeskItem::User {
                 text,
                 at_ms,
@@ -2946,6 +2982,7 @@ impl Runtime {
                 author,
                 intent,
                 spoken,
+                call,
                 ..
             }) = body
                 .conversation
@@ -2977,7 +3014,7 @@ impl Runtime {
                     hotkey,
                     turn: order,
                     spoken,
-                    call: None,
+                    call,
                     placed: false,
                     handing: false,
                 },
@@ -3196,7 +3233,7 @@ impl Runtime {
         agent: AdapterId,
         message: Option<DeskQueuedMessage>,
         sent: Option<String>,
-        read: parent::Read,
+        mut read: parent::Read,
     ) {
         let attachments = message
             .as_ref()
@@ -3272,8 +3309,11 @@ impl Runtime {
                 .as_ref()
                 .filter(|one| checks::takes_checks(&one.author, one.to_agent.as_deref()))
                 .map(|message| message.id);
+            let resumed = open || opening.resume.is_some();
             let sent = self.desk_with_checks(thread, sent, said);
-            self.desk_with_changes(thread, sent, open || opening.resume.is_some())
+            let (sent, answers) = self.desk_with_answers(thread, sent, resumed, &[]);
+            read.results.extend(answers);
+            self.desk_with_changes(thread, sent, resumed)
         } else {
             sent
         };
@@ -3533,20 +3573,13 @@ impl Runtime {
     /// and the messages waiting behind it stop with it (PRD desk-queue
     /// D-10). None when no turn was under way. With `gives`, a stop from a
     /// box, the message that began the turn goes back there when the agent
-    /// had done nothing but think (`desk_give_back`). Its guest stops with
-    /// it (PRD bot-to-bot-talk 5), whose words go back to no box.
+    /// had done nothing but think (`desk_give_back`). Every other bot of the
+    /// thread stops with it, whose words go back to no box, and with them the
+    /// calls still out (`desk_talk_stopped`).
     pub(super) fn desk_stop(&mut self, thread: u64, gives: bool) -> Option<DeskThreadStopped> {
-        let guest = self
-            .desk
-            .threads
-            .line(thread)
-            .and_then(|line| line.guest.as_ref())
-            .map(|guest| guest.line);
-        let guest = guest.and_then(|guest| self.desk_stop_seat(guest, false));
-        let away = self.desk_away_stop(thread);
+        let others = self.desk_talk_stopped(thread);
         self.desk_stop_seat(thread, gives)
-            .or(guest)
-            .or(away.then(DeskThreadStopped::default))
+            .or(others.then(DeskThreadStopped::default))
     }
 
     fn desk_stop_seat(&mut self, thread: u64, gives: bool) -> Option<DeskThreadStopped> {
@@ -4469,25 +4502,24 @@ impl Runtime {
             .unwrap_or(thread)
     }
 
-    /// The seat whose card waits in thread `thread`: its own or its
-    /// guest's, the one holding card `item` when named.
-    pub(super) fn desk_card_seat(&self, thread: u64, item: Option<u64>) -> Option<usize> {
-        let guest = self
-            .desk
-            .threads
-            .line(thread)
-            .and_then(|line| line.guest.as_ref())
-            .map(|guest| guest.line);
-        [Some(thread), guest]
-            .into_iter()
-            .flatten()
+    /// The seats of this machine that work in thread `thread`: its own, then
+    /// its guests'.
+    fn desk_seats_in(&self, thread: u64) -> impl Iterator<Item = usize> {
+        let guests = self.desk.threads.line(thread).into_iter();
+        std::iter::once(thread)
+            .chain(guests.flat_map(|line| line.guests().map(|guest| guest.line)))
             .filter_map(|number| self.desk.seats.of(number))
-            .find(|&seat| {
-                self.desk.seats.get(seat).is_some_and(|held| match item {
-                    Some(item) => held.approvals.iter().any(|card| card.item == item),
-                    None => !held.approvals.is_empty(),
-                })
+    }
+
+    /// The seat whose card waits in thread `thread`: its own or a guest's,
+    /// the one holding card `item` when named.
+    pub(super) fn desk_card_seat(&self, thread: u64, item: Option<u64>) -> Option<usize> {
+        self.desk_seats_in(thread).find(|&seat| {
+            self.desk.seats.get(seat).is_some_and(|held| match item {
+                Some(item) => held.approvals.iter().any(|card| card.item == item),
+                None => !held.approvals.is_empty(),
             })
+        })
     }
 
     fn set_approval(
@@ -4612,10 +4644,10 @@ impl Runtime {
             line.took_back = None;
         }
         let talked = talk::Talked {
-            talking: turn.talking.take(),
             taken: self.desk_calls_taken(thread, &kept.read.results),
             called: kept.called,
             done: state == DeskReplyState::Done && !turn.cut,
+            apart: turn.own || turn.stopping,
         };
         // The agent took the letters and end lines it was handed once its
         // turn ended done (`parent.rs`); a turn that failed leaves them for
@@ -4625,7 +4657,10 @@ impl Runtime {
             if !kept.read.results.is_empty()
                 && let Some(body) = self.desk.threads.body_mut(thread)
             {
-                for receipt in &mut body.conversation.results {
+                let results = &mut body.conversation.results;
+                // A called bot's answer was read, and no result waits on it.
+                results.retain(|one| !(one.answered && kept.read.results.contains(&one.item)));
+                for receipt in results {
                     if kept.read.results.contains(&receipt.item) {
                         receipt.text = None;
                     }
@@ -5613,6 +5648,7 @@ impl Runtime {
                         .is_some_and(|refusal| !turn.cut && turn.answer.written() == refusal.said)
                 });
                 let asked = self.desk_asked_under_way(thread);
+                let call = self.desk_guest_call(thread);
                 self.desk_close_turn(seat, outcome);
                 let Some(held) = self.desk.seats.get_mut(seat) else {
                     return false;
@@ -5640,10 +5676,14 @@ impl Runtime {
                         due: true,
                         ..refusal
                     });
-                if held.refusal.is_some()
-                    && let Some(asked) = asked
-                {
-                    self.desk_asked_goes_on(thread, asked);
+                if held.refusal.is_some() {
+                    if let Some(asked) = asked {
+                        self.desk_asked_goes_on(thread, asked);
+                    }
+                    // The call it was on is answered by the turn that goes on.
+                    if let Some((host, item)) = call {
+                        self.desk_call_ends(host, item, None);
+                    }
                 }
                 // The seat measured itself at the turn's end; every other
                 // seat is measured again with it (D-07).
@@ -6047,6 +6087,7 @@ impl Runtime {
             bots,
             spoken_posts: true,
             bot_talk: true,
+            thread_bots: crate::model::DESK_THREAD_BOTS_MAX,
             device_bots: self.desk_device_bots(),
         }));
         self.compose_desk_threads();

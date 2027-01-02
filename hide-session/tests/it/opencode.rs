@@ -197,7 +197,7 @@ impl Laid {
         saved: Option<usage::Checkpoint>,
     ) -> (Vec<usage::Event>, usage::Checkpoint) {
         let step = usage::read(&self.accounts(), Agent::OpenCode, path, saved).unwrap();
-        assert!(!step.has_more && step.checkpoint.is_finished());
+        assert!(!step.has_more && step.checkpoint.is_finished(Agent::OpenCode));
         assert!(step.skipped.is_empty(), "{:?}", step.skipped);
         (step.events, step.checkpoint)
     }
@@ -883,7 +883,7 @@ fn a_session_of_very_many_calls_is_counted_whole_in_steps() {
         let step = usage::read(&laid.accounts(), Agent::OpenCode, &path, saved).unwrap();
         keys.extend(step.events.into_iter().map(|event| event.key));
         steps += 1;
-        assert_ne!(step.has_more, step.checkpoint.is_finished());
+        assert_ne!(step.has_more, step.checkpoint.is_finished(Agent::OpenCode));
         if !step.has_more {
             break;
         }

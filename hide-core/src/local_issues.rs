@@ -13,6 +13,11 @@
 //!
 //! An issue is numbered per project from 1 and shown as `L-<n>`; a number is
 //! never reused, so a link written into a branch keeps naming the same issue.
+//!
+//! The same record is the operator's to-do (the task board): beside its title
+//! and memo it holds what there is to do and when it is done. One of no
+//! project is kept under [`NO_PROJECT`], which no project's path is, so an
+//! older Hide keeps it and shows it nowhere.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -25,26 +30,121 @@ const VERSION: u32 = 1;
 pub const ISSUES_PER_PROJECT: usize = 2_000;
 /// Projects the store may hold, every machine's together.
 pub const PROJECTS: usize = 500;
+/// The key the to-dos of no project (`내 일`) are kept under on the core's own
+/// machine.
+pub const NO_PROJECT: &str = "";
 /// A title is one line of at most this many characters.
 pub const TITLE_LIMIT: usize = 256;
 /// A body is at most this many bytes.
 pub const BODY_LIMIT: usize = 64 * 1024;
 
+/// When a to-do is done (`완료 기준`): once the operator looked at it, once
+/// its pull request merged, or the operator's own sentence.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema), schemars(rename = "TodoCriterion"))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Criterion {
+    Confirm,
+    Merge,
+    Said { text: String },
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(from = "StoredIssue", into = "StoredIssue")]
 pub struct LocalIssue {
     /// The explicit add intent, retained through restart and title edits.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
     pub number: u32,
     pub title: String,
-    #[serde(default)]
+    /// What there is to do (`할 것`), empty while nothing is written.
+    pub work: String,
+    /// The memo.
     pub body: String,
+    pub criterion: Option<Criterion>,
     pub open: bool,
     pub created_at_unix_ms: u64,
     pub updated_at_unix_ms: u64,
     /// Actual closure, unchanged by edits; absent in older stores.
-    #[serde(default)]
     pub closed_at_unix_ms: Option<u64>,
+}
+
+/// An issue as the file holds it. A Hide from before to-dos reads the fields
+/// it knows and writes only those back, so `body` carries every word the
+/// operator wrote, and `memo` says which of them are the memo: after such a
+/// write the parts are one memo, and no word is gone.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct StoredIssue {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    intent: Option<String>,
+    number: u32,
+    title: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    memo: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    work: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    criterion: Option<Criterion>,
+    open: bool,
+    created_at_unix_ms: u64,
+    updated_at_unix_ms: u64,
+    #[serde(default)]
+    closed_at_unix_ms: Option<u64>,
+}
+
+impl From<StoredIssue> for LocalIssue {
+    fn from(stored: StoredIssue) -> Self {
+        Self {
+            intent: stored.intent,
+            number: stored.number,
+            title: stored.title,
+            work: stored.work,
+            body: stored.memo.unwrap_or(stored.body),
+            criterion: stored.criterion,
+            open: stored.open,
+            created_at_unix_ms: stored.created_at_unix_ms,
+            updated_at_unix_ms: stored.updated_at_unix_ms,
+            closed_at_unix_ms: stored.closed_at_unix_ms,
+        }
+    }
+}
+
+impl From<LocalIssue> for StoredIssue {
+    fn from(issue: LocalIssue) -> Self {
+        let said = match &issue.criterion {
+            Some(Criterion::Said { text }) => text.as_str(),
+            _ => "",
+        };
+        let whole = [issue.work.as_str(), issue.body.as_str(), said]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        Self {
+            intent: issue.intent,
+            number: issue.number,
+            title: issue.title,
+            memo: (whole != issue.body).then_some(issue.body),
+            body: whole,
+            work: issue.work,
+            criterion: issue.criterion,
+            open: issue.open,
+            created_at_unix_ms: issue.created_at_unix_ms,
+            updated_at_unix_ms: issue.updated_at_unix_ms,
+            closed_at_unix_ms: issue.closed_at_unix_ms,
+        }
+    }
+}
+
+/// One edit of an issue: the parts it names; a part left out stays as it is,
+/// and a blank sentence takes the criterion away.
+#[derive(Clone, Debug, Default)]
+pub struct IssueEdit {
+    pub title: Option<String>,
+    pub work: Option<String>,
+    pub body: Option<String>,
+    pub criterion: Option<Criterion>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -97,6 +197,8 @@ pub enum LocalIssueError {
     TitleTooLong(usize),
     /// The most KiB a body holds.
     BodyTooLong(usize),
+    /// A criterion is one line of at most this many characters.
+    CriterionInvalid(usize),
     /// The most projects the store keeps issues for.
     ProjectsFull(usize),
     /// The most issues one project keeps.
@@ -112,6 +214,7 @@ impl LocalIssueError {
             Self::TitleMultiline => "title_multiline",
             Self::TitleTooLong(_) => "title_too_long",
             Self::BodyTooLong(_) => "body_too_long",
+            Self::CriterionInvalid(_) => "criterion_invalid",
             Self::ProjectsFull(_) => "projects_full",
             Self::IssuesFull(_) => "issues_full",
             Self::Missing => "missing",
@@ -122,6 +225,7 @@ impl LocalIssueError {
         match self {
             Self::TitleTooLong(limit)
             | Self::BodyTooLong(limit)
+            | Self::CriterionInvalid(limit)
             | Self::ProjectsFull(limit)
             | Self::IssuesFull(limit) => Some(limit as u64),
             Self::TitleEmpty | Self::TitleMultiline | Self::Missing => None,
@@ -138,6 +242,12 @@ impl std::fmt::Display for LocalIssueError {
                 write!(formatter, "the issue title is over {limit} characters")
             }
             Self::BodyTooLong(limit) => write!(formatter, "the issue body is over {limit} KiB"),
+            Self::CriterionInvalid(limit) => {
+                write!(
+                    formatter,
+                    "the criterion is not one line of at most {limit} characters"
+                )
+            }
             Self::ProjectsFull(limit) => {
                 write!(
                     formatter,
@@ -172,6 +282,18 @@ pub fn validated_body(body: &str) -> Result<String, LocalIssueError> {
         return Err(LocalIssueError::BodyTooLong(BODY_LIMIT / 1024));
     }
     Ok(body.trim_end().to_owned())
+}
+
+/// A criterion as the store keeps it; a blank sentence is none.
+fn validated_criterion(criterion: &Criterion) -> Result<Option<Criterion>, LocalIssueError> {
+    let Criterion::Said { text } = criterion else {
+        return Ok(Some(criterion.clone()));
+    };
+    match validated_title(text) {
+        Ok(text) => Ok(Some(Criterion::Said { text })),
+        Err(LocalIssueError::TitleEmpty) => Ok(None),
+        Err(_) => Err(LocalIssueError::CriterionInvalid(TITLE_LIMIT)),
+    }
 }
 
 impl LocalIssueStore {
@@ -240,14 +362,13 @@ impl LocalIssueStore {
         let number = project.next_number.max(1);
         project.next_number = number + 1;
         project.issues.push(LocalIssue {
-            intent: None,
             number,
             title,
             body,
             open: true,
             created_at_unix_ms: now_unix_ms,
             updated_at_unix_ms: now_unix_ms,
-            closed_at_unix_ms: None,
+            ..LocalIssue::default()
         });
         self.version = VERSION;
         Ok(number)
@@ -277,28 +398,37 @@ impl LocalIssueStore {
         Ok(number)
     }
 
-    /// Rewrites an issue's title and body (PRD overview-lenses-issues D-41);
-    /// `Ok(false)` when they are already these.
+    /// Rewrites the parts of an issue `edit` names, all of them or, when one
+    /// is refused, none; `Ok(false)` when they are already these.
     pub fn update(
         &mut self,
         machine: Option<&str>,
         path: &str,
         number: u32,
-        title: &str,
-        body: &str,
+        edit: &IssueEdit,
         now_unix_ms: u64,
     ) -> Result<bool, LocalIssueError> {
-        let title = validated_title(title)?;
-        let body = validated_body(body)?;
         let issue = self
             .issue_mut(machine, path, number)
             .ok_or(LocalIssueError::Missing)?;
-        if issue.title == title && issue.body == body {
+        let mut next = issue.clone();
+        if let Some(title) = &edit.title {
+            next.title = validated_title(title)?;
+        }
+        if let Some(work) = &edit.work {
+            next.work = validated_body(work)?;
+        }
+        if let Some(body) = &edit.body {
+            next.body = validated_body(body)?;
+        }
+        if let Some(criterion) = &edit.criterion {
+            next.criterion = validated_criterion(criterion)?;
+        }
+        if next == *issue {
             return Ok(false);
         }
-        issue.title = title;
-        issue.body = body;
-        issue.updated_at_unix_ms = now_unix_ms;
+        next.updated_at_unix_ms = now_unix_ms;
+        *issue = next;
         Ok(true)
     }
 
@@ -392,6 +522,14 @@ pub fn save(path: &Path, store: &LocalIssueStore) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn rewritten(title: &str, body: &str) -> IssueEdit {
+        IssueEdit {
+            title: Some(title.into()),
+            body: Some(body.into()),
+            ..IssueEdit::default()
+        }
+    }
+
     /// D14: retrying an add after a restart returns its first memo even
     /// when the operator has since edited or closed that memo.
     #[test]
@@ -406,7 +544,7 @@ mod tests {
             1
         );
         store
-            .update(None, "/p", 1, "Edited title", "Private body", 2)
+            .update(None, "/p", 1, &rewritten("Edited title", "Private body"), 2)
             .unwrap();
         store.set_open(None, "/p", 1, false, 3);
         save(&path, &store).unwrap();
@@ -435,6 +573,101 @@ mod tests {
                 .unwrap(),
             1
         );
+    }
+
+    /// The record a shipped Hide from before to-dos reads and writes: it knows
+    /// these fields alone and drops every other.
+    #[derive(Deserialize, Serialize)]
+    struct OlderIssue {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        intent: Option<String>,
+        number: u32,
+        title: String,
+        #[serde(default)]
+        body: String,
+        open: bool,
+        created_at_unix_ms: u64,
+        updated_at_unix_ms: u64,
+        #[serde(default)]
+        closed_at_unix_ms: Option<u64>,
+    }
+
+    #[derive(Deserialize, Serialize)]
+    struct OlderProject {
+        next_number: u32,
+        issues: Vec<OlderIssue>,
+    }
+
+    #[derive(Deserialize, Serialize)]
+    struct OlderStore {
+        version: u32,
+        projects: BTreeMap<String, OlderProject>,
+    }
+
+    /// T1: a file with to-dos opens in an older Hide, and one it saved comes
+    /// back with every word the operator wrote, a to-do of no project too.
+    #[test]
+    fn an_older_hide_reads_and_saves_the_file_and_no_word_is_lost() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("local-issues.json");
+        let mut store = LocalIssueStore::default();
+        store
+            .create(None, "/p", "Change the photo", "Not the dark one", 1)
+            .unwrap();
+        store
+            .create(None, NO_PROJECT, "Book the dentist", "", 1)
+            .unwrap();
+        let edit = IssueEdit {
+            work: Some("Pick three".into()),
+            criterion: Some(Criterion::Said {
+                text: "All three fit".into(),
+            }),
+            ..IssueEdit::default()
+        };
+        assert!(store.update(None, "/p", 1, &edit, 2).unwrap());
+        assert!(!store.update(None, "/p", 1, &edit, 3).unwrap());
+        save(&path, &store).unwrap();
+        assert_eq!(load(&path).unwrap(), store);
+
+        let older: OlderStore = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(older.version, 1);
+        assert_eq!(
+            older.projects["/p"].issues[0].body,
+            "Pick three\n\nNot the dark one\n\nAll three fit"
+        );
+        std::fs::write(&path, serde_json::to_vec(&older).unwrap()).unwrap();
+        let back = load(&path).unwrap();
+        let todo = back.issue(None, "/p", 1).unwrap();
+        assert_eq!(todo.title, "Change the photo");
+        assert_eq!(todo.body, "Pick three\n\nNot the dark one\n\nAll three fit");
+        assert_eq!((todo.work.as_str(), &todo.criterion), ("", &None));
+        assert_eq!(
+            back.issue(None, NO_PROJECT, 1).unwrap().title,
+            "Book the dentist"
+        );
+    }
+
+    #[test]
+    fn a_criterion_is_one_line_and_a_blank_one_takes_it_away() {
+        let mut store = LocalIssueStore::default();
+        store.create(None, "/p", "t", "", 1).unwrap();
+        let mut set = |criterion: Criterion| {
+            let edit = IssueEdit {
+                criterion: Some(criterion),
+                ..IssueEdit::default()
+            };
+            store
+                .update(None, "/p", 1, &edit, 2)
+                .map(|_| store.issue(None, "/p", 1).unwrap().criterion.clone())
+        };
+        let said = |text: &str| Criterion::Said { text: text.into() };
+        assert_eq!(set(Criterion::Merge), Ok(Some(Criterion::Merge)));
+        assert_eq!(
+            set(said("two\nlines")),
+            Err(LocalIssueError::CriterionInvalid(TITLE_LIMIT))
+        );
+        assert_eq!(set(said(" it fits ")), Ok(Some(said("it fits"))));
+        assert_eq!(set(said("  ")), Ok(None));
     }
 
     #[test]
@@ -499,7 +732,7 @@ mod tests {
         assert!(store.set_open(None, "/p", 1, false, 2));
         assert!(
             store
-                .update(None, "/p", 1, "Edited after closure", "", 3)
+                .update(None, "/p", 1, &rewritten("Edited after closure", ""), 3)
                 .unwrap()
         );
         let issue = &store.projects["/p"].issues[0];
@@ -558,10 +791,14 @@ mod tests {
         assert!(store.issue(None, "/p", 1).unwrap().open);
         assert!(
             store
-                .update(Some("macbook"), "/p", 2, "renamed", "", 5)
+                .update(Some("macbook"), "/p", 2, &rewritten("renamed", ""), 5)
                 .unwrap()
         );
-        assert!(store.update(None, "/p", 2, "renamed", "", 5).is_err());
+        assert!(
+            store
+                .update(None, "/p", 2, &rewritten("renamed", ""), 5)
+                .is_err()
+        );
         assert_eq!(store.projects.len(), 1);
         assert_eq!(store.devices["macbook"].len(), 1);
 

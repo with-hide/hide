@@ -1327,8 +1327,9 @@ pub(super) struct GithubSearchPayload {
     pub(super) query: String,
 }
 
-/// `local_issue_update`: a Local issue's title and body, edited in its panel.
-/// A GitHub issue has no such event; it is edited on GitHub.
+/// `local_issue_update`: the parts of a Local issue edited in its place; one
+/// left out stays as it is. A GitHub issue has no such event; it is edited on
+/// GitHub.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LocalIssueUpdatePayload {
@@ -1337,9 +1338,14 @@ pub(super) struct LocalIssueUpdatePayload {
     /// share a path, and the key names only the path.
     pub(super) workspace_id: String,
     pub(super) task_key: String,
-    pub(super) title: String,
     #[serde(default)]
-    pub(super) body: String,
+    pub(super) title: Option<String>,
+    #[serde(default)]
+    pub(super) work: Option<String>,
+    #[serde(default)]
+    pub(super) body: Option<String>,
+    #[serde(default)]
+    pub(super) criterion: Option<crate::local_issues::Criterion>,
 }
 
 /// `pr_link_issue`: a pull request linked to an issue of its project (PRD
@@ -1992,6 +1998,7 @@ pub(super) enum Event {
     ResolveSession(PaneTargetPayload),
     RevisitStar(PaneTargetPayload),
     RevisitDone(PaneTargetPayload),
+    SessionRead(PaneTargetPayload),
     SessionPinSet(SessionPinSetPayload),
     HumanTurnDone(HumanTurnDonePayload),
     StrayDismiss(super::strays::StrayPayload),
@@ -2012,6 +2019,7 @@ pub(super) enum Event {
     AddProjectFolderSet(super::add_project::AddProjectFolderPayload),
     TaskViewSet(super::detail::TaskViewPayload),
     TaskPrOnlySet(super::detail::TaskPrOnlyPayload),
+    TaskBoardSet(super::todos::TaskBoardPayload),
     SidebarSectionsSet(super::detail::SidebarSectionsPayload),
     SidebarProjectSet(super::detail::SidebarProjectPayload),
     PracticeProgressSet(super::detail::PracticeProgressPayload),
@@ -2345,6 +2353,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "resolve_session" => decode!(PaneTargetPayload, ResolveSession),
         "revisit_star" => decode!(PaneTargetPayload, RevisitStar),
         "revisit_done" => decode!(PaneTargetPayload, RevisitDone),
+        "session_read" => decode!(PaneTargetPayload, SessionRead),
         "session_pin_set" => decode!(SessionPinSetPayload, SessionPinSet),
         "human_turn_done" => decode!(HumanTurnDonePayload, HumanTurnDone),
         "stray_dismiss" => decode!(super::strays::StrayPayload, StrayDismiss),
@@ -2370,6 +2379,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         }
         "task_view_set" => decode!(super::detail::TaskViewPayload, TaskViewSet),
         "task_pr_only_set" => decode!(super::detail::TaskPrOnlyPayload, TaskPrOnlySet),
+        "task_board_set" => decode!(super::todos::TaskBoardPayload, TaskBoardSet),
         "sidebar_sections_set" => {
             decode!(super::detail::SidebarSectionsPayload, SidebarSectionsSet)
         }
@@ -2911,6 +2921,7 @@ impl Runtime {
             ),
             Event::RevisitStar(payload) => self.star_session(&payload.pane_id),
             Event::RevisitDone(payload) => self.finish_revisit(&payload.pane_id),
+            Event::SessionRead(payload) => self.read_finished_turn(&payload.pane_id),
             Event::SessionPinSet(payload) => {
                 self.set_session_pinned(&payload.pane_id, payload.pinned)
             }
@@ -5167,6 +5178,7 @@ impl Runtime {
             Event::AddProjectFolderSet(payload) => self.set_add_project_folder(payload),
             Event::TaskViewSet(payload) => self.set_task_view(payload),
             Event::TaskPrOnlySet(payload) => self.set_task_pr_only(payload),
+            Event::TaskBoardSet(payload) => self.set_task_board(payload),
             Event::SidebarSectionsSet(payload) => self.set_sidebar_sections(payload),
             Event::SidebarProjectSet(payload) => self.set_sidebar_project(payload),
             Event::PracticeProgressSet(payload) => self.set_practice_progress(payload),
@@ -5263,6 +5275,7 @@ impl Runtime {
                     task_view: current.task_view,
                     sidebar_project: current.sidebar_project,
                     task_pr_only: current.task_pr_only,
+                    task_board: current.task_board,
                     sidebar_sections: current.sidebar_sections,
                     practice: current.practice,
                     practice_invite_closed: current.practice_invite_closed,

@@ -246,10 +246,7 @@ impl ThreadLine {
     /// a room of `left` is no such turn, and its cards wait.
     pub(crate) fn settle_start(&mut self, body: &mut ThreadBody, left: &LeftRooms) -> bool {
         let goes_on = self.goes_on(left);
-        let guest_goes_on = self
-            .guest
-            .as_ref()
-            .is_some_and(|guest| left.holds(guest.line));
+        let guest_goes_on = self.guests().any(|guest| left.holds(guest.line));
         // A hidden seat's turn, and work it left running, is told to the
         // device it works for.
         let asked = !left.holds(self.number) && self.settle_asked(body, None);
@@ -398,6 +395,8 @@ impl ThreadBody {
                 DeskItem::User {
                     id, author, at_ms, ..
                 } => Some(author.run().is_none().then_some((*id, *at_ms))),
+                // A bot called here answered its own thread's message.
+                DeskItem::Reply { .. } if item.called_answer() => None,
                 DeskItem::Reply { .. } | DeskItem::Notice { .. } => Some(None),
                 _ => None,
             })
@@ -500,6 +499,38 @@ mod tests {
         };
         let line = settled(woken, &[user], false, false);
         assert!(!line.held() && line.cut_turn().is_none());
+    }
+
+    /// An answer of a bot called in the room comes while another turn of the
+    /// room runs: it answers no message of that turn, and a question card
+    /// that turn put up before it stays the turn's.
+    #[test]
+    fn a_called_bot_s_answer_is_no_end_of_the_room_s_own_turn() {
+        let mut line = ThreadLine::new(1, None, "", &[]);
+        let mut body = ThreadBody::lost(&mut line);
+        let items = json!([
+            {"kind": "user", "id": 1, "text": "일", "at_ms": 4, "mentions": []},
+            {"kind": "ask", "id": 2, "question": "할까요?", "choices": [], "session": null,
+                "at_ms": 5, "answer": null, "no_result": true},
+            {"kind": "reply", "id": 3, "agent": "claude", "text": "답", "at_ms": 6,
+                "state": "done", "bot": "b1", "automation_threads": [7]},
+        ]);
+        body.conversation.items = serde_json::from_value(items).unwrap();
+        assert!(body.conversation.items[2].called_answer());
+        assert_eq!(body.unanswered(), Some((1, 4)));
+        assert!(body.conversation.carded());
+        body.conversation.spend_no_result();
+        let spent = &body.conversation.items[1];
+        assert!(
+            matches!(
+                spent,
+                DeskItem::Ask {
+                    no_result: false,
+                    ..
+                }
+            ),
+            "{spent:?}"
+        );
     }
 
     /// Only what a cut turn's agent got is told as given before: a turn that

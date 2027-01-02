@@ -2348,6 +2348,97 @@ fn an_older_line_is_its_room_bot_s_thread_and_a_plain_line_writes_no_talk() {
     }
 }
 
+/// Mission-194, M8: an older Hide reads a thread of several guests as one of
+/// its first guest, and the index it writes names that one alone; the others
+/// take part again once this Hide reads it, each in its own seat.
+#[test]
+fn a_thread_s_guests_come_back_from_an_index_an_older_hide_wrote() {
+    let root = tempfile::tempdir().unwrap();
+    let threads = root.path().join("desk/threads");
+    let file = root.path().join("desk/desk.json");
+    std::fs::create_dir_all(&threads).unwrap();
+    let plain = |number: u64| {
+        let mut line = ThreadLine::new(number, Some(AdapterId::CLAUDE), "", &[]);
+        line.number = number;
+        line
+    };
+    let mut host = plain(1);
+    let mut lines = Vec::new();
+    for (bot, seat) in [("b1", 2), ("b2", 3), ("b3", 4)] {
+        let mut line = plain(seat);
+        line.lead = Some(bot.into());
+        line.host = Some(1);
+        lines.push(line);
+        host.add_guest(super::talk::ThreadGuest {
+            bot: bot.into(),
+            line: seat,
+            read: 9,
+            owed: Vec::new(),
+        });
+    }
+    // One more works on another device, where its seat is.
+    let build = super::away::away_id("mini", "b1");
+    host.away = vec![super::away::AwayBot {
+        id: build.clone(),
+        device: "맥미니".into(),
+        name: "빌드".into(),
+        look: None,
+        seat: Some(super::away::AwaySeat {
+            key: "a1".repeat(32),
+            seat: "1.1".into(),
+            read: 9,
+            handed: 1,
+            said: Vec::new(),
+            state: None,
+            agent: None,
+            model: None,
+            effort: None,
+            cards: Vec::new(),
+            stop: None,
+            told: None,
+        }),
+    }];
+    host.add_guest(super::talk::ThreadGuest {
+        bot: build.clone(),
+        line: super::away::ELSEWHERE,
+        read: 9,
+        owed: Vec::new(),
+    });
+    assert_eq!(written(host.clone()), host);
+    lines.insert(0, host);
+    let index = ThreadIndex {
+        next_number: 5,
+        migrated: None,
+        bots: true,
+        lines,
+    };
+    let bytes = encode(&ThreadFile::index(index)).unwrap();
+    let mut older: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let line = older["lines"][0].as_object_mut().unwrap();
+    assert_eq!(line["guest"]["bot"], "b1", "the one an older Hide reads");
+    assert!(line.remove("more_guests").is_some());
+    std::fs::write(
+        hide_kit::layout::desk_threads_index(&threads),
+        older.to_string(),
+    )
+    .unwrap();
+
+    let restored = restore(
+        &threads,
+        &file,
+        &backup_of(&file),
+        &mut Stored::default(),
+        None,
+        &mut LeftRooms::default(),
+    );
+    let seats: Vec<(&str, u64, u64)> = restored.index.lines[0]
+        .guests()
+        .map(|guest| (guest.bot.as_str(), guest.line, guest.read))
+        .collect();
+    let back = (build.as_str(), super::away::ELSEWHERE, 0);
+    assert_eq!(seats, [("b1", 2, 9), ("b2", 3, 0), ("b3", 4, 0), back]);
+}
+
 /// PRD bot-other-device 4 (옛 형식): a thread with a bot of another device and
 /// the hidden seat of one, each across its file; and what a Hide from before
 /// them reads of both: a lead that is no bot of its own machine, which it

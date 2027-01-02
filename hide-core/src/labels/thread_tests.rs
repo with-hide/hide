@@ -286,6 +286,31 @@ fn a_threads_turn_is_judged_at_its_start_and_end_as_a_sessions_is() {
     );
 }
 
+/// A thread's reply that lands in a pause at the usage limit is judged once the
+/// pause ends, and its question is in the thread's record as any other is.
+#[test]
+fn a_threads_end_judged_after_a_usage_pause_is_in_its_record() {
+    let harness = Harness::new();
+    let desk = Arc::new(Desk::default());
+    let mut bench = bench(&harness, &desk, harness.store());
+    let question = "시안 A와 B 중 어느 쪽으로 할까요?";
+    desk.push(user(1, "시안 두 개 만들어줘"));
+    desk.push(reply(2, question));
+    harness.respond(json!({
+        "goal": "봇 스레드 시안", "goal_update": "replace", "line": question, "end": "question",
+        "work": {"missed": [ask(question, None)], "resolved": []},
+    }));
+    bench.worker.set_paused(true, Instant::now());
+    bench.turn(&harness, false, 1, 0);
+    assert_eq!(harness.backend.calls(), 0);
+    bench.worker.set_paused(false, Instant::now());
+    bench.turn(&harness, false, 1, 1);
+    let record = bench.record(|record| !record.asks.is_empty());
+    let asks: Vec<_> = record.asks.iter().map(|ask| ask.text.as_str()).collect();
+    assert_eq!(asks, [question]);
+    assert_eq!(harness.backend.calls(), 1);
+}
+
 /// D-04, D-12, B8, B14: a letter of a session the thread started is a
 /// named sender in the record and never its request, so the title stays
 /// the operator's; the reply that put that session's question to the

@@ -210,7 +210,7 @@ function automations(model: AutomationModel, nowMs: number): Automation[] {
 function sections(model: AutomationModel): HideBotSections {
   const listed = rows(model);
   const ask = callAsk(model);
-  const desk: DeskSection = { selection: BOT_SELECTION, agents: [BOT_AGENT], settings: { enabled: true, location: "desk", threads_cap: 4 }, lane: { view_width: null, session_width: null }, bots: bots(model), spoken_posts: false, bot_talk: false };
+  const desk: DeskSection = { selection: BOT_SELECTION, agents: [BOT_AGENT], settings: { enabled: true, location: "desk", threads_cap: 4 }, lane: { view_width: null, session_width: null }, bots: bots(model), spoken_posts: false, bot_talk: false, thread_bots: 5 };
   const asking = ask ? [ask.thread] : [];
   return {
     desk,

@@ -5,14 +5,14 @@
 // share the menus themselves (`components/desk/composer-menus.tsx`).
 
 import type { TFunction } from "i18next";
-import { useEffect, useRef } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import { agentAdapter, agentShortName } from "./agentAdapters";
 import { defaultEffort, defaultModelId, effortsTaken, modelLabel, type AgentKind, type ModelCatalog } from "./agentPicker";
 import { referenceLands, referenceText, threadsLand } from "./agentReference";
 import type { SessionBarSlot } from "./components/desk/desk-composer";
 import type { MentionFile, MentionSession } from "./deskComposer";
 import type { DeskChoice, DeskMentions, SessionThreadSection, SnapshotRest } from "./snapshot";
-import { useShellStore } from "./store";
+import { type FileIndexResult, useShellStore } from "./store";
 import { shownValue } from "./threadChoice";
 
 /** The most of the project's files the `@` menu lists above the sessions. */
@@ -110,9 +110,24 @@ export function sessionBarSlots(kind: string, choice: SessionThreadSection["choi
  * walking, at most `MENTION_FILES`.
  */
 export function useMentionFiles(requestFileIndex: (root: string, query: string, device: string) => void, place: { device: string; root: string } | null, query: string | null): readonly MentionFile[] {
-  const answer = useShellStore((s) => (place && query !== null && s.fileIndex && s.fileIndex.device_id === place.device && s.fileIndex.root_path === place.root && s.fileIndex.query === query ? s.fileIndex : null));
+  const answer = useMentionAnswer(place, query);
+  useRequestMentionIndex(requestFileIndex, place, query, answer);
+  return answer ? answer.files.slice(0, MENTION_FILES).map((file) => ({ relative_path: file.relative_path })) : NO_FILES;
+}
+
+type MentionPlace = { device: string; root: string } | null;
+
+/** A concurrent file filter or palette never sees Start's folders, even for the same query. */
+export function useMentionAnswer(place: MentionPlace, query: string | null, browse = false) {
+  return useShellStore((s) => {
+    const answer = browse ? s.browseIndex : s.fileIndex;
+    return place && answer?.device_id === place.device && answer.root_path === place.root && answer.query === query ? answer : null;
+  });
+}
+
+export function useRequestMentionIndex(requestFileIndex: (root: string, query: string, device: string, browse?: boolean) => void, place: MentionPlace, query: string | null, answer: FileIndexResult | null, browse = false) {
   const ask = useRef(requestFileIndex);
-  ask.current = requestFileIndex;
+  ask.current = browse ? (root, query, device) => requestFileIndex(root, query, device, true) : requestFileIndex;
   const device = place?.device ?? null;
   const root = place?.root ?? null;
   useEffect(() => {
@@ -127,7 +142,24 @@ export function useMentionFiles(requestFileIndex: (root: string, query: string, 
     const poll = window.setTimeout(() => ask.current(root, query, device), 250);
     return () => window.clearTimeout(poll);
   }, [device, root, query, indexing, answer]);
-  return answer ? answer.files.slice(0, MENTION_FILES).map((file) => ({ relative_path: file.relative_path })) : NO_FILES;
+}
+
+/** Restore the caret after React writes the new text. Refocusing scrolls a long draft to the pick. */
+export function useComposerWrite(box: RefObject<HTMLTextAreaElement | null>, text: string, caret: number, setText: (value: string) => void, setCaret: (caret: number) => void) {
+  const placed = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const at = placed.current;
+    if (at === null) return;
+    placed.current = null;
+    box.current?.blur();
+    box.current?.setSelectionRange(at, at);
+    box.current?.focus();
+  }, [box, text, caret]);
+  return (next: { text: string; caret: number }) => {
+    placed.current = next.caret;
+    setText(next.text);
+    setCaret(next.caret);
+  };
 }
 
 const NO_FILES: readonly MentionFile[] = [];

@@ -109,6 +109,7 @@ pub mod session_cli;
 pub mod shell_exec;
 pub mod spawn;
 pub mod state_file;
+mod text_file;
 pub mod thread_cli;
 // The old folder is this Mac's history; no Windows build ever wrote it.
 #[cfg(unix)]
@@ -380,6 +381,8 @@ pub(crate) fn record_daemon(
         token: seat.token.clone(),
         started_at,
         pid_started: hide_platform::process::start_time(pid).ok(),
+        administrator: hide_platform::fs::private::runs_as_administrator()
+            .map_err(|error| format!("whether Hide runs as administrator: {error}"))?,
     };
     write_state(state_dir, &state)
         .map(|_| ())

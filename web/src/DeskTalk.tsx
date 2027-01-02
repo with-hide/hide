@@ -17,9 +17,9 @@ import { useComposerMenus } from "./components/desk/composer-menus";
 import type { AskLine } from "./components/open-asks";
 import { answeredThread, questionQuote } from "./deskQuote";
 import { bringsResult } from "./talkLines";
-import { boxWords, seatBot, type MentionPlace } from "./botTalk";
+import { boxWords, seatBot, takesWords, type MentionPlace } from "./botTalk";
 import { deviceLine, deviceStops, seatAway, waitsForAnswer, workUnheard } from "./deviceBots";
-import { TalkBar, useBotWords, useChatTalk, useTalkBots } from "./components/desk/bot-talk";
+import { TalkBar, useBotWords, useChatTalk, useTalkBots, useTalkNames } from "./components/desk/bot-talk";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
 import { questionFoldOf } from "./components/desk/bot-ask-card";
@@ -46,7 +46,7 @@ import { keptScroll } from "./conversationScroll";
 import { deskBoxSends } from "./deskBox";
 import { EMPTY_BOX, unsentDraft, type DeskDraft } from "./deskBoxes";
 import type { HIDE_FACE } from "./deskBots";
-import { pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
+import { outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { findsIn, takeKeyboard, takeSeek, enterBox, type TalkSide } from "./deskRoom";
 import { madeView, outputKey, threadRow } from "./deskThreads";
 import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
@@ -211,9 +211,14 @@ type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "d
  * alone and not the messages around it.
  */
 function DraftComposer({ boxKey, typing, actions, agent, opening, face, mentionPlace, ownThread, inputRef, pickFirst = false, notice, hint, tray, dimmed = null, takes, onTaken, onSend, onSendApart, children, ...composer }: DraftComposerProps) {
-  const { t } = useInterfaceTranslation();
+  const { t, i18n } = useInterfaceTranslation();
   const held = useUiStore((s) => s.deskBoxes[boxKey] ?? EMPTY_BOX);
   const draft = held.draft;
+  // The bots the words name with `@`, and so who takes the message: said under the box before it goes (mission-194, M7).
+  const named = useMemo(() => outgoing(draft).to, [draft]);
+  const desk = useShellStore((s) => s.desk);
+  const names = useTalkNames(mentionPlace !== null && "row" in mentionPlace ? mentionPlace.row : null);
+  const takesIt = mentionPlace === null ? null : takesWords(desk, mentionPlace, named, names, t, i18n.language);
   const setDraft = (next: DeskDraft) => useUiStore.getState().setDeskBox(boxKey, { draft: next });
   const [caret, setCaret] = useState(held.caret ?? draft.text.length);
   const at = useRef(caret);
@@ -249,6 +254,7 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, mentionP
     projects: true,
     threads: face,
     bots: mentionPlace,
+    named,
     ownThread,
     onCommand: (where, command) => writeDraft(pickCommand(draft, where, command)),
     onMention: (where, mention) => writeDraft(pickMention(draft, where, mention)),
@@ -263,7 +269,7 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, mentionP
       inputRef={inputRef}
       tray={tray}
       notice={notice}
-      hint={hint ?? (pickFirst ? t("desk.composer.pickAgent") : null)}
+      hint={hint ?? takesIt ?? (pickFirst ? t("desk.composer.pickAgent") : null)}
       focused={menus.menuOpen}
       menuOpen={menus.menuOpen}
       menuEmpty={menus.menuEmpty}
@@ -375,7 +381,10 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // Where its box writes, whose `@` menu offers the other bots (PRD bot-to-bot-talk 3), and the talk between bots its
   // messages carry: the bots' faces and names, each message's tag and what a used-up talk's question adds.
   const mentionPlace = useMemo<MentionPlace | null>(() => (target.kind === "conversation" ? { room: target.bot } : target.kind === "thread" && row ? { row } : null), [target.kind, target.kind === "conversation" ? target.bot : null, row]);
-  const chatTalk = useChatTalk(row, items, thread);
+  // The answers of bots called in a room wear the faces their threads name them by, a bot of another device's too.
+  const calledBots = lines?.bots;
+  const talkRow = useMemo(() => (row && calledBots?.length ? { ...row, device_bots: [...(row.device_bots ?? []), ...calledBots] } : row), [row, calledBots]);
+  const chatTalk = useChatTalk(talkRow, items, thread);
   const botWords = useBotWords(useShellStore((s) => s.desk?.bot_talk === true), row);
   // An approval card says only Hide answers it while an outside connection can read this bot's threads (PRD external-connections B13).
   const outside = useShellStore((s) => outsideReaches(s.access, bot));
@@ -481,8 +490,9 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const cleared = page?.queued_cleared ?? null;
   // Waiting messages stand where they will go, dimmed (frame ④); a line ■ stopped or a refusal holds keeps the line's own controls.
   const quietLine = !paused && !held;
-  // A bot of another device writes nothing here while it works; ■ stops it there.
-  const answering = live !== null || (row !== null && deviceStops(row, asks));
+  // Another bot's turn writes nothing here while it works: ■ stops a guest's of this machine as the core says it can, and
+  // one of another device there.
+  const answering = live !== null || (row !== null && (row.answering === true || deviceStops(row, asks)));
   // A conversation the core cannot read until it is restored says so where a send would, and keeps the words (core, desk_conversation_unreadable).
   const unreadable = page === null && read.code === "desk_conversation_unreadable";
   const nextLabel = next === null ? null : (desk?.agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);

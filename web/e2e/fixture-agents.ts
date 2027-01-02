@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { prepareAgentInput, waitForAgentInput } from "./agent-pane";
-import { claudeProjects, writeFixtureTranscript, type FixtureLabel } from "./pane-fixture";
+import { claudeProjects, continueFixtureTranscript, writeFixtureTranscript, type FixtureLabel } from "./pane-fixture";
 import { agentIn, closePane, coreLog, focusTab, newTab, preparePaneInput, sendKeys, startAgentInCheckout, startedAgentIn, tabOfPane, withControl, type AgentRow, type OpenedProject } from "./daemon-actions";
 import { dumpOnFailure } from "./failure-dump";
 import type { Daemon } from "./hided-fixture";
@@ -241,6 +241,17 @@ export async function takeOverSession(fixture: AgentFixture, daemon: Pick<Daemon
  */
 export async function setAgentAsking(daemon: Pick<Daemon, "origin" | "token">, pane: string): Promise<AgentRow> {
   return setAgentState(daemon, pane, "question");
+}
+
+/**
+ * The operator answers the agent in `pane`, which works on it and rests. The
+ * answer is a message of its session, as every agent records one: an agent
+ * that works and rests with nothing new written still asks what it asked.
+ */
+export async function answerAgent(fixture: AgentFixture, daemon: Pick<Daemon, "origin" | "token">, pane: string, label: FixtureLabel): Promise<AgentRow> {
+  continueFixtureTranscript(fixture, await sessionIn(daemon, pane), label);
+  await setAgentState(daemon, pane, "working");
+  return setAgentState(daemon, pane, "idle");
 }
 
 /**

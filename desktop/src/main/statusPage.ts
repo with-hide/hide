@@ -26,7 +26,7 @@ export function staticFile(dirname: string, name: string): string {
 
 /** The reasons that name their own title (the app or the core is the one to update); `static/status.js` keeps the same list. */
 const TITLES: Partial<Record<FailureReason, string>> = { core_newer: "core_newer_title", update_failed: "update_failed_title" };
-const REASONS = new Set<string>(["cli_missing", "start_failed", "no_response", "other_build", "state_refused", "core_newer", "update_failed"]);
+const REASONS = new Set<string>(["cli_missing", "start_failed", "no_response", "other_build", "state_refused", "made_as_administrator", "running_as_administrator", "core_newer", "update_failed"]);
 
 export type FallbackScreen = {
   lang: string;
@@ -98,7 +98,7 @@ export function fallbackScript(screen: FallbackScreen, background: string): stri
     reason.id = "reason";
     reason.dataset.reason = screen.reasonCode;
   }
-  for (const line of screen.lines) add("p", line, "margin:0;font:12px ui-monospace,Menlo,monospace;color:GrayText;overflow-wrap:anywhere");
+  for (const line of screen.lines) add("p", line, "margin:0;font:12px ui-monospace,Menlo,Consolas,monospace;color:GrayText;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text");
   if (screen.reasonCode !== null) {
     const retry = add("a", screen.retry, "margin-top:8px;padding:6px 14px;border-radius:6px;background:ButtonFace;color:ButtonText;text-decoration:none");
     retry.href = "#retry";

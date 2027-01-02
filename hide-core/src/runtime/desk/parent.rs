@@ -424,6 +424,7 @@ impl Runtime {
                     .and_then(|number| self.desk.threads.line(number))
                     .is_some_and(|line| {
                         line.reporting
+                            && line.in_room.is_none()
                             && super::conversation::number(line.bot.as_deref()).ok() == thread
                     });
                 format!(
@@ -1722,11 +1723,7 @@ impl Runtime {
                 line.ends.to_draw()
                     || !line.answers_to_draw.is_empty()
                     || self.automation_wakes(line.number)
-                    // A thread that owes its guest or its room's bot words,
-                    // and a guest's seat its thread owes them to (PRD
-                    // bot-to-bot-talk 3).
-                    || super::talk::owes(line)
-                    || line.host_here().and_then(|host| self.desk.threads.line(host)).is_some_and(super::talk::owes)
+                    || self.desk_talk_reads(line)
                     // A hidden seat whose waiting messages are refused, or
                     // stopped, by its calling device.
                     || line.asked.is_some() && line.queued > 0
@@ -1735,10 +1732,9 @@ impl Runtime {
                     // A thread whose guest's seat has words waiting, which
                     // its reply or its refusal joins.
                     || line
-                        .guest
-                        .as_ref()
-                        .and_then(|guest| self.desk.threads.line(guest.line))
-                        .is_some_and(|seat| seat.queued > 0 || seat.line_since_ms.is_some())
+                        .guests()
+                        .filter_map(|guest| self.desk.threads.line(guest.line))
+                        .any(|seat| seat.queued > 0 || seat.line_since_ms.is_some())
             })
             .map(|line| line.number)
             .collect();
@@ -1746,9 +1742,10 @@ impl Runtime {
     }
 
     /// Reads off the lock the body of each thread that goes for what its
-    /// sessions owe it and whose body memory does not hold. Asked by every
-    /// dispatch rather than by the letter: an agent that could not run when
-    /// the letter came reads it once it can (with-hide/hide#4635).
+    /// sessions owe it, or that a talk hands words from or to, and whose body
+    /// memory does not hold. Asked by every dispatch rather than by the letter
+    /// or the call: an agent that could not run when the letter came reads it
+    /// once it can (with-hide/hide#4635).
     pub(super) fn desk_read_going_bodies(&mut self) {
         let parent = &self.desk.parent;
         let going: Vec<u64> = self
@@ -1759,7 +1756,9 @@ impl Runtime {
             .filter(|line| {
                 !parent.loading.contains(&line.number) && !parent.unreadable.contains(&line.number)
             })
-            .filter(|line| self.desk_owes(line) && self.desk_goes(line))
+            .filter(|line| {
+                (self.desk_owes(line) && self.desk_goes(line)) || self.desk_talk_reads(line)
+            })
             .map(|line| line.number)
             .collect();
         self.desk_read_bodies(going);
@@ -1810,6 +1809,12 @@ impl Runtime {
             super::super::agent_sleep::letters::THREAD_UNREADABLE,
         );
         self.letter_wakes.touch();
+    }
+
+    /// Whether thread `number`'s saved words could not be read, and nothing
+    /// moved in it since.
+    pub(super) fn desk_words_unreadable(&self, number: u64) -> bool {
+        self.desk.parent.unreadable.contains(&number)
     }
 
     /// Whether a thread's words are asked for and not here yet.
@@ -1870,6 +1875,8 @@ impl Runtime {
             && self.desk.threads.body(number).is_some()
             && !self.desk.parent.told.contains_key(&number)
             && !self.automation_wakes(number)
+            // One of a talk waits for the other it is handed from or to.
+            && !self.desk_talk_reads(line)
         {
             self.desk.threads.drop_body(number);
         }

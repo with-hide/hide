@@ -345,17 +345,19 @@ function Mine([string]$path) {
     (Owned $descriptor) -and -not (Others-Can $descriptor $change)
 }
 
-# An access list that gives this account everything and nobody else
-# anything, with inheritance cut off, as hide_platform::fs::private makes it;
-# a folder's children inherit it.
+# This account as the owner, and an access list that gives it everything and
+# nobody else anything, with inheritance cut off, as hide_platform::fs::private
+# makes it; a folder's children inherit the list. The owner is named because
+# what an administrator's SSH session makes is the administrators' otherwise,
+# which a Hide opened on the device as usual refuses.
 function Private-Folder {
     $security = New-Object Security.AccessControl.DirectorySecurity
-    $security.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;$user)")
+    $security.SetSecurityDescriptorSddlForm("O:$($user)D:P(A;OICI;FA;;;$user)")
     $security
 }
 function Private-File {
     $security = New-Object Security.AccessControl.FileSecurity
-    $security.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;$user)")
+    $security.SetSecurityDescriptorSddlForm("O:$($user)D:P(A;;FA;;;$user)")
     $security
 }
 
@@ -448,7 +450,10 @@ function Step-Root([string]$wire) {
     # can reach is made private, as hide_platform::fs::private::own_dir does.
     $descriptor = Descriptor $full
     if ((Owned $descriptor) -and (Others-Can $descriptor -1)) {
-        try { [IO.Directory]::SetAccessControl($full, (Private-Folder)) } catch {}
+        # The list alone: a new owner takes a right the folder may not give.
+        $closed = New-Object Security.AccessControl.DirectorySecurity
+        $closed.SetSecurityDescriptorSddlForm((Private-Folder).GetSecurityDescriptorSddlForm('Access'))
+        try { [IO.Directory]::SetAccessControl($full, $closed) } catch {}
     }
     if (-not (Mine $full)) { Say fail "$(Wire $full) must be a folder owned by the account and not writable by others; the helper was not installed"; return }
     $state.Root = $full

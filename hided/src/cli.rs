@@ -21,9 +21,10 @@ pub enum CommandKind {
     ImportHerdr {
         yes: bool,
     },
-    /// `hide agent spawn … --brief-file <path>`: the spawn, whose brief is
-    /// read from `path` in the caller's account when it runs.
-    AgentSpawnBriefFile {
+    /// `hide agent spawn … --brief-file <path>` and `hide letter send|reply
+    /// … --body-file <path>`: the command, whose text is read from `path` in
+    /// the caller's account when it runs.
+    DeliveryTextFile {
         command: hide_core::delivery::Command,
         path: String,
     },
@@ -659,6 +660,14 @@ pub fn refuses_as_json(args: &[String]) -> bool {
     )
 }
 
+/// A daemon's command, or one whose text waits in a file until it runs.
+fn delivery(command: hide_core::delivery::Command, text_file: Option<String>) -> CommandKind {
+    match text_file {
+        Some(path) => CommandKind::DeliveryTextFile { command, path },
+        None => CommandKind::Delivery(command),
+    }
+}
+
 pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
     // A retired spelling (`hide plan` for `hide task`) is read as the
     // command it is now before anything else reads a word: the one table
@@ -898,13 +907,7 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 .map_err(|refusal| format!("{refusal}\n{}", usage(crate::agent_cli::USAGE)))?;
             crate::agent_cli::parse(iter)
                 .map_err(wrong_agent)
-                .map(|parsed| match parsed.brief_file {
-                    Some(path) => CommandKind::AgentSpawnBriefFile {
-                        command: parsed.command,
-                        path,
-                    },
-                    None => CommandKind::Delivery(parsed.command),
-                })
+                .map(|parsed| delivery(parsed.command, parsed.brief_file))
         }
         Some("ps") => {
             crate::cli_contract::admit(&args[1..])
@@ -939,7 +942,7 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             crate::cli_contract::admit(&args[1..])
                 .map_err(|refusal| format!("{refusal}\n{}", usage(lines)))?;
             crate::delivery_cli::parse(topic, iter)
-                .map(CommandKind::Delivery)
+                .map(|parsed| delivery(parsed.command, parsed.body_file))
                 .map_err(|reason| wrong(reason, lines))
         }
         Some("browser") if args.get(2).map(String::as_str) == Some("help") => match args.get(3) {
@@ -1448,7 +1451,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                 &kind,
                 CommandKind::WorkspaceBootstrap
                     | CommandKind::Delivery(_)
-                    | CommandKind::AgentSpawnBriefFile { .. }
+                    | CommandKind::DeliveryTextFile { .. }
                     | CommandKind::Mission(_)
                     | CommandKind::Plan(_)
                     | CommandKind::Automation(_)
@@ -1514,9 +1517,14 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                 crate::delivery_cli::run(&env, command)
             }
         }
-        CommandKind::AgentSpawnBriefFile { command, path } => {
-            let brief = crate::agent_cli::read_brief_file(&path)?;
-            crate::agent_cli::run(&env, crate::agent_cli::with_brief(command, brief))
+        CommandKind::DeliveryTextFile { command, path } => {
+            if matches!(&command, hide_core::delivery::Command::Agents { .. }) {
+                let brief = crate::agent_cli::read_brief_file(&path)?;
+                crate::agent_cli::run(&env, crate::agent_cli::with_brief(command, brief))
+            } else {
+                let letter = crate::delivery_cli::with_body_from(command, &path)?;
+                crate::delivery_cli::run(&env, letter)
+            }
         }
         CommandKind::Help
         | CommandKind::AgentSpawnHelp
@@ -2557,6 +2565,14 @@ pub enum ConnectError {
     /// The daemon stopped because a stored file could not be made this
     /// machine's (PRD core-host-node B2); the host names the file.
     StateRefused { file: String, detail: String },
+    /// A Hide that ran as administrator made this account's state folder, and
+    /// this one does not run as administrator (Windows): the host shows the
+    /// commands, one a line, that give back the folders that one made.
+    MadeAsAdministrator { commands: String, detail: String },
+    /// The daemon of this state folder runs as administrator and this
+    /// process does not (Windows): it neither opens that one nor starts a
+    /// second beside it, and the host shows the command that ends it.
+    RunningAsAdministrator { pid: u32 },
     /// The core runs a newer build than this app's (PRD core-host-node-move
     /// B11): the core is left as it is, and the host shows both builds and
     /// asks for this app to be updated.
@@ -2586,6 +2602,8 @@ impl ConnectError {
             ConnectError::NoResponse(_) => "no_response",
             ConnectError::OtherBuild(_) => "other_build",
             ConnectError::StateRefused { .. } => "state_refused",
+            ConnectError::MadeAsAdministrator { .. } => "made_as_administrator",
+            ConnectError::RunningAsAdministrator { .. } => "running_as_administrator",
             ConnectError::CoreNewer(_) => "core_newer",
             ConnectError::UpdateFailed(_) => "update_failed",
         }
@@ -2597,6 +2615,10 @@ impl ConnectError {
             | ConnectError::NoResponse(detail)
             | ConnectError::OtherBuild(detail)
             | ConnectError::StateRefused { detail, .. } => detail.clone(),
+            ConnectError::MadeAsAdministrator { commands, detail } => format!(
+                "{detail}. Run this in a terminal opened as administrator, then open Hide again as usual:\n{commands}"
+            ),
+            ConnectError::RunningAsAdministrator { pid } => administrators_daemon(*pid),
             ConnectError::CoreNewer(newer) => format!(
                 "the core on {} runs {}, newer than this app's {}",
                 newer.machine, newer.core, newer.app
@@ -2766,8 +2788,8 @@ fn find_or_start(env: &Env) -> Result<Healthy, ConnectError> {
         .map_err(ConnectError::StartFailed)?;
     #[cfg(unix)]
     move_legacy_state(env).map_err(ConnectError::StartFailed)?;
-    let _serialized = state_file::lock_connect(&env.state_dir)
-        .map_err(|error| ConnectError::StartFailed(format!("the connect lock: {error}")))?;
+    let _serialized =
+        state_file::lock_connect(&env.state_dir).map_err(|error| lock_refused(env, &error))?;
     let package = std::env::current_exe().ok().as_deref().and_then(package_of);
     // The app says it opens this folder's core, before anything below can
     // end the connect: from now on the app updates that core, and a paired
@@ -2782,6 +2804,9 @@ fn find_or_start(env: &Env) -> Result<Healthy, ConnectError> {
                 "component": "hide", "kind": "app.not_noted", "message": message,
             })
         );
+    }
+    if let Some(state) = live_administrators_daemon(&env.state_dir) {
+        return Err(ConnectError::RunningAsAdministrator { pid: state.pid });
     }
     if let Some((state, health)) = healthy_daemon(env) {
         let running = health.get("build").and_then(serde_json::Value::as_str);
@@ -2870,6 +2895,38 @@ fn find_or_start(env: &Env) -> Result<Healthy, ConnectError> {
     // The daemon outlives this command; nothing waits for it.
     std::mem::forget(daemon);
     started
+}
+
+/// Why the connect lock was refused. For a state folder, or a lock in it,
+/// that a Hide running as administrator made, what gives this account its
+/// folders back: `~/.hide` with all in it, else the state folder alone, and
+/// the folder beside the system's own state that keeps the folder locks
+/// (`hide_platform::fs::lock`), which a save made that Hide make too.
+fn lock_refused(env: &Env, error: &io::Error) -> ConnectError {
+    use hide_platform::fs::private;
+    let detail = format!("the connect lock: {error}");
+    let made = |path: &Path| private::made_as_administrator(path).unwrap_or(false);
+    let hide_home = hide_kit::layout::hide_home(&env.home);
+    let own = if made(&hide_home) {
+        hide_home
+    } else if made(&env.state_dir) || made(&state_file::connect_lock(&env.state_dir)) {
+        env.state_dir.clone()
+    } else {
+        return ConnectError::StartFailed(detail);
+    };
+    let locks = hide_platform::host::state_dir()
+        .map(|state| state.join("hide"))
+        .ok()
+        .filter(|locks| made(locks));
+    ConnectError::MadeAsAdministrator {
+        commands: [Some(own), locks]
+            .iter()
+            .flatten()
+            .map(|folder| private::give_back_command(folder))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        detail,
+    }
 }
 
 /// How long the core a login item started has to answer `/health`.
@@ -3279,6 +3336,18 @@ fn connect_json(env: &Env) -> Result<(), String> {
                         "detail": error.detail(),
                         "file": file,
                     }),
+                    ConnectError::MadeAsAdministrator { commands, .. } => serde_json::json!({
+                        "ok": false,
+                        "reason": error.reason(),
+                        "detail": error.detail(),
+                        "command": commands,
+                    }),
+                    ConnectError::RunningAsAdministrator { .. } => serde_json::json!({
+                        "ok": false,
+                        "reason": error.reason(),
+                        "detail": error.detail(),
+                        "command": end_administrators_daemon(),
+                    }),
                     ConnectError::CoreNewer(builds) | ConnectError::UpdateFailed(builds) => {
                         serde_json::json!({
                             "ok": false,
@@ -3481,7 +3550,10 @@ fn import_herdr_lines(result: &serde_json::Value, yes: bool) -> Vec<String> {
 fn status(state_dir: &Path, idle_secs: u64) -> Result<(), String> {
     match healthy_daemon_in(state_dir) {
         Some((state, health)) => println!("{}", status_text(&state, &health, idle_secs)),
-        None => println!("Hide is not running"),
+        None => match live_administrators_daemon(state_dir) {
+            Some(state) => println!("{}", administrators_daemon(state.pid)),
+            None => println!("Hide is not running"),
+        },
     }
     Ok(())
 }
@@ -3674,6 +3746,36 @@ fn stop(home: &Path, state_dir: &Path, bots: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// `hide stop` for a terminal opened as administrator, naming this program:
+/// Hide puts no folder of its own on a Windows account's `Path`. Through
+/// `cmd /c`, which PowerShell and cmd read alike with a space in the path.
+fn end_administrators_daemon() -> String {
+    std::env::current_exe().map_or_else(
+        |_| "hide stop".to_owned(),
+        |hide| format!("cmd /c \"{}\" stop", hide.display()),
+    )
+}
+
+/// What a `hide` that does not run as administrator says of a daemon that
+/// does, and how that one ends.
+fn administrators_daemon(pid: u32) -> String {
+    format!(
+        "Hide is still running as administrator (pid {pid}). Run this in a terminal opened as administrator, or wait for it to end by itself:\n{}",
+        end_administrators_daemon()
+    )
+}
+
+/// The daemon of `state_dir`, when it runs as administrator while this
+/// process does not and still answers as the one the state names. Windows
+/// may refuse this process that daemon's start, so its `/health` tells it
+/// from one that ended without clearing its state.
+fn live_administrators_daemon(state_dir: &Path) -> Option<DaemonState> {
+    state_file::read_state(state_dir)
+        .ok()
+        .flatten()
+        .filter(|state| state.is_an_administrators() && health_of(state, HEALTH_REQUEST).is_ok())
+}
+
 /// Whether `state`'s pid is still the daemon that recorded it. A pid another
 /// process has reused (another account's, or a later daemon's) is not: it
 /// reads as gone and is never signalled. A state with no recorded start comes
@@ -3689,10 +3791,14 @@ fn still_the_daemon(state: &DaemonState) -> bool {
 
 /// Ends the daemon `state` names: asks it to stop and gives its graceful stop,
 /// which ends its AI requests and provider processes and writes what its core
-/// has not saved yet, five seconds, then ends it. An error only when it is
-/// still alive after that.
+/// has not saved yet, five seconds, then ends it. An error when it is still
+/// alive after that, and at once for one that runs as administrator while
+/// this process does not.
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 pub(crate) fn stop_daemon(state_dir: &Path, state: &DaemonState) -> Result<(), String> {
+    if let Some(running) = live_administrators_daemon(state_dir) {
+        return Err(administrators_daemon(running.pid));
+    }
     // A pid that is gone, or is another process now, has nothing to stop:
     // only the state is cleared.
     if !still_the_daemon(state) {
@@ -3793,10 +3899,14 @@ fn daemon_binary() -> Result<std::path::PathBuf, String> {
 }
 
 /// The `hided` beside this CLI, told what this CLI decided; it reads the rest
-/// of its configuration from the environment it inherits.
+/// of its configuration from the environment it inherits. The state folder is
+/// told whole: one named from this command's folder would be another from the
+/// daemon's ([`spawn_daemon`]).
 fn daemon_command(env: &Env, keep_alive: bool) -> Result<Command, String> {
+    let state_dir = std::path::absolute(&env.state_dir)
+        .map_err(|error| format!("the state folder {}: {error}", env.state_dir.display()))?;
     let mut command = Command::new(daemon_binary()?);
-    command.env("HIDE_STATE_DIR", &env.state_dir);
+    command.env("HIDE_STATE_DIR", state_dir);
     if env.bind.port() != 0 {
         command.env("HIDE_PORT", env.bind.port().to_string());
     }
@@ -3809,8 +3919,14 @@ fn daemon_command(env: &Env, keep_alive: bool) -> Result<Command, String> {
     Ok(command)
 }
 
+/// The daemon in the background, working in its state folder: it outlives this
+/// command, and Windows renames and removes no folder a process works in, which
+/// the one `hide .` was typed in would be. The caller holds that folder's
+/// connect lock, so it is there.
 fn spawn_daemon(env: &Env, keep_alive: bool) -> Result<std::process::Child, String> {
-    spawn_owned(&mut daemon_command(env, keep_alive)?).map_err(|error| error.to_string())
+    let mut command = daemon_command(env, keep_alive)?;
+    command.current_dir(&env.state_dir);
+    spawn_owned(&mut command).map_err(|error| error.to_string())
 }
 
 /// How long `hide connect` waits, on the wall clock, for the daemon it
@@ -4013,7 +4129,8 @@ pub(crate) fn healthy_daemon_in(state_dir: &Path) -> Option<(DaemonState, serde_
 }
 
 /// The daemon `state_dir` names and its `/health`, asked within `timeout`,
-/// or what stands in the way: no state yet, a pid that is not that daemon,
+/// or what stands in the way: no state yet, a daemon that runs as
+/// administrator while this process does not, a pid that is not that daemon,
 /// or a `/health` that failed or came from another process.
 fn probe_daemon(
     state_dir: &Path,
@@ -4022,6 +4139,9 @@ fn probe_daemon(
     let state = state_file::read_state(state_dir)
         .map_err(|error| format!("the daemon state, which could not be read: {error}"))?
         .ok_or_else(|| "the daemon to write its state".to_owned())?;
+    if state.is_an_administrators() {
+        return Err(administrators_daemon(state.pid));
+    }
     if !still_the_daemon(&state) {
         return Err(format!(
             "pid {} the state names, which is not that daemon",
@@ -4211,6 +4331,7 @@ mod tests {
             token: "t".to_owned(),
             started_at: String::new(),
             pid_started: None,
+            administrator: false,
         };
         let core = serde_json::json!({"role": "core"});
         assert_eq!(
@@ -4252,6 +4373,7 @@ mod tests {
             token: "abc".into(),
             started_at: "now".into(),
             pid_started,
+            administrator: false,
         }
     }
 
@@ -5122,6 +5244,7 @@ mod tests {
             token: "abc".into(),
             started_at: "now".into(),
             pid_started: None,
+            administrator: false,
         };
         let health = |pane: &str| {
             serde_json::json!({
@@ -5159,6 +5282,7 @@ mod tests {
             token: "abc".into(),
             started_at: "now".into(),
             pid_started: None,
+            administrator: false,
         };
         assert_eq!(
             attached_json(&state, &serde_json::json!({"role": "core"}), "ok").unwrap(),

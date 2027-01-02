@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { closePane, focusTab, newTab, openProject, openWorktree, viewPane, withControl, type OpenedProject } from "./daemon-actions";
-import { agentReading, elsewhereTab, finishUnseenTurn, labelAgentPane, setAgentAsking, setAgentState, spawnChild, startAgentIn, startAgentInProject } from "./fixture-agents";
+import { agentReading, answerAgent, elsewhereTab, finishUnseenTurn, labelAgentPane, setAgentAsking, setAgentState, spawnChild, startAgentIn, startAgentInProject } from "./fixture-agents";
 import { continueFixtureTranscript } from "./pane-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { countSent, enterWorkspace, keyboardFocus, openOtherCheckouts, rest, rowGeometry, screenshot, sendEvent, sidebarColumns, sidebarOverflow, sidebarRowsFit } from "./wire";
@@ -613,8 +613,7 @@ test("Needs You and Unread are raised above the projects and stay in their tree,
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
 
     // Answered, the agent leaves Needs You and its empty section goes.
-    await setAgentState(live, asking, "working");
-    await setAgentState(live, asking, "idle");
+    await answerAgent(fixture, live, asking, { task: "배포 전 확인 요청", reply: "배포했습니다" });
     await expect(needsYou).toHaveCount(0, { timeout: 20_000 });
   } finally {
     await daemon?.stop();

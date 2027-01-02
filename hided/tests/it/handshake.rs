@@ -1953,6 +1953,43 @@ async fn the_file_index_answers_the_ranked_matches_for_a_checkout() {
         "a palette entry carries the absolute path to open"
     );
 
+    assert!(result["payload"].get("browse").is_none());
+    let browse = send_event_expecting(
+        &mut socket,
+        "file_index",
+        json!({"root": root, "query": "", "browse": true}),
+        |frame| frame["type"] == "file_index_result",
+    )
+    .await;
+    assert_eq!(browse["payload"]["browse"], true);
+    let rows: Vec<_> = browse["payload"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["relative_path"].as_str().unwrap())
+        .collect();
+    assert_eq!(rows, ["docs/", "src/", ".gitignore"]);
+
+    // Start needs a correlated answer even if a checkout vanished.
+    for payload in [
+        json!({"root": wire(&home.join("projects")), "query": "x", "browse": true}),
+        json!({"root": root, "device_id": "unknown", "query": "x", "browse": true}),
+    ] {
+        let failed = send_event_expecting(&mut socket, "file_index", payload.clone(), |frame| {
+            frame["type"] == "file_index_result"
+        })
+        .await;
+        let answer = &failed["payload"];
+        assert_eq!(answer["browse"], true);
+        assert_eq!(answer["root_path"], payload["root"]);
+        assert_eq!(answer["query"], "x");
+        assert_eq!(answer["unavailable"], "path.outside_checkout");
+        assert_eq!(answer["files"], json!([]));
+        if payload.get("device_id").is_some() {
+            assert_eq!(answer["device_id"], "unknown");
+        }
+    }
+
     // A root that is not a registered checkout is refused.
     let refused = send_event_expecting(
         &mut socket,
@@ -2199,6 +2236,53 @@ async fn a_thread_input_naming_files_it_never_staged_is_refused() {
         assert_eq!(refused["payload"]["reason"], reason);
     }
     running.stop();
+}
+
+#[tokio::test]
+async fn a_start_with_files_is_answered_the_words_that_name_them_and_starts_nothing_by_itself() {
+    let (_dir, running) = start().await;
+    let mut socket = live_socket(&running).await;
+    let request = "01234567-0123-0123-0123-0123456789ab";
+    let stage = format!("{request}-0");
+    socket
+        .send(Message::Text(
+            json!({"schema_version": 2, "kind": "attachment_stage", "payload": {
+                "request_id": stage, "name": "login form.png", "size": 3, "clipboard": false,
+            }})
+            .to_string()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let header = json!({"request_id": stage, "offset": 0, "eof": true}).to_string();
+    let mut chunk = (header.len() as u32).to_be_bytes().to_vec();
+    chunk.extend_from_slice(header.as_bytes());
+    chunk.extend_from_slice(b"png");
+    socket.send(Message::Binary(chunk.into())).await.unwrap();
+
+    let ask = json!({
+        "request_id": request,
+        "device_id": "",
+        "text": "이 화면 고쳐 줘",
+        "stages": [stage],
+    });
+    let answered =
+        |frame: &Value| frame["type"] == "start_words" || frame["type"] == "attachment_refused";
+    let words = send_event_expecting(&mut socket, "start_words", ask.clone(), answered).await;
+    assert_eq!(words["type"], "start_words", "{words}");
+    assert_eq!(words["payload"]["request_id"], request);
+    let text = words["payload"]["text"].as_str().unwrap();
+    let path = text
+        .strip_suffix(" 이 화면 고쳐 줘")
+        .expect("the file's path stands before the words")
+        .trim_matches(['"', '\'']);
+    assert_eq!(std::fs::read(path).unwrap(), b"png");
+
+    // A file that never came, or one already taken, is refused under the same request.
+    let refused = send_event_expecting(&mut socket, "start_words", ask, answered).await;
+    assert_eq!(refused["type"], "attachment_refused");
+    assert_eq!(refused["payload"]["request_id"], request);
+    assert_eq!(refused["payload"]["reason"], "unknown_stage");
 }
 
 #[tokio::test]

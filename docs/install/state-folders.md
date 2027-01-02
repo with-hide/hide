@@ -60,11 +60,12 @@ To go back to one, stop Hide and put it in place of the file with its old name; 
 A file saved whole is replaced in one step, so a full disk or a stop in the middle of a save leaves the last one as it was; what could not be saved is saved with the next change, and every file but `core-state.json` is tried once more as Hide stops.
 Lists Hide makes again by itself (pull requests, agents' commands, which panes held a draft) are simply made again.
 
-Every folder Hide makes there is private to your account (0700; on Windows an access list naming only your account).
+Every folder Hide makes there is private to your account (0700; on Windows an access list naming only your account, which owns the folder also when Hide ran as administrator).
 When a build has product statistics configured, the state folder also holds `product-analytics-id`, a private random installation UUID unrelated to account or hardware identity.
 Settings > Privacy turns usage statistics off; [product usage statistics](../ARCHITECTURE.md#product-usage-statistics) lists the exact fields sent to PostHog US and the shutdown boundary.
 Creating `~/.hide/product-analytics-disabled` before startup prevents the external worker from starting, independently of the saved setting; test fixtures use the same disable-only switch.
 The daemon makes its state folder private each time it starts: a folder of your account that an earlier build left open, as a device's helper left `~/.hide/state` at 0755, is closed and the log records `state.made_private`; a state folder that is a link or belongs to another account is refused, no daemon starts on it, and `hide connect` answers `start_failed` naming the folder.
+On Windows a state folder that Hide 1.5.6 or earlier made while it ran as administrator is refused to a Hide that does not, `made_as_administrator`, with the command that gives it back ([Troubleshooting](update-uninstall.md#the-window-shows-a-connection-failure-instead-of-the-app)).
 
 Outside it stay only what another program reads at a place it chose: each agent's hook entry, extension and skill stub ([agent-hooks.md](../agent-hooks.md#what-is-written-and-where)), the `hide` link in `~/.local/bin` (on Windows `hide.exe` and its `hide.shim`), and on Windows the Start menu entry and notification registration.
 macOS's own places (`~/Library/Application Support/hide-desktop`, `~/Library/Application Support/hide` with the AI settings), are not moved.

@@ -5,6 +5,7 @@
 
 import { askBundleText, shownAppName, type AskActivity, type AskBundle, type AskPicked } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
+import { ownReply } from "../calledAnswers";
 import type { DeskSelection } from "../desk";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
@@ -94,7 +95,7 @@ export function targetWords(update: AskPicked, t: TFunction<"translation">): { n
  * `hide-core/src/desk.rs`), so every place is read from the page.
  */
 export function lastExchangeStart(items: readonly DeskItem[], head: number | null): number | null {
-  const answer = items.findLastIndex((item) => item.kind === "reply");
+  const answer = items.findLastIndex(ownReply);
   if (answer < 0) return items.findLast((item) => item.kind === "user")?.id ?? head;
   return items.slice(0, answer).findLast((item) => item.kind === "user")?.id ?? head ?? items[answer]!.id;
 }

@@ -2,14 +2,14 @@
 use super::*;
 use crate::agent_state::{phone, push};
 
-fn projection(worker: &LabelWorker, agent: &ObservedAgent) -> phone::Projection {
+pub(super) fn projection(worker: &LabelWorker, agent: &ObservedAgent) -> phone::Projection {
     let mut row = shown_row(worker, agent);
     row.unread = true;
     crate::agent_state::turn::rederive(&mut row);
     phone::project(&json!({"navigator": {"agents": [row]}}), LOCAL_TARGET)
 }
 
-fn working(harness: &Harness) -> (LabelWorker, Receiver<()>, ObservedAgent) {
+pub(super) fn working(harness: &Harness) -> (LabelWorker, Receiver<()>, ObservedAgent) {
     let (mut worker, woken, _) = harness.worker(harness.store());
     let path = harness.session("notice", "native-notice", &[("user", "검증해줘")]);
     harness.backend.begin("알림 검증 작업");
@@ -19,7 +19,7 @@ fn working(harness: &Harness) -> (LabelWorker, Receiver<()>, ObservedAgent) {
     (worker, woken, agent)
 }
 
-fn stop(harness: &Harness, working: &ObservedAgent) -> ObservedAgent {
+pub(super) fn stop(harness: &Harness, working: &ObservedAgent) -> ObservedAgent {
     harness.session(
         "notice",
         "native-notice",
@@ -107,6 +107,45 @@ fn another_stopped_observation_keeps_the_same_turns_question() {
     let sent = notices.observe(&shown).0;
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].state, push::NoticeState::NeedsYou);
+}
+
+/// A new agent's session is read, and its end asked about, before its screen
+/// is: the first reading, under the date it was listed with (`Turns::lay`),
+/// keeps that judgment and asks for no second.
+#[test]
+fn an_end_judged_before_a_new_agents_screen_is_read_is_judged_once() {
+    let harness = Harness::new();
+    let (mut worker, woken, _) = harness.worker(harness.store());
+    let path = harness.session(
+        "new",
+        "native-new",
+        &[
+            ("user", "검증해줘"),
+            ("assistant", "어떤 방법으로 진행할까요?"),
+        ],
+    );
+    harness.backend.hold();
+    harness
+        .backend
+        .answer("알림 검증 작업", "question", "진행 방법을 골라주세요");
+    let read = agent(&path, "idle", 1);
+    let listed = ObservedAgent {
+        status: crate::agent_state::agent_turn::Screen::reported(None),
+        state_change_seq: 0,
+        turn: TurnStands {
+            phase: TurnPhase::Unknown,
+            ..read.turn
+        },
+        ..read.clone()
+    };
+    observe(&mut worker, &listed);
+    drain_until(&mut worker, &woken, |_| harness.backend.calls() == 1);
+    observe(&mut worker, &read);
+    harness.backend.release();
+    settle_with_ticks(&mut worker, &woken);
+    let shown = projection(&worker, &read);
+    assert_eq!(shown.agents().next().unwrap().group, "needs_you");
+    assert_eq!(harness.backend.calls(), 1);
 }
 
 #[test]
@@ -440,10 +479,11 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
     let first = laid(&worker, &done).2.unwrap();
     assert_eq!(first.record.ended(), Some(TurnEnded::Completed));
     assert!(!first.record.answered_calls().is_empty());
-    // The turn finished: Done is never a notice.
+    // The rest it was judged in gave way to one that said nothing new, so its
+    // question stands, and it is announced here.
     let shown = projection(&worker, &done);
-    assert_eq!(shown.agents().next().unwrap().group, "done");
-    assert!(notices.observe(&shown).0.is_empty());
+    assert_eq!(shown.agents().next().unwrap().group, "needs_you");
+    assert_eq!(notices.observe(&shown).0.len(), 1);
     drop(worker);
 
     // While the link was down the agent ran another turn, interrupted in a

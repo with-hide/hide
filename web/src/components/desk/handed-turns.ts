@@ -3,6 +3,7 @@
 // place and a quote find it by. The reply that came as the drawn turn went keeps the turn's keys for React, so the line
 // the operator was reading is never drawn again: no chip root, selection or hover starts over (operator report 2026-12-17).
 
+import { ownReply } from "../../calledAnswers";
 import { useRef } from "react";
 import type { DeskItem } from "../../desk";
 import type { DeskRow } from "./desk-turns";
@@ -37,7 +38,7 @@ export function handTurns(seen: Seen | null, items: readonly DeskItem[], live: b
   const ids = new Set(items.map((item) => item.id));
   const handed = new Map<number, string>([...before.handed.entries()].filter(([reply]) => ids.has(reply)));
   if (!live && before.live) {
-    const came = [...items].reverse().find((item) => item.kind === "reply" && !before.ids.has(item.id));
+    const came = [...items].reverse().find((item) => ownReply(item) && !before.ids.has(item.id));
     if (came) handed.set(came.id, `live${before.serial}`);
   }
   return { serial, live, ids, handed };

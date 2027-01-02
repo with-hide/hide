@@ -5598,6 +5598,14 @@
           ],
           "description": "Why it was not made, on `failed`."
         },
+        "reason": {
+          "description": "The store's own reason a memo was refused, beside `refused`.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/CodedFailure"
+            }
+          ]
+        },
         "retry": {
           "type": "boolean",
           "description": "Whether `backlog_retry` can make it again: a failed item whose job\nis kept and whose failure a retry does not repeat."
@@ -12202,7 +12210,7 @@
         {
           "type": "string",
           "const": "guest_joined",
-          "description": "A bot joined the thread as its guest (PRD bot-to-bot-talk 3, 화면\n7); the detail is its id. An older reader drops it."
+          "description": "A bot joined the thread as a guest (PRD bot-to-bot-talk 3, 화면\n7); the detail is its id. An older reader drops it."
         },
         {
           "type": "string",
@@ -12212,12 +12220,17 @@
         {
           "type": "string",
           "const": "seats_full",
-          "description": "A call to the guest waited five minutes for a seat and was taken\nback, its count returned (PRD bot-to-bot-talk 5); the detail is the\nguest's id."
+          "description": "A call to a guest waited five minutes for a seat and was taken\nback, its count returned (PRD bot-to-bot-talk 5); the detail is the\nguest's id."
+        },
+        {
+          "type": "string",
+          "const": "bot_held",
+          "description": "A call to a guest was taken back, its count returned, as the guest's\nagent could not run for five minutes (signed out, switched off or not\ninstalled; mission-194); the detail is the guest's id. An older phone\nreads past it."
         },
         {
           "type": "string",
           "const": "bot_refused",
-          "description": "A message never reached `bot`, a bot of another device (PRD\nbot-other-device 5): the detail is the code its device, or this one,\nrefused it with (`desk_bot_unknown`, `desk_off`, `agent_not_ready`,\n`machine_not_permitted`). A call's count went back."
+          "description": "A message never reached `bot`, a bot of another device (PRD\nbot-other-device 5): the detail is the code its device, or this one,\nrefused it with (`desk_bot_unknown`, `desk_off`, `agent_not_ready`,\n`machine_not_permitted`), or a call was taken back from `bot`, whose\ndevice was away for five minutes. The count of a call that reached no\none went back."
         }
       ]
     },
@@ -12461,7 +12474,7 @@
         {
           "type": "string",
           "const": "lead",
-          "description": "It takes the person's messages with no `@` in its own seat."
+          "description": "It takes the person's messages with no `@`, or with several, in its\nown seat, and answers for the thread."
         },
         {
           "type": "string",
@@ -12701,6 +12714,26 @@
         }
       ]
     },
+    "DeskRoomAnswer": {
+      "type": "object",
+      "properties": {
+        "item": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reply": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "item",
+        "reply"
+      ],
+      "description": "Item `item` of a room's conversation is a copy of reply `reply` of the\nthread."
+    },
     "DeskSection": {
       "type": "object",
       "properties": {
@@ -12740,6 +12773,13 @@
           "type": "boolean",
           "description": "This core lets bots call bots and a person call another bot with\n`@` (PRD bot-to-bot-talk): a screen sends `DeskThreadSend::to` and\n`desk_talk_more` only then, since an older core refuses them."
         },
+        "thread_bots": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "The bots that take part in one thread at most, its lead among them\n([`DESK_THREAD_BOTS_MAX`]), which a message may name as many of. A\ncore from before it says none and takes two in a thread and one in a\nroom."
+        },
         "device_bots": {
           "type": "array",
           "items": {
@@ -12755,7 +12795,8 @@
         "lane",
         "bots",
         "spoken_posts",
-        "bot_talk"
+        "bot_talk",
+        "thread_bots"
       ],
       "description": "The section: absent until Desk is installed in the daemon."
     },
@@ -13415,6 +13456,23 @@
       ],
       "description": "The line of a thread a find's words stand in."
     },
+    "DeskThreadInRoom": {
+      "type": "object",
+      "properties": {
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeskRoomAnswer"
+          },
+          "description": "Its answers there, the newest last; absent until one came."
+        },
+        "current": {
+          "type": "boolean",
+          "description": "Its last reply is that answer, so a line under it has nothing new to\nsay of a reply."
+        }
+      },
+      "description": "What a thread answered in its room's conversation\n([`DeskThreadRow::in_room`])."
+    },
     "DeskThreadListPage": {
       "type": "object",
       "properties": {
@@ -13908,7 +13966,7 @@
           "$ref": "#/$defs/DeskParticipantRole"
         },
         "state": {
-          "description": "What it does there now, its own seat's state; the thread's `state`\nis the two together.",
+          "description": "What it does there now, its own seat's state; the thread's `state`\nis all of them together.",
           "allOf": [
             {
               "$ref": "#/$defs/DeskThreadState"
@@ -14241,7 +14299,7 @@
         },
         "answering": {
           "type": "boolean",
-          "description": "Its seat runs a turn, a card it waits on and its opening included:\nit is in `desk_live`, which a phone is not sent and whose box draws\n■ by this. Absent otherwise and from a core before it."
+          "description": "■ stops something in it on this machine: its seat runs a turn, a card\nit waits on and its opening included, as `desk_live` says, which a\nphone is not sent, or a guest's seat runs one or is about to. Absent\notherwise and from a core before it."
         },
         "wait": {
           "type": [
@@ -14354,12 +14412,20 @@
           "type": "string",
           "description": "The bot that leads it when it is not its room's bot (PRD\nbot-to-bot-talk 3): its replies wear that bot's face, and a message\nwith no `@` goes to it. Absent when the room's bot leads, and from a\ncore before it."
         },
+        "in_room": {
+          "description": "The operator called its lead with `@` in the room's conversation,\nwhere that bot answers under its own name: a screen draws the thread\nunder that bot's message there, not under the operator's. Absent on\nevery other thread, and from a core before it.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/DeskThreadInRoom"
+            }
+          ]
+        },
         "participants": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/DeskThreadParticipant"
           },
-          "description": "The bots taking part in it, its lead first, while more than its\nroom's own bot alone does: at most two (PRD 3). Absent otherwise."
+          "description": "The bots taking part in it, its lead first, while more than its\nroom's own bot alone does: at most [`DESK_THREAD_BOTS_MAX`]. Absent\notherwise."
         },
         "talk": {
           "description": "Its talk between bots and the count it used (`주고받기 n / N`,\n`받으면 끝`, PRD 3, 4); absent while bots never called each other in\nit, and from a core before it.",
@@ -18492,6 +18558,17 @@
             "null"
           ]
         },
+        "work": {
+          "type": "string",
+          "description": "A Local issue's `할 것` and `완료 기준` (`local_issues::LocalIssue`)."
+        },
+        "criterion": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/TodoCriterion"
+            }
+          ]
+        },
         "failure": {
           "type": [
             "string",
@@ -18684,7 +18761,7 @@
         "phase",
         "failure"
       ],
-      "description": "The answer to a Local issue's title and body edit (`local_issue_update`),\nmatched by the web's own request id."
+      "description": "The answer to an edit of a Local issue's parts (`local_issue_update`),\nmatched by the web's own request id."
     },
     "IssueWork": {
       "type": "object",
@@ -25630,6 +25707,7 @@
         "guest_panes",
         "peer_work",
         "workspaces",
+        "task_board",
         "inactive_projects",
         "agents",
         "hide_ai_checkouts",
@@ -25717,6 +25795,16 @@
           "items": {
             "$ref": "#/$defs/Workspace"
           }
+        },
+        "task_board": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskBoardSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "inactive_projects": {
           "type": "array",
@@ -39766,6 +39854,27 @@
       ],
       "description": "One task. `key` names it across every source and project, so a checkout,\na card and a dependency edge can refer to it without knowing the source's\nown identity scheme."
     },
+    "TaskBoardSnapshot": {
+      "type": "object",
+      "properties": {
+        "todos": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TodoSnapshot"
+          },
+          "description": "The open ones, newest written first, then the ended ones, newest\nended first; whichever project or device each is of."
+        },
+        "unread": {
+          "type": "boolean",
+          "description": "The file they are kept in could not be read, so none here says\nnothing."
+        }
+      },
+      "required": [
+        "todos",
+        "unread"
+      ],
+      "description": "The operator's to-dos as the task board stands them: every Local issue\nthis core keeps, in the board's order. Published only while the board is\non (`ui_state.task_board`)."
+    },
     "TaskCardScope": {
       "type": "object",
       "properties": {
@@ -40583,7 +40692,7 @@
             "letter_kind",
             "reply_to"
           ],
-          "description": "`hide letter send <to>`: a letter, with its body when it was written\non the command line, its `--kind` as typed (`request`, `report`,\n`progress`, `block`; `letter_kind`, since `kind` names the part),\nand the letter it answers (`--reply-to`). `hide letter reply <id>` is\na letter of kind `reply` to `<id>`: it names no addressee (`to` is none).\nThe reply's intent identifies its retained envelope in the ledger\n(`address_replies` in hide-core) until the addressee is known. The intent\nstays in the core and never reaches a screen. The answer either call printed names the\nagent the letter went to (`letter_addressee`), which takes the place\nof the word the command was given, a pane id or a name alike."
+          "description": "`hide letter send <to>`: a letter, with its body, the one written on\nthe command line or else the one its answer printed (`letter_body`),\nits `--kind` as typed (`request`, `report`, `progress`, `block`;\n`letter_kind`, since `kind` names the part), and the letter it\nanswers (`--reply-to`). `hide letter reply <id>` is\na letter of kind `reply` to `<id>`: it names no addressee (`to` is none).\nThe reply's intent identifies its retained envelope in the ledger\n(`address_replies` in hide-core) until the addressee is known. The intent\nstays in the core and never reaches a screen. The answer either call printed names the\nagent the letter went to (`letter_addressee`), which takes the place\nof the word the command was given, a pane id or a name alike."
         },
         {
           "type": "object",
@@ -40711,6 +40820,118 @@
         "file",
         "diff"
       ]
+    },
+    "TodoColumn": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "todo",
+          "description": "할 일: open."
+        },
+        {
+          "type": "string",
+          "const": "ended_today",
+          "description": "오늘 끝남: ended since this machine's midnight."
+        },
+        {
+          "type": "string",
+          "const": "past",
+          "description": "지난 일: ended before it, or at a time no store recorded."
+        }
+      ],
+      "description": "The place of the operator's to-do on the task board, in its four columns\nwith the agents' tasks (`agent_state::tasks::TaskGroup`) in the other two."
+    },
+    "TodoCriterion": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "confirm"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "merge"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "said"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        }
+      ],
+      "description": "When a to-do is done (`완료 기준`): once the operator looked at it, once\nits pull request merged, or the operator's own sentence."
+    },
+    "TodoSnapshot": {
+      "type": "object",
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "The machine whose project it is of; the core's own for one of no\nproject."
+        },
+        "project_path": {
+          "type": "string",
+          "description": "Its project's folder, `\"\"` for one of no project (`내 일`)."
+        },
+        "key": {
+          "type": "string",
+          "description": "The key its project's task has (`local_key`)."
+        },
+        "title": {
+          "type": "string"
+        },
+        "column": {
+          "$ref": "#/$defs/TodoColumn"
+        },
+        "since_unix_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "What it stands by in its column: when it was written, or ended. None\nfor one that ended before the store kept when."
+        },
+        "updated_at_unix_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "device_id",
+        "project_path",
+        "key",
+        "title",
+        "column",
+        "since_unix_ms",
+        "updated_at_unix_ms"
+      ],
+      "description": "One to-do on the board: a Local issue and where it stands."
     },
     "ToolWork": {
       "type": "object",
@@ -41184,6 +41405,11 @@
           "description": "Whether the 태스크 list keeps only rows carrying a pull request; kept\nlike `sidebar_project` so it survives a reload.",
           "default": false
         },
+        "task_board": {
+          "type": "boolean",
+          "description": "Whether the 태스크 list widens into the task board (Settings › Labs),\noff until the operator turns it on.",
+          "default": false
+        },
         "sidebar_sections": {
           "default": {
             "order": [
@@ -41628,6 +41854,7 @@
         "task_view",
         "sidebar_project",
         "task_pr_only",
+        "task_board",
         "sidebar_sections",
         "practice",
         "practice_invite_closed",

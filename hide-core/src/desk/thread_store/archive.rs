@@ -140,7 +140,7 @@ impl Archive {
                 DeskItem::User { id, .. } => {
                     self.first_user.get_or_insert(*id);
                 }
-                DeskItem::Reply { .. } if !item.holds_only_its_end() => {
+                DeskItem::Reply { .. } if item.is_own_reply() => {
                     self.last_reply_part = number;
                 }
                 _ => continue,
@@ -647,9 +647,7 @@ impl ThreadBody {
                 }
             }
             if forward && number == start {
-                let reply = |item: &DeskItem| {
-                    matches!(item, DeskItem::Reply { .. }) && !item.holds_only_its_end()
-                };
+                let reply = DeskItem::is_own_reply;
                 out.has_reply = archive.last_reply_part > start
                     || slice.iter().any(reply)
                     || (start < tail && self.conversation.items.iter().any(reply));
@@ -799,11 +797,13 @@ impl ThreadBody {
 
     /// Read one placement, including when the post was edited on a host
     /// that knows nothing about the conversation. A gap has no quotation.
+    /// `bots` are the bots that may have written it, the room's own first,
+    /// which wrote every reply that names no other.
     pub(crate) fn starting_message(
         &self,
         dir: Option<&Path>,
         id: u64,
-        bot: crate::model::DeskThreadOpener,
+        bots: &[crate::model::DeskThreadOpener],
     ) -> Option<crate::model::DeskStartingMessage> {
         let part = self.history_part(dir, self.location(dir, id).ok()?);
         let item = part.iter().find(|item| item.id() == id)?;
@@ -824,9 +824,15 @@ impl ThreadBody {
                 attachments.clone(),
             ),
             DeskItem::Reply {
-                agent, at_ms, text, ..
+                agent,
+                at_ms,
+                text,
+                bot,
+                ..
             } if !item.holds_only_its_end() => {
-                (bot, Some(*agent), *at_ms, text, Vec::new(), Vec::new())
+                let wrote = |one: &&crate::model::DeskThreadOpener| matches!(one, crate::model::DeskThreadOpener::Bot { id, .. } if Some(id) == bot.as_ref());
+                let author = bots.iter().find(wrote).or(bots.first())?.clone();
+                (author, Some(*agent), *at_ms, text, Vec::new(), Vec::new())
             }
             _ => return None,
         };

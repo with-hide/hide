@@ -111,13 +111,16 @@ fn connect_starts_the_daemon_beside_the_cli_and_stop_ends_it() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let state = dir.path().join("state");
+    // The folder `hide .` is typed in while no Hide runs.
+    let project = dir.path().join("project");
     std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir(&project).unwrap();
     let _stop = StopOnDrop {
         home: &home,
         state: &state,
     };
 
-    let (ok, connected) = json(isolated(&home, &state).arg("connect"));
+    let (ok, connected) = json(isolated(&home, &state).arg("connect").current_dir(&project));
     assert!(ok, "hide connect failed: {connected}");
     assert_eq!(connected["ok"], true, "{connected}");
     let pid = connected["pid"].as_u64().expect("a daemon pid") as u32;
@@ -136,6 +139,12 @@ fn connect_starts_the_daemon_beside_the_cli_and_stop_ends_it() {
         running["pid"], connected["pid"],
         "status names the daemon connect started"
     );
+
+    // Windows renames and removes no folder a process works in, so the daemon
+    // works in none of the operator's.
+    let renamed = dir.path().join("renamed");
+    std::fs::rename(&project, &renamed).expect("the folder is renamed while Hide runs");
+    std::fs::remove_dir(&renamed).expect("the folder is removed while Hide runs");
 
     // `hide stop` answers once the daemon has ended, so its pid no longer
     // names the process that started then.
@@ -204,6 +213,31 @@ fn serve_runs_the_daemon_beside_the_cli_and_ends_with_it() {
     // The daemon stopped itself, its saves written; one ended from outside
     // would answer with no success of its own.
     assert!(ended.success(), "hide serve ended with {ended}");
+}
+
+/// A state folder named from the folder the command is typed in, as
+/// `HIDE_STATE_DIR=state hide connect` does: the daemon, which works in its
+/// state folder and not in that one, keeps its state where the command looks
+/// for it.
+#[test]
+fn connect_finds_the_daemon_of_a_state_folder_named_from_where_it_is_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    let _stop = StopOnDrop {
+        home: &home,
+        state: &state,
+    };
+    let (ok, connected) = json(
+        isolated(&home, Path::new("state"))
+            .current_dir(dir.path())
+            .arg("connect"),
+    );
+    assert!(ok, "hide connect failed: {connected}");
+    assert!(!state.join("state").exists(), "a state folder in its own");
+    let (_, running) = json(isolated(&home, &state).args(["status", "--json"]));
+    assert_eq!(running["pid"], connected["pid"], "{running}");
 }
 
 /// Runs `hide` to the end and returns its exit status and what it printed on
@@ -392,6 +426,314 @@ fn connect_closes_a_state_folder_an_earlier_build_left_open() {
     let (ok, connected) = json(isolated(&home, &state).arg("connect"));
     assert!(ok, "hide connect failed: {connected}");
     assert!(hide_platform::fs::private::is_private(&state).unwrap());
+}
+
+/// Runs `hide <word>` as a person does who does not run it as administrator,
+/// which the Windows runner's account does: `runas` gives the program the
+/// token of an ordinary user, and a console of its own, so what it printed,
+/// its output and then its errors, goes through files.
+#[cfg(windows)]
+fn as_an_ordinary_user(
+    home: &Path,
+    state: &Path,
+    folder: &Path,
+    word: &str,
+) -> (bool, [String; 2]) {
+    let (script, output, errors, done) = (
+        folder.join("ordinary.cmd"),
+        folder.join("output"),
+        folder.join("errors"),
+        folder.join("exit"),
+    );
+    for old in [&output, &errors, &done] {
+        let _ = std::fs::remove_file(old);
+    }
+    let hide = isolated(home, state);
+    let mut lines = "@echo off\r\n".to_owned();
+    for (key, value) in hide.get_envs() {
+        let (key, value) = (key.to_string_lossy(), value.unwrap_or_default());
+        lines += &format!("set \"{key}={}\"\r\n", value.to_string_lossy());
+    }
+    // The exit code is renamed into its place once it is written whole.
+    lines += &format!(
+        "\"{}\" {word} > \"{}\" 2> \"{}\"\r\n> \"{done}.part\" echo %ERRORLEVEL%\r\nmove /y \"{done}.part\" \"{done}\" > nul\r\n",
+        hide.get_program().to_string_lossy(),
+        output.display(),
+        errors.display(),
+        done = done.display(),
+    );
+    std::fs::write(&script, lines).unwrap();
+    let started = Command::new("runas")
+        .arg("/trustlevel:0x20000")
+        .arg(format!("cmd.exe /c {}", script.display()))
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(started.success(), "runas: {started}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let code = loop {
+        if let Ok(code) = std::fs::read_to_string(&done) {
+            break code;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "hide {word} did not end as an ordinary user"
+        );
+        std::thread::sleep(Duration::from_millis(50)); // wait-ok: the next look at whether the command runas started has ended
+    };
+    (
+        code.trim() == "0",
+        [output, errors].map(|file| std::fs::read_to_string(file).unwrap()),
+    )
+}
+
+/// The answer of [`as_an_ordinary_user`]'s `hide connect`.
+#[cfg(windows)]
+fn connect_as_an_ordinary_user(home: &Path, state: &Path, folder: &Path) -> (bool, Value) {
+    let (ok, [answer, errors]) = as_an_ordinary_user(home, state, folder, "connect");
+    let line = answer.lines().next_back().unwrap_or_default();
+    (
+        ok,
+        serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {answer}\n{errors}")),
+    )
+}
+
+/// Runs `work` with this process making things as one a person ran as
+/// administrator does, and so do the programs it starts: what it makes with
+/// no owner named is the Administrators group's, and what it makes with no
+/// access list named, its processes among them, is open to that group and the
+/// system alone. The Windows runner's own process is elevated and makes
+/// everything its account's.
+#[cfg(windows)]
+fn as_an_elevated_desktop_process<T>(work: impl FnOnce() -> T) -> T {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation,
+        SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL, TOKEN_OWNER, TOKEN_QUERY,
+        TokenDefaultDacl, TokenOwner,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let failed = || std::io::Error::last_os_error();
+    let set = |token: HANDLE, class: i32, value: *const c_void, size: usize| {
+        // SAFETY: `value` points at the structure `class` names, of `size`
+        // bytes, and what it points at outlives the call.
+        let done = unsafe { SetTokenInformation(token, class, value, size as u32) };
+        assert_ne!(done, 0, "{}", failed());
+    };
+    let read = |token: HANDLE, class: i32| {
+        let mut size = 0_u32;
+        // SAFETY: a size query with no buffer.
+        unsafe { GetTokenInformation(token, class, std::ptr::null_mut(), 0, &mut size) };
+        let mut buffer = vec![0_u64; (size as usize).div_ceil(8)];
+        // SAFETY: `buffer` holds at least `size` writable bytes.
+        let done = unsafe {
+            GetTokenInformation(token, class, buffer.as_mut_ptr().cast(), size, &mut size)
+        };
+        assert_ne!(done, 0, "{}", failed());
+        buffer
+    };
+
+    let mut token = std::ptr::null_mut();
+    // SAFETY: the current-process pseudo handle is always valid.
+    let opened = unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_DEFAULT | TOKEN_QUERY,
+            &mut token,
+        )
+    };
+    assert_ne!(opened, 0, "{}", failed());
+    let (owner, dacl) = (read(token, TokenOwner), read(token, TokenDefaultDacl));
+    let text: Vec<u16> = "O:BAD:(A;;GA;;;BA)(A;;GA;;;SY)\0".encode_utf16().collect();
+    let mut descriptor = std::ptr::null_mut();
+    let mut elevated = TOKEN_OWNER {
+        Owner: std::ptr::null_mut(),
+    };
+    let mut open = TOKEN_DEFAULT_DACL {
+        DefaultDacl: std::ptr::null_mut(),
+    };
+    let (mut present, mut defaulted) = (0, 0);
+    // SAFETY: `text` is NUL-terminated, `descriptor` receives a LocalAlloc
+    // buffer freed below, and the owner and the list lie inside it.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            text.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            std::ptr::null_mut(),
+        ) != 0
+            && GetSecurityDescriptorOwner(descriptor, &mut elevated.Owner, &mut defaulted) != 0
+            && GetSecurityDescriptorDacl(
+                descriptor,
+                &mut present,
+                &mut open.DefaultDacl,
+                &mut defaulted,
+            ) != 0
+    };
+    assert!(made, "{}", failed());
+    set(
+        token,
+        TokenOwner,
+        (&raw const elevated).cast(),
+        size_of_val(&elevated),
+    );
+    set(
+        token,
+        TokenDefaultDacl,
+        (&raw const open).cast(),
+        size_of_val(&open),
+    );
+    let done = work();
+    set(
+        token,
+        TokenOwner,
+        owner.as_ptr().cast(),
+        size_of::<TOKEN_OWNER>(),
+    );
+    set(
+        token,
+        TokenDefaultDacl,
+        dacl.as_ptr().cast(),
+        size_of::<TOKEN_DEFAULT_DACL>(),
+    );
+    // SAFETY: the buffer came from the conversion above, the handle is open
+    // and owned here, and neither is used after this.
+    unsafe {
+        LocalFree(descriptor);
+        CloseHandle(token);
+    }
+    done
+}
+
+/// An account's first Hide is run as administrator, and Hide is then opened
+/// as usual: while the first one's daemon still runs, as it does for ten
+/// minutes after its window closed, the start neither opens it nor starts a
+/// second and names the command that ends it, which an ordinary terminal is
+/// told to run elsewhere. Once it ended, the start has a daemon of its own on
+/// the folder the first one made.
+#[cfg(windows)]
+#[test]
+fn an_ordinary_start_leaves_an_administrators_daemon_alone_and_opens_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let state = home.join(".hide").join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    let _stop = StopOnDrop {
+        home: &home,
+        state: &state,
+    };
+    let (ok, first) =
+        as_an_elevated_desktop_process(|| json(isolated(&home, &state).arg("connect")));
+    assert!(ok, "hide connect failed as administrator: {first}");
+
+    let (ok, beside) = connect_as_an_ordinary_user(&home, &state, dir.path());
+    assert!(!ok, "beside the administrator's daemon: {beside}");
+    assert_eq!(beside["reason"], "running_as_administrator", "{beside}");
+    for (word, answers) in [("stop", false), ("status", true)] {
+        let (ok, said) = as_an_ordinary_user(&home, &state, dir.path(), word);
+        assert_eq!(ok, answers, "hide {word}: {said:?}");
+        assert!(
+            said.concat().contains("running as administrator"),
+            "hide {word}: {said:?}"
+        );
+    }
+    let (_, running) = json(isolated(&home, &state).args(["status", "--json"]));
+    assert_eq!(running["pid"], first["pid"], "{running}");
+
+    // This test's process is elevated, as a terminal opened as administrator.
+    let command = beside["command"].as_str().expect("a command to run");
+    let (stopped, said) = run(isolated_program("powershell.exe", &home, &state).args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        command,
+    ]));
+    assert!(stopped, "{command}: {}", String::from_utf8_lossy(&said));
+    let (ok, after) = connect_as_an_ordinary_user(&home, &state, dir.path());
+    assert!(ok, "after the administrator's daemon: {after}");
+    assert_ne!(after["pid"], first["pid"], "{after}");
+}
+
+/// An account whose first Hide, of 1.5.6 or earlier, ran as administrator:
+/// `~/.hide` belongs to the administrators, or the connect lock alone does in
+/// a folder a device's helper had made, and an ordinary start is refused.
+/// `hide connect` says why, with the command that gives the folder back, and
+/// once a person ran it in a terminal opened as administrator the next start
+/// opens. A folder a link in it leads to keeps its owner.
+#[cfg(windows)]
+#[test]
+#[allow(clippy::disallowed_methods)] // a polling helper: it sleeps between observations of a state, bounded by a deadline
+fn connect_names_the_command_that_gives_back_a_folder_an_elevated_hide_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let made = home.join(".hide");
+    let state = made.join("state");
+    let linked = dir.path().join("linked");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir(&linked).unwrap();
+    hide_platform::fs::private::restrict_to_owner(&made).unwrap();
+    hide_platform::fs::link::create_link(&linked, &made.join("link")).unwrap();
+    let give = |path: &Path, owner: &str| {
+        let set = Command::new("icacls")
+            .arg(path)
+            .args(["/setowner", owner])
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(set.success(), "{}: {set}", path.display());
+    };
+    let account = std::env::var("USERNAME").unwrap();
+    const ADMINISTRATORS: &str = "*S-1-5-32-544";
+    for path in [&made, &state] {
+        give(path, &account);
+    }
+    let _stop = StopOnDrop {
+        home: &home,
+        state: &state,
+    };
+    let lock = state.join("connect.lock");
+    std::fs::write(&lock, "").unwrap();
+    give(&lock, ADMINISTRATORS);
+    let (ok, refused) = connect_as_an_ordinary_user(&home, &state, dir.path());
+    assert!(!ok, "an ordinary start took the lock: {refused}");
+    assert_eq!(
+        refused["command"],
+        hide_platform::fs::private::give_back_command(&state),
+        "{refused}"
+    );
+
+    for path in [&made, &state, &linked] {
+        give(path, ADMINISTRATORS);
+    }
+    let (ok, refused) = connect_as_an_ordinary_user(&home, &state, dir.path());
+    assert!(!ok, "an ordinary start took the folder: {refused}");
+    assert_eq!(refused["reason"], "made_as_administrator", "{refused}");
+    let command = refused["command"].as_str().expect("a command to run");
+    let given = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", command])
+        .output()
+        .unwrap();
+    assert!(given.status.success(), "{command}: {given:?}");
+
+    let (ok, connected) = connect_as_an_ordinary_user(&home, &state, dir.path());
+    assert!(ok, "the folder given back is still refused: {connected}");
+    let owner = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(format!(
+            "(Get-Acl -LiteralPath '{}').GetOwner([Security.Principal.SecurityIdentifier]).Value",
+            linked.display()
+        ))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&owner.stdout).trim(),
+        "S-1-5-32-544"
+    );
 }
 
 /// A state folder that is a link is refused before anything is written

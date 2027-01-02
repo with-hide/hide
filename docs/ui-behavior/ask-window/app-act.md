@@ -132,7 +132,7 @@ Every agent gets the same words.
 
 A file larger than the bounds is held to them as it is read, and one that cannot be read starts empty with a log line.
 The notes change only once the file has them: a line that could not be written is refused `host_unavailable` saying so, a delete that could not says so where it was pressed, and a count that could not is let go with a log line.
-The person sees every app's notes and deletes one app's or all of them in Settings › 실험실 ([settings.md](../settings.md#labs)).
+The person sees every app's notes and deletes one app's or all of them in Settings › 실험실 ([settings.md](../settings-labs.md#labs)).
 While Ask with a hotkey is off the file is neither read nor written.
 
 Why: what one conversation finds out by trying (that a button needs the mouse, that a box opens only after `+`) is the same for the next one, whichever agent it is.

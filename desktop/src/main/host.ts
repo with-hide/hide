@@ -1749,7 +1749,7 @@ export class DesktopHost {
 
   /**
    * The failure the status page shows, in its hash: the reason, the file a
-   * refused start names, and for a core newer than this app or an update of
+   * refused start names or the commands that end it, and for a core newer than this app or an update of
    * the core that failed its sentences with the core's machine and both
    * builds in them, written here because the catalogs fill them.
    */
@@ -1791,6 +1791,8 @@ export class DesktopHost {
       no_response: t("native.status.noResponse"),
       other_build: t("native.status.otherBuild"),
       state_refused: t("native.status.stateRefused"),
+      made_as_administrator: t("native.status.madeAsAdministrator"),
+      running_as_administrator: t("native.status.runningAsAdministrator"),
       core_newer_title: t("native.status.coreNewerTitle"),
       update_failed_title: t("native.status.updateFailedTitle"),
       // macOS draws its window buttons over the page's top, so the page keeps a drag strip there.

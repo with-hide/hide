@@ -101,8 +101,8 @@
       "scoped": "antigravity_usage",
       "monthly": "no_such_data",
       "tokens": "antigravity_transcript",
-      "cost": "no_such_data",
-      "models": "no_such_data",
+      "cost": "public_table",
+      "models": "usage_record",
       "session": "usage_record",
       "project": "usage_record"
     }

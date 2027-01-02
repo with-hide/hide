@@ -5,7 +5,7 @@
 
 import { CornerDownLeftIcon } from "lucide-react";
 import { createContext, useContext, useMemo } from "react";
-import { backTo, messageTags, secondBot, talkStarter, type BotNames, type MessageTag } from "../../botTalk";
+import { backTo, messageTags, otherBots, talkStarter, type BotNames, type MessageTag } from "../../botTalk";
 import { callDeskThreads } from "../../deskThreadCall";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { withParticle } from "../../i18n/particle";
@@ -16,7 +16,8 @@ import { useShellStore } from "../../store";
 import { BotFace, type DeskBotFaceOf } from "../bot-mark";
 import { RuleLine } from "../conversation/rule-line";
 import { StatusMark } from "../status-mark";
-import { HIDE_FACE } from "../../deskBots";
+import { HIDE_FACE, rowBot } from "../../deskBots";
+import { calledThread } from "../../calledAnswers";
 
 const NO_BOTS: readonly TalkBotFace[] = [];
 
@@ -66,10 +67,10 @@ export function useTalkNames(row?: DeviceRow | null, placed = false): BotNames {
 }
 
 /** Bot `bot`'s face at `size`, as `useTalkBots` holds it; Hide's for one no longer held. */
-export function TalkFace({ bot, row, size }: { bot: string; row: DeviceRow | null | undefined; size: "line" | "message" }) {
+export function TalkFace({ bot, row, size, agent }: { bot: string; row: DeviceRow | null | undefined; size: "line" | "message"; /** The agent it runs on, worn at the face's corner over a message. */ agent?: string | null }) {
   const bots = useTalkBots(row);
   const face = bots.find((one) => one.id === bot) ?? HIDE_FACE;
-  return <span className="flex shrink-0" data-desk-talk-face={bot}><BotFace bot={face} size={size} /></span>;
+  return <span className="flex shrink-0" data-desk-talk-face={bot}><BotFace bot={face} size={size} agent={agent} /></span>;
 }
 
 /** The names of the bots a message's words may call with `@`, drawn as `BotMention` there; none outside a talk between bots. */
@@ -93,19 +94,29 @@ export type ChatTalk = {
   out: { starter: string; used: number; more: (() => Promise<TalkMoreAnswer>) | null } | null;
 };
 
-/** Thread `row`'s talk as its conversation reads it; none for a thread its room's bot alone answers. */
-export function chatTalkOf(row: DeskThreadRow | null, items: readonly DeskItem[], bots: readonly TalkBotFace[], fallback: string, more: ((thread: number) => Promise<TalkMoreAnswer>) | null): ChatTalk | null {
+const NO_TAGS: ReadonlyMap<number, MessageTag> = new Map();
+
+/**
+ * Thread `row`'s talk as its conversation reads it; none for a thread its room's bot alone answers. A room's conversation
+ * that holds answers of bots called there (`calledThread`) reads their faces and names alone, `gone` naming a deleted one,
+ * so its words never read as the room's bot's.
+ */
+export function chatTalkOf(row: DeskThreadRow | null, items: readonly DeskItem[], bots: readonly TalkBotFace[], fallback: string, more: ((thread: number) => Promise<TalkMoreAnswer>) | null, gone = fallback): ChatTalk | null {
+  const room = row?.source === "conversation" && items.some((item) => calledThread(item) !== null);
+  const names = (id: string) => bots.find((bot) => bot.id === id)?.name || (room ? gone : fallback);
+  const deviceOf = (bot: string) => bots.find((one) => one.id === bot)?.device;
+  const faceOf = (bot: string) => bots.find((one) => one.id === bot) ?? HIDE_FACE;
+  if (row && room) return { names, deviceOf, faceOf, seat: rowBot(row), tags: NO_TAGS, back: null, out: null };
   if (!row?.participants?.length) return null;
-  const names = (id: string) => bots.find((bot) => bot.id === id)?.name || fallback;
   const talk = row.talk;
   const lead = row.participants.find((one) => one.role === "lead")?.bot ?? row.lead ?? row.bot ?? "";
   return {
     names,
-    deviceOf: (bot) => bots.find((one) => one.id === bot)?.device,
-    faceOf: (bot) => bots.find((one) => one.id === bot) ?? HIDE_FACE,
+    deviceOf,
+    faceOf,
     seat: lead,
     tags: messageTags(items, row),
-    back: talk?.ended !== undefined && secondBot(row) ? { item: talk.ended, to: backTo(row), used: talk.used, total: talk.total } : null,
+    back: talk?.ended !== undefined && otherBots(row).length > 0 ? { item: talk.ended, to: backTo(row), used: talk.used, total: talk.total } : null,
     out: talk?.out ? { starter: talkStarter(row), used: talk.used, more: talk.more && more ? () => more(row.number) : null } : null,
   };
 }
@@ -123,7 +134,7 @@ export async function talkMore(thread: number): Promise<TalkMoreAnswer> {
 export function useChatTalk(row: DeskThreadRow | null, items: readonly DeskItem[], thread: number | null, more: ((thread: number) => Promise<TalkMoreAnswer>) | null = talkMore): ChatTalk | null {
   const { t } = useInterfaceTranslation();
   const bots = useTalkBots(row);
-  return useMemo(() => (thread === null ? null : chatTalkOf(row, items, bots, t("desk.name"), more)), [row, items, bots, thread, t, more]);
+  return useMemo(() => (thread === null ? null : chatTalkOf(row, items, bots, t("desk.name"), more, t("automationScreen.botGone"))), [row, items, bots, thread, t, more]);
 }
 
 /** The bar over a talk's messages (frames 3, 5): what ends it at the left, `주고받기 n / N` at the right, in the warning colour once used up. */
