@@ -285,7 +285,7 @@ fn a_to_do_past_the_projects_cap_is_refused_with_why() {
         serde_json::json!({"intent": "a", "workspace_id": "n", "title": "One more"}),
     );
     let row = runtime.snapshot.issue_work.backlog.last().unwrap();
-    assert_eq!(row.failure, Some(BacklogFailure::Refused));
+    assert_eq!(row.failure, Some(crate::model::BacklogFailure::Refused));
     assert_eq!(
         row.reason,
         Some(crate::model::CodedFailure {
