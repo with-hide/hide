@@ -53,7 +53,7 @@ import { shownGuestPane, takeComputerWork } from "./computerWork";
 import { takeProgramCopy } from "./clipboard";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { WorkspaceDialogs, WorkspaceNotices } from "./WorkspaceDialogs";
-import { applyTerminalFontFamily, applyTerminalFontSize, attachedPaneIds, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, settleLastScreens, terminalFor, terminalSelectionText, terminalShown } from "./terminals";
+import { applyTerminalFontFamily, applyTerminalFontSize, attachedPaneIds, feedChunks, liveTerminalIds, resetAllTerminals, retainTerminals, sayGridsAgain, settleLastScreens, terminalFor, terminalSelectionText, terminalShown } from "./terminals";
 import { useAppearance } from "./appearance";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { useUsageWindowHint } from "./components/usage";
@@ -133,6 +133,7 @@ export function App() {
         if (full) resetAllTerminals();
         feedChunks(chunks);
       },
+      onResumed: sayGridsAgain,
       onCopy: (copy) => void takeProgramCopy(copy, { inFront: document.hasFocus(), shows: terminalShown }, actions.copyText, (message) => useShellStore.getState().noteDiagnostic(message)),
       onThreadCalled: (thread, bot) => actions.openDeskThread(thread, bot ?? undefined),
     });

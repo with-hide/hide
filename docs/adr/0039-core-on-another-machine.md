@@ -107,8 +107,8 @@ When C forgets a pane it tells M on the same relay, so M's hub and the screens' 
 M's panes' output goes up the link only while C has a screen of its own looking (`TerminalControl::Mirror`).
 A file read of M's checkout is served by M itself, under the roots C opened on M over the live link (`hide_host::serve::OpenedRoots`, confined by M's `Boundary`, whose roots follow each root C opens and empty when a link starts or ends, so no read sets them); any other path goes to C (B4).
 
-A pane runs at the grid of the screen that last sent it input (D-11, `hided/src/pane_sizes.rs`).
-Every screen of the core, its own windows and M's through their relays, says the grid it draws each pane at; input is a key, a mouse report or an attachment's paste, never a view, a scroll or a focus.
+A pane runs at the grid of the screen that last sent it input and, while none has, of the screen that opened last (D-11, `hided/src/pane_sizes.rs`), so a window nobody sits at does not take a pane by fitting it again after a tab or a zoom every screen draws.
+Every screen of the core, its own windows and M's through their relays, says the grid it draws each pane at, and says it again on each new connection, for which the daemon holds nothing yet (`sayGridsAgain`, `web/src/terminals.ts`); input is a key, a mouse report or an attachment's paste, never a view, a scroll or a focus.
 The core forwards a screen's `terminal_resize` only while that screen sizes the pane, draws every other screen's view of it at the grid it runs at, and on a switch sends the new grid's view and resize together; with one screen this is exactly the rule before it.
 M forwards its screens' views to C with their other events, and tells C at most once a second per pane that a screen of M types into one of M's panes (`terminal_input`), since C never sees those keys.
 

@@ -39,6 +39,11 @@ type Handlers = {
    * ⌘Enter, mission-156); absent for a page that opens no room, the small window itself.
    */
   onThreadCalled?: (thread: number, bot: string | null) => void;
+  /**
+   * A new connection that goes on from what the page holds, with no whole snapshot. The daemon let go of all the last
+   * connection said, so what it keeps by connection is said again here; absent for a page that draws no terminal.
+   */
+  onResumed?: () => void;
 };
 
 /** The thread a `window_call` names (`{"desk_thread": {"thread", "bot"}}`), or null for a project's call. */
@@ -351,6 +356,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
       terminalEpoch = useShellStore.getState().terminalEpoch;
       handlers.onChunks(chunks, frame.type === "snapshot");
       if (frame.type === "snapshot" || frame.type === "delta") {
+        if (!drawn && frame.type === "delta") handlers.onResumed?.();
         drawn = true;
       }
       // A refusal before anything was drawn (a node's held screen refusing

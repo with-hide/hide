@@ -2,8 +2,15 @@
 //! B12, D-11). Every screen of the core, the core machine's own windows and
 //! the screen machine's through their relays, says the grid it draws each
 //! pane at; the pane runs at the grid of the screen that last sent it input,
-//! and at the grid a screen last said while none has. One screen sizes its
-//! panes exactly as before: each of its grids goes on at once.
+//! and, while none has, at the grid of the screen that opened last. One
+//! screen sizes its panes exactly as before: each of its grids goes on at
+//! once.
+//!
+//! The screen that opened last, not the grid said last: a tab, a split or a
+//! zoom reaches every screen, each fits its panes again, and the one that
+//! answers last may be a window nobody sits at. A screen is its connection,
+//! so one that comes back is a new screen here and says its grids again
+//! (`sayGridsAgain` in `web/src/terminals.ts`).
 //!
 //! Input is bytes a screen routed to the pane: keys, a mouse report, an
 //! attachment's paste; a view, a scroll or a focus is not. Only the core's
@@ -31,7 +38,7 @@ const MAX_PANES: usize = 1024;
 
 #[derive(Default)]
 struct Pane {
-    /// Each screen's grid for the pane, the latest said last.
+    /// Each screen's grid for the pane.
     grids: Vec<(u64, GridSize)>,
     /// What each screen measured with its grid, when it did.
     floors: Vec<(u64, Value)>,
@@ -44,6 +51,21 @@ struct Pane {
 }
 
 impl Pane {
+    /// The screen whose grid the pane runs at: the one that last sent it
+    /// input, or the one that opened last of those that draw it, since a
+    /// later connection has a higher number.
+    fn followed(&self) -> Option<u64> {
+        self.sizing
+            .or_else(|| self.grids.iter().map(|(screen, _)| *screen).max())
+    }
+
+    fn grid_of(&self, screen: u64) -> Option<GridSize> {
+        self.grids
+            .iter()
+            .find(|(held, _)| *held == screen)
+            .map(|(_, size)| *size)
+    }
+
     fn floor_of(&self, screen: u64) -> Option<Value> {
         self.floors
             .iter()
@@ -93,7 +115,7 @@ impl PaneSizes {
         if let Some(floor) = &floor {
             entry.floors.push((screen, floor.clone()));
         }
-        if entry.sizing.is_some_and(|sizing| sizing != screen) {
+        if entry.followed() != Some(screen) {
             return None;
         }
         entry.applied = Some(size);
@@ -110,14 +132,18 @@ impl PaneSizes {
     }
 
     /// The grid `screen`'s view of `pane` at `size` is drawn at: its own,
-    /// unless another screen sizes the pane.
+    /// unless another screen sizes the pane. A screen's first view comes
+    /// before its first grid, so it is judged as if it had said one.
     pub fn view(&self, screen: u64, pane: &str, size: GridSize) -> GridSize {
         let panes = self.lock();
-        match panes.get(pane) {
-            Some(entry) if entry.sizing.is_some_and(|sizing| sizing != screen) => {
-                entry.applied.unwrap_or(size)
-            }
-            _ => size,
+        let Some(entry) = panes.get(pane) else {
+            return size;
+        };
+        let follows = entry.sizing.or(entry.followed().max(Some(screen)));
+        if follows == Some(screen) {
+            size
+        } else {
+            entry.applied.unwrap_or(size)
         }
     }
 
@@ -130,7 +156,7 @@ impl PaneSizes {
         if entry.sizing == Some(screen) {
             return None;
         }
-        let (_, size) = *entry.grids.iter().find(|(held, _)| *held == screen)?;
+        let size = entry.grid_of(screen)?;
         entry.sizing = Some(screen);
         let floor = entry.floor_of(screen);
         if entry.applied == Some(size) && entry.applied_floor == floor {
@@ -141,17 +167,20 @@ impl PaneSizes {
         Some(size)
     }
 
-    /// `screen` closed: for each pane it sized, the grid the next screen
-    /// said last, when it differs from the one the pane runs at.
+    /// `screen` closed: for each pane that ran at its grid, the grid of the
+    /// screen the pane now follows, when it differs from that one.
     pub fn left(&self, screen: u64) -> Vec<(String, GridSize)> {
         let mut panes = self.lock();
         let mut resized = Vec::new();
         panes.retain(|pane, entry| {
+            let sized = entry.followed() == Some(screen);
             entry.grids.retain(|(held, _)| *held != screen);
             entry.floors.retain(|(held, _)| *held != screen);
-            if entry.sizing == Some(screen) {
+            if sized {
                 entry.sizing = None;
-                if let Some(&(next, size)) = entry.grids.last() {
+                if let Some(next) = entry.followed()
+                    && let Some(size) = entry.grid_of(next)
+                {
                     let floor = entry.floor_of(next);
                     if entry.applied != Some(size) || entry.applied_floor != floor {
                         entry.applied = Some(size);
@@ -204,7 +233,7 @@ mod tests {
     fn the_pane_follows_the_screen_that_last_sent_it_input() {
         let sizes = PaneSizes::default();
         assert_eq!(sizes.resized(1, "p", WIDE), Some(WIDE));
-        // With no input yet, the last grid said goes on.
+        // With no input yet, the screen that opened last sizes the pane.
         assert_eq!(sizes.resized(2, "p", NARROW), Some(NARROW));
         // The wide screen types: the pane takes its grid again.
         assert_eq!(sizes.input(1, "p"), Some(WIDE));
@@ -227,7 +256,7 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_screen_hands_the_pane_to_the_grid_said_last() {
+    fn a_closed_screen_hands_the_pane_to_the_one_opened_last() {
         let sizes = PaneSizes::default();
         sizes.resized(1, "p", WIDE);
         sizes.resized(2, "p", NARROW);
@@ -239,6 +268,27 @@ mod tests {
         // Nothing is kept for a pane no screen draws.
         assert_eq!(sizes.input(3, "p"), None);
         assert!(sizes.lock().is_empty());
+    }
+
+    /// A screen that comes back is a new connection. It sizes the pane with
+    /// no key, and the window that stayed does not take it back by fitting
+    /// its own panes again after a zoom both of them drew.
+    #[test]
+    fn a_screen_that_comes_back_sizes_the_pane_over_a_window_that_stayed() {
+        let sizes = PaneSizes::default();
+        sizes.resized(1, "p", NARROW);
+        sizes.resized(2, "p", WIDE);
+        assert_eq!(sizes.input(2, "p"), None, "already at its grid");
+        assert_eq!(sizes.left(2), vec![("p".to_owned(), NARROW)]);
+        assert_eq!(sizes.view(3, "p", WIDE), WIDE, "its view comes first");
+        assert_eq!(sizes.resized(3, "p", WIDE), Some(WIDE));
+        assert_eq!(sizes.view(1, "p", SMALL), WIDE);
+        assert_eq!(sizes.resized(1, "p", SMALL), None);
+        assert_eq!(sizes.input(1, "p"), Some(SMALL), "typing there takes it");
+        // A screen that never typed hands the pane on too.
+        sizes.resized(1, "q", NARROW);
+        sizes.resized(3, "q", WIDE);
+        assert_eq!(sizes.left(3), vec![("q".to_owned(), NARROW)]);
     }
 
     #[test]
