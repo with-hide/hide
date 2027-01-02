@@ -255,6 +255,7 @@ fn a_card_follows_its_agent_at_rest_closed_and_opened_again() {
         closed,
         "an agent started by hand where it ended is not it"
     );
+    assert_eq!(done(&mut runtime, PANE), Err("todo_none_yours".into()));
     assert_eq!(group(&runtime), "seen");
 
     agent(&mut runtime, "p9", "idle", "one");

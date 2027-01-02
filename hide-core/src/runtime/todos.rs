@@ -209,6 +209,19 @@ impl Runtime {
             .unwrap_or_default()
     }
 
+    /// The open to-do the agent in `pane` was handed and works on, as the last
+    /// pass saw it: one started by hand where that agent closed has none.
+    pub(super) fn todo_in(&self, pane: &str) -> Option<TodoId> {
+        self.todo_runs
+            .followed
+            .iter()
+            .find(|id| {
+                self.todo(id).is_some_and(|todo| todo.open)
+                    && self.todo_seen(id).pane_id.as_deref() == Some(pane)
+            })
+            .cloned()
+    }
+
     /// Follows each run to its agent's row and lays on that row that it works
     /// on an open to-do. Called with every machine's rows before their groups
     /// are decided; what only the core saw (the conversation moved, the agent

@@ -209,16 +209,7 @@ impl Runtime {
 
     /// Whether `asker` is the agent `id` was handed to and works on now.
     fn hands(&self, id: &TodoId, asker: &Asker) -> bool {
-        let Asker::Agent { pane, .. } = asker else {
-            return false;
-        };
-        self.todo(id).is_some_and(|todo| {
-            todo.open
-                && todo
-                    .run()
-                    .and_then(|run| run.place.as_ref())
-                    .is_some_and(|place| place.pane_id == *pane)
-        })
+        matches!(asker, Asker::Agent { pane, .. } if self.todo_in(pane).as_ref() == Some(id))
     }
 
     /// The to-do a command means: the one `asker` was handed when it names
@@ -231,29 +222,12 @@ impl Runtime {
         asker: &Asker,
         name: Option<String>,
     ) -> Result<TodoId, String> {
-        let Ok(store) = &self.local_issues else {
-            return Err("todo_store_unreadable".into());
-        };
-        let own = || {
-            let projects = store.projects.iter().map(|(path, kept)| (None, path, kept));
-            let devices = store.devices.iter().flat_map(|(machine, projects)| {
-                projects
-                    .iter()
-                    .map(move |(path, kept)| (Some(machine.clone()), path, kept))
-            });
-            projects
-                .chain(devices)
-                .flat_map(|(machine, path, kept)| {
-                    kept.issues.iter().map(move |todo| TodoId {
-                        machine: machine.clone(),
-                        path: path.clone(),
-                        number: todo.number,
-                    })
-                })
-                .find(|id| self.hands(id, asker))
-        };
         let Some(name) = name else {
-            return own().ok_or_else(|| "todo_none_yours".into());
+            let own = match asker {
+                Asker::Agent { pane, .. } => self.todo_in(pane),
+                _ => None,
+            };
+            return own.ok_or_else(|| "todo_none_yours".into());
         };
         let places = match name.rsplit_once(':') {
             Some((place, _)) => vec![self.place_named(place.trim())?],
