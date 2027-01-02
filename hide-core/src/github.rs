@@ -2243,6 +2243,7 @@ fn parse_issue_detail(output: &str) -> Result<crate::tasks::TaskDetail, String> 
                 body: crate::tasks::capped_comment(&comment.body),
             })
             .collect(),
+        ..Default::default()
     })
 }
 

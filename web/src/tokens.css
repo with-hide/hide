@@ -8,6 +8,7 @@
 @custom-variant mission-panel-words (@container mission-panel (min-width: 480px));
 @custom-variant missions-split (@container missions (min-width: 760px));
 @custom-variant task-table-wide (@container task-table (min-width: 520px));
+@custom-variant board-wide (@container board (min-width: 1000px));
 
 @theme static {
   --color-*: initial;
@@ -417,6 +418,8 @@
   --size-task-column: 56px;
   --size-legend-mark: 8px;
   --size-task-table-wide: 520px;
+  --size-board-column: 168px;
+  --size-board-wide: 1000px;
   --size-mission-run-min: 32px;
   --size-mission-options-min: 120px;
   --size-mission-popover: 320px;

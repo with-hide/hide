@@ -1,7 +1,7 @@
 import { AgentRecordTitle } from "./components/agent-record-title";
 import { SessionNameField, useSessionRename } from "./components/session-name-field";
 import { botStarter } from "./bots";
-import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, GitBranchIcon, GitPullRequestIcon, PlusIcon, ServerIcon, StarIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, GitBranchIcon, GitPullRequestIcon, Maximize2Icon, PlusIcon, ServerIcon, StarIcon } from "lucide-react";
 import { useBesideDesk } from "./components/sidebar-agent-row";
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
@@ -61,8 +61,11 @@ import { ToolLabel } from "./components/tool-mark";
 import { PeerWorkRows, usePeerMachines } from "./GuestWorkRows";
 import { peerCount } from "./guestWork";
 import { ListMotion, motionKey } from "./components/list-motion";
+import { FoldRow } from "./components/fold-row";
+import { deviceTodos, taskBoardOn, todoWorkspace, type Todo } from "./todos";
 
 const NO_FOLDS: string[] = [];
+const NO_TODOS: readonly Todo[] = [];
 const NO_PANES: ReadonlySet<string> = new Set();
 /** A mission row's mark stands on a task row's mark column, past the chevron's lane. */
 const MISSION_INSET = "calc(var(--size-lineage-chevron) + var(--spacing-xs))";
@@ -73,20 +76,24 @@ const askMotion = (own: OwnAsk) => motionKey("ask", ownAskKey(own));
 /** A row's second line by the task's state: a question and a block are the operator's turn, both in the warning colour (B8; status-marks B32). */
 
 /** A group's name. */
-function groupLabel(state: TaskGroupState, t: TFunction<"translation">): string {
+export function groupLabel(state: TaskGroupState, t: TFunction<"translation">): string {
   return t(`taskLens.group.${state}`);
 }
 
 /**
  * The sidebar's 프로젝트 | 태스크 switch (PRD sidebar-task-lens B1):
  * under the head, right above the list, with one stored choice. ⇧⌘B turns it.
+ * While the operator has the task board on, one button at its right widens the
+ * 태스크 list into it and narrows it back (docs/ui-behavior/task-board.md).
  */
 export function SidebarLensSwitch({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const lens = useShellStore((s) => sidebarLensOf(s.rest?.ui_state?.sidebar_lens));
   const chord = useShellStore((s) => commandLabel("toggle_sidebar_lens", s.rest?.ui_state));
+  const board = useShellStore((s) => taskBoardOn(s.rest));
+  const widened = useUiStore((s) => s.screen?.kind === "board" && !s.overviewOpen);
   return (
-    <div className="shrink-0 px-sm pt-xs pb-xxs">
+    <div className="flex shrink-0 items-center gap-xs px-sm pt-xs pb-xxs">
       <Hint label={t("taskLens.switch")} shortcut={chord || null}>
         <ToggleGroup type="single" value={lens} onValueChange={(id) => { const next = SIDEBAR_LENSES.find((l) => l === id); if (next && next !== lens) actions.setSidebarLens(next); }} aria-label={t("taskLens.switch")} className="flex w-full min-w-0" data-sidebar-lens={lens}>
           {SIDEBAR_LENSES.map((id) => (
@@ -96,6 +103,13 @@ export function SidebarLensSwitch({ actions }: { actions: Actions }) {
           ))}
         </ToggleGroup>
       </Hint>
+      {board ? (
+        <Hint label={t(widened ? "taskBoard.narrow" : "taskBoard.widen")}>
+          <Button variant={widened ? "tint" : "ghost"} size="icon-sm" aria-label={t(widened ? "taskBoard.narrow" : "taskBoard.widen")} aria-pressed={widened} onClick={() => actions.toggleTaskBoard()} data-task-board-toggle={widened ? "on" : "off"}>
+            <Maximize2Icon />
+          </Button>
+        </Hint>
+      ) : null}
     </div>
   );
 }
@@ -141,7 +155,9 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const otherMachines = !prOnly && peersTurn.length + peersDone.length > 0;
   const noProject = rest !== null && projects.every((project) => project.device_id !== deviceId);
   const unresponsive = rest !== null && !connected ? (rest.navigator?.devices?.find((device) => device.id === deviceId) ? machineName(rest.navigator?.devices, deviceId, t) : deviceId) : null;
-  const listEmpty = list.total === 0 && list.groups.length === 0 && list.resting.length === 0 && list.rests.length === 0 && list.cleanup.length === 0 && list.archived.length === 0 && !otherMachines;
+  // The to-dos nobody works on, behind one line under the open groups while the task board is on; none carries a pull request.
+  const todos = useMemo(() => (prOnly ? NO_TODOS : deviceTodos(rest, projects, deviceId).filter((todo) => todo.column === "todo" && (!filter || todo.project?.id === filter.workspace_id))), [rest, projects, deviceId, filter, prOnly]);
+  const listEmpty = todos.length === 0 && list.total === 0 && list.groups.length === 0 && list.resting.length === 0 && list.rests.length === 0 && list.cleanup.length === 0 && list.archived.length === 0 && !otherMachines;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-task-lens={view}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-xs gap-y-xxs px-md py-xs text-micro text-muted-foreground">
@@ -172,7 +188,7 @@ export function TaskLens({ actions }: { actions: Actions }) {
         </p>
       ) : null}
       {rest === null || !scope ? <TaskSkeleton /> : noProject && !otherMachines ? <NoProject actions={actions} /> : listEmpty ? (prOnly ? <NoPrTasks actions={actions} /> : <NoTasks actions={actions} />) : (
-        <TaskGroups list={list} view={view} showProject={view === "status" && !filter} prOnly={prOnly} byPane={byPane} agents={agents} folds={folds} focusedPane={inWorkspace ? focusedPane : null} disabled={!connected} actions={actions} />
+        <TaskGroups list={list} todos={todos} view={view} showProject={view === "status" && !filter} prOnly={prOnly} byPane={byPane} agents={agents} folds={folds} focusedPane={inWorkspace ? focusedPane : null} disabled={!connected} actions={actions} />
       )}
     </div>
   );
@@ -250,8 +266,8 @@ function NoProject({ actions }: { actions: Actions }) {
 /** A row as the list draws it: a task with its tree, or an item with no agent row of its own. */
 type DrawnRow = { kind: "task"; tree: { entry: TaskEntry; lines: SidebarTreeLine[] } } | { kind: "item"; own: OwnAsk };
 
-const TaskGroups = memo(function TaskGroups({ list, view, showProject, prOnly, byPane, agents, folds, focusedPane, disabled, actions }: {
-  list: ReturnType<typeof taskList>; view: TaskView; showProject: boolean; prOnly: boolean; byPane: ReadonlyMap<string, AgentRow>; agents: readonly AgentRow[]; folds: string[]; focusedPane: string | null; disabled: boolean; actions: Actions;
+const TaskGroups = memo(function TaskGroups({ list, todos, view, showProject, prOnly, byPane, agents, folds, focusedPane, disabled, actions }: {
+  list: ReturnType<typeof taskList>; todos: readonly Todo[]; view: TaskView; showProject: boolean; prOnly: boolean; byPane: ReadonlyMap<string, AgentRow>; agents: readonly AgentRow[]; folds: string[]; focusedPane: string | null; disabled: boolean; actions: Actions;
 }) {
   const { t } = useInterfaceTranslation();
   const [shownAll, setShownAll] = useState<ReadonlySet<string>>(NO_PANES);
@@ -352,12 +368,13 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, prOnly, b
           {peerOnly("needs_you")}
           {peerOnly("done")}
           {sections.map(drawSection)}
+          <TodoFold todos={todos} open={openFolds.has(TODO_FOLD)} onToggle={() => toggleFold(TODO_FOLD)} actions={actions} />
           {view === "status" ? <Folds group={{ key: "", resting: list.resting, rests: list.rests, cleanup: list.cleanup, archived: list.archived }} resting={drawRows(restingTrees.rows)} cleanup={rows(cleanupTrees)} archived={archivedList(shown.archived)} open={openFolds} onToggle={toggleFold} stackFrom={sections.length} /> : null}
         </ListMotion>
       </div>
     </div>
   );
-}, (before, after) => before.list === after.list && before.view === after.view && before.showProject === after.showProject && before.prOnly === after.prOnly && before.byPane === after.byPane && before.folds === after.folds && before.focusedPane === after.focusedPane && before.disabled === after.disabled && before.actions === after.actions);
+}, (before, after) => before.list === after.list && before.todos === after.todos && before.view === after.view && before.showProject === after.showProject && before.prOnly === after.prOnly && before.byPane === after.byPane && before.folds === after.folds && before.focusedPane === after.focusedPane && before.disabled === after.disabled && before.actions === after.actions);
 
 /** Another machine's rows of a state this computer has none in: the state's name, their count and the rows (PRD device-connect-iroh D-50). */
 function PeerSection({ state, actions }: { state: "needs_you" | "done"; actions: Actions }) {
@@ -374,6 +391,38 @@ function PeerSection({ state, actions }: { state: "needs_you" | "done"; actions:
       <ul className="flex min-w-0 flex-col">
         <PeerWorkRows group={state} list="tasks" actions={actions} treeIndent />
       </ul>
+    </section>
+  );
+}
+
+/** The line's key in the page's open folds, and how many to-dos it shows before more are asked for. */
+const TODO_FOLD = "todo:";
+const TODO_ROWS = 50;
+
+/**
+ * `할 일 N`, one folded line under the list's open groups while the task board is on: the board's 할 일 column in the
+ * list's width, the same to-dos in the same order. A press on one opens it in the board's place at the right.
+ */
+function TodoFold({ todos, open, onToggle, actions }: { todos: readonly Todo[]; open: boolean; onToggle: () => void; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const [shown, setShown] = useState(TODO_ROWS);
+  if (todos.length === 0) return null;
+  return (
+    <section data-task-todos={todos.length}>
+      <FoldRow label={t("taskBoard.fold")} count={todos.length} expanded={open} inset="var(--spacing-xs)" onToggle={onToggle} data-task-focus="fold" data-task-todo-fold="true" />
+      {open ? (
+        <ul className="flex min-w-0 flex-col" aria-label={t("taskBoard.fold")}>
+          {todos.slice(0, shown).map((todo) => (
+            <li key={todo.task.key}>
+              <RowButton className="flex-col items-start gap-none" style={{ paddingLeft: MISSION_INSET }} onClick={() => actions.openTaskBoard({ kind: "todo", workspaceId: todoWorkspace(todo), key: todo.task.key })} data-task-focus="row" data-task-todo={todo.task.key}>
+                <span className="w-full truncate text-caption font-medium text-foreground">{todo.task.title}</span>
+                <span className="w-full truncate text-caption text-muted-foreground">{todo.project?.label ?? t("taskBoard.own")}</span>
+              </RowButton>
+            </li>
+          ))}
+          {todos.length > shown ? <li><FoldRow label={t("taskBoard.more")} count={todos.length - shown} expanded={null} inset={MISSION_INSET} onToggle={() => setShown(shown + TODO_ROWS)} data-task-focus="tree-more" data-task-todo-more="true" /></li> : null}
+        </ul>
+      ) : null}
     </section>
   );
 }
@@ -688,7 +737,7 @@ function RevisitButton({ agent, on, disabled, actions }: { agent: AgentRow; on: 
  * times read in order down the list (operator decisions 2026-11-14,
  * 2026-11-23); elsewhere its latest actual prompt.
  */
-function waitedSince({ agent, card }: TaskEntry): number | null | undefined {
+export function waitedSince({ agent, card }: TaskEntry): number | null | undefined {
   return taskRowSince({ needsYou: card.state === "needs_you", read: card.read === true, request: agent.state.request_since, revisit: agent.revisit?.since_unix_ms, prompt: agent.last_prompt_at_unix_ms });
 }
 
@@ -722,7 +771,7 @@ function TimeSlot({ agent, since = agent.last_prompt_at_unix_ms, record, menu, r
  * device of another device's task and the View it opened; the mission it conducts stands on line one, before
  * the time. A person's turn keeps its Done under them (PRD ask-human B10, B19).
  */
-function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions): { detail: ReactNode; foot: ReactNode; below: ReactNode } {
+export function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions): { detail: ReactNode; foot: ReactNode; below: ReactNode; place: ReactNode; chips: ReactNode } {
   const { t } = useInterfaceTranslation();
   const { agent, card, project } = entry;
   const names = useShellStore((s) => automationNames(s.automations));
@@ -741,12 +790,11 @@ function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions):
       <RowLineText parts={parts} className={cn("min-w-0 flex-1", taskLineTone(card.state))} title={partsTitle(parts)} />
       {ask ? <DecisionViewsCount subject={ask.subject} /> : null}
     </span> : null;
-  const foot = place || entry.device || look ? <>
-    {place}
+  const chips = entry.device || look ? <>
     {entry.device ? <RowDevice label={entry.device} /> : null}
     {look ? <LookChip look={look} onOpen={() => actions.openLook(agent.pane_id, look)} /> : null}
   </> : null;
-  return { detail, foot, below: human ? <HumanTurnDone turn={human} actions={actions} className="mt-xxs" /> : null };
+  return { detail, place, chips, foot: place || chips ? <>{place}{chips}</> : null, below: human ? <HumanTurnDone turn={human} actions={actions} className="mt-xxs" /> : null };
 }
 
 /**
@@ -776,7 +824,7 @@ function agentLineParts(t: ReturnType<typeof useInterfaceTranslation>["t"], agen
  * A row's sentence for its hover, with what its line would say when that is no question or result, such as the
  * work a read stop left (mission-132 ②), so nothing the row stopped drawing is lost.
  */
-function heldWords(t: ReturnType<typeof useInterfaceTranslation>["t"], agent: AgentRow): string {
+export function heldWords(t: ReturnType<typeof useInterfaceTranslation>["t"], agent: AgentRow): string {
   const held = detailShown(agent) ? null : agentLineParts(t, agent);
   return [rowSentence(t, agent), held ? partsTitle(held) : null].filter((words, index, all) => words && all.indexOf(words) === index).join("\n");
 }

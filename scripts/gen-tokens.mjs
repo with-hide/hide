@@ -121,6 +121,8 @@ export function generate(root = process.cwd()) {
   if (missionsSplit?.type !== 'number') throw new Error('Expected numeric --size-missions-split');
   const taskTableWide = tokens['--size-task-table-wide'];
   if (taskTableWide?.type !== 'number') throw new Error('Expected numeric --size-task-table-wide');
+  const boardWide = tokens['--size-board-wide'];
+  if (boardWide?.type !== 'number') throw new Error('Expected numeric --size-board-wide');
   const theme = [], mapped = [], light = [], dark = [], hideLight = [], hideDark = [], rest = [], palette = [];
   for (const [name, token] of Object.entries(tokens)) {
     if (token.type === 'palette') {
@@ -192,6 +194,8 @@ export function generate(root = process.cwd()) {
     `@custom-variant missions-split (@container missions (min-width: ${missionsSplit.value}px));`,
     // A 작업 비용 table wide enough for its tokens and working-time columns, else they ride under the task's name (PRD project-panel-results B27, B35).
     `@custom-variant task-table-wide (@container task-table (min-width: ${taskTableWide.value}px));`,
+    // A task board wide enough for its columns beside the place at its right, else that place lies over them (docs/ui-behavior/task-board.md).
+    `@custom-variant board-wide (@container board (min-width: ${boardWide.value}px));`,
     '',
     '@theme static {',
     '  --color-*: initial;',

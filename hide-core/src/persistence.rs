@@ -94,6 +94,8 @@ struct StoredUiState {
     sidebar_project: Option<serde_json::Value>,
     #[serde(default)]
     task_pr_only: bool,
+    #[serde(default)]
+    task_board: bool,
     /// Kept as JSON and read via [`SidebarSections::read_stored`], so a section
     /// name this build does not know or an invalid entry is dropped and the
     /// rest of the store still loads.
@@ -907,6 +909,7 @@ fn decode(bytes: &[u8]) -> Result<LoadedState, String> {
             task_view,
             sidebar_project,
             task_pr_only: stored.task_pr_only,
+            task_board: stored.task_board,
             sidebar_sections,
             practice,
             practice_invite_closed: stored.practice_invite_closed,
@@ -1107,6 +1110,7 @@ pub fn save(
             serde_json::to_value(project).expect("the sidebar's project serializes")
         }),
         task_pr_only: state.task_pr_only,
+        task_board: state.task_board,
         sidebar_sections: Some(
             serde_json::to_value(&state.sidebar_sections)
                 .expect("the sidebar's section layout serializes"),

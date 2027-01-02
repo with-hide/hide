@@ -260,6 +260,29 @@ impl Runtime {
     /// Records the unread ask on `pane` as read, as the operator's focus on
     /// it would, wherever the pane runs.
     fn read_ask_now(&mut self, pane: &str) {
+        self.read_row_now(pane, |row| {
+            matches!(row.demand.as_str(), "question" | "approval")
+        });
+    }
+
+    /// `session_read`: the operator opened a finished turn's conversation
+    /// beside the task board, which shows its result without its pane. It is
+    /// read as its pane's focus would read it, once; an ask is not, since the
+    /// board keeps it in 내 차례 until it is answered.
+    pub(super) fn read_finished_turn(&mut self, pane: &str) -> bool {
+        if !self.read_row_now(pane, |row| row.group == "done") {
+            return false;
+        }
+        self.sync_session_state();
+        self.refresh_agent_scopes();
+        true
+    }
+
+    fn read_row_now(
+        &mut self,
+        pane: &str,
+        takes: impl Fn(&crate::model::SidebarAgentSnapshot) -> bool,
+    ) -> bool {
         let target = if self
             .snapshot
             .navigator
@@ -284,10 +307,10 @@ impl Runtime {
         let Some(row) = self
             .session_rows()
             .find(|row| row.pane_id == pane)
-            .filter(|row| row.unread && matches!(row.demand.as_str(), "question" | "approval"))
+            .filter(|row| row.unread && takes(row))
             .cloned()
         else {
-            return;
+            return false;
         };
         let mut records = std::mem::take(&mut self.snapshot.ui_state.pane_read_records);
         let change = crate::agent_state::read_now(
@@ -297,13 +320,14 @@ impl Runtime {
         );
         self.snapshot.ui_state.pane_read_records = records;
         let Some(change) = change else {
-            return;
+            return false;
         };
         self.record_read_record_changes(&[change]);
         // A device's rows take the record on its next sync, as its focus does.
         if target.is_none() {
             self.refresh_pane_read_state();
         }
+        true
     }
 
     /// 다 봤음 (PRD revisit-group D-05, B11): the ★ goes and the read ask

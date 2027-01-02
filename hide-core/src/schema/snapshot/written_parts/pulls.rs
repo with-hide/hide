@@ -26,8 +26,8 @@ use crate::model::{
     WorktreeNameSnapshot, WritePhase,
 };
 use crate::tasks::{
-    ProjectTasksSnapshot, TaskComment, TaskLabel, TaskRefSnapshot, TaskSnapshot,
-    TaskSourceSnapshot, TaskSubIssueSnapshot, TaskSubIssuesSnapshot,
+    ProjectTasksSnapshot, TaskBoardSnapshot, TaskComment, TaskLabel, TaskRefSnapshot, TaskSnapshot,
+    TaskSourceSnapshot, TaskSubIssueSnapshot, TaskSubIssuesSnapshot, TodoColumn, TodoSnapshot,
 };
 use hide_node_link::change_request::PrMergeMethod;
 use hide_node_link::gh::GithubFailureCategory;
@@ -52,6 +52,7 @@ pub(super) fn written() -> Vec<Written> {
         ("ProjectIssues", value(ProjectIssuesSnapshot::default())),
         ("ProjectTasks", value(project_tasks_snapshot())),
         ("ProjectTasks", value(ProjectTasksSnapshot::default())),
+        ("TaskBoardSnapshot", value(task_board_snapshot())),
         (
             "IssueLink",
             value(IssueLinkSnapshot {
@@ -384,6 +385,8 @@ fn issue_detail_snapshot() -> IssueDetailSnapshot {
         task_key: text("task_key"),
         phase: ReadPhase::Reading,
         body: Some(text("body")),
+        work: Some(text("work")),
+        criterion: Some(crate::local_issues::Criterion::Said { text: text("text") }),
         failure: Some(text("failure")),
         labels: vec![task_label()],
         author: Some(text("author")),
@@ -461,6 +464,7 @@ fn backlog_item_snapshot() -> BacklogItemSnapshot {
         phase: BacklogPhase::Waiting,
         task_key: Some(text("task_key")),
         failure: Some(BacklogFailure::NotInstalled),
+        reason: Some(CodedFailure::new("local_issue.issues_full")),
         retry: true,
         missed: Some(missed_source()),
         at_unix_ms: 1,
@@ -608,6 +612,21 @@ fn task_sub_issues_snapshot() -> TaskSubIssuesSnapshot {
         total: 1,
         completed: 1,
         items: vec![task_sub_issue_snapshot()],
+    }
+}
+
+fn task_board_snapshot() -> TaskBoardSnapshot {
+    TaskBoardSnapshot {
+        todos: vec![TodoSnapshot {
+            device_id: text("device_id"),
+            project_path: text("project_path"),
+            key: text("key"),
+            title: text("title"),
+            column: TodoColumn::EndedToday,
+            since_unix_ms: Some(1),
+            updated_at_unix_ms: 1,
+        }],
+        unread: true,
     }
 }
 

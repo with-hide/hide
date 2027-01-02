@@ -2703,6 +2703,7 @@ mod tests {
         "sidebar_lens",
         "task_view",
         "task_pr_only",
+        "task_board",
         "sidebar_sections",
         "practice",
         "practice_invite_closed",

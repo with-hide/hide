@@ -2623,6 +2623,17 @@ describe("what the agent does, from its sidebar row", () => {
     expect(container.querySelector("[data-phone-ask-choice]")).toBeNull();
   });
 
+  it("reads the question again once its words reach a row that asks already, in a conversation left open", async () => {
+    const { actions } = await mount(null);
+    const asks = row({ working: false, asking: true });
+    await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] }, agents: [asks] }));
+    expect(actions.askPane).toHaveBeenCalledTimes(1);
+    await act(async () => useShellStore.setState({ agents: [{ ...asks, user_turn: { kind: "question", content: { text: ask.text, choices: ["네", "아니요"], truncated: false } } }] }));
+    expect(actions.askPane).toHaveBeenCalledTimes(2);
+    await act(async () => useShellStore.setState({ agents: [{ ...asks, last_activity: "8", user_turn: { kind: "question", content: { text: ask.text, choices: ["네", "아니요"], truncated: false } } }] }));
+    expect(actions.askPane).toHaveBeenCalledTimes(2);
+  });
+
   it("shows no question card for a card that says it asks while its row does not", async () => {
     const { actions, container } = await mount({ ...job, activity: "asking", ask: "question", question: "남은 질문" });
     await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] }, agents: [row({ working: false, asking: false })], paneAsk: { device_id: "local", pane_id: "w1:p2", ask, reason: null } }));

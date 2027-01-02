@@ -27,6 +27,8 @@ import type { EscapeStop } from "./escapeStops";
 import { NO_CALLS_SEEN, NO_DRAWN_PAGES, type CallsSeen, type DrawnPages, type LaneMode, type LaneSide, type LaneView } from "./workspace";
 import type { Tool } from "./laneTools";
 import type { AutomationExample } from "./automationDraft";
+import { ALL_CARDS, type BoardChip } from "./boardModel";
+import type { TodoEdits } from "./todoEdits";
 
 import type { SessionThreadSection, SessionThreadHistorySection } from "./snapshot";
 
@@ -93,11 +95,25 @@ export type PendingViewsClose = {
  * device, the one they name or else the core's front device.
  */
 /**
+ * `board` is the sidebar's 태스크 list widened (docs/ui-behavior/task-board.md),
+ * which `back` narrows again to the screen it was widened over.
  * `guest` is a pane of another machine's work on this computer (PRD
  * device-connect-iroh B10): the window's own page, since that pane is no
  * tab of this core's. It is read, typed into, sized and closed here.
  */
-export type Screen = { kind: "main"; deviceId?: string } | { kind: "workspace" } | { kind: "desk" } | { kind: "missions" } | { kind: "automations" } | { kind: "guest"; paneId: string };
+export type Screen = { kind: "main"; deviceId?: string } | { kind: "workspace" } | { kind: "desk" } | { kind: "missions" } | { kind: "automations" } | { kind: "board"; back: Exclude<Screen, { kind: "board" }> | null } | { kind: "guest"; paneId: string };
+
+/**
+ * The task board's page state (docs/ui-behavior/task-board.md): what its
+ * chips narrow it to, what the place at its right shows, and whether 지난 일
+ * is unfolded. Page navigation, never saved.
+ */
+export type BoardPlace = { chip: BoardChip; open: BoardOpen | null; past: boolean };
+
+/** What the place at the right shows: a to-do's parts, or an agent's conversation. */
+export type BoardOpen = { kind: "todo"; workspaceId: string; key: string } | { kind: "agent"; paneId: string };
+
+export const BOARD_ENTRY: BoardPlace = { chip: ALL_CARDS, open: null, past: false };
 
 /**
  * The mission screen's page state (PRD mission-screen D-10): the device it
@@ -476,6 +492,11 @@ type UiStore = {
   /** The mission's, or with `node` the node's, title that is a field now (issue 3465, `MissionTitleField`): one at a time, never sent. */
   missionRenaming: { mission: string; node: string | null } | null;
   setMissionRenaming: (renaming: { mission: string; node: string | null } | null) => void;
+  /** Where the task board stands. */
+  board: BoardPlace;
+  setBoard: (patch: Partial<BoardPlace>) => void;
+  /** What was typed into a to-do and the core has not kept yet (`todoEdits.ts`), by its key. */
+  todoEdits: TodoEdits;
   /** Where the automation screen stands (PRD automations D-02). */
   automations: AutomationPlace;
   setAutomations: (patch: Partial<AutomationPlace>) => void;
@@ -764,6 +785,9 @@ export const useUiStore = create<UiStore>((set, get) => ({
   hideAiTab: "memory",
   openSuggestion: null,
   missions: MISSION_ENTRY,
+  board: BOARD_ENTRY,
+  setBoard: (patch) => set({ board: { ...get().board, ...patch } }),
+  todoEdits: {},
   automations: AUTOMATION_ENTRY,
   stackFront: "view",
   laneCallsSeen: NO_CALLS_SEEN,

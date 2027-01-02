@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AskHotkeyStatus, HostBridge } from "../host";
-import { settingsGroups } from "../settings";
+import { SETTINGS_GROUPS } from "../settings";
+import type { Actions } from "../actions";
 
 // Operator, 2026-12-15: Ask with a hotkey is turned on in Settings › Labs alone, which only a desktop app that has it shows.
 const app: { tell: (status: AskHotkeyStatus) => void; set: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn>; pause: ReturnType<typeof vi.fn> } = { tell: () => undefined, set: vi.fn(), choose: vi.fn(), pause: vi.fn() };
@@ -12,7 +13,7 @@ const PC = { code: "Space", ctrl: true, shift: true };
 /** The app's status: off, the default chord on macOS unless told otherwise. */
 const told = (status: Partial<AskHotkeyStatus> = {}): AskHotkeyStatus => ({ on: false, chord: "⇧⌘Space", keys: MAC, custom: false, taken: null, ...status });
 const roots: ReturnType<typeof createRoot>[] = [];
-const tabs = (labs: boolean) => settingsGroups(labs).map((group) => [group.id, group.tabs.at(-1)]);
+const setTaskBoard = vi.fn<Actions["setTaskBoard"]>();
 
 beforeEach(() => {
   vi.resetModules();
@@ -33,24 +34,34 @@ async function page(bridge: boolean, status: AskHotkeyStatus | null, platform = 
   const { LabsTab } = await import("./LabsTab");
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
-  await act(async () => root.render(<LabsTab />));
+  await act(async () => root.render(<LabsTab actions={{ setTaskBoard }} />));
   roots.push(root);
   return container;
 }
 
-it("is the App group's last page where the app has something in it, and nowhere else", () => {
-  expect(tabs(true)).toEqual([["app", "labs"], ["machine", "github"]]);
-  expect(tabs(false)).toEqual([["app", "shortcuts"], ["machine", "github"]]);
+it("is the App group's last page on every window, with the task board's switch even where there is no Hide & Peek", async () => {
+  expect(SETTINGS_GROUPS.map((group) => [group.id, group.tabs.at(-1)])).toEqual([["app", "labs"], ["machine", "github"]]);
+  for (const container of [await page(false, null), await page(true, null)]) {
+    expect([...container.querySelectorAll('[role="switch"]')].map((row) => row.getAttribute("aria-label"))).toEqual(["Task board"]);
+    expect(container.querySelector("[data-ask-hotkey-switch]")).toBeNull();
+  }
 });
 
-it("draws nothing in a browser tab or an app without the feature", async () => {
-  expect((await page(false, null)).innerHTML).toBe("");
-  expect((await page(true, null)).innerHTML).toBe("");
+it("turns the task board through the core, whose answer moves the switch", async () => {
+  const { useShellStore } = await import("../store");
+  useShellStore.setState({ connection: "live", rest: { ui_state: { task_board: false } } as never });
+  const container = await page(false, null);
+  const toggle = container.querySelector<HTMLElement>("[data-task-board-switch]")!;
+  await act(async () => toggle.click());
+  expect(setTaskBoard).toHaveBeenCalledExactlyOnceWith(true);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await act(async () => useShellStore.setState({ rest: { ui_state: { task_board: true } } as never }));
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
 });
 
 it("shows the app's own switch, turns it, and follows the app wherever it was turned", async () => {
   const container = await page(true, told());
-  const toggle = container.querySelector<HTMLElement>('[role="switch"]')!;
+  const toggle = container.querySelector<HTMLElement>("[data-ask-hotkey-switch]")!;
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   await act(async () => toggle.click());
   expect(app.set).toHaveBeenCalledExactlyOnceWith(true);

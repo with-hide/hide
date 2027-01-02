@@ -25,10 +25,10 @@ test("Settings lists its pages in two groups with About apart", async ({ page })
 
     // The user's Privacy-tab follow-up puts Privacy last, after About at the foot.
     await expect(sheet.locator('[data-settings-nav-group="app"]')).toHaveText(/^App/);
-    await expect(sheet.locator('[data-settings-nav-group="app"] [data-settings-tab]')).toHaveText(["General", "Notifications", "Usage", "Devices", "Shortcuts"]);
+    await expect(sheet.locator('[data-settings-nav-group="app"] [data-settings-tab]')).toHaveText(["General", "Notifications", "Usage", "Devices", "Shortcuts", "Labs"]);
     await expect(sheet.locator('[data-settings-nav-group="machine"]')).toHaveText(/^This (Mac|PC|computer)/);
     await expect(sheet.locator('[data-settings-nav-group="machine"] [data-settings-tab]')).toHaveText(["Agents", "Models by purpose", "Skills & MCP", "Hide AI", "Mission", "Bots", "Remote repositories"]);
-    await expect(sheet.locator("[data-settings-tab]")).toHaveText(["General", "Notifications", "Usage", "Devices", "Shortcuts", "Agents", "Models by purpose", "Skills & MCP", "Hide AI", "Mission", "Bots", "Remote repositories", "About", "Privacy"]);
+    await expect(sheet.locator("[data-settings-tab]")).toHaveText(["General", "Notifications", "Usage", "Devices", "Shortcuts", "Labs", "Agents", "Models by purpose", "Skills & MCP", "Hide AI", "Mission", "Bots", "Remote repositories", "About", "Privacy"]);
     const tabs = sheet.locator("[data-settings-tab]");
     const githubBox = (await sheet.locator('[data-settings-tab="github"]').boundingBox())!;
     const aboutBox = (await sheet.locator('[data-settings-tab="about"]').boundingBox())!;
@@ -44,13 +44,13 @@ test("Settings lists its pages in two groups with About apart", async ({ page })
     await expect(sheet.locator('[data-settings-tab="notifications"]')).toBeFocused();
     await expect(sheet.locator('[data-settings-tab="notifications"]')).toHaveAttribute("data-state", "active");
     await expect(sheet.locator("[data-settings-page-title]")).toHaveText("Notifications");
-    for (const next of ["usage", "devices", "shortcuts", "agents"]) {
+    for (const next of ["usage", "devices", "shortcuts", "labs", "agents"]) {
       await page.keyboard.press("ArrowDown");
       await expect(sheet.locator(`[data-settings-tab="${next}"]`)).toHaveAttribute("data-state", "active");
     }
     await page.keyboard.press("ArrowUp");
-    await expect(sheet.locator('[data-settings-tab="shortcuts"]')).toBeFocused();
-    await expect(sheet.locator("[data-settings-page-title]")).toHaveText("Shortcuts");
+    await expect(sheet.locator('[data-settings-tab="labs"]')).toBeFocused();
+    await expect(sheet.locator("[data-settings-page-title]")).toHaveText("Labs");
 
     // hide-task is folded into hide-mission, so the Mission page's title stands alone: no `?` teaches mission against task.
     await sheet.locator('[data-settings-tab="conductor"]').click();
@@ -239,7 +239,7 @@ test("General and About read without sideways scrolling in Korean and English, l
       const pages = sheet.locator("[data-settings-page-list]");
       expect(await pages.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0);
       await sheet.locator('[data-settings-tab="general"]').focus();
-      for (const name of ["general", "notifications", "usage", "devices", "shortcuts", "agents", "delegation", "skills", "hideAi", "conductor", "bots", "github", "about", "privacy"]) {
+      for (const name of ["general", "notifications", "usage", "devices", "shortcuts", "labs", "agents", "delegation", "skills", "hideAi", "conductor", "bots", "github", "about", "privacy"]) {
         const tab = sheet.locator(`[data-settings-tab="${name}"]`);
         await expect(tab).toBeFocused();
         await expect(tab).toBeInViewport({ ratio: 1 });

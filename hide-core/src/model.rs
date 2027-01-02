@@ -1204,6 +1204,10 @@ pub struct NavigatorSnapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peer_work: Vec<crate::peer_work::PeerWork>,
     pub workspaces: Vec<WorkspaceSnapshot>,
+    /// The operator's to-dos in the board's order; absent while the task
+    /// board is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_board: Option<crate::tasks::TaskBoardSnapshot>,
     /// Project rows the core grouped at the bottom of each device's Projects
     /// list. `workspaces` remains the one authoritative row collection so
     /// search, focus, and project navigation never lose a folded project.
@@ -6757,6 +6761,10 @@ pub struct UiStateSnapshot {
     /// like `sidebar_project` so it survives a reload.
     #[serde(default)]
     pub task_pr_only: bool,
+    /// Whether the 태스크 list widens into the task board (Settings › Labs),
+    /// off until the operator turns it on.
+    #[serde(default)]
+    pub task_board: bool,
     /// Order, folded and hidden state for the sidebar's sections (`바로가기`,
     /// `봇`, `목록`), kept per device in `core-state.json` (mission-170).
     #[serde(default)]
@@ -7370,6 +7378,9 @@ pub struct BacklogItemSnapshot {
     pub task_key: Option<String>,
     /// Why it was not made, on `failed`.
     pub failure: Option<BacklogFailure>,
+    /// The store's own reason a memo was refused, beside `refused`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<CodedFailure>,
     /// Whether `backlog_retry` can make it again: a failed item whose job
     /// is kept and whose failure a retry does not repeat.
     pub retry: bool,
@@ -7562,6 +7573,11 @@ pub struct IssueDetailSnapshot {
     pub task_key: String,
     pub phase: ReadPhase,
     pub body: Option<String>,
+    /// A Local issue's `할 것` and `완료 기준` (`local_issues::LocalIssue`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub criterion: Option<crate::local_issues::Criterion>,
     /// Why the read failed, as a code the page words: a `local_issue.*`
     /// code, or `issue_detail.read_failed` with `gh`'s words in the
     /// `issue_detail.failed` diagnostic.
@@ -7627,6 +7643,8 @@ impl IssueDetailSnapshot {
             task_key,
             phase,
             body: read.then_some(detail.body),
+            work: detail.work,
+            criterion: detail.criterion,
             failure: None,
             labels: detail.labels,
             author: detail.author,
@@ -7642,7 +7660,7 @@ impl IssueDetailSnapshot {
     }
 }
 
-/// The answer to a Local issue's title and body edit (`local_issue_update`),
+/// The answer to an edit of a Local issue's parts (`local_issue_update`),
 /// matched by the web's own request id.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[cfg_attr(test, derive(JsonSchema))]
@@ -7977,6 +7995,7 @@ impl Default for UiStateSnapshot {
             task_view: TaskView::default(),
             sidebar_project: None,
             task_pr_only: false,
+            task_board: false,
             sidebar_sections: SidebarSections::default(),
             practice: BTreeMap::new(),
             practice_invite_closed: false,
@@ -11076,6 +11095,7 @@ impl Snapshot {
                 own_updates: None,
                 guest_panes: Vec::new(),
                 peer_work: Vec::new(),
+                task_board: None,
                 workspaces: Vec::new(),
                 inactive_projects: Vec::new(),
                 agents: Vec::new(),

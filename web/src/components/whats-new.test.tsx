@@ -21,7 +21,7 @@ const host = vi.hoisted(() => {
     kind: "electron",
     platform: "darwin",
     whatsNew: { onState: (listener: (state: unknown) => void) => { host.listener = listener; return () => undefined; }, save: (update: unknown) => host.save(update) },
-    // An app with Hide & Peek, so Settings lists Labs (`settingsGroups`).
+    // An app with Hide & Peek, which a highlight of it leads to in Labs.
     askHotkey: { onStatus: (listener: (status: unknown) => void) => { listener({ on: false, chord: "⇧⌘Space", keys: { code: "Space", meta: true, shift: true }, custom: false, taken: null }); return () => undefined; } },
   };
   return host;

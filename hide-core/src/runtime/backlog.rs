@@ -327,6 +327,7 @@ impl Runtime {
             phase: BacklogPhase::Failed,
             task_key: None,
             failure: Some(failure),
+            reason: None,
             retry: false,
             missed: payload.missed,
             at_unix_ms: unix_milliseconds(),
@@ -392,14 +393,35 @@ impl Runtime {
         };
         // A device the core dials keeps its issues there, so it has no
         // backlog here and is not found (D-33).
-        let Some((node, workspace)) = self.issue_project(&payload.workspace_id) else {
+        // Only the board shows one of no project, so none is made while it is off.
+        let own = payload.workspace_id == todos::NO_PROJECT_ID
+            && payload.missed.is_none()
+            && self.snapshot.ui_state.task_board;
+        let place = if own {
+            // A to-do of no project, kept on this machine.
+            Some((
+                None,
+                self.node.as_str().to_owned(),
+                crate::local_issues::NO_PROJECT.to_owned(),
+            ))
+        } else {
+            self.issue_project_ref(&payload.workspace_id)
+                .map(|(node, workspace)| {
+                    (
+                        node.map(str::to_owned),
+                        workspace.device_id.clone(),
+                        workspace.path.clone(),
+                    )
+                })
+        };
+        let Some((node, device, project)) = place else {
             return self.refuse_add(payload, BacklogFailure::Refused, "backlog.unknown_project");
         };
         if let Some(missed) = &payload.missed {
             if !summaries_on(self.ai_settings.as_ref()) {
                 return self.refuse_add(payload, BacklogFailure::Refused, "backlog.summaries_off");
             }
-            if missed.session.device_id != workspace.device_id {
+            if missed.session.device_id != device {
                 return self.refuse_add(
                     payload,
                     BacklogFailure::Refused,
@@ -442,9 +464,7 @@ impl Runtime {
                     "backlog.repository_required",
                 );
             };
-            let Some(pin) =
-                self.current_pin(node.as_deref(), &workspace.device_id, &workspace.path)
-            else {
+            let Some(pin) = self.current_pin(node.as_deref(), &device, &project) else {
                 return self.refuse_add(
                     payload,
                     BacklogFailure::NoGithubRemote,
@@ -465,25 +485,24 @@ impl Runtime {
             Some(pin)
         };
         if !memo {
-            let device = &workspace.device_id;
             let waiting = self
                 .backlog_work
                 .waiting
-                .get(device)
+                .get(&device)
                 .map_or(0, VecDeque::len);
-            if self.backlog_work.running.contains(device) && waiting >= WAITING_LIMIT {
+            if self.backlog_work.running.contains(&device) && waiting >= WAITING_LIMIT {
                 return self.refuse_add(payload, BacklogFailure::QueueFull, "backlog.queue_full");
             }
         }
         crate::diagnostic!(serde_json::json!({
             "component": "backlog", "kind": "backlog.add",
-            "intent": payload.intent, "project": workspace.path, "missed": payload.missed.is_some(),
+            "intent": payload.intent, "project": project, "missed": payload.missed.is_some(),
         }));
         let job = Job {
-            workspace_id: workspace.id.clone(),
-            device: workspace.device_id.clone(),
+            workspace_id: payload.workspace_id,
+            device,
             node,
-            project: workspace.path.clone(),
+            project,
             title,
             missed: payload.missed,
             memo,
@@ -504,6 +523,7 @@ impl Runtime {
             phase: BacklogPhase::Created,
             task_key: None,
             failure: None,
+            reason: None,
             retry: false,
             missed: job.missed.clone(),
             at_unix_ms: unix_milliseconds(),
@@ -517,8 +537,10 @@ impl Runtime {
                     &job.title,
                     unix_milliseconds(),
                 )
-                .map_err(|error| error.to_string()),
-            Err(_) => Err("The memo store is unavailable".to_owned()),
+                .map_err(crate::model::CodedFailure::from),
+            Err(_) => Err(crate::model::CodedFailure::new(
+                "local_issue.store_unreadable",
+            )),
         };
         match made {
             Ok(number) => {
@@ -533,12 +555,13 @@ impl Runtime {
             }
             Err(reason) => {
                 crate::diagnostic!(
-                    serde_json::json!({"component":"backlog","kind":"backlog.memo_failed","intent":intent,"reason":reason})
+                    serde_json::json!({"component":"backlog","kind":"backlog.memo_failed","intent":intent,"reason":reason.code})
                 );
                 // Kept, so `다시 시도` makes it again.
                 self.backlog_work.jobs.insert(intent.clone(), job);
                 row.phase = BacklogPhase::Failed;
                 row.failure = Some(BacklogFailure::Refused);
+                row.reason = Some(reason);
                 row.retry = true;
                 self.set_backlog_row(row);
             }
@@ -641,6 +664,7 @@ impl Runtime {
             phase: BacklogPhase::Waiting,
             task_key: None,
             failure: None,
+            reason: None,
             retry: false,
             missed: job.missed.clone(),
             at_unix_ms: unix_milliseconds(),
@@ -950,6 +974,7 @@ impl Runtime {
                 phase: BacklogPhase::Failed,
                 task_key: None,
                 failure: Some(BacklogFailure::Unconfirmed),
+                reason: None,
                 retry: true,
                 missed: None,
                 at_unix_ms: pending.started_at_unix_ms,
