@@ -58,13 +58,15 @@ Main pushes keep their existing full plan without `package`, `agent-clis` or `ag
 The broader all-lane rule for CI definition edits applies to PR path selection, not a new main packaging job.
 A new PR push (`synchronize`) cancels the older run in the same concurrency group; `edited` does not cancel the run whose green evidence it may reuse.
 
-Every plan includes `policy`, whatever else it names, except a draft pull request's: it plans no lane, and `verify` fails with "draft: lanes not run, mark ready for review".
+Every plan includes `policy`, whatever else it names.
+A draft pull request's run skips every job, `plan` and `verify` included, and is neither a pass nor a failure; marking it ready (`ready_for_review`) starts the run that plans and runs the lanes.
 A body edit (`edited`) starts a run too, for the checks that read the body (`check-pr-screenshots.py`); it waits for a run in progress rather than cancelling it, and with the last green run standing it plans `policy` alone.
 When that green run checked this same head, `policy` runs only the checks that read the body: the script suite and the structural checks passed on this head in that run, and a body edit changes no file they read (`plan`'s `body-only`).
 With no green run, a green run of another head or a lookup that fails, a body edit runs the whole `policy` as before; `BodyEdit` in `scripts/tests/test_ci_plan.py` checks both and the steps `pr.yml` skips.
-Marking the pull request ready (`ready_for_review`) starts the run that plans and runs the lanes, and that run's `verify` replaces the failed one.
-`verify` fails on a draft instead of being skipped because a skipped required check counts as passed, and `verify` is not started until its lanes finish: a skipped `verify` from the draft run would otherwise be the only check on the commit for the minutes after it is marked ready.
-Keep `ready_for_review` in `pr.yml`'s `types`, and keep `verify` running on a draft; `scripts/tests/test_ci_plan.py` reads the workflow for both.
+A skipped job reports its check as passed, and `verify` starts only once its lanes finished, so a skipped check named `verify` would let a pull request merge in the minutes after it is marked ready.
+On a draft the job is therefore named `draft, not verified`: the required `verify` stays unreported, and GitHub blocks the merge until a run reports it.
+Until 2027-01-03 a draft's `verify` failed instead, and everything that reads CI took it for a broken change: of the 459 failed `verify` runs on the 154 pull requests the missions of 2026-12-20 to 2027-01-02 opened, 391 were a draft's, where nothing had been checked, and a mission's lead was told that CI had failed and never that the pull request was ready.
+Keep `ready_for_review` in `pr.yml`'s `types`, and keep the job's name on a draft other than `verify`; `scripts/tests/test_ci_plan.py` reads the workflow for both.
 A hand run of `nightly.yml` takes a `lane` (`all`, `linux`, `macos`, `windows`, `agy`): one system's web and desktop suites, the remote mailbox lane and the agy contract, with `verify` and `package` for `all` only, or for `agy` the agent contracts alone on all three systems, agy's and the `agent trust contract` of the real Claude Code and Codex, which a branch can run with `gh workflow run nightly.yml --ref <branch> -f lane=agy`; the schedule runs everything.
 The scheduled nightly and a hand run of `all` call each web and desktop suite once: `verify` owns the whole Linux web suite, Windows's `@platform` web and desktop tests and the whole macOS desktop suite; the outer workflow adds macOS's `@platform` web tests and Linux's `@platform` desktop tests.
 An OS-only hand run keeps its direct calls, with no `verify` call and no other system's web or desktop suite; `agy` starts neither suite.

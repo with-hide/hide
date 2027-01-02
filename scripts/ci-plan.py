@@ -1749,7 +1749,7 @@ def still_stands(verified, base, head, entries, crates, root=ROOT):
     return why, delta
 
 
-def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None, nightly_agent_checks=False,
+def plan(event, base, head, root=ROOT, crates=None, last_green=None, nightly_agent_checks=False,
          body_edit=False, branch_commit=False):
     """The lanes for base..head. `last_green` answers the commits of the pull
     request's latest green run, or raises; None skips the reuse check.
@@ -1764,7 +1764,7 @@ def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None
         # The caller runs agy on all systems and the journey's stand-ins,
         # Windows forms and fake model. Keep their failures in nightly's
         # own jobs; verify requires these two internal jobs to skip.
-        result = plan(event, base, head, root, crates, draft, last_green)
+        result = plan(event, base, head, root, crates, last_green)
         owned = {"agy-contract", "agent-journey"}
         result["lanes"] = [lane for lane in result["lanes"] if lane not in owned]
         for lane in owned:
@@ -1775,12 +1775,6 @@ def plan(event, base, head, root=ROOT, crates=None, draft=False, last_green=None
         result = {"full": False, "lanes": list(MERGE_GROUP_LANES), "rust_packages": [],
                   "reasons": {lane: [why] for lane in MERGE_GROUP_LANES}}
         return with_windows(with_macos(result, False, ["merge group: no macOS job"]), set(), ["merge group: no Windows job"])
-    if draft:
-        # A draft is not a merge candidate: no lane runs, `aggregate` fails
-        # `verify` for it, and marking the pull request ready for review
-        # starts the run that plans lanes.
-        return {"full": False, "lanes": [], "rust_packages": [], "reasons": {}, "draft": True,
-                "macos": {"runs": False, "why": ["draft"]}, "windows": {"runs": False, "lanes": [], "why": ["draft"]}}
     if crates is None:
         try:
             crates = cargo_crates(root)
@@ -1864,10 +1858,6 @@ def aggregate(needs):
         raise ValueError(f"verify's needs do not match the lanes: missing {missing}, unknown {unknown}")
     if needs["plan"]["result"] != "success":
         raise ValueError(f"plan: {needs['plan']['result']}")
-    # A skipped required check counts as passed, so a draft's `verify` fails
-    # instead; the run that follows marking it ready replaces this one.
-    if needs["plan"]["outputs"].get("draft") == "true":
-        raise ValueError("draft: lanes not run, mark ready for review")
     planned = json.loads(needs["plan"]["outputs"]["lanes"])
     if not planned or not set(planned) <= set(LANES):
         raise ValueError(f"plan named no lane or an unknown one: {planned}")
@@ -1955,8 +1945,6 @@ def nightly_aggregate(needs, lane):
 
 
 def summary(result, runs_url=None):
-    if result.get("draft"):
-        return "A draft pull request plans no lane; marking it ready for review runs them.\n"
     lines = ["| Lane | Runs | Why |", "| --- | --- | --- |"]
     for lane in LANES:
         reasons = result["reasons"].get(lane, [])
@@ -1995,7 +1983,6 @@ def main():
     plan_parser.add_argument("--event", required=True)
     plan_parser.add_argument("--base", default="HEAD^1")
     plan_parser.add_argument("--head", default="HEAD")
-    plan_parser.add_argument("--draft", choices=("true", "false"), default="false", help="the pull request is a draft")
     plan_parser.add_argument("--body-edit", choices=("true", "false"), default="false",
                              help="the run was started by an edit of the pull request's body")
     plan_parser.add_argument("--nightly-agent-checks", choices=("true", "false"), default="false",
@@ -2026,7 +2013,6 @@ def main():
         return
 
     if args.command == "plan":
-        draft = args.draft == "true"
         repo = os.environ.get("GITHUB_REPOSITORY")
         run_id = int(os.environ["GITHUB_RUN_ID"]) if os.environ.get("GITHUB_RUN_ID") else None
         pull = None
@@ -2039,17 +2025,16 @@ def main():
 
             def last_green():
                 return last_green_run(repo, pull["number"], head_repo, pull["head"]["ref"], run_id)
-        result = plan(args.event, args.base, args.head, draft=draft, last_green=last_green,
+        result = plan(args.event, args.base, args.head, last_green=last_green,
                       nightly_agent_checks=args.nightly_agent_checks == "true", body_edit=args.body_edit == "true",
                       branch_commit=args.branch_commit == "true")
         print(json.dumps(result, indent=2))
-        if args.record and pull is not None and not draft:
+        if args.record and pull is not None:
             args.record.write_text(json.dumps(plan_record(result, pull["number"], run_id), indent=2) + "\n", encoding="utf-8")
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 output.write(f"lanes={json.dumps(result['lanes'])}\n")
                 output.write(f"full={str(result['full']).lower()}\n")
-                output.write(f"draft={str(result.get('draft', False)).lower()}\n")
                 output.write(f"macos={str(result['macos']['runs']).lower()}\n")
                 # The lanes whose Windows leg runs; a Windows-only lane runs when the plan names it.
                 legs = [lane for lane in result["windows"]["lanes"] if lane in WINDOWS_LEG_LANES]
