@@ -50,7 +50,8 @@ test("a to-do written on the board is edited, ended and brought back, outlives a
     const file = path.join(daemon.stateDir, "local-issues.json");
     await expect.poll(() => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "")).toContain('"open": false');
     daemon = await daemon.restart();
-    await page.reload();
+    await page.goto("about:blank");
+    await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await widen.click();
     await cards(page, "ended").click();
     await expect(page.locator('[data-board-spec="read"]')).toContainText("Ask for the afternoon");

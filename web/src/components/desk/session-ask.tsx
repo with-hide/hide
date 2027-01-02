@@ -10,12 +10,15 @@ import { SessionAskCard } from "./desk-session";
 
 export function SessionThreadAsk({ paneId, deviceId, job, row, actions, onWrite, onTerminal }: { paneId: string; deviceId: string | null; job: DeskJob | null; row: AgentRow | null; actions: Pick<Actions, "askPane" | "answerPane" | "deskTerminal">; onWrite: () => void; onTerminal?: () => void }) {
   const { t } = useInterfaceTranslation();
-  // The daemon does not push an ask: it is read when the panel opens and again whenever the agent's row moves (its change time or group).
+  // The daemon does not push an ask: it is read when the panel opens and again whenever the agent's row moves (its change
+  // time or group) or what it asks does, since a question's words and choices can reach the row after the row says it asks.
   const changed = row?.changed_at_unix_ms ?? null;
   const group = row?.group ?? null;
+  const content = row?.user_turn?.content;
+  const question = content ? JSON.stringify([content.text, content.choices]) : null;
   useEffect(() => {
     if (deviceId) actions.askPane(deviceId, paneId);
-  }, [actions, deviceId, paneId, changed, group, job?.changed_at_unix_ms]);
+  }, [actions, deviceId, paneId, changed, group, question, job?.changed_at_unix_ms]);
   const read = useShellStore((s) => (s.paneAsk && s.paneAsk.pane_id === paneId && s.paneAsk.device_id === deviceId ? s.paneAsk : null));
   const [marked, setMarked] = useState<{ ask: string; id: string } | null>(null);
   const [sent, setSent] = useState<{ ask: string; choice: string; request: string | null; dropped?: boolean } | null>(null);

@@ -41,8 +41,10 @@ export function configureTodoEdits(next: Send): void {
 const edits = () => useUiStore.getState().todoEdits;
 
 function put(key: string, edit: TodoEdit | null): void {
-  const { [key]: _, ...rest } = edits();
-  useUiStore.setState({ todoEdits: edit ? { ...rest, [key]: edit } : rest });
+  const next = { ...edits() };
+  if (edit) next[key] = edit;
+  else delete next[key];
+  useUiStore.setState({ todoEdits: next });
 }
 
 /** Takes a change; it is sent once the typing rests. */
