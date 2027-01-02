@@ -202,8 +202,8 @@ export function ThreadLineView({ row, first = true, last, selected = false, slid
   const { ask } = facts;
   const child = useSteady(actions.child)!;
   const { words, work, wordless: byWork } = useSays(row, facts, jobs);
-  // Under a called bot's message with no answer yet, that message says it.
-  const wordless = byWork || (row.in_room !== undefined && !row.in_room.answers?.length);
+  // Under a called bot's message with no answer yet, that message says it, but for how a talk ended that never answered there.
+  const wordless = byWork || (row.in_room !== undefined && !row.in_room.answers?.length && row.talk?.ended === undefined);
   const action = useFaceAction(row, actions);
   const pulls = actions.pulls.of(row) ?? NO_PULLS;
   const lines = useMemo(() => (work ? child(number) : null), [child, work !== null, number]);

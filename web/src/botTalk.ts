@@ -272,6 +272,8 @@ export function talkLineWords(row: TalkRow & Pick<DeskThreadRow, "state">, words
   if (talk?.out) return { tone: "ask", text: t("botTalk.line.out", { count: talk.used }), turn: null };
   if (words.tone === "ask") return words.text ? { ...words, text: t("botTalk.line.asks", { subject: withParticle(by, "subject", language), line: words.text }) } : words;
   const second = others[0];
+  // A called bot's message says what its thread came to only by its answer there: a talk that ended without one left none (`ThreadSays`), unless its question waits.
+  if (headed && talk?.ended !== undefined && row.state !== "asking") return { ...words, text: null };
   if (talk?.ended !== undefined && second) {
     return { ...words, text: others.length > 1 && callerBot(row) === null
       ? t("botTalk.line.together", { names: withParticle(listed(others, names), "with", language) })

@@ -1384,9 +1384,17 @@ describe("a bot's lasting conversation", () => {
       expect(waiting.querySelector("[data-desk-message-head]")?.textContent).toContain("마케팅");
       expect(waiting.querySelector("[data-desk-called-says]")?.textContent).toBe("개발, 운영이 함께하는 중");
 
-      talk.push({ ...answer(4, "내보낼 수 있어요."), bot: BOT } as DeskItem);
-      rows = [shared({ rev: 2, replies: 4, participants: guests("done"), talk: { used: 2, total: 6, starter: BOT, ended: 9 }, in_room: { answers: [{ item: 4, reply: 9 }], current: true } })];
+      // Stopped here and concluded in the thread alone: the message says that no answer came, its line how the talk went on.
+      const ended = { replies: 4, participants: guests("done"), talk: { used: 2, total: 6, starter: BOT, ended: 9 } };
+      rows = [shared({ ...ended, rev: 2 })];
       talkRow = { rev: 2 };
+      await draw();
+      expect(find("[data-desk-called='7'] [data-desk-called-says='none']")?.textContent).toBe("답 없이 끝났어요");
+      expect(find("[data-desk-line='7'] [data-desk-line-words]")?.textContent).toBe("개발, 운영과 함께함");
+
+      talk.push({ ...answer(4, "내보낼 수 있어요."), bot: BOT } as DeskItem);
+      rows = [shared({ ...ended, rev: 3, in_room: { answers: [{ item: 4, reply: 9 }], current: true } })];
+      talkRow = { rev: 3 };
       await draw();
       expect(find("[data-desk-called='7']")).toBeNull();
       expect(message("[data-desk-line='7']")?.textContent).toContain("내보낼 수 있어요.");

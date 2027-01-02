@@ -32,7 +32,7 @@ What the thread says in between and its answers to what the operator typed in th
 Words its agent says while a command or a subagent it left running still runs are such a step, until Hide AI reads them as the end, as beside a server left up for good.
 An answer the operator gives to the thread's question over the room's box is said in the room, so its answer comes there too; so does the one to a question answered in the thread before anything was answered in the room, and to a message sent again with `다시 시도`.
 While bots still work on what the thread's lead handed them no reply of its lead comes either: the one that ends their talk is the answer.
-A turn that only put up a question leaves no answer, and neither does one that was stopped or failed; a called bot's message with nothing left to say, stopped before its first word, says `답 없이 끝났어요`.
+A turn that only put up a question leaves no answer, and neither does one that was stopped or failed; a called bot's message with nothing left to say, stopped before its first word, says `답 없이 끝났어요`, also where its bots then concluded in the thread alone, which the thread's line under it says (`마케팅, 개발과 함께함`).
 
 ## The thread's one line
 
