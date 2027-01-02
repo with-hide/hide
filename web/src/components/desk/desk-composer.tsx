@@ -1,6 +1,6 @@
-import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, LoaderCircleIcon, PaperclipIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, LoaderCircleIcon, SquareIcon, XIcon } from "lucide-react";
 import { useUnableAgents } from "../../addedAgents";
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject, type UIEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskSelection } from "../../desk";
 import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
@@ -21,9 +21,9 @@ import { cn } from "../../lib/utils";
 import { AgentMark } from "../../AgentMark";
 import { AgentChip, ChoiceHead, ChoiceRow, EffortStrip } from "../agent-chip";
 import { DefaultMark } from "../default-mark";
+import { AttachFiles, pasteFiles } from "./attach-files";
 import { FileMark } from "../file-mark";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { Kbd } from "../ui/kbd";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import type { DeskMenuIds } from "./desk-menu";
@@ -280,7 +280,6 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   children?: ReactNode;
 }) {
   const { t, i18n } = useInterfaceTranslation();
-  const picker = useRef<HTMLInputElement>(null);
   const files = tray?.files ?? [];
   const empty = value.trim() === "" && files.length === 0 && kept.length === 0;
   const blocked = empty || held || (files.length > 0 && traySendable(files) === null);
@@ -417,12 +416,6 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   useEscapeStop(onDesk ? stop : undefined, box);
   useEscapeLayer(!onDesk && inside && stop !== undefined, () => stop?.(), false, true);
   const over = useFileDropOver();
-  // A paste that carries files attaches them; words paste as words.
-  const paste = (event: ClipboardEvent<HTMLElement>) => {
-    if (!tray || event.clipboardData.files.length === 0) return;
-    event.preventDefault();
-    tray.add([...event.clipboardData.files]);
-  };
   // Words scrolled past the box's top fade out there, so the line cut under the files reads as more above.
   const [above, setAbove] = useState(false);
   const scrolled = (event: UIEvent<HTMLElement>) => setAbove(event.currentTarget.scrollTop > 0);
@@ -492,7 +485,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             // The small window's one box keeps its quiet edge: the keyboard is always in it.
             className={cn("relative isolate flex min-w-0 flex-col bg-background outline-none", inline ? "gap-sm rounded-lg py-sm pr-sm pl-md inset-ring inset-ring-input" : cn(BOX_FRAME, over ? "border-ring" : inside ? "border-input-focus" : "border-input"))}
             data-desk-composer-frame={over ? "drop" : inside ? "focus" : "rest"}
-            onPasteCapture={paste}
+            onPasteCapture={(event) => pasteFiles(tray, event)}
             onFocus={(event) => {
               setInside(true);
               if (dictation && !event.currentTarget.contains(event.relatedTarget)) prewarmVoice();
@@ -557,11 +550,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
               </div>
             ) : <div className="flex min-w-0 items-center gap-xs">
               {lead}
-              {tray ? (
-                <Hint label={t("desk.composer.attach")}>
-                  <Button variant="ghost" size="icon-sm" className={cn(!lead && "-ml-xs", "text-muted-foreground")} aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
-                </Hint>
-              ) : null}
+              {tray ? <AttachFiles tray={tray} className={cn(!lead && "-ml-xs", "text-muted-foreground")} /> : null}
               {voiceButton ? <span className={cn("flex shrink-0", !tray && !lead && "-ml-xs")}>{voiceButton}</span> : null}
               {/* The bar takes its own width before `준비 중` does (`flex-auto`, not `flex-1`), so the word gives way first; after
                   a lead it stands beside it, and send keeps the row's end. */}
@@ -587,19 +576,6 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
         ) : null}
       </Popover>
       {inline ? null : talking ? (notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : unread) : under}
-      {tray ? (
-        <Input
-          ref={picker}
-          type="file"
-          multiple
-          hidden
-          data-desk-composer-picker="true"
-          onChange={(event) => {
-            tray.add([...(event.target.files ?? [])]);
-            event.target.value = "";
-          }}
-        />
-      ) : null}
     </div>
   );
 }

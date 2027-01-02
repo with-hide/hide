@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Blob as NodeBlob } from "node:buffer";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, expect, it, vi } from "vitest";
@@ -7,7 +8,9 @@ import { StartPanelHost } from "./StartPanel";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
-import { useStartPanel, type StartPreset } from "./startDraft";
+import { START_TRAY, useStartPanel, type StartPreset } from "./startDraft";
+import { configureAttachments, receiveAttachmentRefusal, receiveStartWords } from "./attachments";
+import { trayFiles } from "./deskComposer";
 import { HANDED_ANSWER_MS } from "./computerWork";
 import type { RemoteWorkResult } from "./remoteView";
 import { checkoutKey, worktreeKey } from "./startTargets";
@@ -782,6 +785,93 @@ it("lists a device's items by whether it is connected and whether its Hide keeps
 // that computer's own work, so the panel hands it to that computer's screen
 // and keeps the operator's words until that computer says it went; where no
 // screen of it can be drawn, nothing starts here in its place.
+/** A file of the system dropped on the panel, read in by the time it answers. */
+async function dropFile(name: string) {
+  const file = new File(["x"], name, { type: "text/plain" });
+  // jsdom's File has no stream.
+  file.stream = () => new NodeBlob(["x"]).stream() as ReadableStream<Uint8Array<ArrayBuffer>>;
+  const drop = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(drop, "dataTransfer", { value: { types: ["Files"], files: [file] } });
+  await act(async () => void document.querySelector("[data-start-panel]")!.dispatchEvent(drop));
+  await act(async () => vi.waitFor(() => expect(trayFiles(START_TRAY).at(-1)).toMatchObject({ name, state: "ready" })));
+}
+
+it("starts with the words that name its files on the target's machine, and keeps words and files until the agent is up", async () => {
+  await withPanel(async ({ render, events, q }) => {
+    const previous = configureAttachments({ dispatch: (event) => { events.push(event as never); return true; }, sendBinary: () => undefined });
+    const sent = (kind: string) => events.filter((event) => event.kind === kind).map((event) => event.payload);
+    const press = () => act(async () => q("[data-start-submit]")!.click());
+    const held = () => ({ text: useStartPanel.getState().text, files: trayFiles(START_TRAY).map((file) => file.name) });
+    const draft = { text: "이 화면 고쳐 줘", files: ["login form.txt", "trace.log"] };
+    try {
+      await render(targetSnapshot(true), "w-hide");
+      await act(async () => {
+        useStartPanel.getState().setTarget(checkoutKey("mini", "/srv/app"));
+        useStartPanel.getState().setText(draft.text);
+      });
+      for (const name of draft.files) await dropFile(name);
+
+      // The files go first, to the machine the agent starts on, and nothing has started.
+      await press();
+      const [asked] = sent("start_words") as { request_id: string }[];
+      expect(asked).toEqual({ request_id: asked!.request_id, device_id: "mini", text: draft.text, stages: [`${asked!.request_id}-0`, `${asked!.request_id}-1`] });
+      expect(sent("attachment_stage").map((stage) => stage.name)).toEqual(draft.files);
+      expect((q("[data-start-submit]") as HTMLButtonElement).disabled).toBe(true);
+      // One that cannot go there is said, and the draft is whole for another press.
+      await act(async () => receiveAttachmentRefusal({ request_id: asked!.request_id, reason: "device_unreachable" }));
+      expect(q("[data-start-failure]")?.textContent).toBeTruthy();
+      expect(held()).toEqual(draft);
+      expect(sent("agent_start_in_checkout")).toEqual([]);
+
+      await press();
+      const again = (sent("start_words") as { request_id: string }[])[1]!;
+      expect(again.request_id).not.toBe(asked!.request_id);
+      const words = `'/home/me/login form.txt' /home/me/trace.log ${draft.text}`;
+      await act(async () => receiveStartWords({ request_id: again.request_id, text: words }));
+      expect(sent("agent_start_in_checkout")).toMatchObject([{ device_id: "mini", checkout_path: "/srv/app", prompt: words }]);
+      expect(held()).toEqual(draft);
+
+      // The tab opened: the draft is spent, and an agent that then fails to start gives both back.
+      const request_id = sent("agent_start_in_checkout")[0]!.request_id;
+      const answer = (agent_phase: string) => act(async () => useShellStore.setState({ rest: { ...targetSnapshot(true), task_operation: { id: 7, kind: "agent_start", phase: "ready", request_id, pane_id: null, agent_phase, agent_reason: null, agent_line: null } } as unknown as SnapshotRest }));
+      await answer("starting");
+      expect(held()).toEqual({ text: "", files: [] });
+      await answer("failed");
+      expect(held()).toEqual(draft);
+
+      // A lost connection started nothing, so the draft stays as well.
+      await act(async () => useStartPanel.getState().open(false, { projectId: "w-hide", kind: "claude" }));
+      await press();
+      await act(async () => useShellStore.setState({ connection: "reconnecting" as never }));
+      expect(useStartPanel.getState().request).toBeNull();
+      expect(held()).toEqual(draft);
+      expect(sent("agent_start_in_checkout")).toHaveLength(1);
+    } finally {
+      await act(async () => useStartPanel.getState().finish(null));
+      configureAttachments(previous);
+    }
+  });
+});
+
+it("holds the start while a file cannot go to the chosen machine", async () => {
+  await withPanel(async ({ render, events, q }) => {
+    const snapshot = targetSnapshot(true);
+    Object.assign(snapshot.navigator!.devices![1]!, { dials_in: true });
+    await render(snapshot, "w-hide");
+    await act(async () => useStartPanel.getState().setTarget(checkoutKey("core", "/hide")));
+    await dropFile("trace.log");
+    const submit = () => q("[data-start-submit]") as HTMLButtonElement;
+    expect(submit().disabled).toBe(false);
+    await act(async () => useStartPanel.getState().setTarget(checkoutKey("mini", "/srv/app")));
+    expect(q("[data-start-no-files]")?.textContent).toContain("mini");
+    expect(submit().disabled).toBe(true);
+    await act(async () => q('[data-desk-attachment-remove="trace.log"]')!.click());
+    expect(submit().disabled).toBe(false);
+    expect((q("[data-desk-composer-attach]") as HTMLButtonElement).disabled).toBe(true);
+    expect(events.filter((event) => event.kind === "start_words")).toEqual([]);
+  });
+});
+
 it("hands a start on a paired computer to its screen, gives the words back when it did not go, and refuses where no screen is drawn", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const shell = useShellStore.getState();

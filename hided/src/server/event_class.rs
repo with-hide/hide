@@ -480,6 +480,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("sidebar_project_set", Screen),
     ("sidebar_sections_set", Screen),
     ("ssh_hosts_list", Local),
+    ("start_words", Screen),
     ("store_ask_answer", Screen),
     ("stray_dismiss", Screen),
     ("stray_hand_off", Screen),

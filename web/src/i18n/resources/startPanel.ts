@@ -12,6 +12,7 @@ const words = {
   "startPanel.paths": ["Files and folders", "파일과 폴더", "ファイルとフォルダー", "文件和文件夹"],
   "startPanel.noMatch": ["Nothing matches", "맞는 항목이 없어요", "一致する項目がありません", "没有匹配项"],
   "startPanel.deviceOffline": ["{{device}} · not connected", "{{device}} · 연결 안 됨", "{{device}} · 未接続", "{{device}} · 未连接"],
+  "startPanel.noFiles": ["{{device}} takes no files from this screen", "{{device}}에는 여기서 파일을 붙일 수 없어요", "{{device}} にはここからファイルを添付できません", "无法从这里向 {{device}} 添加文件"],
   "startPanel.mainCheckout": ["main", "기본", "メイン", "主"],
   "startPanel.current": ["current", "지금", "現在", "当前"],
   "startPanel.newBranch": ["Start on a new branch…", "새 브랜치에서 시작…", "新しいブランチで開始…", "在新分支上开始…"],

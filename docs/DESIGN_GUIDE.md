@@ -83,6 +83,7 @@ These already draw a thing Hide shows in several places; use them instead of dra
 | A settings form | `Group`, `Row`, `Disclosure`, `Value`, `Status`, `Note` (`settings-rows.tsx`); `Status` is a state in words of its colour with no sign before them; only a connection wears a lamp, tone `live` when it is up (`● 연결됨`), and `ok` is a check that passed |
 | A pull request's mark or card | `pr-mark.tsx`, `pr-card.tsx` |
 | A file or folder mark | `FileMark` |
+| The files of a box that sends them (a session's, a bot's, the start panel's) | `useComposerTray` with `AttachFiles` (📎) and `pasteFiles` (`components/desk/attach-files.tsx`), `AttachmentTile` (`components/desk/desk-composer.tsx`) over the words and `FileDropZone` (`components/desk/file-drop.tsx`) around what takes a drop |
 | A device | `DeviceChip`, `device-rail.tsx`; the chip's `variant="inline"` puts its icon and name in a caption line without a border or padding, and `variant="remote"` fills it in the other-device colour (`--device-remote`) for the mission map's card and panel |
 | What a close would take with it | `SubtreeList` |
 | A column's edge that drags its width (the sidebar's, a Hide Bot thread's list column's) | `ColumnEdge` (`column-edge.tsx`): its owner's box takes the pointer's width as it moves, the edge holds the shell's drag mark from press to release, and the owner stores the width once on release |

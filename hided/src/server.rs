@@ -1615,6 +1615,17 @@ async fn screen_loop(
                                 }
                                 spawn_node_ask(&state, event, device_frames_tx.clone(), slot.flatten());
                             }
+                            Ok(ClientAction::StartWords(event)) => {
+                                let slot = relay.as_ref().map(RelayScreen::slot);
+                                if matches!(slot, Some(None)) {
+                                    let refused = attachment_refused(&payload_str(&event, "request_id"), "forward_failed");
+                                    if socket.send(Message::Text(refused.to_string().into())).await.is_err() {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                                spawn_start_words(&state, event, device_frames_tx.clone(), slot.flatten());
+                            }
                             Ok(ClientAction::ThreadInput(event)) => {
                                 let request_id = payload_str(&event, "request_id");
                                 let replies = if thread_input.is_some() {
@@ -3701,6 +3712,8 @@ enum ClientAction {
     /// (`importable_projects`), or where a clone or a new project would
     /// land on a device (`clone_target`, `project_target`).
     NodeAsk(Value),
+    /// The first instruction of a start with files (`start_words`).
+    StartWords(Value),
     /// A window's call on the automations that waits for the core's answer
     /// (`automation_screen`).
     Automation(Value),
@@ -3854,6 +3867,7 @@ fn handle_client_text(
         ) => {
             return Ok(ClientAction::ThreadInput(event));
         }
+        Some("start_words") => return Ok(ClientAction::StartWords(event)),
         Some("path_import") => {
             return Ok(ClientAction::Replies(handle_path_import(state, &event)));
         }
@@ -5176,6 +5190,86 @@ fn attachment_refused(request_id: &str, reason: &str) -> Value {
     json!({"type": "attachment_refused", "payload": {"request_id": request_id, "reason": reason}})
 }
 
+/// The uploads an event names in its `stages`, in its order.
+fn staged_ids(event: &Value) -> Vec<String> {
+    event
+        .pointer("/payload/stages")
+        .and_then(Value::as_array)
+        .map(|stages| {
+            stages
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The first instruction of an agent the start panel is about to start with
+/// files: `start_words` {request_id, device_id, text, stages} commits the
+/// uploads and answers the words that name them on the machine `device_id`,
+/// a device's staged there first, as a session input's and a phone start's
+/// are (`operator_input::Attach`). Nothing starts here: the panel sends its
+/// one start event, or hands the start to a paired computer's own screen,
+/// with the words this answers. Blocks on the store and the nodes.
+fn start_words(
+    core: &CoreHandle,
+    boundary: &Boundary,
+    store: &Attachments,
+    event: &Value,
+) -> Value {
+    let request_id = payload_str(event, "request_id");
+    let words = || {
+        if !attachments::valid_request_id(&request_id) {
+            return Err("invalid_request_id");
+        }
+        let text = event
+            .pointer("/payload/text")
+            .and_then(Value::as_str)
+            .ok_or("invalid_item")?;
+        let paths = store.commit(&staged_ids(event), false)?;
+        let device =
+            event_device(boundary, event).unwrap_or_else(|| boundary.node().as_str().to_owned());
+        core.input_attach(&device)
+            .map_err(|error| {
+                log_snapshot_failure("start_words", &error);
+                "forward_failed"
+            })?
+            .words(text, &paths, &request_id)
+    };
+    match words() {
+        Ok(text) => {
+            json!({"type": "start_words", "payload": {"request_id": request_id, "text": text}})
+        }
+        Err(reason) => attachment_refused(&request_id, reason),
+    }
+}
+
+/// Answers a `start_words` off the socket loop, as a node ask is: a
+/// device's files cross its link first.
+fn spawn_start_words(
+    state: &AppState,
+    event: Value,
+    frames: tokio::sync::mpsc::Sender<String>,
+    slot: Option<crate::relay::RelaySlot>,
+) {
+    let core = Arc::clone(&state.core);
+    let boundary = Arc::clone(&state.boundary);
+    let store = Arc::clone(&state.attachments);
+    tokio::spawn(async move {
+        let _slot = slot;
+        let request_id = payload_str(&event, "request_id");
+        let frame =
+            tokio::task::spawn_blocking(move || start_words(&core, &boundary, &store, &event))
+                .await
+                .unwrap_or_else(|error| {
+                    log_snapshot_failure("start_words", &error.to_string());
+                    attachment_refused(&request_id, "forward_failed")
+                });
+        let _ = frames.send(frame.to_string()).await;
+    });
+}
+
 /// A session thread's input box (PRD session-docs-and-assistant B29): the
 /// files it staged are committed here, where they were staged, and the core
 /// is told their paths with the words, which it types into the thread's
@@ -5218,17 +5312,7 @@ fn handle_thread_input(
     ) else {
         return refuse("invalid_item");
     };
-    let stages: Vec<String> = event
-        .pointer("/payload/stages")
-        .and_then(Value::as_array)
-        .map(|stages| {
-            stages
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let stages = staged_ids(event);
     // Kept where the words that wait for the agent keep them (PRD
     // desk-queue D-12): whether these words go now or wait is the core's.
     let (paths, bytes) = if stages.is_empty() {
@@ -5309,17 +5393,7 @@ fn handle_attachment_commit(state: &AppState, event: &Value) -> Vec<Message> {
         .pointer("/payload/clipboard")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let stages: Vec<String> = event
-        .pointer("/payload/stages")
-        .and_then(Value::as_array)
-        .map(|stages| {
-            stages
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let stages = staged_ids(event);
     // A clipboard paste names no paths: the core reads the image at the path
     // its own request id derives, so the commit must be the stage that wrote
     // it and nothing else.

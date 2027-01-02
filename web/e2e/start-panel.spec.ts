@@ -150,7 +150,7 @@ test("⌘K Start an agent… starts an agent in the checkout in front with the c
 
 // Only the browser sees the window's Escape owner, the native textarea and the portalled menu together.
 // @platform: the index must skip directory junctions on Windows and symbolic links on Unix.
-test("the first instruction keeps picked paths in the draft and starts on an unmatched @ word", { tag: "@platform" }, async ({ page }) => {
+test("the first instruction keeps picked paths in the draft and starts on an unmatched @ word with an attached file", { tag: "@platform" }, async ({ page }) => {
   const fixture = await startFixture({ agents: false });
   let daemon: Daemon | null = null;
   try {
@@ -261,9 +261,16 @@ test("the first instruction keeps picked paths in the draft and starts on an unm
     await field.press("End");
     await page.keyboard.insertText(" @types/node");
     await expect(menu).toContainText("Nothing matches");
+    // A file of the system reaches the agent as its path before the words, which only the daemon that stored it can name.
+    await page.locator("[data-start-panel] [data-desk-composer-picker]").setInputFiles({ name: "trace log.txt", mimeType: "text/plain", buffer: Buffer.from("boom") });
+    await expect(page.locator("[data-start-attachments] [data-desk-attachment=ready]")).toHaveCount(1);
+    await expect(field).toBeFocused();
     await field.press("Enter");
     await expect(field).toHaveCount(0);
-    expect(last.get("agent_start_in_checkout")).toMatchObject({ prompt: '검토 @"src/login form.ts" 부탁 @types/node' });
+    const words = ' 검토 @"src/login form.ts" 부탁 @types/node';
+    const sent = String(last.get("agent_start_in_checkout")?.prompt);
+    expect(sent.endsWith(words), sent).toBe(true);
+    expect(readFileSync(sent.slice(0, -words.length).replace(/^["']|["']$/g, ""), "utf8")).toBe("boom");
   } finally {
     daemon?.stop();
     fixture.stop();

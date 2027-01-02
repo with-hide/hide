@@ -19,9 +19,11 @@ export function useFileDropOver(): boolean {
  * dragged file looks as the system draws it, and the composer inside lights
  * the border it has for a drag. Without a `tray` (no box to attach to, as a
  * sleeping session's wake line stands in its place) the zone takes nothing.
- * `dragging` draws a drag in progress, for review.
+ * `dragging` draws a drag in progress, for review. The zone carries
+ * `data-file-drop` meanwhile, for a surface that is its own frame (the start
+ * panel) to light its border by.
  */
-export function FileDropZone({ tray, dragging = false, className, ref, children, ...data }: { tray: ComposerTray | null; dragging?: boolean; className?: string; ref?: Ref<HTMLDivElement>; children: ReactNode } & Record<`data-${string}`, string>) {
+export function FileDropZone({ tray, dragging = false, className, ref, children, ...data }: { tray: ComposerTray | null; dragging?: boolean; className?: string; ref?: Ref<HTMLDivElement>; children: ReactNode; role?: string; "aria-label"?: string } & Record<`data-${string}`, string>) {
   const [over, setOver] = useState(dragging);
   const dragOver = (event: DragEvent<HTMLElement>) => {
     if (!tray || !dragHasFiles([...event.dataTransfer.types])) return;
@@ -41,7 +43,7 @@ export function FileDropZone({ tray, dragging = false, className, ref, children,
   };
   return (
     <DropOver.Provider value={tray !== null && (over || dragging)}>
-      <div ref={ref} className={className} onDragEnter={dragOver} onDragOver={dragOver} onDragLeave={dragLeave} onDrop={drop} {...data}>{children}</div>
+      <div ref={ref} className={className} onDragEnter={dragOver} onDragOver={dragOver} onDragLeave={dragLeave} onDrop={drop} data-file-drop={tray !== null && (over || dragging) ? "true" : undefined} {...data}>{children}</div>
     </DropOver.Provider>
   );
 }
