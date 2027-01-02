@@ -116,7 +116,10 @@ A computer before this version shows no `+`, and the reply bar is as before.
 
 ## Words that wait
 
-A reply sent while the agent works waits over the reply bar in the pane's waiting line, the same group and moves the desktop draws, its head with the newest words, and their ring while they are on their way, alone while it stands folded, as it does until a press opens it ([The waiting line](../session-thread.md#the-waiting-line); PRD desk-queue B32): `대기 중 · n ⌃` with each line's `✕`, folding, and once paused `모두 지우기`, `▶ 이어 보내기`, each line's `보내기` and `되돌리기`, at the phone's touch size; a paused line's `보내기` is held while the agent works, and the line `작업이 끝나면 보낼 수 있어요` under the head says why, since a phone has no hover.
+A reply sent while the agent works waits over the reply bar in the pane's [waiting line](../session-thread.md#the-waiting-line) (PRD desk-queue B32).
+Until a press opens it, the group shows one line. Only the newest reply is shortened to fit, leaving the state, count, arrow and sending ring in view.
+A paused line offers `모두 지우기` and `▶ 이어 보내기` at the phone's touch size. Where the words beside ▶ would crowd the line, the button keeps its icon and accessible name.
+Opening the group shows each line's `✕` and, when paused, `보내기`. While the agent works, `보내기` stays off and the line `작업이 끝나면 보낼 수 있어요` under the head says why. Clearing the group offers `되돌리기`.
 While the agent works, ■ stands beside the send button, which still sends to the line, as the keyboard's send does; ■ stops the turn and pauses the line as the desktop's does, and a refusal is one line under the bar (B33).
 A computer before this version (no `queue` in its hello) shows neither, and its replies are typed at once as before.
 Words left in the agent's terminal input stand over the reply bar as the desktop's strip ([Words left in the terminal's input](../session-thread.md#words-left-in-the-terminals-input)), at the phone's touch size: a reply held back for them comes back to the field with no line under the bar, `그대로 보내기` submits the terminal's words with one Enter, and `터미널에서 고치기` opens the detail's 터미널 tab, where the strip stands without it; a computer before this version sends no `leftover` frame, so the bar is as before.

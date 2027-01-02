@@ -178,7 +178,7 @@ export async function startPhoneRelay(port = 0) {
      */
     tray: false,
     /** The computer takes a reply of several lines, as every one from 1.2.12 on does (`answer` in its hello); and the machines it opens that run work of their own. */
-    answer: false, machines: [] as { machine: string; name: string }[],
+    answer: false, queue: false, machines: [] as { machine: string; name: string }[],
     /**
      * The lists (mission-184): the listed agent waits for the person to sign in at an address longer than a phone is wide, until a Done
      * (`signIn`); the worker of `workers` that turned to asking (`askingWorker`); and the pane a start makes, at work from then on
@@ -289,7 +289,7 @@ export async function startPhoneRelay(port = 0) {
         await send(id, { type: "refused", reason: state.refusal || "revoked" }); active.get(id)?.close(); return;
       }
       if (data.pair) await send(id, { type: "paired", credential, phone_id: "phone-one", name: "Phone" });
-      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.answer ? { answer: true } : {}), ...(state.inputs ? { inputs: state.inputs } : {}), ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}), ...(state.switch ? { switch: true } : {}), ...(state.askFold ? { ask_fold: true } : {}), ...(state.look && "changes" in state.look ? { look_code: true } : {}) });
+      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.answer ? { answer: true } : {}), ...(state.queue ? { queue: true } : {}), ...(state.inputs ? { inputs: state.inputs } : {}), ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}), ...(state.switch ? { switch: true } : {}), ...(state.askFold ? { ask_fold: true } : {}), ...(state.look && "changes" in state.look ? { look_code: true } : {}) });
       await send(id, { type: "meta", push_mode: state.push ? "app_closed" : "off", other_phones: 0, machines: state.machines });
       await send(id, groups());
       await send(id, missions());
