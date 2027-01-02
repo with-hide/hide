@@ -74,7 +74,7 @@ const COURSE = "/work/course";
 /** The to-dos that stand for a reason of their own, one each. */
 function reasons(now: number): Kept[] {
   return [
-    todo(SHOP, 21, "로고 바꾸기", "todo", now - 6 * MINUTE, { task: { why: { kind: "start_failed", code: "task_operation.busy" } } }),
+    todo(SHOP, 21, "로고 바꾸기", "todo", now - 6 * MINUTE, { task: { why: { kind: "start_failed", code: "agent_start.not_installed" } } }),
     todo(SHOP, 22, "배너 문구 다듬기", "todo", now - 7 * MINUTE, { task: { why: { kind: "agent_closed" } } }),
     todo(SHOP, 23, "후기 정렬 고치기", "working", now - MINUTE, { task: { why: { kind: "starting" } } }),
     todo(SHOP, 24, "결제 안내 고치기", "ended_today", today(now, 10, 2), { task: ended({ kind: "merge" }, MERGED) }),

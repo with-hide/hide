@@ -370,6 +370,11 @@ it("hands a to-do dropped on 작업 중 to the agent picked, once however often 
   // The folder is being made, and then it fails: the place stands with its choices the whole time.
   await answer("working", { column: "working", why: { kind: "starting" } });
   expect(at.find("[data-board-start]").dataset.boardStart).toBe("starting");
+  // In line behind another start, or under way, it is taken back with its choices kept.
+  await at.press("[data-board-take-back]");
+  expect(at.of("todo_take_back")).toEqual([{ workspace_id: "shop", task_key: key }]);
+  await answer("ready", {});
+  expect([at.find("[data-board-start]").dataset.boardStart, at.find<HTMLTextAreaElement>("[data-board-words]").value]).toEqual(["ready", "밝은 것부터"]);
   await answer("failed", { why: { kind: "start_failed", code: "todo_unavailable" } }, { code: "todo_unavailable" });
   expect(at.find("[data-board-start-failed]").textContent).not.toBe("");
   expect(at.find<HTMLTextAreaElement>("[data-board-words]").value, "the choices stand as they were").toBe("밝은 것부터");

@@ -717,7 +717,7 @@ impl Runtime {
                 })
         };
         let line = std::mem::take(&mut self.todo_runs.line);
-        let (stand, left): (VecDeque<_>, Vec<_>) =
+        let (stand, left): (VecDeque<_>, VecDeque<_>) =
             line.into_iter().partition(|start| waits(self, start));
         self.todo_runs.line = stand;
         for start in left {
@@ -997,6 +997,22 @@ impl Runtime {
             .and_then(LocalIssue::run_mut)
             .ok_or("todo_open")?;
         run.off = true;
+        // A start under way goes on as an agent of its own, which answers the
+        // press no more.
+        if self
+            .todo_runs
+            .starting
+            .as_ref()
+            .is_some_and(|start| start.id == *id)
+        {
+            self.todo_runs.starting = None;
+        }
+        let key = id.key();
+        if let Some(answer) = self.snapshot.issue_work.start.as_mut()
+            && answer.task_key == key
+        {
+            answer.phase = RequestPhase::Ready;
+        }
         self.persist_local_issues();
         self.refresh_todos();
         Ok(())

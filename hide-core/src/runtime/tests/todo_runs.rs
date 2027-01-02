@@ -68,9 +68,8 @@ fn add(runtime: &mut Runtime, title: &str, criterion: Option<&str>) -> Value {
     .unwrap()
 }
 
-/// Hands the to-do over as a start carries it: its task, its pane and its
-/// agent, which begins to work.
-fn start(runtime: &mut Runtime) {
+/// Begins the start that hands the to-do over; the task that carries it.
+fn begin_start(runtime: &mut Runtime) -> u64 {
     let node = runtime.node.as_str().to_owned();
     let task = runtime
         .begin_task_operation(
@@ -93,6 +92,11 @@ fn start(runtime: &mut Runtime) {
         stands(runtime),
         (TodoColumn::Working, Some(TodoWhy::Starting))
     );
+    task
+}
+
+/// Its pane is made.
+fn make_pane(runtime: &mut Runtime, task: u64) {
     runtime.ingest_task_operation_result(
         task,
         Ok(crate::worktree_control::WorktreeTaskOutcome {
@@ -105,6 +109,13 @@ fn start(runtime: &mut Runtime) {
             shell: crate::agent_start::ShellStart::Plain,
         }),
     );
+}
+
+/// Hands the to-do over as a start carries it: its task, its pane and its
+/// agent, which begins to work.
+fn start(runtime: &mut Runtime) {
+    let task = begin_start(runtime);
+    make_pane(runtime, task);
     assert_eq!(
         stands(runtime),
         (TodoColumn::Working, Some(TodoWhy::Starting)),
@@ -876,6 +887,31 @@ fn starts_pressed_in_a_row_wait_and_go_in_order() {
     send(&mut runtime, "task_board_set", json!({"on": false}));
     assert!(!runtime.start_next_todo());
     assert!(runs(&runtime, 5).is_empty());
+}
+
+/// 할 일로 while its start is under way: the card is back at once, and the
+/// agent that comes up is one of its own.
+#[test]
+fn a_start_taken_back_on_its_way_leaves_the_to_do() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = board(&folder.path().join("local-issues.json"));
+    add(&mut runtime, "Change the photo", None);
+    let task = begin_start(&mut runtime);
+    send(
+        &mut runtime,
+        "todo_take_back",
+        json!({"workspace_id": "s", "task_key": "local:/shop#1"}),
+    );
+    assert_eq!(stands(&runtime), (TodoColumn::Todo, None));
+    make_pane(&mut runtime, task);
+    runtime.ingest_task_agent_result(
+        task,
+        crate::worktree_control::TaskAgentOutcome::Started(None),
+    );
+    agent(&mut runtime, PANE, "working", "one");
+    assert_eq!(stands(&runtime), (TodoColumn::Todo, None));
+    assert_eq!(group(&runtime), "working");
+    assert_eq!(done(&mut runtime, PANE), Err("todo_none_yours".into()));
 }
 
 /// C1: off in Labs every command says so and changes nothing, and `list` is

@@ -47,7 +47,8 @@ export function useHandOver(todo: Todo, actions: Actions) {
   const catalog = useStartCatalog(agent.kind, project ?? { device_id: "", id: "" });
   const live = useShellStore((s) => s.connection === "live");
   const answer = useShellStore((s) => (request !== null && s.rest?.issue_work?.start?.request_id === request ? s.rest.issue_work.start : null));
-  const starting = request !== null && answer?.phase !== "failed";
+  // Its card stands as one being started from the press on, in line behind another start too.
+  const starting = todo.task.why?.kind === "starting" || (request !== null && (answer === null || answer.phase === "working"));
   const git = project?.is_git === true;
   const last = useMemo(() => rememberedSelection(remembered), [remembered]);
   return {
@@ -114,8 +115,8 @@ function Where({ draft, project }: { draft: HandOverDraft; project: Workspace })
   );
 }
 
-/** 취소 and 시작 at the place's foot, with why the last press made nothing. */
-export function HandOverFoot({ draft, onCancel }: { draft: HandOverDraft; onCancel: () => void }) {
+/** 취소 and 시작 at the place's foot, with why the last press made nothing; once pressed, `할 일로` takes it back. */
+export function HandOverFoot({ draft, onCancel, onTakeBack }: { draft: HandOverDraft; onCancel: () => void; onTakeBack: () => void }) {
   const { t } = useInterfaceTranslation();
   const failure = useStartFailure()(draft.failure);
   const submit = (event: FormEvent) => { event.preventDefault(); draft.start(); };
@@ -123,7 +124,7 @@ export function HandOverFoot({ draft, onCancel }: { draft: HandOverDraft; onCanc
     <form className="flex shrink-0 flex-col gap-sm px-lg py-lg" onSubmit={submit}>
       {failure ? <p role="alert" className="text-caption text-destructive" data-board-start-failed={draft.failure?.code}>{failure}</p> : null}
       <div className="flex items-center justify-end gap-sm">
-        <Button variant="ghost" onClick={onCancel} data-board-hand-cancel="true">{t("common.cancel")}</Button>
+        {draft.starting ? <Button variant="ghost" onClick={onTakeBack} data-board-take-back="true">{t("taskBoard.takeBack")}</Button> : <Button variant="ghost" onClick={onCancel} data-board-hand-cancel="true">{t("common.cancel")}</Button>}
         <Button type="submit" disabled={!draft.ready} data-board-start={draft.starting ? "starting" : "ready"}>{t(draft.starting ? "taskBoard.starting" : "common.start")}<Kbd aria-hidden="true" className="border-none px-0 text-inherit">↵</Kbd></Button>
       </div>
     </form>

@@ -95,6 +95,10 @@ What was edited in the spec is kept either way; the choices of the run are not.
 A start is one event (`todo_start`) the core carries through: the folder, the agent with its first words, and the run it keeps on the to-do.
 A start the core refuses made nothing; one that fails on the way leaves the card in 할 일 with why, and the place, which stands until an agent has the to-do, keeps the choices for another press, which uses the folder the failed one made.
 A repeated press starts one agent, and a to-do an agent holds is not handed over again.
+To-dos handed over one after another start one at a time in the order they were pressed, as Hide makes one folder or agent at a time: each waits in 작업 중 as `시작하는 중`, the next goes whether the one before it came through or not, and the agent reads the spec as it is when its own turn comes (`start_next_todo`).
+Sixteen may wait, and one past them is refused with why.
+`할 일로` or `끝냄` takes one out of the line, as turning the board off does, with nothing made and no run kept; a start already under way then goes on as an agent of its own.
+Hide that ends meanwhile starts none of those that waited, and their cards say they did not start.
 The board stays in front: the started tab takes neither the screen nor the keyboard.
 The new folder's branch is the to-do's number and its title's ASCII words, as the Start dialog names it, the number alone for a title with none, and the next free name for a second run.
 

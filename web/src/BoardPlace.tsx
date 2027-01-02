@@ -206,7 +206,7 @@ function PartsPlace({ todo, actions, onClose, menu, onHandOver }: PlaceOf & { on
         {ended ? <Ended why={why} onReopen={() => setOpen(true)} /> : <Stopped why={why} />}
         <Spec parts={parts} write={write} editing={!ended || editing} onEdit={ended ? setEditing : undefined} />
       </div>
-      {ended || todo.column !== "todo" ? null : (
+      {why?.kind === "starting" ? <RunFoot todo={todo} actions={actions} /> : ended || todo.column !== "todo" ? null : (
         <footer className="flex shrink-0 items-center justify-end gap-sm px-lg py-lg">
           <Button variant="ghost" onClick={() => setOpen(false)} data-board-end="true">{t("taskBoard.end")}</Button>
           <Button onClick={onHandOver} data-board-hand="true">{t("taskBoard.handOver")}</Button>
@@ -274,7 +274,7 @@ function HandOverPlace({ todo, actions, onClose, menu, pick, onCancel }: PlaceOf
         <Spec parts={parts} write={(change) => editTodo(todoWorkspace(todo), todo.task.key, change)} editing={editing} onEdit={setEditing} />
         <HandOverChoices draft={draft} project={todo.project} projects={pick} actions={actions} pill={PILL} />
       </div>
-      <HandOverFoot draft={draft} onCancel={onCancel} />
+      <HandOverFoot draft={draft} onCancel={onCancel} onTakeBack={() => actions.takeTodoBack(todoWorkspace(todo), todo.task.key)} />
     </Place>
   );
 }
