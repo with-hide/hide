@@ -44,6 +44,12 @@ pub struct Composer {
     /// What may stand in an empty composer besides spaces. Every line that
     /// is not blank must be one of these for the composer to read empty.
     pub empty: &'static [Placeholder],
+    /// Whether the program draws one of `empty` in its empty composer and
+    /// nothing under it. Such a composer with no line of `empty` in it holds
+    /// blanks the person typed, and one with a row under it has a list or a
+    /// question open there: neither reads empty, and what it holds is read
+    /// all the same.
+    pub empty_is_drawn: bool,
     /// The one mark the agent draws in place of a paste of many lines, when
     /// it draws one with the paste's line count; `None` for an agent that
     /// shows the pasted text itself (Codex) or a mark with no count (omp).
@@ -408,13 +414,33 @@ impl Composer {
     /// form's composer is.
     fn read(&self, screen: &str) -> Result<(&Composer, Reading), Miss> {
         let lines: Vec<Cells> = screen.split('\n').map(cells).collect();
-        let (form, (region, under)) = match (self.content(&lines), self.other) {
-            (Err(miss @ (Miss::NoRule | Miss::NoTopRule)), Some(other)) => {
-                (other, other.content(&lines).map_err(|_| miss)?)
+        let boxed = self
+            .other
+            .and_then(|other| Some((other, other.content(&lines).ok()?)));
+        match (self.content(&lines), boxed) {
+            (Err(Miss::NoRule | Miss::NoTopRule), Some((other, (region, under)))) => {
+                Ok((other, other.classify_region(region, &under)))
             }
-            (content, _) => (self, content?),
-        };
-        Ok((form, form.classify_region(region, &under)))
+            (content, boxed) => {
+                let (region, under) = content?;
+                let reading = self.classify_region(region, &under);
+                // Both forms are on the screen. Rules with nothing between
+                // them prove no empty prompt while the other form's composer
+                // holds something under them: the person's text is there. A
+                // box above the rules is one the transcript quotes.
+                let ends = |form: &Composer| form.region(&lines).ok().map(|(_, end)| end);
+                if reading.verdict.is_ok()
+                    && let Some((other, (region, under))) = boxed
+                    && ends(other) > ends(self)
+                {
+                    let theirs = other.classify_region(region, &under);
+                    if theirs.verdict.is_err() {
+                        return Ok((other, theirs));
+                    }
+                }
+                Ok((self, reading))
+            }
+        }
     }
 
     fn classify_region(&self, region: Vec<Cells>, under: &[Cells]) -> Reading {
@@ -439,6 +465,13 @@ impl Composer {
                     .all(|(line, words)| visible(line).trim_start().starts_with(words)))
         {
             verdict = Err(Miss::OpenUnder);
+        }
+        if verdict.is_ok() && self.empty_is_drawn {
+            if !under.is_empty() {
+                verdict = Err(Miss::OpenUnder);
+            } else if lines.is_empty() {
+                verdict = Err(Miss::NotPlaceholder);
+            }
         }
         Reading { lines, verdict }
     }

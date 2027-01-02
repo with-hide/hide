@@ -325,6 +325,7 @@ const PI_FAMILY_BOX: Composer = Composer {
         count: LineCount::Parts,
     }),
     unmarked_suggestion: false,
+    empty_is_drawn: true,
     pickers_measured: true,
     other: None,
 };
@@ -402,6 +403,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Breaks,
             }),
             unmarked_suggestion: false,
+            empty_is_drawn: false,
             pickers_measured: true,
             other: None,
         }),
@@ -505,6 +507,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             // Codex shows a paste as its text.
             pasted: None,
             unmarked_suggestion: false,
+            empty_is_drawn: false,
             pickers_measured: true,
             other: None,
         }),
@@ -625,6 +628,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Lines,
             }),
             unmarked_suggestion: false,
+            empty_is_drawn: false,
             pickers_measured: false,
             other: None,
         }),
@@ -746,6 +750,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Lines,
             }),
             unmarked_suggestion: false,
+            empty_is_drawn: false,
             pickers_measured: false,
             other: None,
         }),
@@ -859,6 +864,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 count: LineCount::Lines,
             }),
             unmarked_suggestion: false,
+            empty_is_drawn: false,
             pickers_measured: true,
             other: Some(&PI_FAMILY_BOX),
         }),
@@ -977,6 +983,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             // Its prediction above has no pen of its own, so who wrote what
             // it holds cannot be told.
             unmarked_suggestion: true,
+            empty_is_drawn: false,
             pickers_measured: true,
             other: None,
         }),
@@ -1101,6 +1108,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             // (`tests/fixtures/composer/hermes-1.1.1-3-pasted.ansi`).
             pasted: None,
             unmarked_suggestion: false,
+            empty_is_drawn: false,
             pickers_measured: true,
             other: None,
         }),
@@ -1220,6 +1228,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             unmarked_suggestion: false,
             // Its pickers do leave the empty prompt on show; the plugin says
             // that the agent waits meanwhile, and no composer is read then.
+            empty_is_drawn: false,
             pickers_measured: true,
             other: None,
         }),

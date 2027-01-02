@@ -164,6 +164,10 @@ fn a_program_of_pis_family_that_boxes_its_prompt_is_read_by_its_box() {
     let twelve = ["line"; 12].join("\n");
     assert!(composer.holds(&shot("3-pasted"), &twelve));
     assert!(!composer.holds(&shot("3-pasted"), &format!("{twelve}\nline")));
+    // The mark counts the parts a new line divides the paste into, so eleven
+    // lines and the new line that ends them are its twelve too.
+    let eleven = format!("{}\n", ["line"; 11].join("\n"));
+    assert!(composer.holds(&shot("3-pasted"), &eleven));
 }
 
 /// A draft that begins with the box's own hint is a person's: it is in the
@@ -185,8 +189,57 @@ fn a_draft_that_reads_like_the_boxs_hint_is_no_empty_prompt() {
         let width = |text: &str| text.chars().count();
         let pad = " ".repeat(width(hint).saturating_sub(width(&typed)));
         let screen = screen.replace(&drawn, &format!("{typed}{pad}{faint}"));
-        assert_ne!(composer.judge(&screen), Verdict::Empty, "{typed}");
+        assert_eq!(composer.judge(&screen), Verdict::Holds, "{typed}");
+        let plain = typed.replace(faint, "").replace("\u{1b}[39m", "");
+        assert_eq!(composer.shown(&screen), Ok(Some(plain)), "{typed}");
     }
+}
+
+/// The box reads empty only with its own hint in it and nothing under it.
+/// Blanks a person typed leave no hint, a list or a question under the box
+/// takes the keys, and a box quoted above a dialog is no prompt at all; and
+/// where Pi's two rules stand on the screen with nothing between them, a box
+/// that holds a draft still holds it. A letter typed into any of these would
+/// go into a person's text or answer a dialog.
+#[test]
+fn a_box_without_its_hint_or_above_a_list_and_a_draft_under_empty_rules_are_never_empty() {
+    let composer = AgentId::Pi.adapter().composer.supported().unwrap();
+    let rest = screen("gjc-0-empty");
+    assert_eq!(composer.judge(&rest), Verdict::Empty);
+
+    let hint = "Type your message... ⌥Q: Queue (busy) · ⇧⇥: Thinking…";
+    let blanks = rest.replace(hint, &" ".repeat(hint.chars().count()));
+    assert_ne!(blanks, rest);
+    assert_ne!(composer.judge(&blanks), Verdict::Empty, "blanks typed");
+
+    let under = format!("{}\n  one\n  two\n", rest.trim_end());
+    assert_ne!(composer.judge(&under), Verdict::Empty, "a list under it");
+
+    let quoted = "╭──────╮\n│ >    │\n╰──────╯\n Enter to confirm · Esc to cancel\n";
+    assert_ne!(composer.judge(quoted), Verdict::Empty, "a quoted box");
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/composer/scenes/gjc-0.24.1.json");
+    let scenes: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let rule = "─".repeat(80);
+    let ruled = format!("{rule}\n{rule}\n{}", scenes["rest_draft"]);
+    assert_eq!(
+        composer.judge(&ruled),
+        Verdict::Holds,
+        "rules above a draft"
+    );
+    assert_eq!(composer.shown(&ruled), Ok(Some("half a draft".to_owned())));
+    // The same rules above the empty box leave it empty.
+    let ruled = format!("{rule}\n{rule}\n{}", scenes["rest"]);
+    assert_eq!(composer.judge(&ruled), Verdict::Empty);
+    // A box the transcript quotes above Pi's own empty prompt holds no letter.
+    let quoted = format!("╭──────────╮\n│ > quoted │\n╰──────────╯\n{rule}\n\n{rule}\n");
+    assert_eq!(
+        composer.judge(&quoted),
+        Verdict::Empty,
+        "a box above the rules"
+    );
 }
 
 /// Every screen a letter's bell met in Gajae-Code 0.24.1, added by its file
@@ -239,10 +292,11 @@ fn only_the_boxs_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_meet(
     }
 }
 
-/// The boxed form is read only where Pi's rules are not on the screen, so it
-/// changes what no screen of Pi, of omp or of a program that draws Pi's
-/// rules says: every one captured from them, dialogs, pickers and first
-/// starts included, reads the same with that form and without it.
+/// The boxed form is read where Pi's rules are not on the screen, or where
+/// they read empty beside a box that holds something, so it changes what no
+/// screen of Pi, of omp or of a program that draws Pi's rules says: every one
+/// captured from them, dialogs, pickers and first starts included, reads the
+/// same with that form and without it.
 #[test]
 fn the_boxed_form_changes_the_read_of_no_screen_of_pi_omp_or_a_program_that_draws_pis_rules() {
     let with = AgentId::Pi.adapter().composer.supported().unwrap();
