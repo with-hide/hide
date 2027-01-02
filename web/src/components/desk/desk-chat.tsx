@@ -647,6 +647,7 @@ const NOTICE: Record<Extract<DeskItem, { kind: "notice" }>["notice"], MessageKey
   guest_joined: "desk.notice.guest_joined",
   guest_left: "desk.notice.guest_left",
   seats_full: "desk.notice.seats_full",
+  bot_held: "desk.notice.bot_held",
   bot_refused: "desk.notice.bot_refused",
 };
 
@@ -691,7 +692,7 @@ export function DeskNotice({ item, place = null, name = null, reason = failureRe
   const limited = !settled && limitStands(item.limit, now);
   // The notice that stopped a held line always offers the restart that frees it, whatever its kind.
   const action = settled || !onAction || limited ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
-  const key = turn && reason ? "desk.notice.turn_failed_why" : item.notice === "bot_refused" && item.detail === "agent_unavailable" ? "desk.notice.bot_held" : NOTICE[item.notice];
+  const key = turn && reason ? "desk.notice.turn_failed_why" : NOTICE[item.notice];
   const told = item.limit ? limitWords(item.limit, now, t, i18n.language, true) : item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
   const words = name !== null && !place ? `${name} · ${told}` : told;
   return (

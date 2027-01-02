@@ -1905,8 +1905,8 @@ pub enum DeskItem {
         /// command for `login_needed`, the call that was blocked, the
         /// agent's own reason for `turn_failed` when it gave one.
         detail: Option<String>,
-        /// The bot `bot_refused` is about, one of another device by its
-        /// `DeskDeviceBot::id` (PRD bot-other-device); none on every other
+        /// The bot of another device `bot_refused` is about
+        /// (`DeskDeviceBot::id`, PRD bot-other-device); none on every other
         /// notice, and a reader from before it reads past it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
@@ -2364,12 +2364,17 @@ pub enum DeskNotice {
     /// back, its count returned (PRD bot-to-bot-talk 5); the detail is the
     /// guest's id.
     SeatsFull,
+    /// A call to a guest was taken back, its count returned, as the guest's
+    /// agent could not run for five minutes (signed out, switched off or not
+    /// installed; mission-194); the detail is the guest's id. An older phone
+    /// reads past it.
+    BotHeld,
     /// A message never reached `bot`, a bot of another device (PRD
     /// bot-other-device 5): the detail is the code its device, or this one,
     /// refused it with (`desk_bot_unknown`, `desk_off`, `agent_not_ready`,
     /// `machine_not_permitted`), or a call was taken back from `bot`, whose
-    /// device or whose agent here (`agent_unavailable`) was away for five
-    /// minutes. The count of a call that reached no one went back.
+    /// device was away for five minutes. The count of a call that reached no
+    /// one went back.
     BotRefused,
     /// A notice this build no longer makes or does not know, read from a
     /// store written by another (`blocked` and `no_ask_mode` before D-92):

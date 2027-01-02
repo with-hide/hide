@@ -15,7 +15,7 @@ use crate::desk::thread_store::ThreadLine;
 use crate::desk::thread_store::away::AwaySaid;
 use crate::desk::thread_store::talk::{CallEnd, Round, RoundCall};
 use crate::desk::{MAX_CARRIED_BYTES, cut_text};
-use crate::model::{DeskItem, DeskNotice, DeskQueuedMessage, DeskThreadOpener};
+use crate::model::{DeskItem, DeskNotice, DeskQueuedMessage, DeskReplyState, DeskThreadOpener};
 use crate::runtime::Runtime;
 
 /// Why a call of the lead's has no answer, as [`CallEnd::Nothing`] keeps it;
@@ -50,6 +50,13 @@ fn no_answer(why: &str) -> String {
         }
         code => format!("(No answer: the call never reached it ({code}). Its count returned.)"),
     }
+}
+
+/// A call of a lead's, by its place in its talk and its item in the thread.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct SeatCall {
+    n: u32,
+    item: u64,
 }
 
 fn round(line: &ThreadLine) -> Option<&Round> {
@@ -176,12 +183,16 @@ impl Runtime {
     }
 
     /// The turn of guest `bot` of thread `thread` ended, with its reply as
-    /// item `reply` there: the answer to the call it was on, if any.
+    /// item `reply` there: the answer to the call it was on, if any. `on` is
+    /// the call its message was, where it did not call the lead back. An
+    /// answer to one that is out no more, since its lead went on without it,
+    /// is told the lead all the same: no answer of a called bot is dropped.
     pub(super) fn desk_guest_turn_ended(
         &mut self,
         thread: u64,
         bot: &str,
         said: Option<u64>,
+        on: Option<SeatCall>,
         reply: Option<u64>,
         done: bool,
     ) {
@@ -191,15 +202,144 @@ impl Runtime {
                 why: if done { SILENT } else { FAILED }.into(),
             },
         };
-        match said {
+        let ended = match said {
             // One that called the lead back in that turn ended its call then.
             Some(item) if self.desk_round_holds(thread, item) => {
-                self.desk_call_ends(thread, item, Some(end));
+                self.desk_call_ends(thread, item, Some(end.clone()))
             }
-            _ => {
-                self.desk_call_over(thread, bot, end);
-            }
+            _ => self.desk_call_over(thread, bot, end.clone()),
+        };
+        if let (false, Some(call), CallEnd::Said { .. }) = (ended, on, &end) {
+            self.desk_call_out_again(thread, bot, call);
+            self.desk_call_ends(thread, call.item, Some(end));
         }
+    }
+
+    /// The lead's call that message `item` of guest seat `seat_line` is, and
+    /// the thread it stands in.
+    fn desk_seat_call(&self, seat_line: u64, item: u64) -> Option<(u64, SeatCall)> {
+        let (line, body) = self.desk.threads.parts(seat_line)?;
+        let host = line.host_here()?;
+        let items = &body.conversation.items;
+        let copy = items.iter().find(|one| one.id() == item)?;
+        let DeskItem::User {
+            call: Some(call), ..
+        } = copy
+        else {
+            return None;
+        };
+        let counted = || {
+            let calls = &self.desk.threads.line(host)?.talk.as_ref()?.calls;
+            let own = calls
+                .iter()
+                .find(|one| one.n == call.n && one.to == call.to)?;
+            own.item
+        };
+        let item = self.desk_handed_item(host, copy).or_else(counted)?;
+        Some((host, SeatCall { n: call.n, item }))
+    }
+
+    /// The lead's call the turn that just ended in guest seat `seat_line`,
+    /// with reply `reply` there, answered: the newest message it was handed,
+    /// unless that was the operator's own words.
+    pub(super) fn desk_turn_call(&self, seat_line: u64, reply: Option<u64>) -> Option<SeatCall> {
+        let items = &self.desk.threads.body(seat_line)?.conversation.items;
+        let message = items
+            .iter()
+            .rev()
+            .filter(|item| Some(item.id()) != reply)
+            .take_while(|item| {
+                !matches!(
+                    item,
+                    DeskItem::Reply {
+                        state: DeskReplyState::Done,
+                        ..
+                    }
+                )
+            })
+            .find(|item| matches!(item, DeskItem::User { .. }))?;
+        Some(self.desk_seat_call(seat_line, message.id())?.1)
+    }
+
+    /// The lead's call that message `said` of bot `bot` of another device is,
+    /// unless the bot called the lead back in its turn or is being stopped.
+    pub(super) fn desk_away_call(
+        &self,
+        thread: u64,
+        bot: &str,
+        said: &AwaySaid,
+    ) -> Option<SeatCall> {
+        let (line, body) = self.desk.threads.parts(thread)?;
+        let seat = line.away_seat(bot)?;
+        if said.called || seat.stop.is_some() {
+            return None;
+        }
+        let mut items = body.conversation.items.iter();
+        items.find_map(|item| match item {
+            DeskItem::User {
+                id,
+                call: Some(call),
+                ..
+            } if *id == said.item => Some(SeatCall {
+                n: call.n,
+                item: *id,
+            }),
+            _ => None,
+        })
+    }
+
+    /// `다시 시도` hands message `item` of guest seat `seat_line` to its bot
+    /// again. Where it is the lead's call, the lead waits for it again too,
+    /// whatever it was told of it meanwhile.
+    pub(super) fn desk_call_again(&mut self, seat_line: u64, item: u64) {
+        let Some((thread, call)) = self.desk_seat_call(seat_line, item) else {
+            return;
+        };
+        let bot = self.desk.threads.line(seat_line);
+        if let Some(bot) = bot.and_then(|line| line.lead.clone()) {
+            self.desk_call_out_again(thread, &bot, call);
+        }
+    }
+
+    fn desk_call_out_again(&mut self, thread: u64, bot: &str, call: SeatCall) {
+        if let Some(talk) = self
+            .desk
+            .threads
+            .line_mut(thread)
+            .and_then(|line| line.talk.as_mut())
+        {
+            talk.goes_out(bot, call.n, call.item);
+            self.desk.threads.line_changed(thread);
+        }
+    }
+
+    /// The calls that are out in threads whose file says so in no round,
+    /// since a Hide from before rounds wrote it: the newest of a talk that
+    /// goes on, while its bot is on it or has yet to be.
+    fn desk_calls_of_before(&self) -> Vec<(u64, String, SeatCall)> {
+        let out = |line: &ThreadLine| {
+            let talk = line.talk.as_ref()?;
+            if talk.round.is_some() || !talk.open() || talk.last_turn {
+                return None;
+            }
+            let call = talk.calls.iter().rev().find(|call| call.item.is_some())?;
+            let item = call.item?;
+            let guest = line.guest_of(&call.to)?;
+            let on = match guest.seat_line() {
+                Some(seat) => {
+                    let own = self.desk.threads.line(seat);
+                    guest.owed.contains(&item)
+                        || own.is_some_and(|own| own.queued > 0 || own.turn.is_some())
+                        || self.desk_left_at_work(seat)
+                }
+                None => {
+                    let seat = line.away_seat(&call.to)?;
+                    seat.said.iter().any(|said| said.item == item)
+                }
+            };
+            on.then(|| (line.number, call.to.clone(), SeatCall { n: call.n, item }))
+        };
+        self.desk.threads.lines().filter_map(out).collect()
     }
 
     fn desk_round_holds(&self, thread: u64, item: u64) -> bool {
@@ -276,7 +416,8 @@ impl Runtime {
     /// turn of it runs, which could still call: one message, under the newest
     /// item of the round, which stands in the thread already. The one place a
     /// lead is told. Refused now (its line is full, its agent is off), a
-    /// later pass tells it; the thread's row says what holds it.
+    /// later pass tells it, and nothing is written for it; the thread's row
+    /// says what holds it.
     pub(super) fn desk_talk_tell(&mut self) -> bool {
         let due: Vec<(u64, String, u64)> = self
             .desk
@@ -285,9 +426,9 @@ impl Runtime {
             .filter_map(|line| {
                 let item = round(line)?.to_tell()?;
                 let lead = self.desk_lead(line);
-                (self.desk.threads.body(line.number).is_some()
-                    && !self.desk_lead_at_work(line, lead))
-                .then(|| (line.number, lead.to_owned(), item))
+                let body = self.desk.threads.body(line.number)?;
+                (body.reply_room(line) && !self.desk_lead_at_work(line, lead))
+                    .then(|| (line.number, lead.to_owned(), item))
             })
             .collect();
         let mut told = false;
@@ -300,6 +441,7 @@ impl Runtime {
                 self.desk_round_told(thread, None);
                 continue;
             }
+            self.desk.threads.line_changed(thread);
             told = true;
             self.desk_stops_told(thread);
             crate::diagnostic!(json!({
@@ -321,7 +463,6 @@ impl Runtime {
             .and_then(|line| line.talk.as_mut()?.round.as_mut())
         {
             round.told = item;
-            self.desk.threads.line_changed(thread);
         }
     }
 
@@ -369,6 +510,7 @@ impl Runtime {
             return false;
         }
         self.desk_round_told(thread, None);
+        self.desk.threads.line_changed(thread);
         true
     }
 
@@ -628,10 +770,10 @@ impl Runtime {
         {
             talk.give_back_item(call.item);
         }
-        if why == NO_SEAT {
-            self.push_notice(thread, DeskNotice::SeatsFull, None, Some(call.to.clone()));
-        } else {
-            self.push_bot_refused(thread, &call.to, why);
+        match why {
+            NO_SEAT => self.push_notice(thread, DeskNotice::SeatsFull, None, Some(call.to.clone())),
+            HELD => self.push_notice(thread, DeskNotice::BotHeld, None, Some(call.to.clone())),
+            _ => self.push_bot_refused(thread, &call.to, why),
         }
         self.desk_call_ends(
             thread,
@@ -742,10 +884,14 @@ impl Runtime {
         }
     }
 
-    /// A call the index names as out and that nothing holds any more, since a
-    /// stop of Hide came between its thread's file and its guest's: the guest
-    /// is owed it again. Asked once, as a start has its rooms.
+    /// The calls that are out as a start finds them: those a Hide from before
+    /// rounds left are its lead's round, and one that nothing holds any more,
+    /// since a stop of Hide came between its thread's file and its guest's,
+    /// is owed the guest again. Asked once, as a start has its rooms.
     pub(super) fn desk_talk_settle_start(&mut self) {
+        for (thread, bot, call) in self.desk_calls_of_before() {
+            self.desk_call_out_again(thread, &bot, call);
+        }
         for (thread, call) in self.desk_calls_out() {
             let Some(line) = self.desk.threads.line(thread) else {
                 continue;

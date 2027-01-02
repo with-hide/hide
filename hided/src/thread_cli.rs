@@ -399,7 +399,11 @@ pub fn next_action(code: &str) -> &'static str {
             "Only the bot that leads this thread calls others: say in your reply which bot is needed and for what, and end your turn"
         }
         "desk_thread_bots_full" => {
-            "Five bots take part there already, the lead among them: go on with those, or ask one that takes part"
+            "As many bots take part there as a thread takes, the lead among them: go on with those, or ask one that takes part"
+        }
+        // From the older Hide of a device this bot works for.
+        "desk_thread_two_bots" => {
+            "Two bots already take part there: say in your reply which other bot is needed and for what"
         }
         "desk_call_self" => "Call another bot's id from hide bot list, not your own",
         "desk_call_third_device" => {
@@ -1163,7 +1167,8 @@ mod tests {
         }
         assert!(next_action("desk_talk_used_up").contains("hide thread ask"));
         assert!(next_action("desk_talk_off").contains("own words"));
-        assert!(next_action("desk_thread_bots_full").contains("Five bots"));
+        assert!(next_action("desk_thread_bots_full").contains("go on with those"));
+        assert!(next_action("desk_thread_two_bots").contains("in your reply"));
         assert!(next_action("desk_call_not_lead").contains("in your reply"));
         assert!(next_action("desk_ask_not_lead").contains("in your reply"));
         assert!(next_action("desk_call_self").contains("hide bot list"));

@@ -252,6 +252,9 @@ pub(super) struct Talked {
     /// The threads its reply concludes nothing in (`desk_talk_kept_open`).
     pub(super) called: Vec<u64>,
     pub(super) done: bool,
+    /// It answered no message: its agent began it by itself, or the operator
+    /// stopped it.
+    pub(super) apart: bool,
 }
 
 /// Where a message to a bot goes in a thread (PRD 3).
@@ -2029,6 +2032,10 @@ impl Runtime {
         }
         let me = self.desk.bots.owner(line.seat_bot()).to_owned();
         let room = line.is_conversation();
+        let back = line.host.is_some_and(|host| talked.called.contains(&host));
+        let on = (!talked.apart && !back)
+            .then(|| self.desk_turn_call(thread, reply))
+            .flatten();
         let (host, reply) = match line.host {
             Some(host) => (
                 host,
@@ -2041,7 +2048,7 @@ impl Runtime {
                 let called = talked.called.contains(&host);
                 self.desk_lead_turn_ended(host, reply, talked.done, called);
             } else {
-                self.desk_guest_turn_ended(host, &me, None, reply, talked.done);
+                self.desk_guest_turn_ended(host, &me, None, on, reply, talked.done);
             }
             return;
         }
@@ -2074,7 +2081,8 @@ impl Runtime {
         if lead {
             self.desk_lead_turn_ended(thread, reply, done, said.called);
         } else {
-            self.desk_guest_turn_ended(thread, bot, Some(said.item), reply, done);
+            let on = self.desk_away_call(thread, bot, said);
+            self.desk_guest_turn_ended(thread, bot, Some(said.item), on, reply, done);
         }
     }
 

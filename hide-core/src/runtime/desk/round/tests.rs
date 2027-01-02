@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::super::Report;
 use super::super::seat::{SeatOrder, SeatReport, Send, TurnOutcome};
-use super::super::talk::tests::{bots, caller_in, calling, run, said, talk};
+use super::super::talk::tests::{bots, caller_in, calling, room_turn, run, said, talk};
 use super::super::tests::{claude_options, event, opened_in, permission_with, sent, stop};
 use super::super::thread_call::tests::{call, started};
 use super::super::worker::Order;
@@ -72,6 +72,10 @@ fn sends(received: &Receiver<Order>) -> Vec<Send> {
 
 fn state(runtime: &Runtime, thread: u64) -> DeskThreadState {
     runtime.desk_thread_state_of(thread).expect("its state")
+}
+
+fn page(runtime: &mut Runtime, thread: u64) -> Value {
+    call(runtime, json!({"read": {"thread": thread}})).unwrap()
 }
 
 fn words(runtime: &Runtime, thread: u64) -> Vec<String> {
@@ -308,10 +312,17 @@ fn a_stop_ends_every_call_and_wakes_no_one() {
     };
     let waits = runtime.desk.threads.line(thread).unwrap();
     let waits = waits.guest_of("b2").unwrap().line;
+    // ■ stands from the call on, whatever its bots wait for.
+    assert_eq!(page(&mut runtime, thread)["row"]["answering"], true);
     stop(&mut runtime, Some(thread));
     ends(&mut runtime, &post, TurnOutcome::Cancelled);
-    ends(&mut runtime, notes, TurnOutcome::Cancelled);
+    // The one at work had just said its last word as it was stopped.
+    answers(&mut runtime, notes, "공지 끝.");
     assert!(sends(&received).is_empty(), "no one is woken, no call goes");
+    assert!(
+        page(&mut runtime, thread)["row"].get("answering").is_none(),
+        "nothing is left to stop"
+    );
     let over = talk(&runtime, thread);
     assert!(over.round.is_none() && over.ended.is_none());
     assert_eq!(runtime.desk.threads.line(waits).unwrap().queued, 0);
@@ -692,6 +703,9 @@ fn a_signed_out_bot_s_call_waits_five_minutes_and_ends() {
         panic!("told once");
     };
     assert!(told.text.contains("agent_unavailable"), "{}", told.text);
+    let items = runtime.test_thread_items(out.thread).unwrap();
+    assert!(items.iter().any(|item| matches!(item,
+        DeskItem::Notice { notice: DeskNotice::BotHeld, detail: Some(bot), .. } if bot == "b1")));
     answers(&mut runtime, told, "마케팅은 로그인이 필요해요.");
     assert!(talk(&runtime, out.thread).ended.is_some());
 }
@@ -715,6 +729,122 @@ fn calls_again(runtime: &mut Runtime, received: &Receiver<Order>, thread: u64) {
     let lead = caller_in(runtime, seat);
     run(runtime, &lead, &calling("b1", "봐 주세요", "again", None)).unwrap();
     said(runtime, seat, post.tag, "");
+}
+
+/// A called bot that failed and is tried again is waited for once more: the
+/// other's answer wakes no one until it has said its own, and the lead is told
+/// of both, once.
+#[test]
+fn a_bot_tried_again_is_waited_for_and_heard() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let out = called(&mut runtime, &received, &["b1", "b2"]);
+    let why = TurnOutcome::Failed(Some("API Error: 529".into()));
+    ends(&mut runtime, &out.works[0], why);
+    call(&mut runtime, json!({"retry": {"thread": out.thread}})).unwrap();
+    runtime.desk_dispatch();
+    let again = sent(&received);
+    assert_eq!(again.thread, out.works[0].thread);
+    answers(&mut runtime, &out.works[1], "점검 끝.");
+    assert!(sends(&received).is_empty(), "the lead waits for it");
+    answers(&mut runtime, &again, "공지 끝.");
+    let [told] = &sends(&received)[..] else {
+        panic!("told once");
+    };
+    assert!(!told.text.contains("No answer"), "{}", told.text);
+    for answer in ["공지 끝.", "점검 끝."] {
+        assert_eq!(told.text.matches(answer).count(), 1, "{}", told.text);
+    }
+    answers(&mut runtime, told, "둘 다 끝났어요.");
+    assert!(talk(&runtime, out.thread).ended.is_some());
+}
+
+/// So is one tried again after its lead went on without it: the talk goes on
+/// for it, and what the lead says then is the newest conclusion.
+#[test]
+fn a_bot_tried_again_after_the_conclusion_is_heard_too() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let out = called(&mut runtime, &received, &["b1"]);
+    let why = TurnOutcome::Failed(Some("API Error: 529".into()));
+    ends(&mut runtime, &out.works[0], why);
+    let told = sent(&received);
+    answers(&mut runtime, &told, "마케팅은 답이 없어요.");
+    let first = talk(&runtime, out.thread).ended;
+    assert!(first.is_some());
+    runtime
+        .desk_thread_retry(out.works[0].thread, None, None)
+        .unwrap();
+    runtime.desk_dispatch();
+    let again = sent(&received);
+    assert_eq!(state(&runtime, out.thread), DeskThreadState::Thinking);
+    answers(&mut runtime, &again, "공지 끝.");
+    let [told] = &sends(&received)[..] else {
+        panic!("told once");
+    };
+    assert!(told.text.contains("공지 끝."), "{}", told.text);
+    answers(&mut runtime, told, "공지도 끝났어요.");
+    let over = talk(&runtime, out.thread);
+    assert!(over.ended > first && over.round.is_none());
+}
+
+/// A Hide from before rounds wrote a talk that goes on and not that its lead
+/// waits. The start after the update makes that so for a bot still on its
+/// call, and for none that rests; the lead hears its answer and concludes.
+#[test]
+fn a_call_a_hide_from_before_rounds_left_out_is_told_the_lead() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let out = called(&mut runtime, &received, &["b1"]);
+    let before = |runtime: &mut Runtime| {
+        let line = runtime.desk.threads.line_mut(out.thread).unwrap();
+        line.talk.as_mut().unwrap().round = None;
+        runtime.desk.threads.line_changed(out.thread);
+        runtime.desk.threads.test_saved();
+    };
+    before(&mut runtime);
+    runtime.desk_talk_settle_start();
+    assert!(talk(&runtime, out.thread).waits());
+    // One that answers with no start between is heard all the same.
+    before(&mut runtime);
+    answers(&mut runtime, &out.works[0], "공지 끝.");
+    let [told] = &sends(&received)[..] else {
+        panic!("told once");
+    };
+    assert!(told.text.contains("공지 끝."), "{}", told.text);
+    ends(
+        &mut runtime,
+        told,
+        TurnOutcome::Failed(Some("API Error: 529".into())),
+    );
+    before(&mut runtime);
+    runtime.desk_talk_settle_start();
+    assert!(
+        talk(&runtime, out.thread).round.is_none(),
+        "a bot at rest is waited for by no one"
+    );
+}
+
+/// A call stands in the thread already, so the box lists it among what waits
+/// only while ■ holds the line and the operator may let it go.
+#[test]
+fn a_call_that_waits_in_the_lead_s_line_stands_in_the_thread_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = bots(root.path());
+    let (_, _, room) = room_turn(&mut runtime, &received, "공지 맞춰 줘");
+    let opened = run(&mut runtime, &room, &calling("b1", "공지 한 줄", "1", None)).unwrap();
+    let thread = opened["thread"].as_u64().unwrap();
+    let work = sent(&received);
+    assert_eq!(work.thread, thread);
+    let more = calling("b1", "영문도", "2", Some(thread));
+    run(&mut runtime, &room, &more).unwrap();
+    let now = page(&mut runtime, thread);
+    assert_eq!(now["queued"], json!([]));
+    assert!(now["items"].to_string().contains("영문도"));
+    stop(&mut runtime, Some(thread));
+    ends(&mut runtime, &work, TurnOutcome::Cancelled);
+    let held = page(&mut runtime, thread);
+    assert_eq!(held["queued"].as_array().map(Vec::len), Some(1), "{held}");
 }
 
 /// A bot's words leave memory while it rests, as at a start. Called then, it

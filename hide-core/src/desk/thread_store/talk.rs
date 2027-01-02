@@ -320,10 +320,14 @@ impl ThreadTalk {
     /// The lead's call `n` to bot `to`, placed as `item`, is out: of the
     /// round under way, or the first of the next once the lead was told.
     pub(crate) fn goes_out(&mut self, to: &str, n: u32, item: u64) {
-        let round = match self.round.take() {
+        let mut round = match self.round.take() {
             Some(round) if round.told.is_none() => round,
             _ => Round::default(),
         };
+        // One that goes to its bot again is still that one call.
+        round.calls.retain(|call| call.item != item);
+        // The talk is not over while its lead waits.
+        self.ended = None;
         self.round.insert(round).calls.push(RoundCall {
             to: to.to_owned(),
             n,

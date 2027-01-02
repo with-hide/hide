@@ -115,7 +115,7 @@ describe("a thread's bots as it is drawn", () => {
     expect(says(room, ["mk", "dev", "ops"])).toBe("Hide가 받아서 셋에게 나눠 줘요");
     expect(says({ row: LED }, ["dev", "ops"])).toBe("마케팅이 받아서 둘에게 나눠 줘요");
     expect(says({ row: GUEST }, ["hide", "mk"]), "the lead named with one other").toBe("Hide가 받아서 마케팅에게 나눠 줘요");
-    expect(says(room, ["mk", "dev", "ops", "pr", "qa"]), "what the core would refuse").toBe("한 스레드에는 담당까지 봇 다섯이 들어가요");
+    expect(says(room, ["mk", "dev", "ops", "pr", "qa"]), "what the core would refuse").toBe("한 스레드에 들어갈 수 있는 봇보다 많아요");
   });
 
   it("tags a bot's call with its place, the conclusion, the message whose call the count held and a guest's answer", () => {
@@ -168,7 +168,7 @@ describe("a question another bot asks in 내 차례 (PRD bot-to-bot-talk 5)", ()
 
 describe("what a refused call says", () => {
   it("names why a bot was not called, not a failed send", () => {
-    expect(deskSendRefusal("desk_thread_bots_full", null, t)).toBe("한 스레드에는 담당까지 봇 다섯이 들어가요");
+    expect(deskSendRefusal("desk_thread_bots_full", null, t)).toBe("한 스레드에 들어갈 수 있는 봇보다 많아요");
     expect(deskSendRefusal("desk_thread_two_bots", null, t), "from a core that takes two").toBe("이 스레드엔 봇이 이미 둘이에요 · 방에서 부르면 새 스레드로 열려요");
     expect(deskSendRefusal("desk_talk_not_out", null, t)).toBe("이 대화는 아직 주고받을 횟수가 남았어요");
   });

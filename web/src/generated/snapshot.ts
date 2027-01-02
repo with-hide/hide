@@ -1779,8 +1779,8 @@ export type DeskItem =
        */
       detail: string | null;
       /**
-       * The bot `bot_refused` is about, one of another device by its
-       * `DeskDeviceBot::id` (PRD bot-other-device); none on every other
+       * The bot of another device `bot_refused` is about
+       * (`DeskDeviceBot::id`, PRD bot-other-device); none on every other
        * notice, and a reader from before it reads past it.
        */
       bot?: string;
@@ -1841,6 +1841,7 @@ export type DeskNotice =
   | "guest_joined"
   | "guest_left"
   | "seats_full"
+  | "bot_held"
   | "bot_refused";
 export type DeskJobLocationKind = "checkout" | "worktree";
 /**

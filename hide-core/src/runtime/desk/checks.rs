@@ -686,6 +686,7 @@ impl Runtime {
                     body.queued.insert(0, first);
                 }
                 self.desk_room_asked_again(thread, again, sent);
+                self.desk_call_again(thread, again);
                 if anew {
                     self.desk_talk_spoke(thread, sent, false);
                 }

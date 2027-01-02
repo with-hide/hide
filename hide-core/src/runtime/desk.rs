@@ -4612,6 +4612,7 @@ impl Runtime {
             taken: self.desk_calls_taken(thread, &kept.read.results),
             called: kept.called,
             done: state == DeskReplyState::Done && !turn.cut,
+            apart: turn.own || turn.stopping,
         };
         // The agent took the letters and end lines it was handed once its
         // turn ended done (`parent.rs`); a turn that failed leaves them for

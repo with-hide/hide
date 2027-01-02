@@ -238,7 +238,7 @@ export function guestNotice(item: DeskItem): { bot: string; joined: boolean } | 
 
 /** Whether `item` tells that a message or a call never got its bot to work, which is Hide's line and no bot's message. */
 export function callNotice(item: DeskItem): boolean {
-  return item.kind === "notice" && (item.notice === "bot_refused" || item.notice === "seats_full");
+  return item.kind === "notice" && (item.notice === "bot_refused" || item.notice === "seats_full" || item.notice === "bot_held");
 }
 
 /** The bot that started the talk, whose question heads the card when the count runs out (PRD 7): the core's `starter`, else, from a core before it, the lead. */

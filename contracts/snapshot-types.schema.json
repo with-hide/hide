@@ -11039,7 +11039,7 @@
             },
             "bot": {
               "type": "string",
-              "description": "The bot `bot_refused` is about, one of another device by its\n`DeskDeviceBot::id` (PRD bot-other-device); none on every other\nnotice, and a reader from before it reads past it."
+              "description": "The bot of another device `bot_refused` is about\n(`DeskDeviceBot::id`, PRD bot-other-device); none on every other\nnotice, and a reader from before it reads past it."
             },
             "limit": {
               "description": "On a `turn_failed` whose agent said its account has no usage\nleft; a reader from before it reads past it and shows `detail`.",
@@ -12176,8 +12176,13 @@
         },
         {
           "type": "string",
+          "const": "bot_held",
+          "description": "A call to a guest was taken back, its count returned, as the guest's\nagent could not run for five minutes (signed out, switched off or not\ninstalled; mission-194); the detail is the guest's id. An older phone\nreads past it."
+        },
+        {
+          "type": "string",
           "const": "bot_refused",
-          "description": "A message never reached `bot`, a bot of another device (PRD\nbot-other-device 5): the detail is the code its device, or this one,\nrefused it with (`desk_bot_unknown`, `desk_off`, `agent_not_ready`,\n`machine_not_permitted`), or a call was taken back from `bot`, whose\ndevice or whose agent here (`agent_unavailable`) was away for five\nminutes. The count of a call that reached no one went back."
+          "description": "A message never reached `bot`, a bot of another device (PRD\nbot-other-device 5): the detail is the code its device, or this one,\nrefused it with (`desk_bot_unknown`, `desk_off`, `agent_not_ready`,\n`machine_not_permitted`), or a call was taken back from `bot`, whose\ndevice was away for five minutes. The count of a call that reached no\none went back."
         }
       ]
     },

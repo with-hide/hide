@@ -157,7 +157,7 @@ it("says whose call was taken back for a seat or an agent of this computer, as H
   const row = { number: held.number, bot: "hide", ...held.row, lead: undefined, participants: [{ bot: "hide", role: "lead", state: "done" }, { bot: "b1", role: "guest", state: "done" }] } as unknown as DeskThreadRow;
   await act(async () => {
     useShellStore.setState({ desk: { bots: [{ id: "hide", name: "Hide", default: true, look: null, photo: null }, { id: "b1", name: "마케팅", default: false, look: null, photo: null }] } as unknown as DeskSection });
-    root.render(<TooltipProvider><Thread row={row} items={[{ kind: "notice", id: 20, notice: "seats_full", agent: null, detail: "b1" }, { kind: "notice", id: 21, notice: "bot_refused", agent: null, detail: "agent_unavailable", bot: "b1" }]} /></TooltipProvider>);
+    root.render(<TooltipProvider><Thread row={row} items={[{ kind: "notice", id: 20, notice: "seats_full", agent: null, detail: "b1" }, { kind: "notice", id: 21, notice: "bot_held", agent: null, detail: "b1" }]} /></TooltipProvider>);
   });
   const lines = [...document.querySelectorAll("[data-desk-notice]")];
   expect(lines.map((line) => line.textContent)).toEqual(["마케팅 · 빈 자리가 5분 동안 나지 않아 부르기를 거뒀어요", "마케팅 · 에이전트를 5분 동안 쓸 수 없어 부르기를 거뒀어요"]);

@@ -2664,13 +2664,19 @@ pub(crate) fn restore(
 }
 
 /// An older Hide that wrote the index kept a thread's first guest alone, and
-/// left the seat lines of the others. Each takes part again, as one that has
-/// read nothing yet, so no seat line stands that its thread does not name.
+/// left the seat lines of the others, and the seats of those of another
+/// device. Each takes part again, as one that has read nothing yet, so no seat
+/// stands that its thread does not name.
 fn name_guests(lines: &mut [ThreadLine]) {
-    let seats: Vec<(u64, u64, String)> = lines
+    let here = lines
         .iter()
-        .filter_map(|line| Some((line.host_here()?, line.number, line.lead.clone()?)))
-        .collect();
+        .filter_map(|line| Some((line.host_here()?, line.number, line.lead.clone()?)));
+    let away = lines.iter().flat_map(|line| {
+        let held = line.away.iter().filter(|bot| bot.seat.is_some());
+        held.filter(|bot| line.lead.as_ref() != Some(&bot.id))
+            .map(|bot| (line.number, away::ELSEWHERE, bot.id.clone()))
+    });
+    let seats: Vec<(u64, u64, String)> = here.chain(away).collect();
     for (host, seat, bot) in seats {
         let Some(line) = lines.iter_mut().find(|line| line.number == host) else {
             continue;

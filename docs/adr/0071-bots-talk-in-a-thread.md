@@ -40,6 +40,8 @@ Once every call has ended and no turn of the lead runs, the lead is told of them
 That is a pass over the state on every dispatch rather than a step of any one end, so a bot that answers first ends nothing for the others, and a restart, an update or a device that was away comes to the same one message.
 The lead's turn that calls nobody, with nothing of its round still to come, is the talk's conclusion, in a thread of two bots too, where the called bot's reply was the conclusion before; the message that tells it asks for the conclusion alone, short enough to read by itself, since what the bots said stands right above it.
 A call it makes instead begins the next round.
+A call goes out again, as the one call it was, when `다시 시도` hands it to its bot once more (`desk_call_again`), and a talk of a file from before rounds gets its round at the first start (`desk_calls_of_before`).
+An answer to a call that is out no more, since the lead went on without it, is told the lead all the same and the talk goes on for it, so no answer of a called bot is dropped (`desk_guest_turn_ended`).
 ■ drops the round, its calls that wait and its bots' turns together, and wakes no one.
 
 ### The talk
@@ -93,7 +95,7 @@ A bot of another device, which the roster names too, takes part and is called by
 
 ### On the wire
 
-Every field is optional and written only where used, so an older Hide reads the thread files and the bot book as its room bot's threads, and an older phone (protocol 6) or Mac reads the snapshot: a row's `lead`, `in_room`, `participants` and `talk`, an item's `call` and writer `bot`, a bot's `role` and `talk_limit`, an ask's `asker`, `in_thread` and `more`, and the notices `guest_joined`, `guest_left` and `seats_full`.
+Every field is optional and written only where used, so an older Hide reads the thread files and the bot book as its room bot's threads, and an older phone (protocol 6) or Mac reads the snapshot: a row's `lead`, `in_room`, `participants` and `talk`, an item's `call` and writer `bot`, a bot's `role` and `talk_limit`, an ask's `asker`, `in_thread` and `more`, and the notices `guest_joined`, `guest_left`, `seats_full` and `bot_held`, the last of which an older phone passes by.
 The desk says how many bots a thread takes (`thread_bots`), as the phone's `hello` does, and a screen that reads none offers two, so a new screen of an older Hide asks for nothing it refuses.
 An older Hide that opens a newer thread file reads its first guest and every reply, and ends the talk at the first reply that calls nobody; back on a newer one, a guest's seat that its thread does not name any more is named again (`name_guests`).
 

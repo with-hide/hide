@@ -2376,6 +2376,34 @@ fn a_thread_s_guests_come_back_from_an_index_an_older_hide_wrote() {
             owed: Vec::new(),
         });
     }
+    // One more works on another device, where its seat is.
+    let build = super::away::away_id("mini", "b1");
+    host.away = vec![super::away::AwayBot {
+        id: build.clone(),
+        device: "맥미니".into(),
+        name: "빌드".into(),
+        look: None,
+        seat: Some(super::away::AwaySeat {
+            key: "a1".repeat(32),
+            seat: "1.1".into(),
+            read: 9,
+            handed: 1,
+            said: Vec::new(),
+            state: None,
+            agent: None,
+            model: None,
+            effort: None,
+            cards: Vec::new(),
+            stop: None,
+            told: None,
+        }),
+    }];
+    host.add_guest(super::talk::ThreadGuest {
+        bot: build.clone(),
+        line: super::away::ELSEWHERE,
+        read: 9,
+        owed: Vec::new(),
+    });
     assert_eq!(written(host.clone()), host);
     lines.insert(0, host);
     let index = ThreadIndex {
@@ -2407,7 +2435,8 @@ fn a_thread_s_guests_come_back_from_an_index_an_older_hide_wrote() {
         .guests()
         .map(|guest| (guest.bot.as_str(), guest.line, guest.read))
         .collect();
-    assert_eq!(seats, [("b1", 2, 9), ("b2", 3, 0), ("b3", 4, 0)]);
+    let back = (build.as_str(), super::away::ELSEWHERE, 0);
+    assert_eq!(seats, [("b1", 2, 9), ("b2", 3, 0), ("b3", 4, 0), back]);
 }
 
 /// PRD bot-other-device 4 (옛 형식): a thread with a bot of another device and
