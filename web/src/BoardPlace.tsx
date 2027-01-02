@@ -19,6 +19,7 @@ import { useInterfaceTranslation } from "./i18n/client";
 import { withParticle } from "./i18n/particle";
 import { useIssueDetail } from "./issueDetails";
 import { issueFailureText } from "./issueFailure";
+import { useErrorSince } from "./errorSince";
 import { composingKey } from "./keys";
 import { cn } from "./lib/utils";
 import { allAgents } from "./paneAgents";
@@ -37,9 +38,9 @@ import { pageLooked, subscribeKeyboardOwner } from "./viewFocus";
 // own conversation has. × and Esc close it; on a board too narrow for both it
 // lies over the columns.
 
-function Place({ over, title, label, children, onClose, ...data }: { /** `쇼핑몰 · 할 일`. */ over: ReactNode; title: ReactNode; label: string; children: ReactNode; onClose: () => void } & Record<`data-${string}`, string | undefined>) {
+function Place({ over, title, label, children, onClose, onEscape = onClose, ...data }: { /** `쇼핑몰 · 할 일`. */ over: ReactNode; title: ReactNode; label: string; children: ReactNode; onClose: () => void; /** What Esc does where it is not closing. */ onEscape?: () => void } & Record<`data-${string}`, string | undefined>) {
   const { t } = useInterfaceTranslation();
-  useEscapeLayer(true, onClose, false, true);
+  useEscapeLayer(true, onEscape, false, true);
   const box = useRef<HTMLElement>(null);
   // The press that opened it gives it the keyboard, unless a part of it took it already, and gets it back when it closes.
   useEffect(() => {
@@ -251,7 +252,8 @@ function HandOverPlace({ todo, actions, onClose, menu, onCancel }: PlaceOf & { o
     <Place
       over={<>{menu}<Then>{t("taskBoard.handOver")}</Then></>}
       label={todo.task.title}
-      onClose={onCancel}
+      onClose={onClose}
+      onEscape={onCancel}
       data-board-place="hand-over"
       data-board-place-todo={todo.task.key}
       title={<h2 className={cn(TITLE, "break-keep")}>{parts.title}</h2>}
@@ -439,8 +441,13 @@ function RunSpec({ todo, actions }: { todo: Todo; actions: Actions }) {
 function RunFoot({ todo, actions }: { todo: Todo; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const workspace = todoWorkspace(todo);
+  // The core's word when a press here was refused, such as a waiting line that is full.
+  const [since] = useState(() => Date.now());
+  const refused = useErrorSince(since, ["todo_"]);
+  const why = refused ? issueFailureText({ code: refused.kind }, t) : null;
   return (
     <footer className="flex shrink-0 items-center justify-end gap-sm px-lg py-md">
+      {why ? <p role="alert" className="min-w-0 flex-1 text-caption text-destructive" data-board-refused={refused?.kind}>{why}</p> : null}
       <Button variant="ghost" size="sm" onClick={() => actions.takeTodoBack(workspace, todo.task.key)} data-board-take-back="true">{t("taskBoard.takeBack")}</Button>
       <Button variant={todo.task.why?.kind === "said" ? "default" : "secondary"} size="sm" onClick={() => { flushTodoEdits(); actions.setIssueOpen(workspace, todo.task.key, false); }} data-board-end="true">{t("taskBoard.end")}</Button>
     </footer>

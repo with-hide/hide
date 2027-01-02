@@ -25,7 +25,7 @@ const rows = new Map(cards.map(({ root }) => [root, legacyAgentRow({ pane_id: ro
 const list = taskList({ cards, needs_you: 1, recency: "" }, "local", rows, [SHOP, COURSE], "status", [], items);
 const todos = [todo("photo", "todo", SHOP), todo("dentist", "todo", null), todo("receipt", "ended_today", SHOP), todo("old", "past", COURSE)];
 const nobody = { needs_you: [], done: [] };
-const names = (group: { rows: ReturnType<typeof boardOf>["working"]["rows"] }) => group.rows.map((row) => (row.kind === "task" ? row.entry.card.root : `${row.own.kind}:${row.own.ask.since_unix_ms}`));
+const names = (group: { rows: readonly (BoardRow | BandRow)[] }) => group.rows.map((row) => (row.kind === "task" ? row.entry.card.root : row.kind === "todo" ? row.todo.task.key : `${row.own.kind}:${row.own.ask.since_unix_ms}`));
 
 it("stands every kind of row of 내 차례, 읽을 것 and 작업 중 in its column once, in the list's order, and nothing else of the list", () => {
   const board = boardOf(list, todos, nobody, ALL_CARDS);
@@ -49,4 +49,24 @@ it("narrows to a project or to what has none, and offers only the chips that hav
   expect(mine.todo.map(({ task }) => task.key)).toEqual(["dentist"]);
   // 지난 일 alone holds no chip: nothing of it is in sight.
   expect(boardChips(boardOf(taskList(null, "local", rows, [COURSE], "status"), [todo("old", "past", COURSE)], nobody, ALL_CARDS), [COURSE])).toEqual({ own: false, projects: [] });
+});
+
+it("stands a to-do and its agent as one card, in the to-do's column, and one being started with no row yet first", () => {
+  const held = (title: string, column: TodoColumn, pane?: string): Todo => { const one = todo(title, column, SHOP); return { ...one, task: { ...one.task, pane_id: pane } }; };
+  const mine = [held("asked", "turn", "ask"), held("making", "working"), held("made", "working", "works"), held("receipt", "ended_today", "read"), held("photo", "todo")];
+  const board = boardOf(list, mine, nobody, ALL_CARDS);
+  const of = (rows: readonly BoardRow[]) => rows.flatMap((row) => (row.kind === "item" ? [] : [[row.kind === "task" ? row.entry.card.root : null, row.todo?.task.key ?? null]]));
+  expect(board.turn.map(({ rows }) => of(rows))).toEqual([[["ask", "asked"]], []]);
+  expect(of(board.working.rows)).toEqual([[null, "making"], ["works", "made"]]);
+  expect(board.ended.map(({ task }) => task.key)).toEqual(["receipt"]);
+  expect(board.todo.map(({ task }) => task.key)).toEqual(["photo"]);
+});
+
+it("takes a drop only where it hands over, ends or brings back", () => {
+  const drops = (from: TodoColumn) => (["todo", "working", "ended"] as const).map((to) => dropOf(from, to));
+  expect(drops("todo")).toEqual([null, "hand", "end"]);
+  expect(drops("turn")).toEqual([null, null, "end"]);
+  expect(drops("working")).toEqual([null, null, "end"]);
+  expect(drops("ended_today")).toEqual(["reopen", null, null]);
+  expect(drops("past")).toEqual(["reopen", null, null]);
 });
