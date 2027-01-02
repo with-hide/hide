@@ -150,7 +150,10 @@ fn a_program_of_pis_family_that_boxes_its_prompt_is_read_by_its_box() {
         ("5-cleared", Empty),
         ("18-columns-0-empty", Holds),
         ("18-columns-1-typed", Holds),
+        ("18-columns-2-erased", Holds),
         ("18-columns-3-pasted", Holds),
+        ("18-columns-4-pasted-bs2", Holds),
+        ("18-columns-5-cleared", Holds),
     ] {
         assert_eq!(composer.judge(&shot(step)), want, "{step}");
     }

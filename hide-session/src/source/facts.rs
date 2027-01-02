@@ -237,8 +237,8 @@ fn header_record(head: &mut Head<impl Read>, remaining: &mut u64) -> anyhow::Res
 }
 
 /// Pi's and omp's header from the start of `reader`: the first line, or for
-/// omp the line after its title slot, a version-3 `session` record naming a
-/// valid id and an absolute cwd.
+/// omp the line after its title slot, a `session` record of a version the
+/// reader knows (`pi::session_header`) naming a valid id and an absolute cwd.
 ///
 /// A scan may read one naming record past what is left of the budget, so a
 /// header too long to name a session is told from one the budget cut; that

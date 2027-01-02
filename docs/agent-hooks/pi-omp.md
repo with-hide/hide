@@ -48,6 +48,8 @@ Each handler calls `hide-agent-hooks <pi|omp> <start|prompt|confirm|tool|subagen
 
 A program of Pi's family that is added by a definition file ([ADR 0018](../adr/0018-agent-definition-files.md), `based_on`) loads Pi's file from its own folder, and may say who asks in other words than Pi and omp.
 The extension goes by what the context says, never by the program's name; what follows was captured from Gajae-Code 0.24.1 on macOS on 2026-12-29 and 2026-12-30 (`tests/fixtures/pi-extension/gjc-0.24.1.json`).
+Captured are the pane's own context and a subagent's, the `session_switch` and `session_context_clear` events, and the `agent_end` of four runs: answered, refused by the provider, failed by it, and stopped with Escape. Written from that program's text and not captured are the print run's and the ACP mode's contexts, `session_branch`, and a cancelled run's `agent_end`.
+An agent already open when Hide is updated keeps the extension it loaded, which knows no such host, so it gets none of this until it is started again ([An agent kept open through an update](#an-agent-kept-open-through-an-update)).
 
 - A context with no `mode` is the pane's own agent when `ctx.hasUI` is true and `ctx.sessionMetadata.kind` is `main`, which is that host's terminal screen alone; its print run and a session its ACP mode hosts have no UI, and a subagent's context says `kind` `sub`, so they get the guards and nothing else.
 - Such a host sends no `agent_settled`, so its turn ends at `agent_end`, as omp's does: done, done with the provider's words when its last answer's `stopReason` is `error`, and at rest unannounced when it is `aborted` or when the event's own `stopReason` is `cancelled`, which that host sends with no message at all or with an answer that had ended well.

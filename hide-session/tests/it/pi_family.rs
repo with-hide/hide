@@ -325,6 +325,40 @@ fn a_header_past_version_3_names_the_title_and_a_patch_after_it_the_one_that_too
     assert_eq!(shown(&native).as_deref(), Some(""));
 }
 
+/// A program may spell its checkout through a link, as macOS's `/tmp` is one
+/// to `/private/tmp`. The link index is told the folder's own spelling, the
+/// one a registered place is compared with as text, and a header that spells
+/// it so already is told unchanged.
+#[cfg(unix)]
+#[test]
+fn a_checkout_spelled_through_a_link_is_told_to_the_index_in_its_own_spelling() {
+    let told = |native: &Native| {
+        let answer = hide_session::links::read(
+            &native.accounts(),
+            &[hide_session::links::ReadRequest {
+                agent: Agent::Pi,
+                path: native.path.display().to_string(),
+                checkpoint: None,
+            }],
+        )
+        .remove(0);
+        assert!(answer.error.is_none(), "{:?}", answer.error);
+        answer.facts.cwd
+    };
+    let through_a_link = Native::new(scoped, |header| {
+        let cwd = PathBuf::from(header["cwd"].as_str().unwrap());
+        let alias = cwd.with_file_name("alias");
+        std::os::unix::fs::symlink(&cwd, &alias).unwrap();
+        header["cwd"] = json!(alias);
+    });
+    assert_eq!(
+        told(&through_a_link).as_deref(),
+        through_a_link.cwd.to_str()
+    );
+    let plain = Native::new(scoped, |_| {});
+    assert_eq!(told(&plain).as_deref(), plain.cwd.to_str());
+}
+
 /// Beside a session that program keeps a copy it has not yet put in the
 /// session's place, under a name that begins with a dot, and leaves it out of
 /// its own lists. It says the session's id and folder, and is newer: it is

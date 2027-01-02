@@ -542,12 +542,25 @@ pub(crate) fn claude_line(item: &Value, offset: u64, links: &mut LinkAccumulator
     }
 }
 
+/// The checkout a Pi-family header names, in the filesystem's own spelling.
+/// A program may spell it through a link (macOS's `/tmp`), and the index
+/// compares the folder it is told with a registered place as text; a file
+/// replaced with every record is told from its start each time, so the
+/// header's spelling would take the place of the pane's. A folder that is
+/// gone stays as the header spells it.
+fn own_spelling(cwd: &str) -> String {
+    hide_platform::fs::identity::canonical(cwd)
+        .ok()
+        .and_then(|folder| folder.to_str().map(str::to_owned))
+        .unwrap_or_else(|| cwd.to_owned())
+}
+
 /// Pi records a native owner and cwd, but no branch, interactive marker or
 /// subagent identity. parentSession is a file pointer, not a native id.
 pub(crate) fn pi_line(item: &Value, offset: u64, links: &mut LinkAccumulator) {
     if offset == 0 && crate::pi::session_header(item) {
         links.facts.session_id = item["id"].as_str().map(str::to_owned);
-        links.facts.cwd = item["cwd"].as_str().map(str::to_owned);
+        links.facts.cwd = item["cwd"].as_str().map(own_spelling);
     }
     if let Ok(at) = crate::timestamp_ms(item.get("timestamp")) {
         links.activity(at);
@@ -1197,7 +1210,7 @@ fn read_one(accounts: &Accounts, request: &ReadRequest) -> ReadAnswer {
                     return answer;
                 }
                 facts.session_id = Some(header.id);
-                facts.cwd = header.cwd.to_str().map(str::to_owned);
+                facts.cwd = header.cwd.to_str().map(own_spelling);
             }
             answer.rescanned = parsed.rescan_reason.is_some();
             answer.facts = facts;
