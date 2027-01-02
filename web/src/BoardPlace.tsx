@@ -1,5 +1,5 @@
 import { XIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { withActions } from "./actionOverrides";
 import { agentProductName } from "./agentAdapters";
@@ -15,6 +15,7 @@ import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import { useIssueDetail } from "./issueDetails";
 import { issueFailureText } from "./issueFailure";
+import { composingKey } from "./keys";
 import { cn } from "./lib/utils";
 import { allAgents } from "./paneAgents";
 import { PaneConversation } from "./PaneConversation";
@@ -84,8 +85,8 @@ function useTyped(value: string, onChange: (value: string) => void) {
   };
 }
 
-/** A text field as tall as its words, from `rows` lines. */
-function GrowingText({ rows, label, field, ...data }: { rows: number; label: string; field: ReturnType<typeof useTyped> } & Record<`data-${string}`, string>) {
+/** A text field as tall as its words, from `rows` lines; `title` is the place's name, one line of words that wraps, whose Enter leaves it. */
+function GrowingText({ rows, label, field, title = false, ...data }: { rows: number; label: string; field: ReturnType<typeof useTyped>; title?: boolean } & Record<`data-${string}`, string>) {
   const box = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const text = box.current;
@@ -93,7 +94,12 @@ function GrowingText({ rows, label, field, ...data }: { rows: number; label: str
     text.style.height = "auto";
     text.style.height = `${text.scrollHeight + text.offsetHeight - text.clientHeight}px`;
   }, [field.value]);
-  return <Textarea ref={box} rows={rows} aria-label={label} className="overflow-hidden rounded-md px-md py-sm" {...field} {...data} />;
+  const leave = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || composingKey(event)) return;
+    event.preventDefault();
+    event.currentTarget.blur();
+  };
+  return <Textarea ref={box} rows={rows} aria-label={label} className={cn("overflow-hidden", title ? cn(TITLE, "-mx-xs w-[calc(100%+var(--spacing-sm))] break-keep border-transparent bg-transparent px-xs py-xxs") : "rounded-md px-md py-sm")} {...(title ? { maxLength: 256, onKeyDown: leave } : {})} {...field} {...data} />;
 }
 
 /** A to-do, open or ended (T3, T4, T5). */
@@ -122,7 +128,7 @@ export function TodoPlace({ todo, actions, onClose }: { todo: Todo; actions: Act
       onClose={onClose}
       data-board-place="todo"
       data-board-place-todo={key}
-      title={ended && !editing ? <h2 className={cn(TITLE, "break-keep")}>{parts.title}</h2> : <Input aria-label={t("taskBoard.name")} maxLength={256} className={cn(TITLE, "-mx-xs h-auto w-auto border-transparent bg-transparent px-xs py-xxs")} {...title} data-board-part="title" />}
+      title={ended && !editing ? <h2 className={cn(TITLE, "break-keep")}>{parts.title}</h2> : <GrowingText title rows={1} label={t("taskBoard.name")} field={title} data-board-part="title" />}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-lg pb-lg">
         {ended ? (
