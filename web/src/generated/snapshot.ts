@@ -4621,6 +4621,7 @@ export interface SnapshotTypes {
   TabState?: TabState;
   Tally?: Tally;
   Task?: Task;
+  TaskBoardSnapshot?: TaskBoardSnapshot;
   TaskCardScope?: TaskCardScope;
   TaskGroup?: TaskGroup;
   TaskOperation?: TaskOperation;
@@ -4651,6 +4652,7 @@ export interface SnapshotTypes {
   ThreadViewKind?: ThreadViewKind;
   TodoColumn?: TodoColumn;
   TodoCriterion?: TodoCriterion;
+  TodoSnapshot?: TodoSnapshot;
   ToolWork?: ToolWork;
   TraySnapshot?: TraySnapshot;
   TurnAnswer?: TurnAnswer;
@@ -8173,6 +8175,10 @@ export interface BacklogItem {
    */
   failure: BacklogFailure | null;
   /**
+   * The store's own reason a memo was refused, beside `refused`.
+   */
+  reason?: CodedFailure;
+  /**
    * Whether `backlog_retry` can make it again: a failed item whose job
    * is kept and whose failure a retry does not repeat.
    */
@@ -8182,6 +8188,15 @@ export interface BacklogItem {
    */
   missed?: MissedSource;
   at_unix_ms: number;
+}
+/**
+ * Why an operation failed, as a code the web words (`local_issue.*`,
+ * `pr_link.*`, `explorer.*`, `host.*`, `link.*`) with the one limit its
+ * sentence names; the core's own words go to that operation's diagnostic.
+ */
+export interface CodedFailure {
+  code: string;
+  limit?: number;
 }
 export interface MissedSource {
   session: WorkSession;
@@ -9594,15 +9609,6 @@ export interface CleanupRow {
    * The allocated bytes of the worktree this run removed.
    */
   bytes: number | null;
-}
-/**
- * Why an operation failed, as a code the web words (`local_issue.*`,
- * `pr_link.*`, `explorer.*`, `host.*`, `link.*`) with the one limit its
- * sentence names; the core's own words go to that operation's diagnostic.
- */
-export interface CodedFailure {
-  code: string;
-  limit?: number;
 }
 /**
  * One row of the operator's agent list (D-31, D-34): an agent item (the agent and one of
@@ -16161,7 +16167,7 @@ export interface NavigatorSections {
   guest_panes: GuestPanes[];
   peer_work: PeerWork[];
   workspaces: Workspace[];
-  own_todos: Task[];
+  task_board: TaskBoardSnapshot | null;
   inactive_projects: InactiveProjectGroup[];
   agents: AgentRow[];
   hide_ai_checkouts: HideAiCheckout[];
@@ -16748,11 +16754,6 @@ export interface Task {
   labels?: IssueLabel[];
   author: string | null;
   assignees: string[];
-  /**
-   * Where it stands on the task board; only a Local issue's, and only
-   * while the board is turned on (`ui_state.task_board`).
-   */
-  column?: TodoColumn;
 }
 /**
  * Another task, named by its key and by the id this task's source shows for it.
@@ -16871,6 +16872,49 @@ export interface ProjectDiskLayers {
   source: number;
   other: number;
   shared_git: number;
+}
+/**
+ * The operator's to-dos as the task board stands them: every Local issue
+ * this core keeps, in the board's order. Published only while the board is
+ * on (`ui_state.task_board`).
+ */
+export interface TaskBoardSnapshot {
+  /**
+   * The open ones, newest written first, then the ended ones, newest
+   * ended first; whichever project or device each is of.
+   */
+  todos: TodoSnapshot[];
+  /**
+   * The file they are kept in could not be read, so none here says
+   * nothing.
+   */
+  unread: boolean;
+}
+/**
+ * One to-do on the board: a Local issue and where it stands.
+ */
+export interface TodoSnapshot {
+  /**
+   * The machine whose project it is of; the core's own for one of no
+   * project.
+   */
+  device_id: string;
+  /**
+   * Its project's folder, `""` for one of no project (`내 일`).
+   */
+  project_path: string;
+  /**
+   * The key its project's task has (`local_key`).
+   */
+  key: string;
+  title: string;
+  column: TodoColumn;
+  /**
+   * What it stands by in its column: when it was written, or ended. None
+   * for one that ended before the store kept when.
+   */
+  since_unix_ms: number | null;
+  updated_at_unix_ms: number;
 }
 export interface SleepingSession {
   sleep_id: string;

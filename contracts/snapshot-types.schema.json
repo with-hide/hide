@@ -5598,6 +5598,14 @@
           ],
           "description": "Why it was not made, on `failed`."
         },
+        "reason": {
+          "description": "The store's own reason a memo was refused, beside `refused`.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/CodedFailure"
+            }
+          ]
+        },
         "retry": {
           "type": "boolean",
           "description": "Whether `backlog_retry` can make it again: a failed item whose job\nis kept and whose failure a retry does not repeat."
