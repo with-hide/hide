@@ -751,6 +751,7 @@ fn an_agent_at_work_is_told_of_the_change_by_one_letter() {
         let mut guard = runtime.lock().unwrap();
         guard.install_delivery_client(client);
         guard.install_worker_context(Arc::downgrade(&runtime), noop());
+        guard.publish_delivery(Arc::default(), true);
         tell(&mut guard).unwrap();
         tell(&mut guard).unwrap();
         assert!(told(&guard));
