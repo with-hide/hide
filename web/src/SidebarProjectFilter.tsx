@@ -1,3 +1,4 @@
+import { sidebarProjectOf } from "./frontTasks";
 import { ChevronDownIcon, XIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { Actions } from "./actions";
@@ -10,7 +11,7 @@ import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { frontProject } from "./projectStatus";
-import { catalogWorkspaces, listedCatalog, type AgentRow, type SidebarProject, type SnapshotRest, type Workspace } from "./snapshot";
+import { listedCatalog, type AgentRow, type SidebarProject, type SnapshotRest, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { taskList, type TaskList } from "./taskList";
 
@@ -24,11 +25,7 @@ import { taskList, type TaskList } from "./taskList";
  * every project, as it is while the device's catalog does not hold the project.
  */
 export function useSidebarProject(deviceId: string): SidebarProject | null {
-  return useShellStore((s) => {
-    const project = s.rest?.ui_state?.sidebar_project;
-    if (!project || project.device_id !== deviceId) return null;
-    return catalogWorkspaces(s.rest).some((row) => row.id === project.workspace_id && row.device_id === deviceId) ? project : null;
-  });
+  return useShellStore((s) => sidebarProjectOf(s.rest, deviceId));
 }
 
 /** What a project holds for the operator: its 내 차례 and every open task and pull request. */

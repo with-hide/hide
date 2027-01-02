@@ -25,11 +25,9 @@ import { browserBridge, CHECK_UPDATES_COMMAND, COPY_DIAGNOSTICS_COMMAND, hostBri
 import { readViewer, remoteCommands, subscribeViewer } from "./remoteView";
 import { useSetupWalk } from "./FirstRunWizard";
 import { DEFAULT_BOT } from "./deskRoom";
-import { numberedTabs, sidebarNumbers, type NumberedState } from "./numbering";
+import { numberedOwnAsks, numberedTabs, sidebarNumbers, type NumberedState } from "./numbering";
 import { numberedBots } from "./deskBots";
-import { frontDeviceId } from "./devices";
 import { ownAskRowId, pressOwnAsk } from "./ownAsks";
-import { frontOwnAsks } from "./useSidebarAsks";
 import { computerTiles, numberedComputers } from "./computers";
 import { areaFrame } from "./areaFrames";
 import { adjacentDisplay } from "./areaLayout";
@@ -141,10 +139,10 @@ export function numberedTarget(family: NumberedFamily, number: Digit, state: Num
 
 /**
  * ⌥n on a numbered line does what pressing it does: a session row opens its pane, and a mission's, an automation's or
- * a Hide Bot thread's own line in 내 차례 or 읽을 것 goes where its row goes (`pressOwnAsk`).
+ * a Hide Bot thread's own line goes where its row goes (`pressOwnAsk`).
  */
-function openNumberedLine(actions: Actions, target: string, state: NumberedState): void {
-  const own = frontOwnAsks({ rest: state.rest, automations: state.automations ?? null, deskThreads: state.deskThreads ?? null }, frontDeviceId(state.rest)).find((item) => ownAskRowId(item) === target);
+export function openNumberedLine(actions: Actions, target: string, state: NumberedState): void {
+  const own = numberedOwnAsks(state).find((item) => ownAskRowId(item) === target);
   if (own) pressOwnAsk(actions, own);
   else actions.openListedAgent(target);
 }

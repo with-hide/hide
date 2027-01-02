@@ -13,6 +13,7 @@ import { withMissionAsk } from "./gallery/MissionScene";
 import { clientI18n } from "./i18n/translator";
 import type { AgentRow, Automation, AutomationRecord, AutomationsSection, Checkout, DeskSection, DeskThreadRow, DeskThreadsSection, SessionPull, SnapshotRest, TaskView, Workspace } from "./snapshot";
 import { notice, noticesOf } from "../test/notices";
+import { numberedTarget, openNumberedLine } from "./keyboard";
 import { useShellStore } from "./store";
 import { SidebarLensSwitch, TaskLens } from "./TaskLens";
 import { useUiStore } from "./ui";
@@ -899,6 +900,48 @@ it("stands each Hide Bot thread at work in 작업 중 as its own row and opens i
   await act(async () => container.querySelector<HTMLButtonElement>('[data-desk-work-open="42"]')!.click());
   expect([useUiStore.getState().screen?.kind, useUiStore.getState().deskRoom.thread]).toEqual(["desk", 42]);
   expect(sent.filter((event) => event.kind === "focus_pane")).toEqual([]);
+});
+
+// The operator's report of 2027-01-02: a bot's line to read and its thread at work stood first in the list and took no number, so ⌥1
+// opened the third row. The number on a row is the one that opens it, whatever the row is and whatever narrows the list.
+it("numbers a bot's lines among the tasks while ⌥ is held, and ⌥n opens the row that wears n", async () => {
+  const agents = [row("hide-task"), row("site-task")];
+  const thread = (number: number, over: Partial<DeskThreadRow>) => ({ number, bot: "hide", opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: number * 1_000, agent: "claude", title: `스레드 ${number}`, text: `스레드 ${number}`, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, running: 0, projects: [], waiting_since_unix_ms: null, moved_at_unix_ms: number * 1_000, state: "done", wait: null, unread: true, mark: "unread", mark_read: false, blocked: null, rev: 1, ...over }) as DeskThreadRow;
+  const threads = { rows: [thread(7, {}), thread(208, { state: "thinking", mark: "going", unread: false })], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 1, active: 1 }, asking: [], active: [208], unread: true, asks: [], unreadable: false } as unknown as DeskThreadsSection;
+  const base = snapshot(agents, [card("hide-task", "working", "hide-main"), card("site-task", "working", "site-main")]);
+  const device = base.navigator!.devices![0]!;
+  device.agent_scope = { ...device.agent_scope, desk_reads: [7] };
+  // A project that narrows the list reads its tasks from its own scope.
+  const site = base.navigator!.workspaces!.find((project) => project.id === "site")!;
+  site.agent_scope = { ...site.agent_scope, tasks: { cards: [card("site-task", "working", "site-main")], needs_you: 0, recency: "" } };
+  const rest = { ...base, ui_state: { ...base.ui_state, sidebar_lens: "tasks" }, navigator: { ...base.navigator!, notices: noticesOf([notice("bot_thread_working", { kind: "bot", device: "local", bot: "hide", thread: 208 }, "working")]) } } as SnapshotRest;
+  const { container, sent } = await render(rest, agents);
+  await act(async () => useShellStore.setState({ deskThreads: threads, desk: { settings: { enabled: true } } as DeskSection }));
+  await act(async () => useUiStore.getState().setHint("agents"));
+  const caps = () => [...container.querySelectorAll("[data-desk-read], [data-desk-work], [data-task-row]")].map((line) => `${line.getAttribute("data-desk-read") ?? line.getAttribute("data-desk-work") ?? line.getAttribute("data-task-row")}:${line.querySelector("[data-keycap]")?.textContent ?? "-"}`);
+  expect(caps()).toEqual(["7:1", "208:2", "hide-task:3", "site-task:4"]);
+
+  const press = (digit: 1 | 2 | 3) => act(async () => {
+    const state = useShellStore.getState();
+    openNumberedLine(createActions((event) => { sent.push(event as Sent); return true; }), numberedTarget("agents", digit, state)!, state);
+  });
+  const thereIn = () => [useUiStore.getState().screen?.kind, useUiStore.getState().deskRoom.thread];
+  await press(1);
+  expect(thereIn()).toEqual(["desk", 7]);
+  await press(2);
+  expect(thereIn()).toEqual(["desk", 208]);
+  sent.length = 0;
+  await press(3);
+  expect(sent.find((event) => event.kind === "focus_pane")?.payload.pane_id).toBe("hide-task");
+
+  // Narrowed to one project, the list and its numbers start at that project's own task.
+  await act(async () => useShellStore.setState({ rest: { ...rest, ui_state: { ...rest.ui_state, sidebar_project: { device_id: "local", workspace_id: "site" } } } as SnapshotRest }));
+  await act(async () => useUiStore.getState().setHint("agents"));
+  expect(caps()).toEqual(["site-task:1"]);
+  sent.length = 0;
+  await press(1);
+  expect(sent.find((event) => event.kind === "focus_pane")?.payload.pane_id).toBe("site-task");
+  await act(async () => useUiStore.getState().setHint(null));
 });
 
 it("opens the pane itself even when a former handoff row still names a thread", async () => {
