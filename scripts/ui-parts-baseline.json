@@ -121,9 +121,6 @@
   "web/src/SidebarProjectFilter.tsx": {
     "button": 3
   },
-  "web/src/StartPanel.tsx": {
-    "layer": 1
-  },
   "web/src/SuggestionsTab.tsx": {
     "button": 1
   },

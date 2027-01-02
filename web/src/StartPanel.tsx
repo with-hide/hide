@@ -515,7 +515,7 @@ function StartPanel({ actions }: { actions: Actions }) {
         {target?.kind === "worktree" && worktreeBranch && branchProblem(worktreeBranch) ? <p role="alert" className="px-md pt-xs text-caption text-destructive">{t(branchProblem(worktreeBranch)!)}</p> : null}
         {target?.kind === "worktree" && initialBase?.missing ? <p className="px-md pt-xs text-caption text-warning">{t("projectSettings.branchMissing", { branch: initialBase.missing, fallback: initialBase.branch })}</p> : null}
         {tray.files.length > 0 ? (
-          <ul className="flex min-w-0 flex-wrap gap-sm px-md pt-sm" data-start-attachments={tray.files.length}>
+          <ul className="flex min-w-0 flex-wrap gap-sm px-md pt-sm pb-xs" data-start-attachments={tray.files.length}>
             {tray.files.map((file) => <AttachmentTile key={file.id} name={file.name} size={file.size} preview={file.preview} state={file.state} read={file.read} onRemove={working ? undefined : () => tray.remove(file.id)} />)}
           </ul>
         ) : null}

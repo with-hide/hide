@@ -26,15 +26,16 @@ function SceneFiles({ dragging }: { dragging: boolean }) {
   useEffect(() => {
     if (given.current) return;
     given.current = true;
-    const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="#dfe4ea"/><rect x="18" y="22" width="60" height="10" rx="3" fill="#8895a7"/><rect x="18" y="42" width="60" height="10" rx="3" fill="#8895a7"/><rect x="18" y="62" width="34" height="12" rx="3" fill="#3b6fd4"/></svg>';
+    const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="gainsboro"/><rect x="18" y="22" width="60" height="10" rx="3" fill="slategray"/><rect x="18" y="42" width="60" height="10" rx="3" fill="slategray"/><rect x="18" y="62" width="34" height="12" rx="3" fill="steelblue"/></svg>';
     tray.add([new File([picture], "로그인 화면.svg", { type: "image/svg+xml" }), new File(["x".repeat(18_400)], "server-2027-01-02.log", { type: "text/plain" })]);
   }, [tray]);
+  const held = tray.files.length > 0;
   useEffect(() => {
-    if (!dragging) return;
+    if (!dragging || !held) return;
     const drag = new Event("dragover", { bubbles: true, cancelable: true });
     Object.defineProperty(drag, "dataTransfer", { value: { types: ["Files"], dropEffect: "none" } });
     document.querySelector("[data-start-panel]")?.dispatchEvent(drag);
-  }, [dragging]);
+  }, [dragging, held]);
   return null;
 }
 

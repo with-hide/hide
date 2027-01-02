@@ -2260,14 +2260,15 @@ async fn a_start_with_files_is_answered_the_words_that_name_them_and_starts_noth
     chunk.extend_from_slice(b"png");
     socket.send(Message::Binary(chunk.into())).await.unwrap();
 
-    let ask = |device: &str, stages: serde_json::Value| {
-        json!({"request_id": request, "device_id": device, "text": "이 화면 고쳐 줘", "stages": stages})
-    };
-    let answered = |frame: &serde_json::Value| {
-        frame["type"] == "start_words" || frame["type"] == "attachment_refused"
-    };
-    let words =
-        send_event_expecting(&mut socket, "start_words", ask("", json!([stage])), answered).await;
+    let ask = json!({
+        "request_id": request,
+        "device_id": "",
+        "text": "이 화면 고쳐 줘",
+        "stages": [stage],
+    });
+    let answered =
+        |frame: &Value| frame["type"] == "start_words" || frame["type"] == "attachment_refused";
+    let words = send_event_expecting(&mut socket, "start_words", ask.clone(), answered).await;
     assert_eq!(words["type"], "start_words", "{words}");
     assert_eq!(words["payload"]["request_id"], request);
     let text = words["payload"]["text"].as_str().unwrap();
@@ -2278,8 +2279,7 @@ async fn a_start_with_files_is_answered_the_words_that_name_them_and_starts_noth
     assert_eq!(std::fs::read(path).unwrap(), b"png");
 
     // A file that never came, or one already taken, is refused under the same request.
-    let refused =
-        send_event_expecting(&mut socket, "start_words", ask("", json!([stage])), answered).await;
+    let refused = send_event_expecting(&mut socket, "start_words", ask, answered).await;
     assert_eq!(refused["type"], "attachment_refused");
     assert_eq!(refused["payload"]["request_id"], request);
     assert_eq!(refused["payload"]["reason"], "unknown_stage");

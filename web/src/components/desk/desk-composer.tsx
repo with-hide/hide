@@ -132,7 +132,7 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
         <Button variant="text" size="inline" className={cn("rounded-md", preview && "cursor-zoom-in")} aria-label={t(preview ? "desk.thread.imageOpen" : "desk.thread.fileOpen", { name })} onClick={onOpen} data-desk-attachment-open={name}>{face}</Button>
       ) : <span role="img" aria-label={why ? `${name} · ${why}` : name}>{face}</span>)}
       {onRemove ? (
-        <Button variant="secondary" size="icon-xs" className="absolute -top-xs -right-xs rounded-full border border-border" aria-label={t("desk.composer.removeAttachment", { name })} onClick={onRemove} data-desk-attachment-remove={name}><XIcon /></Button>
+        <Button variant="secondary" size="icon-xs" className="absolute -top-xs -right-xs rounded-full border border-border bg-popover" aria-label={t("desk.composer.removeAttachment", { name })} onClick={onRemove} data-desk-attachment-remove={name}><XIcon /></Button>
       ) : null}
     </li>
   );

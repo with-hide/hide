@@ -150,7 +150,7 @@ test("⌘K Start an agent… starts an agent in the checkout in front with the c
 
 // Only the browser sees the window's Escape owner, the native textarea and the portalled menu together.
 // @platform: the index must skip directory junctions on Windows and symbolic links on Unix.
-test("the first instruction keeps picked paths in the draft and starts on an unmatched @ word with an attached file", { tag: "@platform" }, async ({ page }) => {
+test("the first instruction keeps picked paths in the draft and starts on an unmatched @ word", { tag: "@platform" }, async ({ page }) => {
   const fixture = await startFixture({ agents: false });
   let daemon: Daemon | null = null;
   try {
@@ -261,16 +261,40 @@ test("the first instruction keeps picked paths in the draft and starts on an unm
     await field.press("End");
     await page.keyboard.insertText(" @types/node");
     await expect(menu).toContainText("Nothing matches");
-    // A file of the system reaches the agent as its path before the words, which only the daemon that stored it can name.
+    await field.press("Enter");
+    await expect(field).toHaveCount(0);
+    expect(last.get("agent_start_in_checkout")).toMatchObject({ prompt: '검토 @"src/login form.ts" 부탁 @types/node' });
+  } finally {
+    daemon?.stop();
+    fixture.stop();
+  }
+});
+
+// The daemon alone knows where it stored a file the page sent, so only the two together show that the agent is told a path it can read.
+// @platform: the path is spelled and quoted as each system does.
+test("a file attached to the first instruction reaches the agent as a path before the words", { tag: "@platform" }, async ({ page }) => {
+  const fixture = await startFixture({ agents: false });
+  let daemon: Daemon | null = null;
+  try {
+    daemon = await startHided(fixture, "start-files");
+    const last = new Map<string, Record<string, unknown>>();
+    countSent(page, last);
+    await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
+    await enterWorkspaceWithLane(page, "fixture");
+    await openFromPalette(page);
+    const field = page.locator("[data-start-text]");
+    await field.fill("로그 봐 줘");
     await page.locator("[data-start-panel] [data-desk-composer-picker]").setInputFiles({ name: "trace log.txt", mimeType: "text/plain", buffer: Buffer.from("boom") });
     await expect(page.locator("[data-start-attachments] [data-desk-attachment=ready]")).toHaveCount(1);
     await expect(field).toBeFocused();
     await field.press("Enter");
     await expect(field).toHaveCount(0);
-    const words = ' 검토 @"src/login form.ts" 부탁 @types/node';
-    const sent = String(last.get("agent_start_in_checkout")?.prompt);
-    expect(sent.endsWith(words), sent).toBe(true);
-    expect(fs.readFileSync(sent.slice(1, -words.length - 1), "utf8")).toBe("boom");
+    const prompt = String(last.get("agent_start_in_checkout")?.prompt);
+    expect(prompt).toMatch(/^".+trace log\.txt" 로그 봐 줘$/);
+    expect(fs.readFileSync(prompt.slice(1, prompt.lastIndexOf('"')), "utf8")).toBe("boom");
+    // What went with the start is not in the next draft.
+    await openFromPalette(page);
+    await expect(page.locator("[data-start-attachments]")).toHaveCount(0);
   } finally {
     daemon?.stop();
     fixture.stop();
