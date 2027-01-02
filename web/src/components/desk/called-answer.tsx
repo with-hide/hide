@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
-import { seatBot } from "../../botTalk";
+import { otherBots, seatBot } from "../../botTalk";
 import { askBefore, calledThread, type RoomThreads } from "../../calledAnswers";
 import type { DeskDeviceBot, DeskItem, DeskJob, DeskThreadRow } from "../../snapshot";
 import type { StartedThreads } from "../../talkLines";
@@ -50,7 +50,7 @@ export function calledLines({ threads, items, head, jobs, names, size, line }: {
   return {
     over: (item: number): ReactNode => {
       const row = rowOf(item);
-      const words = row && askBefore(items, item, row, head, names(row, seatBot(row)));
+      const words = row && askBefore(items, item, row, head, [seatBot(row), ...otherBots(row).map((one) => one.bot)].map((bot) => names(row, bot)));
       return words ? <AskQuote words={words} /> : null;
     },
     under: (item: number): ReactNode => {

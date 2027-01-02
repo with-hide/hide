@@ -588,6 +588,7 @@ fn desk_snapshot() -> DeskSnapshot {
         bots: vec![desk_bot_snapshot()],
         spoken_posts: true,
         bot_talk: true,
+        thread_bots: crate::model::DESK_THREAD_BOTS_MAX,
         device_bots: vec![desk_device_bot()],
     }
 }

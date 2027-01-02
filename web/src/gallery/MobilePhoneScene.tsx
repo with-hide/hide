@@ -252,7 +252,7 @@ function calledPhoneState(state: CalledPhoneScene) {
     tab: "agents" as const, botOpen: "hide", threadOpen: null, botTalks: true,
     bots: { bots: [{ ...named[0]!, conversation: { number: talk, rev: 1, row: lasting } }, ...named.slice(1)], agents: BOT_AGENTS, rows, omitted: 0, asks, resting: [], unreadable: false, device_bots: held.devices },
     botTalk: { thread: talk, page: { row: lasting, head: { item: first.id, text: first.text, mentions: [], files: [], at_unix_ms: first.at_ms }, items, more: false, queued: [] }, state: "ok" as const, stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false },
-    botPage: null, botDrafts: {} as Record<string, BotDraft>,
+    botPage: null, threadBots: 5, botDrafts: (held.draft ? { "bot:hide": held.draft } : {}) as Record<string, BotDraft>,
   };
 }
 

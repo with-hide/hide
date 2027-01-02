@@ -12162,7 +12162,7 @@
         {
           "type": "string",
           "const": "guest_joined",
-          "description": "A bot joined the thread as its guest (PRD bot-to-bot-talk 3, 화면\n7); the detail is its id. An older reader drops it."
+          "description": "A bot joined the thread as a guest (PRD bot-to-bot-talk 3, 화면\n7); the detail is its id. An older reader drops it."
         },
         {
           "type": "string",
@@ -12172,12 +12172,17 @@
         {
           "type": "string",
           "const": "seats_full",
-          "description": "A call to the guest waited five minutes for a seat and was taken\nback, its count returned (PRD bot-to-bot-talk 5); the detail is the\nguest's id."
+          "description": "A call to a guest waited five minutes for a seat and was taken\nback, its count returned (PRD bot-to-bot-talk 5); the detail is the\nguest's id."
+        },
+        {
+          "type": "string",
+          "const": "bot_held",
+          "description": "A call to a guest was taken back, its count returned, as the guest's\nagent could not run for five minutes (signed out, switched off or not\ninstalled; mission-194); the detail is the guest's id. An older phone\nreads past it."
         },
         {
           "type": "string",
           "const": "bot_refused",
-          "description": "A message never reached `bot`, a bot of another device (PRD\nbot-other-device 5): the detail is the code its device, or this one,\nrefused it with (`desk_bot_unknown`, `desk_off`, `agent_not_ready`,\n`machine_not_permitted`). A call's count went back."
+          "description": "A message never reached `bot`, a bot of another device (PRD\nbot-other-device 5): the detail is the code its device, or this one,\nrefused it with (`desk_bot_unknown`, `desk_off`, `agent_not_ready`,\n`machine_not_permitted`), or a call was taken back from `bot`, whose\ndevice was away for five minutes. The count of a call that reached no\none went back."
         }
       ]
     },
@@ -12421,7 +12426,7 @@
         {
           "type": "string",
           "const": "lead",
-          "description": "It takes the person's messages with no `@` in its own seat."
+          "description": "It takes the person's messages with no `@`, or with several, in its\nown seat, and answers for the thread."
         },
         {
           "type": "string",
@@ -12720,6 +12725,13 @@
           "type": "boolean",
           "description": "This core lets bots call bots and a person call another bot with\n`@` (PRD bot-to-bot-talk): a screen sends `DeskThreadSend::to` and\n`desk_talk_more` only then, since an older core refuses them."
         },
+        "thread_bots": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "The bots that take part in one thread at most, its lead among them\n([`DESK_THREAD_BOTS_MAX`]), which a message may name as many of. A\ncore from before it says none and takes two in a thread and one in a\nroom."
+        },
         "device_bots": {
           "type": "array",
           "items": {
@@ -12735,7 +12747,8 @@
         "lane",
         "bots",
         "spoken_posts",
-        "bot_talk"
+        "bot_talk",
+        "thread_bots"
       ],
       "description": "The section: absent until Desk is installed in the daemon."
     },
@@ -13905,7 +13918,7 @@
           "$ref": "#/$defs/DeskParticipantRole"
         },
         "state": {
-          "description": "What it does there now, its own seat's state; the thread's `state`\nis the two together.",
+          "description": "What it does there now, its own seat's state; the thread's `state`\nis all of them together.",
           "allOf": [
             {
               "$ref": "#/$defs/DeskThreadState"
@@ -14238,7 +14251,7 @@
         },
         "answering": {
           "type": "boolean",
-          "description": "Its seat runs a turn, a card it waits on and its opening included:\nit is in `desk_live`, which a phone is not sent and whose box draws\n■ by this. Absent otherwise and from a core before it."
+          "description": "■ stops something in it on this machine: its seat runs a turn, a card\nit waits on and its opening included, as `desk_live` says, which a\nphone is not sent, or a guest's seat runs one or is about to. Absent\notherwise and from a core before it."
         },
         "wait": {
           "type": [
@@ -14364,7 +14377,7 @@
           "items": {
             "$ref": "#/$defs/DeskThreadParticipant"
           },
-          "description": "The bots taking part in it, its lead first, while more than its\nroom's own bot alone does: at most two (PRD 3). Absent otherwise."
+          "description": "The bots taking part in it, its lead first, while more than its\nroom's own bot alone does: at most [`DESK_THREAD_BOTS_MAX`]. Absent\notherwise."
         },
         "talk": {
           "description": "Its talk between bots and the count it used (`주고받기 n / N`,\n`받으면 끝`, PRD 3, 4); absent while bots never called each other in\nit, and from a core before it.",

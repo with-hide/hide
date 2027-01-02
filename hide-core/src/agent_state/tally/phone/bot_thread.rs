@@ -439,10 +439,10 @@ pub enum PhoneItem {
         id: u64,
         notice: DeskNotice,
         agent: Option<AdapterId>,
-        /// The guest bot's id on `guest_joined` and `guest_left`, which the
-        /// phone names as the desktop does (PRD bot-to-bot-talk 3); no other
-        /// notice's detail, which can hold a path, leaves the Mac. An older
-        /// phone reads past it.
+        /// The guest bot's id on `guest_joined`, `guest_left`, `seats_full`
+        /// and `bot_held`, which the phone names as the desktop does (PRD
+        /// bot-to-bot-talk 3); no other notice's detail, which can hold a
+        /// path, leaves the Mac. An older phone reads past it.
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
         /// The bot of another device a message never reached, on
@@ -1379,7 +1379,11 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             detail: detail.filter(|_| {
                 matches!(
                     notice,
-                    DeskNotice::GuestJoined | DeskNotice::GuestLeft | DeskNotice::BotRefused
+                    DeskNotice::GuestJoined
+                        | DeskNotice::GuestLeft
+                        | DeskNotice::BotRefused
+                        | DeskNotice::SeatsFull
+                        | DeskNotice::BotHeld
                 )
             }),
             bot,

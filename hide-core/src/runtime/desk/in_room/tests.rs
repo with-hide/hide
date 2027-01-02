@@ -615,6 +615,11 @@ fn a_room_that_only_calls_keeps_one_prompt_of_answers_and_names_the_rest() {
     assert!(note.contains("hide thread read"), "{note}");
     assert_eq!(note.matches('#').count(), super::NAMED_THREADS, "{note}");
     assert!(!note.contains(&format!("#{},", threads[0])), "{note}");
+    assert!(
+        !next.text.lines().any(|line| line.starts_with('#')),
+        "no thread the answers name is named again as one that changed: {}",
+        next.text
+    );
     said(&mut runtime, room, next.tag, "네.");
     let after = say(&mut runtime, &received, None, "고마워");
     assert!(!after.text.contains("answered here"), "{}", after.text);

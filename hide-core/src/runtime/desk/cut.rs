@@ -44,11 +44,7 @@ impl Runtime {
     fn desk_cut_line(line: &ThreadLine, by: Option<&str>) -> Option<u64> {
         match by {
             None => Some(line.number),
-            Some(by) => line
-                .guest
-                .as_ref()
-                .filter(|guest| guest.bot == by)
-                .and_then(|guest| guest.seat_line()),
+            Some(by) => line.guest_of(by)?.seat_line(),
         }
     }
 
@@ -205,7 +201,7 @@ impl Runtime {
         if guest.is_some()
             && !turn.prompted
             && let Some(line) = self.desk.threads.line_mut(thread)
-            && let Some(guest) = line.guest.as_mut()
+            && let Some(guest) = line.guest_of_mut(bot)
         {
             guest.read = 0;
         }
@@ -223,7 +219,19 @@ impl Runtime {
                 .desk_cut_message(thread, guest, turn)
                 .or_else(|| self.desk_cut_words(thread, guest, item)),
             Some(_) => None,
-            None => self.desk_cut_words(thread, guest, item),
+            // What the bot may never have been told goes before the words that
+            // go in its place.
+            None => self.desk_cut_words(thread, guest, item).map(|mut words| {
+                let told = (guest.is_none() && !turn.prompted)
+                    .then(|| self.desk_told_again(thread, turn.message?))
+                    .flatten()
+                    .and_then(|told| told.to_agent);
+                if let Some(told) = told {
+                    let own = words.to_agent.unwrap_or_default();
+                    words.to_agent = Some(format!("{told}\n\n{own}"));
+                }
+                words
+            }),
         };
         if choice.is_none_or(|choice| choice == 0) && next.is_none() {
             return Err("item_not_found");
@@ -249,12 +257,18 @@ impl Runtime {
                 .desk
                 .threads
                 .line_mut(thread)
-                .and_then(|line| line.guest.as_mut())
+                .and_then(|line| line.guest_of_mut(bot))
         {
             guest.read = guest.read.max(item);
         }
         self.desk.threads.changed(seat);
         self.desk.threads.changed(thread);
+        // The lead left its work, and with it what its calls were for.
+        let calls = self.desk.threads.line(thread);
+        let calls = calls.and_then(|line| line.talk.as_ref()?.round.as_ref());
+        if guest.is_none() && choice == Some(1) && calls.is_some() {
+            self.desk_talk_stopped(thread);
+        }
         if let Some(agent) = agent.filter(|_| choice != Some(1)) {
             self.desk_fetch_adapter(seat, agent);
         }
@@ -282,6 +296,11 @@ impl Runtime {
         turn: ThreadTurn,
     ) -> Option<DeskQueuedMessage> {
         let message = turn.message?;
+        if guest.is_none()
+            && let Some(told) = self.desk_told_again(thread, message)
+        {
+            return Some(told);
+        }
         let items = &self
             .desk
             .threads

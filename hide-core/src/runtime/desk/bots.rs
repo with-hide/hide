@@ -1344,10 +1344,11 @@ impl Runtime {
         numbers: &[u64],
         close: super::seats::Close,
     ) -> Option<Vec<crate::latest_file::Written>> {
-        // A thread's guest seat goes with it (PRD bot-to-bot-talk 3).
+        // A thread's guest seats go with it (PRD bot-to-bot-talk 3).
         let guests: Vec<u64> = numbers
             .iter()
-            .filter_map(|number| self.desk.threads.line(*number)?.guest.as_ref()?.seat_line())
+            .filter_map(|number| self.desk.threads.line(*number))
+            .flat_map(|line| line.guests().filter_map(|guest| guest.seat_line()))
             .filter(|guest| !numbers.contains(guest))
             .collect();
         let joined: Vec<u64> = numbers.iter().copied().chain(guests).collect();

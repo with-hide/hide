@@ -1023,6 +1023,7 @@ impl Runtime {
             self.desk_away_card_kept(thread, bot, &card.id, item);
         }
         if let Some(question) = question
+            && !self.desk_away_guest_asked(thread, bot, question)
             && let Ok((item, _)) = self.desk_place_ask(
                 thread,
                 &question.text,
@@ -1842,7 +1843,7 @@ impl Runtime {
             if line.lead.as_deref() == Some(bot.id.as_str()) {
                 facts.bots.lead = Some(state);
             } else {
-                facts.bots.guest = Some(state);
+                facts.bots.of_guest(line, &bot.id, state);
             }
         }
     }
@@ -1885,7 +1886,7 @@ pub(super) fn asks_room(line: &ThreadLine) -> bool {
 /// takes part in: its words alone, the steps of its turn staying where they
 /// ran. `cut` is how long a turn that was stopped had worked, and `wake`
 /// whether it answers no message of the operator's.
-fn reply_of(
+pub(super) fn reply_of(
     id: u64,
     bot: &str,
     agent: crate::desk::AdapterId,

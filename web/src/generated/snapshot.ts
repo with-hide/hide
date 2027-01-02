@@ -1841,6 +1841,7 @@ export type DeskNotice =
   | "guest_joined"
   | "guest_left"
   | "seats_full"
+  | "bot_held"
   | "bot_refused";
 export type DeskJobLocationKind = "checkout" | "worktree";
 /**
@@ -10322,9 +10323,10 @@ export interface DeskThreadRow {
   background_rows?: SubagentRow[];
   state: DeskThreadState;
   /**
-   * Its seat runs a turn, a card it waits on and its opening included:
-   * it is in `desk_live`, which a phone is not sent and whose box draws
-   * ■ by this. Absent otherwise and from a core before it.
+   * ■ stops something in it on this machine: its seat runs a turn, a card
+   * it waits on and its opening included, as `desk_live` says, which a
+   * phone is not sent, or a guest's seat runs one or is about to. Absent
+   * otherwise and from a core before it.
    */
   answering?: boolean;
   /**
@@ -10439,7 +10441,8 @@ export interface DeskThreadRow {
   in_room?: DeskThreadInRoom;
   /**
    * The bots taking part in it, its lead first, while more than its
-   * room's own bot alone does: at most two (PRD 3). Absent otherwise.
+   * room's own bot alone does: at most [`DESK_THREAD_BOTS_MAX`]. Absent
+   * otherwise.
    */
   participants?: DeskThreadParticipant[];
   /**
@@ -10708,7 +10711,7 @@ export interface DeskThreadParticipant {
   role: DeskParticipantRole;
   /**
    * What it does there now, its own seat's state; the thread's `state`
-   * is the two together.
+   * is all of them together.
    */
   state: DeskThreadState;
 }
@@ -11657,6 +11660,13 @@ export interface DeskSection {
    * `desk_talk_more` only then, since an older core refuses them.
    */
   bot_talk: boolean;
+  /**
+   * The bots that take part in one thread at most, its lead among them
+   * ([`DESK_THREAD_BOTS_MAX`]), which a message may name as many of. A
+   * core from before it says none and takes two in a thread and one in a
+   * room.
+   */
+  thread_bots: number;
   /**
    * The bots of the devices this one opens that run a Hide of their own
    * (PRD bot-other-device), which the `@` menu lists after this machine's

@@ -246,10 +246,7 @@ impl ThreadLine {
     /// a room of `left` is no such turn, and its cards wait.
     pub(crate) fn settle_start(&mut self, body: &mut ThreadBody, left: &LeftRooms) -> bool {
         let goes_on = self.goes_on(left);
-        let guest_goes_on = self
-            .guest
-            .as_ref()
-            .is_some_and(|guest| left.holds(guest.line));
+        let guest_goes_on = self.guests().any(|guest| left.holds(guest.line));
         // A hidden seat's turn, and work it left running, is told to the
         // device it works for.
         let asked = !left.holds(self.number) && self.settle_asked(body, None);

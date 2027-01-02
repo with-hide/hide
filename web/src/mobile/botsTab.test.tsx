@@ -2023,6 +2023,19 @@ it("lists the three bots called last for an @ and opens the rest from the list's
     expect(picks()).toEqual(["four", "one", "two", "three"]);
     await click("[data-phone-bot-picks-more]");
     expect(picks()).toHaveLength(3);
+
+    // Who takes the message stands under the box before it goes, as on the desktop (mission-194, M7).
+    const takes = () => q("[data-phone-bot-takes]")?.textContent ?? null;
+    const dimmed = () => [...document.body.querySelectorAll<HTMLButtonElement>("[data-phone-bot-pick]:disabled")].length;
+    expect(takes()).toBeNull();
+    await click('[data-phone-bot-pick="four"]');
+    expect(takes()).toBe("Bot four takes it");
+    await type('[data-phone-bot-input="bot:deploy"]', "@Bot four @");
+    expect(dimmed(), "a computer that takes one in a room").toBe(2);
+    await act(async () => store.patch({ threadBots: 5 }));
+    expect(dimmed()).toBe(0);
+    await click('[data-phone-bot-pick="one"]');
+    expect(takes()).toMatch(/takes it and shares it out to both$/);
   } finally {
     await unmount();
   }

@@ -177,8 +177,8 @@ export function ThreadSays({ row, jobs, mark }: { row: DeskThreadRow; jobs: Read
   const facts = useContext(ThreadLineReads).useFacts(row.number);
   const { words, wordless } = useSays(row, facts, jobs, true);
   if (wordless) return null;
-  // Its turn is over, as one stopped with ■ before its first word, and the message says so rather than stand with a name alone.
-  if (!words.text && words.turn === null) return <p className="text-subhead text-muted-foreground" data-desk-called-says="none">{t("desk.called.none")}</p>;
+  // Its turn is over, as one stopped with ■ before its first word, and the message says so rather than stand with a name alone; an answer the row names is on its way to the page.
+  if (!words.text && words.turn === null) return row.in_room?.answers?.length ? null : <p className="text-subhead text-muted-foreground" data-desk-called-says="none">{t("desk.called.none")}</p>;
   return (
     <div className="flex min-w-0 items-center gap-sm text-subhead" data-desk-called-says={words.tone}>
       {words.turn ? mark : null}
@@ -202,8 +202,8 @@ export function ThreadLineView({ row, first = true, last, selected = false, slid
   const { ask } = facts;
   const child = useSteady(actions.child)!;
   const { words, work, wordless: byWork } = useSays(row, facts, jobs);
-  // Under a called bot's message with no answer yet, that message says it.
-  const wordless = byWork || (row.in_room !== undefined && !row.in_room.answers?.length);
+  // Under a called bot's message with no answer yet, that message says it, but for how a talk ended that never answered there.
+  const wordless = byWork || (row.in_room !== undefined && !row.in_room.answers?.length && row.talk?.ended === undefined);
   const action = useFaceAction(row, actions);
   const pulls = actions.pulls.of(row) ?? NO_PULLS;
   const lines = useMemo(() => (work ? child(number) : null), [child, work !== null, number]);

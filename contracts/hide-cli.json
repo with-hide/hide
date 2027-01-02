@@ -14933,6 +14933,7 @@
             ],
             "refusals": [
                 "desk_ask_not_bot",
+                "desk_ask_not_lead",
                 "desk_pane_not_own",
                 "desk_ask_unsaved",
                 "desk_ask_full",
@@ -15047,7 +15048,8 @@
                 "desk_not_running",
                 "desk_bot_unknown",
                 "desk_call_self",
-                "desk_thread_two_bots",
+                "desk_call_not_lead",
+                "desk_thread_bots_full",
                 "desk_talk_off",
                 "desk_talk_used_up",
                 "desk_talk_none",
@@ -15764,7 +15766,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:f9a911f294afb1192a638163091549da1e46b77e55655ffc6b4dc6c18a308234",
+    "digest": "sha256:165a1bd02b98cff523d700aaacd28a8cf8396aaed6702d26b1c9f7f9275f5732",
     "envelopes": {
         "access": {
             "answer": "value",

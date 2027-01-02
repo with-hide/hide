@@ -56,14 +56,14 @@ impl Runtime {
             if self.desk.bots.leaving(line.bot.as_deref()) {
                 continue;
             }
-            let guest = line
-                .guest
-                .as_ref()
-                .and_then(|guest| self.desk.threads.line(guest.line));
+            let guests: Vec<&ThreadLine> = line
+                .guests()
+                .filter_map(|guest| self.desk.threads.line(guest.line))
+                .collect();
             // What puts up no 내 차례 line asks nothing (`Facts::asks`).
             if !fact(line.number).asks
                 && line.stop_since().is_none()
-                && guest.is_none_or(|seat| seat.stop_since().is_none())
+                && guests.iter().all(|seat| seat.stop_since().is_none())
             {
                 continue;
             }
@@ -74,7 +74,7 @@ impl Runtime {
             list.extend(shown.into_iter().filter(|check| !guess_read(line, check)));
             // A guest's card and its stop stand on its own seat's line, under
             // the thread it takes part in (PRD bot-to-bot-talk 5).
-            if let Some(seat) = guest {
+            for seat in guests {
                 let title = shown_title(line, self.agent_summary());
                 list.extend(
                     self.desk_line_checks(seat, fact(seat.number))
@@ -524,16 +524,25 @@ impl Runtime {
             return Err("thread_not_found".into());
         }
         let guest = line
-            .guest
-            .as_ref()
+            .guests()
             .filter(|_| since.is_none() && !line.unfinished())
-            .and_then(|guest| self.desk.threads.line(guest.line))
-            .filter(|seat| seat.stop_since().is_some());
+            .filter_map(|guest| self.desk.threads.line(guest.line))
+            .find(|seat| seat.stop_since().is_some());
         if let Some(seat) = guest {
             let seat = seat.number;
             self.desk_thread_retry(seat, None, surface)?;
             return Ok(thread);
         }
+        // What failed is the turn its lead was told of its calls in.
+        if line.stop_since().is_some()
+            && since.is_none_or(|since| line.stop_since() == Some(since))
+            && self.desk_talk_retold(thread)
+        {
+            self.desk_restart(Some(thread));
+            self.desk_changed();
+            return Ok(thread);
+        }
+        let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         let runs = self.desk.seats.of(thread).is_some_and(|seat| {
             let seat = self.desk.seats.get(seat);
             seat.is_some_and(|seat| seat.turn.is_some())
@@ -677,6 +686,7 @@ impl Runtime {
                     body.queued.insert(0, first);
                 }
                 self.desk_room_asked_again(thread, again, sent);
+                self.desk_call_again(thread, again);
                 if anew {
                     self.desk_talk_spoke(thread, sent, false);
                 }

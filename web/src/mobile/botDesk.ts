@@ -240,8 +240,8 @@ export function deskItemsOf(items: readonly PhoneItem[]): { items: DeskItem[]; j
         return [{ kind: "approval", id: item.id, card: item.card, command: cutWords(item.command, item.truncated), folder: item.folder ?? null, reason: item.reason ?? null, options: item.options ?? [], state: item.state, chosen: item.chosen ?? null, ...(item.answer ? { answer: item.answer } : {}), refusal: item.refusal ?? null, ...(item.runs ? { runs: item.runs } : {}), ...(item.plan_runs ? { plan_runs: item.plan_runs } : {}), ...(item.bot ? { bot: item.bot } : {}) }];
       case "notice":
         if (GUEST_NOTICES.has(item.notice)) return item.detail ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: item.detail }] : [];
-        // The computer names the bot and the code of a message that never reached it (PRD bot-other-device 5).
-        if (item.notice === "bot_refused") return [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: item.detail ?? null, ...(item.bot ? { bot: item.bot } : {}) }];
+        // The computer names the bot and the code of a message that never reached it (PRD bot-other-device 5), and the bot whose call was taken back.
+        if (item.notice === "bot_refused" || item.notice === "seats_full" || item.notice === "bot_held") return [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: item.detail ?? null, ...(item.bot ? { bot: item.bot } : {}) }];
         return PHONE_NOTICES.has(item.notice) ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: null, ...(item.limit ? { limit: item.limit } : {}) }] : [];
       case "switched":
         return [{ kind: "profile", id: item.id, name: null, agent: item.agent }];

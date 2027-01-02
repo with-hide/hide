@@ -31,7 +31,7 @@ import { standsWithBox, takeOff } from "./giveBack";
 import { boxKey, botSendFits, selectBot, sendBot, talkBot, type BotBox } from "./botThreads";
 import { Composer } from "./layout";
 import { BoxFoot, OverBox } from "./TalkRoom";
-import { BotPicks } from "./BotPicks";
+import { BotPicks, useTakesWords } from "./BotPicks";
 import type { DeskAgent, DeskAgentId, DeskContextUsage, DeskLimit, DeskThreadBlocked, ThreadChoice } from "../snapshot";
 import type { PhoneBot } from "./protocol";
 import { sentFull } from "./later";
@@ -202,6 +202,8 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
     if (picked !== null && blocked === null) setBotDraft(key, { next: undefined });
   }, [picked, blocked, key]);
   const stuck = blocked !== null && next === null;
+  // Who takes the words once they name a bot with `@`, said before they go (mission-194, M7).
+  const takesIt = useTakesWords(box, draft);
   const says = text.trim().length > 0 || files.length > 0;
   const words = quote && says ? withQuote(quote, t, i18n.language, text) : text;
   const tooLong = says && !botSendFits(box, words, files.length);
@@ -294,6 +296,8 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
         <p role="status" className="-mt-sm pb-md text-body break-keep text-warning" data-phone-bot-blocked={blocked}>{t(`desk.talk.blocked.${blocked}`, { agent: name ?? "" })}{blocked === "signed_out" ? ` · ${t("mobile.bots.signInThere")}` : null}</p>
       ) : limit ? (
         <p role="status" className="-mt-sm pb-md text-body break-keep text-warning" data-phone-bot-limit={limit.agent}>{limitWords(limit, now, t, i18n.language)}</p>
+      ) : takesIt !== null ? (
+        <p role="status" className="-mt-sm pb-md text-body text-muted-foreground" data-phone-bot-takes="true">{takesIt}</p>
       ) : pickFirst ? (
         <p role="status" className="-mt-sm pb-md text-body text-muted-foreground" data-phone-bot-pick="true">{t("desk.composer.pickAgent")}</p>
       ) : null}

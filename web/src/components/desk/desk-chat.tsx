@@ -69,7 +69,7 @@ import { askedParts, BotAskOver, CardWaits, DeskBotAskCard, questionFolded, type
 import { BotWordNames, DropLine, GuestLine, TalkBackLine, useTalkBots, type ChatTalk } from "./bot-talk";
 import { cardWaitsFor, cardWords, lostWords, refusedWords, type DeviceRow } from "../../deviceBots";
 import { BotMention, botMentionParts } from "./bot-mention";
-import { cardBot, guestNotice, tagWords, type MessageTag } from "../../botTalk";
+import { callNotice, cardBot, guestNotice, tagWords, type MessageTag } from "../../botTalk";
 import { useOverflowing } from "./useOverflowing";
 import { FoldedWords } from "../conversation/folded-words";
 import { calledThread, ownReply } from "../../calledAnswers";
@@ -647,6 +647,7 @@ const NOTICE: Record<Extract<DeskItem, { kind: "notice" }>["notice"], MessageKey
   guest_joined: "desk.notice.guest_joined",
   guest_left: "desk.notice.guest_left",
   seats_full: "desk.notice.seats_full",
+  bot_held: "desk.notice.bot_held",
   bot_refused: "desk.notice.bot_refused",
 };
 
@@ -680,7 +681,7 @@ const ACTION_WORDS: Record<DeskNoticeAction, MessageKey> = {
  * plain grey words; the notice that stopped a held line (`restartable`) offers
  * `다시 시작`, which frees it.
  */
-export function DeskNotice({ item, place = null, reason = failureReason(item.detail, null), settled = false, restartable = false, onAction, onCopy }: { item: Extract<DeskItem, { kind: "notice" }>; /** The bot of another device a `bot_refused` is about, which its words name with why. */ place?: { name: string; device: string } | null; reason?: string | null; settled?: boolean; restartable?: boolean; /** Absent where the notice's answer is the desktop's (the phone): no action is offered. */ onAction?: (action: DeskNoticeAction) => void; onCopy: CopyText }) {
+export function DeskNotice({ item, place = null, name = null, reason = failureReason(item.detail, null), settled = false, restartable = false, onAction, onCopy }: { item: Extract<DeskItem, { kind: "notice" }>; /** The bot of another device a `bot_refused` is about, which its words name with why. */ place?: { name: string; device: string } | null; /** The bot whose call came back (`callNotice`), which the line leads with. */ name?: string | null; reason?: string | null; settled?: boolean; restartable?: boolean; /** Absent where the notice's answer is the desktop's (the phone): no action is offered. */ onAction?: (action: DeskNoticeAction) => void; onCopy: CopyText }) {
   const { t, i18n } = useInterfaceTranslation();
   const turn = item.notice === "turn_failed";
   // The failed colour is the failed turn's alone, as Doop's DeskNotice draws it; a stopped host is neutral words, as its `stopped`.
@@ -692,7 +693,8 @@ export function DeskNotice({ item, place = null, reason = failureReason(item.det
   // The notice that stopped a held line always offers the restart that frees it, whatever its kind.
   const action = settled || !onAction || limited ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
   const key = turn && reason ? "desk.notice.turn_failed_why" : NOTICE[item.notice];
-  const words = item.limit ? limitWords(item.limit, now, t, i18n.language, true) : item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
+  const told = item.limit ? limitWords(item.limit, now, t, i18n.language, true) : item.notice === "bot_refused" && place ? refusedWords(item.detail, place, t, i18n.language) : t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
+  const words = name !== null && !place ? `${name} · ${told}` : told;
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs text-caption" role={failed ? "alert" : "status"} data-desk-item="notice" data-desk-notice={item.notice}>
       <span className={cn("min-w-0 break-keep", tone)}>{words}</span>
@@ -1516,8 +1518,8 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "answered":
         return { key: "bot", at: item.at_ms, agent: writer.agent };
       case "notice":
-        // A message that never reached a bot of another device is Hide's word, not that bot's (PRD bot-other-device 5).
-        if (guestNotice(item) || item.notice === "bot_refused") return null;
+        // A message or a call that never got its bot to work is Hide's word, not that bot's (PRD bot-other-device 5).
+        if (guestNotice(item) || callNotice(item)) return null;
         return { key: "bot", at: null, agent: writer.agent };
       case "approval":
         return cardWriter(item.bot, null) ?? { key: "bot", at: null, agent: writer.agent };
@@ -1701,7 +1703,7 @@ export function DeskChat({ items: given, jobs, agents, queued = [], held = false
       case "notice":
         // A guest coming in or leaving is a line between messages, where the core placed it (PRD bot-to-bot-talk 3, 5).
         if (guestNotice(item)) return <GuestLine bot={guestNotice(item)!.bot} row={threadRow} joined={guestNotice(item)!.joined} size={size === "phone" ? "phone" : "desktop"} />;
-        if (item.notice === "bot_refused") return <div className="px-lg py-xs"><DeskNotice item={item} place={placeOf(item.bot)} onCopy={actions.onCopy} /></div>;
+        if (callNotice(item)) return <div className="px-lg py-xs"><DeskNotice item={item} place={placeOf(item.bot)} name={talkBots.find((one) => one.id === (item.bot ?? item.detail))?.name ?? null} onCopy={actions.onCopy} /></div>;
         return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice" && !guestNotice(later))} onAction={actions.onNoticeAction ? (action) => actions.onNoticeAction!(action, item) : undefined} onCopy={actions.onCopy} />;
       case "handed":
       case "letter": {

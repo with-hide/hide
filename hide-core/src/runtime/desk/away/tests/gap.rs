@@ -909,13 +909,16 @@ fn a_call_that_comes_while_this_hide_starts_costs_nothing() {
     assert!(pair.mac.sent().text.contains("문구 봐 줘"));
 
     agent_is(crate::model::DeskAgentState::Checking);
-    let guest = pair.mac.line(led).guest.unwrap();
+    let guest = pair.mac.line(led).guests().next().unwrap().clone();
     pair.mac.with(|runtime| {
         let line = runtime.desk.threads.line_mut(led).unwrap();
-        line.guest.as_mut().unwrap().owed = vec![guest.read];
+        line.guest_of_mut(&guest.bot).unwrap().owed = vec![guest.read];
         runtime.desk_talk_hand_owed();
     });
-    assert_eq!(pair.mac.line(led).guest.unwrap().owed, [guest.read]);
+    assert_eq!(
+        pair.mac.line(led).guests().next().unwrap().clone().owed,
+        [guest.read]
+    );
 }
 
 /// Hide Bot's worker, and what could not be read, are no refusal either, and
