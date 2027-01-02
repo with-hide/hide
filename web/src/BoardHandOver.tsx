@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { launchToSend, rememberedSelection, type AgentSelection } from "./agentPicker";
 import { AgentPicker, useStartCatalog } from "./components/agent-picker";
@@ -12,6 +12,8 @@ import { coreErrorText } from "./coreError";
 import { useInterfaceTranslation } from "./i18n/client";
 import { issueFailureText } from "./issueFailure";
 import { composingKey } from "./keys";
+import { cn } from "./lib/utils";
+import { useNoticeFloor } from "./noticeFloor";
 import type { CodedFailure, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { flushTodoEdits } from "./todoEdits";
@@ -26,12 +28,6 @@ import { todoWorkspace, type Todo } from "./todos";
 export function useStartFailure(): (failure: CodedFailure | null | undefined) => string | null {
   const { t } = useInterfaceTranslation();
   return (failure) => (failure ? (issueFailureText(failure, t) ?? coreErrorText({ kind: failure.code }, t, "taskBoard.startFailed")) : null);
-}
-
-/** The branch a new folder starts from, as the core picks it: the project's own, else its first. */
-function baseOf(project: Workspace): string | null {
-  const branches = project.branches ?? [];
-  return project.default_branch && branches.includes(project.default_branch) ? project.default_branch : (branches[0] ?? null);
 }
 
 export type HandOverDraft = ReturnType<typeof useHandOver>;
@@ -54,7 +50,8 @@ export function useHandOver(todo: Todo, actions: Actions) {
   return {
     agent, setAgent, words, setWords, catalog, starting,
     folder: !git || own, setFolder: setOwn, git,
-    base: project ? baseOf(project) : null,
+    /** The branch a new folder starts from, the core's pick. */
+    base: project?.start_base ?? null,
     /** The choice is the last start's, untouched. */
     asLast: Boolean(remembered?.kind) && agent.kind === last.kind && agent.model === last.model && agent.effort === last.effort,
     failure: answer?.phase === "failed" ? (answer.failure ?? { code: "todo_unavailable" }) : null,
@@ -72,6 +69,9 @@ export function useHandOver(todo: Todo, actions: Actions) {
 /** 이번 실행: the start panel's own menus, where it runs, and the words for this time. */
 export function HandOverChoices({ draft, project, projects, actions, pill }: { draft: HandOverDraft; project: Workspace | null; /** The menu that gives the to-do a project, which stands where it runs while it has none. */ projects: ReactNode; actions: Actions; pill: string }) {
   const { t } = useInterfaceTranslation();
+  const words = useRef<HTMLTextAreaElement>(null);
+  // Its project picked, what is left to say is the words; the menu it was picked in is gone.
+  useEffect(() => words.current?.focus(), [project?.id]);
   const enter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || composingKey(event)) return;
     event.preventDefault();
@@ -87,7 +87,7 @@ export function HandOverChoices({ draft, project, projects, actions, pill }: { d
       {project ? <Where draft={draft} project={project} /> : <div className="flex min-w-0" data-board-where="needed">{projects}</div>}
       <label className="flex flex-col gap-xs">
         <span className="text-caption font-semibold text-foreground">{t("taskBoard.words")}</span>
-        <Textarea rows={2} autoFocus value={draft.words} placeholder={t("taskBoard.wordsNone")} disabled={draft.starting} className="rounded-md px-md py-sm" onChange={(event) => draft.setWords(event.target.value)} onKeyDown={enter} data-board-words="true" />
+        <Textarea ref={words} rows={2} value={draft.words} placeholder={t("taskBoard.wordsNone")} disabled={draft.starting} className="rounded-md px-md py-sm" onChange={(event) => draft.setWords(event.target.value)} onKeyDown={enter} data-board-words="true" />
       </label>
     </section>
   );
@@ -115,13 +115,22 @@ function Where({ draft, project }: { draft: HandOverDraft; project: Workspace })
   );
 }
 
+/** What the board's place offers at its foot, which the window's corner notices stand above. */
+export function PlaceFoot({ className, children }: { className?: string; children: ReactNode }) {
+  const foot = useRef<HTMLElement>(null);
+  useNoticeFloor(foot);
+  return <footer ref={foot} className={cn("flex shrink-0 items-center justify-end gap-sm px-lg py-lg", className)}>{children}</footer>;
+}
+
 /** 취소 and 시작 at the place's foot, with why the last press made nothing; once pressed, `할 일로` takes it back. */
 export function HandOverFoot({ draft, onCancel, onTakeBack }: { draft: HandOverDraft; onCancel: () => void; onTakeBack: () => void }) {
   const { t } = useInterfaceTranslation();
   const failure = useStartFailure()(draft.failure);
   const submit = (event: FormEvent) => { event.preventDefault(); draft.start(); };
+  const foot = useRef<HTMLFormElement>(null);
+  useNoticeFloor(foot);
   return (
-    <form className="flex shrink-0 flex-col gap-sm px-lg py-lg" onSubmit={submit}>
+    <form ref={foot} className="flex shrink-0 flex-col gap-sm px-lg py-lg" onSubmit={submit}>
       {failure ? <p role="alert" className="text-caption text-destructive" data-board-start-failed={draft.failure?.code}>{failure}</p> : null}
       <div className="flex items-center justify-end gap-sm">
         {draft.starting ? <Button variant="ghost" onClick={onTakeBack} data-board-take-back="true">{t("taskBoard.takeBack")}</Button> : <Button variant="ghost" onClick={onCancel} data-board-hand-cancel="true">{t("common.cancel")}</Button>}

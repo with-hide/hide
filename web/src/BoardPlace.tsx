@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import type { Actions } from "./actions";
 import { withActions } from "./actionOverrides";
 import { agentProductName } from "./agentAdapters";
-import { HandOverChoices, HandOverFoot, useHandOver, useStartFailure } from "./BoardHandOver";
+import { HandOverChoices, HandOverFoot, PlaceFoot, useHandOver, useStartFailure } from "./BoardHandOver";
 import { WordMark } from "./components/agent-chip";
 import { useEndedAt } from "./components/board-card";
 import { useElapsed } from "./components/elapsed";
@@ -93,9 +93,18 @@ function useParts(todo: Todo, actions: Actions) {
   };
 }
 
-/** A field that keeps what is typed in it until the keyboard leaves, and shows what is kept otherwise. It takes no typing before it is `ready`, but for words already being typed. */
-function useTyped(value: string, ready: boolean, onChange: (value: string) => void) {
+/**
+ * A field that keeps what is typed in it until the keyboard leaves, and shows what is kept otherwise. It takes no typing before it is `ready`, but for words already being typed.
+ * Words of it no longer `waits` to be kept: once the kept ones change to others, a command wrote them, and they are shown with the keyboard still here, so typing goes on from them and not over them.
+ */
+function useTyped(value: string, waits: boolean, ready: boolean, onChange: (value: string) => void) {
   const [typed, setTyped] = useState<string | null>(null);
+  const [kept, setKept] = useState(value);
+  if (ready && !waits && value !== kept) {
+    setKept(value);
+    // The store trims the ends of what this window sent, which is no change.
+    if (typed !== null && typed.trim() !== value.trim()) setTyped(null);
+  }
   return {
     value: typed ?? value,
     readOnly: !ready && typed === null,
@@ -136,10 +145,10 @@ export function TodoPlace({ todo, open, projects, ownMachine, actions, onOpen, o
   const menu = (asking: boolean) => <ProjectMenu asking={asking} todo={todo} projects={projects} own={ownMachine} actions={actions} open={open} onOpen={onOpen} />;
   const place = { todo, actions, onClose, menu: menu(false) };
   const handed = open.hand !== undefined && at !== undefined && todo.column !== "todo";
-  useEffect(() => { if (handed) onOpen({ kind: "todo", workspaceId: open.workspaceId, key: open.key }); }, [handed]);
+  useEffect(() => { if (handed) onOpen({ ...open, hand: undefined }); }, [handed]);
   // The choices stand until an agent has it, so a start that fails on the way is pressed again with them.
   const choosing = todo.column === "todo" || (at === undefined && todo.task.why?.kind === "starting");
-  if (open.hand && choosing) return <HandOverPlace {...place} pick={menu(true)} onCancel={() => (open.hand === "drop" ? onClose() : onOpen({ kind: "todo", workspaceId: open.workspaceId, key: open.key }))} />;
+  if (open.hand && choosing) return <HandOverPlace {...place} pick={menu(true)} onCancel={() => (open.hand === "drop" ? onClose() : onOpen({ ...open, hand: undefined }))} />;
   if (at && (todo.column === "turn" || todo.column === "working")) return <AgentPlace key={at} paneId={at} todo={todo} actions={actions} onOpen={(paneId) => onOpen({ kind: "agent", paneId })} onClose={onClose} />;
   return <PartsPlace {...place} onHandOver={() => { flushTodoEdits(); onOpen({ ...open, hand: "place" }); }} />;
 }
@@ -207,10 +216,10 @@ function PartsPlace({ todo, actions, onClose, menu, onHandOver }: PlaceOf & { on
         <Spec parts={parts} write={write} editing={!ended || editing} onEdit={ended ? setEditing : undefined} />
       </div>
       {why?.kind === "starting" ? <RunFoot todo={todo} actions={actions} /> : ended || todo.column !== "todo" ? null : (
-        <footer className="flex shrink-0 items-center justify-end gap-sm px-lg py-lg">
+        <PlaceFoot>
           <Button variant="ghost" onClick={() => setOpen(false)} data-board-end="true">{t("taskBoard.end")}</Button>
           <Button onClick={onHandOver} data-board-hand="true">{t("taskBoard.handOver")}</Button>
-        </footer>
+        </PlaceFoot>
       )}
     </Place>
   );
@@ -221,7 +230,7 @@ function TodoTitle({ todo }: { todo: Todo }) {
   const { t } = useInterfaceTranslation();
   const { key } = todo.task;
   const typed = useUiStore((s) => s.todoEdits[key]?.parts.title);
-  const field = useTyped(typed ?? todo.task.title, true, (next) => editTodo(todoWorkspace(todo), key, { title: next.replace(/[\r\n]+/g, " ") }));
+  const field = useTyped(typed ?? todo.task.title, typed !== undefined, true, (next) => editTodo(todoWorkspace(todo), key, { title: next.replace(/[\r\n]+/g, " ") }));
   return <GrowingText title rows={1} label={t("taskBoard.name")} field={field} data-board-part="title" />;
 }
 
@@ -305,9 +314,10 @@ function Spec({ parts, write, editing, onEdit, children }: { parts: Parts; write
 function SpecFields({ parts, write, onDone, children }: { parts: Parts; write: (change: TodoParts) => void; onDone?: () => void; children?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const words = useCriterionWords();
-  const work = useTyped(parts.work, parts.ready, (next) => write({ work: next }));
-  const body = useTyped(parts.body, parts.ready, (next) => write({ body: next }));
-  const criterion = useTyped(criterionText(parts.criterion, words), parts.ready, (next) => write({ criterion: criterionOf(next, words) }));
+  const waits = (part: keyof TodoParts) => parts.edit?.parts[part] !== undefined;
+  const work = useTyped(parts.work, waits("work"), parts.ready, (next) => write({ work: next }));
+  const body = useTyped(parts.body, waits("body"), parts.ready, (next) => write({ body: next }));
+  const criterion = useTyped(criterionText(parts.criterion, words), waits("criterion"), parts.ready, (next) => write({ criterion: criterionOf(next, words) }));
   const pick = (kind: "confirm" | "merge") => (pressed: boolean) => write({ criterion: pressed ? { kind } : { kind: "said", text: "" } });
   return (
     <>
@@ -467,10 +477,10 @@ function RunFoot({ todo, actions }: { todo: Todo; actions: Actions }) {
   const refused = useErrorSince(since, ["todo_"]);
   const why = refused ? issueFailureText({ code: refused.kind }, t) : null;
   return (
-    <footer className="flex shrink-0 items-center justify-end gap-sm px-lg py-md">
+    <PlaceFoot className="py-md">
       {why ? <p role="alert" className="min-w-0 flex-1 text-caption text-destructive" data-board-refused={refused?.kind}>{why}</p> : null}
       <Button variant="ghost" size="sm" onClick={() => actions.takeTodoBack(workspace, todo.task.key)} data-board-take-back="true">{t("taskBoard.takeBack")}</Button>
       <Button variant={todo.task.why?.kind === "said" ? "default" : "secondary"} size="sm" onClick={() => { flushTodoEdits(); actions.setIssueOpen(workspace, todo.task.key, false); }} data-board-end="true">{t("taskBoard.end")}</Button>
-    </footer>
+    </PlaceFoot>
   );
 }

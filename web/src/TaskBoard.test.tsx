@@ -14,7 +14,7 @@ import type { AgentRow, SnapshotRest, TodoColumn, TodoSnapshot, Workspace } from
 import { useShellStore } from "./store";
 import { TaskBoard } from "./TaskBoard";
 import { SidebarLensSwitch, TaskLens } from "./TaskLens";
-import { configureTodoEdits } from "./todoEdits";
+import { configureTodoEdits, flushTodoEdits } from "./todoEdits";
 import { BOARD_ENTRY, useUiStore, type BoardPlace } from "./ui";
 
 // The task board over a snapshot the core already decided (docs/ui-behavior/task-board.md): what stands where, the line
@@ -286,6 +286,29 @@ it("keeps a to-do's words when another item takes the slot, and never types over
   expect([field(at, "memo").readOnly, field(at, "memo").value]).toEqual([false, "오전이 좋음."]);
 });
 
+it("shows what a command wrote in a field once its own words are kept, with the keyboard still there", async () => {
+  const at = await openTodo();
+  const memo = '[data-board-part="memo"]';
+  await at.draw({ detail: detailOf("", "local:#1") });
+  await at.type(memo, "오전이 좋음 ");
+  await act(async () => flushTodoEdits());
+  const keep = (body: string, updated: number, over: Record<string, unknown> = {}) => at.draw({ detail: detailOf("", "local:#1", { body, ...over }), update: { request_id: at.of("local_issue_update").at(-1)!.request_id, task_key: "local:#1", phase: "ready", failure: null } }, updated);
+  await keep("오전이 좋음", now + 1);
+  expect(field(at, "memo").value, "the blank typed last is not taken from under the next letter").toBe("오전이 좋음 ");
+  // A command rewrites the memo, and its agent writes the criterion left blank.
+  await keep("10시 이후", now + 2, { criterion: { kind: "said", text: "예약 문자가 옴" }, criterion_by_agent: true });
+  expect(document.activeElement).toBe(field(at, "memo"));
+  expect(field(at, "memo").value).toBe("10시 이후");
+  expect([field(at, "criterion").value, at.find("[data-board-spec]").textContent]).toEqual(["예약 문자가 옴", expect.stringContaining("에이전트가 적음")]);
+  await at.type(memo, `${field(at, "memo").value}, 2층`);
+  await act(async () => flushTodoEdits());
+  expect(at.of("local_issue_update").at(-1)).toMatchObject({ body: "10시 이후, 2층" });
+  // An emptied title keeps nothing, so nothing of it is anyone else's change.
+  await at.type('[data-board-part="title"]', "");
+  await at.draw({}, now + 3);
+  expect(field(at, "title").value).toBe("");
+});
+
 it("asks for a to-do's words again once the connection is back", async () => {
   const at = await openTodo();
   await act(async () => useShellStore.setState({ connection: "connecting" }));
@@ -353,6 +376,7 @@ it("hands a to-do dropped on 작업 중 to the agent picked, once however often 
   const at = await render(rest);
   expect(await dragTo(at, key, "working"), "only what takes it lights").toEqual(["working", "ended"]);
   expect(at.find("[data-board-place]").dataset.boardPlace).toBe("hand-over");
+  expect(useUiStore.getState().noticeFloor, "a corner notice stands above 시작 and never over it").toBeGreaterThan(0);
   expect([at.column("todo"), at.column("working")], "it stands there while it is being handed over").toEqual([[], ["사진 바꾸기, 누가 할지 고르는 중, 쇼핑몰"]]);
   await at.key("Escape");
   expect([at.column("todo"), at.column("working")]).toEqual([["사진 바꾸기, 쇼핑몰"], []]);
@@ -388,19 +412,30 @@ it("hands a to-do dropped on 작업 중 to the agent picked, once however often 
   expect(at.find("[data-board-place]").dataset.boardPlace, "taken back, it is a to-do to read again").toBe("todo");
 });
 
-it("asks for a project only where 시작 waits for it, and the to-do takes its waiting words along", async () => {
+it("asks for a project only where 시작 waits for it, and the to-do takes its waiting words and the choices along", async () => {
   const at = await openTodo();
   await at.draw({ detail: detailOf("", "local:#1") });
   await at.type('[data-board-part="work"]', "오전으로");
   await act(async () => useUiStore.getState().setBoard({ open: { kind: "todo", workspaceId: "", key: "local:#1", hand: "place" } }));
   expect(at.find<HTMLButtonElement>("[data-board-start]").disabled).toBe(true);
   expect(at.find("[data-board-place-over] [data-board-project]").textContent).toBe("내 일");
+  await at.type("[data-board-words]", "밝은 것부터");
   const ask = at.find("[data-board-hand-over] [data-board-project]");
   expect(ask.textContent).toBe("프로젝트 고르기");
   await act(async () => { ask.focus(); ask.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent === "쇼핑몰")!.click());
   expect(at.of("local_issue_update").at(-1)).toMatchObject({ workspace_id: "", task_key: "local:#1", move_to: "shop", work: "오전으로" });
   expect(useUiStore.getState().todoEdits, "nothing is left to send under the key it had").toEqual({});
+  // Moved, it has another key from the frame that says so, and the place is the same one.
+  const box = at.find("[data-board-words]");
+  const { request_id } = at.of("local_issue_update").at(-1)!;
+  const moved = { ...snapshot([], [], [todo("local:/shop#1", "치과 예약", "todo", now)]), issue_work: { update: { request_id, task_key: "local:#1", phase: "ready", failure: null, moved_to: "local:/shop#1" } } };
+  await act(async () => useShellStore.setState({ rest: moved as never }));
+  expect(at.find("[data-board-place]").dataset).toMatchObject({ boardPlace: "hand-over", boardPlaceTodo: "local:/shop#1" });
+  expect(at.find("[data-board-words]")).toBe(box);
+  expect([at.find<HTMLTextAreaElement>("[data-board-words]").value, document.activeElement]).toEqual(["밝은 것부터", box]);
+  await at.key("Enter");
+  expect(at.of("todo_start")).toEqual([expect.objectContaining({ workspace_id: "shop", task_key: "local:/shop#1", words: "밝은 것부터" })]);
 });
 
 it("stands a to-do and its agent as one card, with what it asks to look at and the change it has not read", async () => {

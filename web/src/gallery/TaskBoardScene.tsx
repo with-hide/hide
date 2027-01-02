@@ -142,7 +142,7 @@ function snapshot(kept: Record<string, Kept[]>, rows: AgentRow[], { state, lang,
   const todos = Object.values(kept).flat().map(({ task }) => task).sort((a, b) => COLUMNS.indexOf(a.column) - COLUMNS.indexOf(b.column) || (b.since_unix_ms ?? 0) - (a.since_unix_ms ?? 0));
   const project = (id: string, label: string, panes: string[]): Workspace => {
     const main = checkout({ id: `${id}:main`, workspace: id, branch: "main", primary: true, age: 300, panes }, now / 1000);
-    return { ...blankWorkspace(), id, label, branches: ["main"], default_branch: "main", path: `/work/${id}`, device_id: "local", is_git: true, registered: true, checkouts: [main], tasks: { source: null, sources: [source], tasks: [], overflow: false } } as Workspace;
+    return { ...blankWorkspace(), id, label, branches: ["main"], default_branch: "main", start_base: "main", path: `/work/${id}`, device_id: "local", is_git: true, registered: true, checkouts: [main], tasks: { source: null, sources: [source], tasks: [], overflow: false } } as Workspace;
   };
   const cards = rows.map((row) => card(row.pane_id, row.group === "working" ? "working" : row.group === "done" ? "done" : "needs_you", row.status_code === "error" ? "blocked" : row.group === "working" ? "working" : row.group === "done" ? "done" : "needs_you", "shop:main", row.state.request_since ?? now));
   const scope = { ...emptyScope(), ...(state === "loading" ? {} : { tasks: { cards, needs_you: cards.filter((one) => one.group === "needs_you").length, recency: "" } }) };

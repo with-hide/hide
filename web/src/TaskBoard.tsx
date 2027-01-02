@@ -44,7 +44,8 @@ export function TaskBoard({ actions }: { actions: Actions }) {
   const agents = useShellStore((s) => s.agents);
   const automations = useShellStore((s) => s.automations);
   const deskThreads = useShellStore((s) => s.deskThreads);
-  const { chip: asked, open, past } = useUiStore((s) => s.board);
+  const { chip: asked, open: opened, past } = useUiStore((s) => s.board);
+  const open = useMoved(opened);
   const deviceId = frontDeviceId(rest);
   const projects = useMemo(() => listedCatalog(rest).filter((project) => project.device_id === deviceId), [rest, deviceId]);
   const todos = useMemo(() => deviceTodos(rest, projects, deviceId), [rest, projects, deviceId]);
@@ -67,7 +68,6 @@ export function TaskBoard({ actions }: { actions: Actions }) {
   const turnCount = board.turn.reduce((sum, group) => sum + groupCount(group), 0);
   const show = (next: BoardOpen | null) => useUiStore.getState().setBoard({ open: next });
   const openTodo = (todo: Todo) => show({ kind: "todo", workspaceId: todoWorkspace(todo), key: todo.task.key });
-  useFollowMoved(open);
   const shownTodo = open?.kind === "todo" ? todoOf(todos, open) : null;
   const goesTo = todoProjects(projects, deviceId);
   const ownMachine = deviceId === localDeviceId(rest);
@@ -128,20 +128,22 @@ export function TaskBoard({ actions }: { actions: Actions }) {
           )}
         </div>
       </div>
-      {open?.kind === "todo" && shownTodo ? <TodoPlace key={open.key} todo={shownTodo} open={open} projects={goesTo} ownMachine={ownMachine} actions={actions} onOpen={show} onClose={() => show(null)} />
+      {open?.kind === "todo" && shownTodo ? <TodoPlace key={open.place ?? open.key} todo={shownTodo} open={open} projects={goesTo} ownMachine={ownMachine} actions={actions} onOpen={show} onClose={() => show(null)} />
         : open?.kind === "agent" ? <AgentPlace key={open.paneId} paneId={open.paneId} actions={actions} onOpen={(paneId) => show({ kind: "agent", paneId })} onClose={() => show(null)} /> : null}
     </section>
   );
 }
 
-/** Opens the place by the key the core gave a to-do that moved to another project, in the frame that says so. */
-function useFollowMoved(open: BoardOpen | null) {
+/** What is open, by the key the core gave a to-do that moved to another project from the frame that says so, so its place stands on with what is chosen and typed there. */
+function useMoved(open: BoardOpen | null): BoardOpen | null {
   const moving = open?.kind === "todo" ? open.moving : undefined;
   const answer = useShellStore((s) => (moving && s.rest?.issue_work?.update?.request_id === moving.request ? s.rest.issue_work.update : null));
-  useLayoutEffect(() => {
-    if (!answer || !moving || open?.kind !== "todo") return;
-    useUiStore.getState().setBoard({ open: { kind: "todo", workspaceId: answer.moved_to ? moving.to : open.workspaceId, key: answer.moved_to ?? open.key, hand: open.hand } });
-  }, [answer]);
+  const moved = useMemo<BoardOpen | null>(() => {
+    if (!answer || !moving || open?.kind !== "todo") return open;
+    return { kind: "todo", workspaceId: answer.moved_to ? moving.to : open.workspaceId, key: answer.moved_to ?? open.key, hand: open.hand, place: open.place ?? open.key };
+  }, [open, answer]);
+  useLayoutEffect(() => { if (moved !== open) useUiStore.getState().setBoard({ open: moved }); }, [moved, open]);
+  return moved;
 }
 
 /** An agent's card opens its conversation at the right; one Hide has no conversation of opens its pane, as its row does. */

@@ -1,6 +1,7 @@
 // How high the window's corner notices stand (`ToastStack`, UI_BEHAVIOR.md
 // Notices): above every input box a screen keeps at the window's foot, so a
-// notice that waits for the operator never covers where they type. Desk's
+// notice that waits for the operator never covers where they type. The foot of
+// the task board's place, where a to-do is handed over and ended, Desk's
 // input boxes and an ended session's `이어서 하기` in their place each hold
 // the corner above their top while they are drawn; a sleeping session's card
 // stands in its conversation's middle, clear of the foot, and holds none.
