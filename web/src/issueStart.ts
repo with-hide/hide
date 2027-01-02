@@ -50,6 +50,11 @@ export function defaultWorktreeName(task: Task): string {
   return task.source === "local" ? `L-${number}` : `issue-${number}`;
 }
 
+/** An item's words as the first prompt carries them: a to-do's `할 것` and then its memo, or a GitHub issue's body. When a to-do is done is the core's to say, after the prompt (`hide-core/src/todos.rs`). */
+export function itemWords(detail: { work?: string | null; body?: string | null } | null): string | null {
+  return [detail?.work, detail?.body].filter((text) => text?.trim()).join("\n\n") || null;
+}
+
 /**
  * The agent's first prompt: which issue to solve, its title and body, and,
  * for a GitHub issue when the project row's Issue source menu asks for it, to open a pull

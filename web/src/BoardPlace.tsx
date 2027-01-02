@@ -133,17 +133,17 @@ export function TodoPlace({ todo, open, projects, ownMachine, actions, onOpen, o
   onClose: () => void;
 }) {
   const at = todo.task.pane_id;
-  const place = { todo, actions, onClose, menu: <ProjectMenu todo={todo} projects={projects} own={ownMachine} actions={actions} open={open} onOpen={onOpen} /> };
-  if (todo.column === "todo" && open.hand) return <HandOverPlace {...place} onCancel={() => (open.hand === "drop" ? onClose() : onOpen({ kind: "todo", workspaceId: open.workspaceId, key: open.key }))} />;
+  const menu = (asking: boolean) => <ProjectMenu asking={asking} todo={todo} projects={projects} own={ownMachine} actions={actions} open={open} onOpen={onOpen} />;
+  const place = { todo, actions, onClose, menu: menu(false) };
+  if (todo.column === "todo" && open.hand) return <HandOverPlace {...place} pick={menu(true)} onCancel={() => (open.hand === "drop" ? onClose() : onOpen({ kind: "todo", workspaceId: open.workspaceId, key: open.key }))} />;
   if (at && (todo.column === "turn" || todo.column === "working")) return <AgentPlace key={at} paneId={at} todo={todo} actions={actions} onOpen={(paneId) => onOpen({ kind: "agent", paneId })} onClose={onClose} />;
   return <PartsPlace {...place} onHandOver={() => { flushTodoEdits(); onOpen({ ...open, hand: "place" }); }} />;
 }
 
-/** The project's name at the head of the place, which is the menu that gives the to-do another while nobody works on it. */
-function ProjectMenu({ todo, projects, own, actions, open, onOpen }: { todo: Todo; projects: readonly Workspace[]; own: boolean; actions: Actions; open: Extract<BoardOpen, { kind: "todo" }>; onOpen: (next: BoardOpen) => void }) {
+/** The project's name at the head of the place, which is the menu that gives the to-do another while nobody works on it. `asking`, it stands where 시작 waits for one. */
+function ProjectMenu({ asking, todo, projects, own, actions, open, onOpen }: { asking: boolean; todo: Todo; projects: readonly Workspace[]; own: boolean; actions: Actions; open: Extract<BoardOpen, { kind: "todo" }>; onOpen: (next: BoardOpen) => void }) {
   const { t } = useInterfaceTranslation();
   const here = todo.project?.label ?? t("taskBoard.own");
-  const needed = open.hand !== undefined && todo.project === null;
   if (todo.column !== "todo" || projects.length + (own ? 1 : 0) < 2) return <span className="min-w-0 truncate">{here}</span>;
   const move = (to: string) => {
     if (to === todoWorkspace(todo)) return;
@@ -154,7 +154,7 @@ function ProjectMenu({ todo, projects, own, actions, open, onOpen }: { todo: Tod
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="text" size="inline" className={cn("min-w-0 max-w-full gap-xxs text-caption", needed ? "text-warning hover:text-warning" : "text-muted-foreground")} aria-label={`${t("taskBoard.addTo")}: ${here}`} data-board-project={todoWorkspace(todo)}><span className="min-w-0 truncate">{needed ? t("taskBoard.pickProject") : here}</span><WordMark /></Button>
+        <Button variant="text" size="inline" className={cn("min-w-0 max-w-full gap-xxs text-caption", asking ? "text-warning hover:text-warning" : "text-muted-foreground")} aria-label={`${t("taskBoard.addTo")}: ${here}`} data-board-project={todoWorkspace(todo)}><span className="min-w-0 truncate">{asking ? t("taskBoard.pickProject") : here}</span><WordMark /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         <DropdownMenuRadioGroup value={todoWorkspace(todo)} onValueChange={move}>
@@ -251,7 +251,7 @@ function Stopped({ why }: { why: TodoWhy | undefined }) {
 }
 
 /** 맡기기: the spec to read, the choices of this run, and 시작 (s3). */
-function HandOverPlace({ todo, actions, onClose, menu, onCancel }: PlaceOf & { onCancel: () => void }) {
+function HandOverPlace({ todo, actions, onClose, menu, pick, onCancel }: PlaceOf & { /** The menu where a to-do of no project gets one. */ pick: ReactNode; onCancel: () => void }) {
   const { t } = useInterfaceTranslation();
   const parts = useParts(todo, actions);
   const draft = useHandOver(todo, actions);
@@ -268,7 +268,7 @@ function HandOverPlace({ todo, actions, onClose, menu, onCancel }: PlaceOf & { o
     >
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-lg pb-lg">
         <Spec parts={parts} write={(change) => editTodo(todoWorkspace(todo), todo.task.key, change)} editing={editing} onEdit={setEditing} />
-        <HandOverChoices draft={draft} project={todo.project} projects={menu} actions={actions} pill={PILL} />
+        <HandOverChoices draft={draft} project={todo.project} projects={pick} actions={actions} pill={PILL} />
       </div>
       <HandOverFoot draft={draft} onCancel={onCancel} />
     </Place>

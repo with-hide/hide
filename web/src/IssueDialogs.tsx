@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import { Note, Status } from "./components/settings-rows";
-import { defaultWorktreeName, firstPrompt, namePrefix } from "./issueStart";
+import { defaultWorktreeName, firstPrompt, itemWords, namePrefix } from "./issueStart";
 import { cn } from "./lib/utils";
 import { localDeviceId, type IssueSettings, type Task, type Workspace } from "./snapshot";
 import { hideAiCanAnswer } from "./hideAi";
@@ -152,17 +152,18 @@ export function StartIssueDialog({ actions, workspace, task, onClose }: { action
   // So is where it came from: a missed line's request and answer join the prompt (B33).
   useBacklogOrigin(actions, workspace, task.key);
   const bodyKnown = detail !== null && detail.phase !== "reading";
+  const words = itemWords(detail);
   const originKnown = origin !== null && origin.phase !== "reading";
   useEffect(() => {
     if (!bodyKnown || !originKnown || promptEdited.current) return;
-    setPrompt(firstPrompt(task, detail?.body ?? null, settings.closes_instruction, t, origin ?? undefined));
-  }, [bodyKnown, originKnown, detail?.body, origin, task, settings.closes_instruction, t]);
+    setPrompt(firstPrompt(task, words, settings.closes_instruction, t, origin ?? undefined));
+  }, [bodyKnown, originKnown, words, origin, task, settings.closes_instruction, t]);
   // The AI names the worktree once the body is known, so the name can use it.
   useEffect(() => {
     if (!git || !aiNames || !bodyKnown || asked.current) return;
     asked.current = true;
-    actions.suggestWorktreeName(requestId, namePrefix(task), task.title, detail?.body ?? "");
-  }, [actions, git, aiNames, bodyKnown, detail?.body, requestId, task]);
+    actions.suggestWorktreeName(requestId, namePrefix(task), task.title, words ?? "");
+  }, [actions, git, aiNames, bodyKnown, words, requestId, task]);
   useEffect(() => {
     if (nameAnswer?.phase === "ready" && nameAnswer.name && !edited) setName(nameAnswer.name);
   }, [nameAnswer, edited]);
@@ -192,7 +193,7 @@ export function StartIssueDialog({ actions, workspace, task, onClose }: { action
       const folder = workspace.checkouts[0];
       if (!folder) return;
       if (agent.kind === "terminal") return;
-      actions.startAgent({ target: { checkoutPath: folder.path }, deviceId: workspace.device_id, provider: agent.kind, launch, prompt: text || null });
+      actions.startAgent({ target: { checkoutPath: folder.path }, deviceId: workspace.device_id, provider: agent.kind, launch, prompt: text || null, ...(task.source === "local" ? { taskKey: task.key } : {}) });
       onClose();
       return;
     }

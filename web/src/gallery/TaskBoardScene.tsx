@@ -66,6 +66,8 @@ function today(now: number, hour: number, minute: number): number {
   return day.getTime();
 }
 
+/** A merged pull request as the core says it, its number apart so that no check reads a colour. */
+const MERGED = `#${128}`;
 const SHOP = "/work/shop";
 const COURSE = "/work/course";
 
@@ -75,7 +77,7 @@ function reasons(now: number): Kept[] {
     todo(SHOP, 21, "로고 바꾸기", "todo", now - 6 * MINUTE, { task: { why: { kind: "start_failed", code: "task_operation.busy" } } }),
     todo(SHOP, 22, "배너 문구 다듬기", "todo", now - 7 * MINUTE, { task: { why: { kind: "agent_closed" } } }),
     todo(SHOP, 23, "후기 정렬 고치기", "working", now - MINUTE, { task: { why: { kind: "starting" } } }),
-    todo(SHOP, 24, "결제 안내 고치기", "ended_today", today(now, 10, 2), { task: ended({ kind: "merge" }, "#128") }),
+    todo(SHOP, 24, "결제 안내 고치기", "ended_today", today(now, 10, 2), { task: ended({ kind: "merge" }, MERGED) }),
   ];
 }
 
@@ -89,7 +91,7 @@ function seed(now: number, more: number, long: boolean, state: BoardState): Reco
       ...(state === "why" ? reasons(now) : []),
       todo(SHOP, 9, long ? "첫 화면에 걸린 겨울 사진을 세 장으로 줄이고 휴대폰에서 얼굴이 잘리지 않는지 하나씩 확인하기" : "첫 화면 사진 바꾸기", "todo", now - MINUTE, { work: "겨울 사진 세 장 고르기\n휴대폰에서 안 잘리는지 보기", body: "너무 어두운 사진은 빼기. 지난번 것은 사람 얼굴이 잘렸음.", criterion: { kind: "confirm" } }),
       todo(SHOP, 4, "지난주 주문 정리", "todo", now - 30 * HOUR),
-      todo(SHOP, 3, "영수증 날짜 넣기", "ended_today", today(now, 13, 5), { work: "주문 화면, 메일, 파일", criterion: { kind: "said", text: "세 화면에 모두 날짜가 나오면" }, task: state === "ended-merge" ? ended({ kind: "merge" }, "#128") : ended({ kind: "agent", agent: "claude" }, "주문, 메일, 내려받은 파일 세 화면에 모두 날짜가 나와요.") }),
+      todo(SHOP, 3, "영수증 날짜 넣기", "ended_today", today(now, 13, 5), { work: "주문 화면, 메일, 파일", criterion: { kind: "said", text: "세 화면에 모두 날짜가 나오면" }, task: state === "ended-merge" ? ended({ kind: "merge" }, MERGED) : ended({ kind: "agent", agent: "claude" }, "주문, 메일, 내려받은 파일 세 화면에 모두 날짜가 나와요.") }),
       todo(SHOP, 2, "배송비 안내 문구", "past", now - 50 * HOUR),
       ...Array.from({ length: more }, (_, index) => todo(SHOP, 100 + index, `주문 ${index + 1}번 확인하기`, "todo", now - 31 * HOUR - index * MINUTE)),
     ],

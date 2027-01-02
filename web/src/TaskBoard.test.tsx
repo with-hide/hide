@@ -233,6 +233,19 @@ const KEPT = { phase: "ready", body: "오후가 좋음", work: "", failure: null
 const detailOf = (workspace_id: string, task_key: string, over: Record<string, unknown> = {}) => ({ ...KEPT, workspace_id, device_id: "local", task_key, ...over });
 const field = (at: Awaited<ReturnType<typeof render>>, part: string) => at.find<HTMLTextAreaElement>(`[data-board-part="${part}"]`);
 
+/** A card under the pointer, as the page hears it: what lights is read before it is let go over `column`. */
+const transfer = { effectAllowed: "", dropEffect: "", setData: () => {} };
+const over = (element: Element, type: string) => act(async () => { element.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer: transfer })); });
+const lit = (at: Awaited<ReturnType<typeof render>>) => [...at.container.querySelectorAll('[data-board-drop="takes"]')].map((box) => (box as HTMLElement).dataset.boardColumnBox ?? "ended");
+async function dragTo(at: Awaited<ReturnType<typeof render>>, key: string, column: string) {
+  const card = at.find(`[data-board-todo="${key}"]`);
+  await over(card, "dragstart");
+  const takes = lit(at);
+  await over(at.find(`[data-board-column-box="${column}"]`), "drop");
+  await over(card, "dragend");
+  return takes;
+}
+
 async function openTodo(key = "local:#1") {
   let board = [todo(key, "치과 예약", "todo", now)];
   let work: Record<string, unknown> = {};
@@ -320,4 +333,69 @@ it("opens a web address of a conversation beside its pane, as the same press ove
   actions.openClickedLink("https://example.com/a", true, "ask");
   expect(opened).toHaveBeenCalledTimes(1);
   expect(at.sent).toHaveLength(before);
+});
+
+it("hands a to-do dropped on 작업 중 to the agent picked, once however often 시작 is pressed, and leaves nothing of one taken back", async () => {
+  const key = "local:/shop#1";
+  const rest = snapshot([], [], [todo(key, "사진 바꾸기", "todo", now)]);
+  const at = await render(rest);
+  expect(await dragTo(at, key, "working"), "only what takes it lights").toEqual(["working", "ended"]);
+  expect(at.find("[data-board-place]").dataset.boardPlace).toBe("hand-over");
+  expect([at.column("todo"), at.column("working")], "it stands there while it is being handed over").toEqual([[], ["사진 바꾸기, 누가 할지 고르는 중, 쇼핑몰"]]);
+  await at.key("Escape");
+  expect([at.column("todo"), at.column("working")]).toEqual([["사진 바꾸기, 쇼핑몰"], []]);
+  expect(at.of("todo_start")).toEqual([]);
+
+  await at.press("[data-board-card-open]");
+  await at.press("[data-board-hand]");
+  await at.type("[data-board-words]", "밝은 것부터");
+  await at.key("Enter");
+  await at.key("Enter");
+  const [start, ...more] = at.of("todo_start");
+  expect(more, "a press that waits for its answer is one start").toEqual([]);
+  expect(start).toMatchObject({ workspace_id: "shop", task_key: key, agent_kind: "claude", words: "밝은 것부터", worktree: true });
+  const answer = (phase: string, failure: unknown = null) => act(async () => useShellStore.setState({ rest: { ...rest, issue_work: { start: { request_id: start!.request_id, task_key: key, phase, failure } } } as never }));
+  await answer("failed", { code: "todo_unavailable" });
+  expect(at.find("[data-board-start-failed]").textContent).not.toBe("");
+  expect(at.find<HTMLTextAreaElement>("[data-board-words]").value, "the choices stand as they were").toBe("밝은 것부터");
+  await at.press("[data-board-start]");
+  expect(at.of("todo_start")).toHaveLength(2);
+  expect(at.of("todo_start")[1]!.request_id).not.toBe(start!.request_id);
+});
+
+it("asks for a project only where 시작 waits for it, and the to-do takes its waiting words along", async () => {
+  const at = await openTodo();
+  await at.draw({ detail: detailOf("", "local:#1") });
+  await at.type('[data-board-part="work"]', "오전으로");
+  await act(async () => useUiStore.getState().setBoard({ open: { kind: "todo", workspaceId: "", key: "local:#1", hand: "place" } }));
+  expect(at.find<HTMLButtonElement>("[data-board-start]").disabled).toBe(true);
+  expect(at.find("[data-board-place-over] [data-board-project]").textContent).toBe("내 일");
+  const ask = at.find("[data-board-hand-over] [data-board-project]");
+  expect(ask.textContent).toBe("프로젝트 고르기");
+  await act(async () => { ask.focus(); ask.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent === "쇼핑몰")!.click());
+  expect(at.of("local_issue_update").at(-1)).toMatchObject({ workspace_id: "", task_key: "local:#1", move_to: "shop", work: "오전으로" });
+  expect(useUiStore.getState().todoEdits, "nothing is left to send under the key it had").toEqual({});
+});
+
+it("stands a to-do and its agent as one card, with what it asks to look at and the change it has not read", async () => {
+  const key = "local:/shop#1";
+  const agents = [agent("works", "needs_you")];
+  const held = (over: Partial<TodoSnapshot>) => snapshot(agents, [card("works", "needs_you")], [{ ...todo(key, "사진 바꾸기", "turn", now), pane_id: "works", ...over }]);
+  const at = await render(held({ why: { kind: "said", text: "세 장을 골랐어요" } }), agents);
+  expect(at.column("turn")).toHaveLength(1);
+  expect(at.find('[data-board-task="works"]').textContent).toContain("세 장을 골랐어요");
+  await at.press("[data-board-card-open]");
+  expect(at.find("[data-board-said]").textContent).toContain("세 장을 골랐어요");
+  expect(at.find("[data-board-place]").dataset).toMatchObject({ boardPlaceAgent: "works", boardPlaceTodo: key });
+
+  await act(async () => useShellStore.setState({ rest: held({ column: "working", spec_changed: true, why: { kind: "spec_changed" } }) }));
+  await at.press("[data-board-tell]");
+  expect(at.of("todo_tell")).toEqual([{ workspace_id: "shop", task_key: key }]);
+  await act(async () => useShellStore.setState({ rest: held({ column: "working", spec_changed: true, told: true, why: { kind: "spec_changed" } }) }));
+  expect(at.find("[data-board-tell]"), "told once, it waits for the agent to read").toBeNull();
+  await at.press("[data-board-take-back]");
+  expect(at.of("todo_take_back")).toEqual([{ workspace_id: "shop", task_key: key }]);
+  await at.press("[data-board-end]");
+  expect(at.of("issue_set_open")).toEqual([{ workspace_id: "shop", task_key: key, open: false }]);
 });
