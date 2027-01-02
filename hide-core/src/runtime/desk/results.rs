@@ -774,7 +774,9 @@ impl Runtime {
             .body(room)
             .into_iter()
             .flat_map(|body| &body.conversation.results)
-            .filter(|r| r.text.is_some())
+            // An answer of a called bot is named with the answers
+            // (`desk_with_answers`), its words let go or not.
+            .filter(|r| r.text.is_some() || r.answered)
             .map(|r| r.thread)
             .collect();
         // A thread an automation wakes moves on every run: what it found
