@@ -135,7 +135,11 @@ export function TodoPlace({ todo, open, projects, ownMachine, actions, onOpen, o
   const at = todo.task.pane_id;
   const menu = (asking: boolean) => <ProjectMenu asking={asking} todo={todo} projects={projects} own={ownMachine} actions={actions} open={open} onOpen={onOpen} />;
   const place = { todo, actions, onClose, menu: menu(false) };
-  if (todo.column === "todo" && open.hand) return <HandOverPlace {...place} pick={menu(true)} onCancel={() => (open.hand === "drop" ? onClose() : onOpen({ kind: "todo", workspaceId: open.workspaceId, key: open.key }))} />;
+  const handed = open.hand !== undefined && at !== undefined && todo.column !== "todo";
+  useEffect(() => { if (handed) onOpen({ kind: "todo", workspaceId: open.workspaceId, key: open.key }); }, [handed]);
+  // The choices stand until an agent has it, so a start that fails on the way is pressed again with them.
+  const choosing = todo.column === "todo" || (at === undefined && todo.task.why?.kind === "starting");
+  if (open.hand && choosing) return <HandOverPlace {...place} pick={menu(true)} onCancel={() => (open.hand === "drop" ? onClose() : onOpen({ kind: "todo", workspaceId: open.workspaceId, key: open.key }))} />;
   if (at && (todo.column === "turn" || todo.column === "working")) return <AgentPlace key={at} paneId={at} todo={todo} actions={actions} onOpen={(paneId) => onOpen({ kind: "agent", paneId })} onClose={onClose} />;
   return <PartsPlace {...place} onHandOver={() => { flushTodoEdits(); onOpen({ ...open, hand: "place" }); }} />;
 }

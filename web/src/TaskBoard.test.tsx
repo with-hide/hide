@@ -354,13 +354,21 @@ it("hands a to-do dropped on 작업 중 to the agent picked, once however often 
   const [start, ...more] = at.of("todo_start");
   expect(more, "a press that waits for its answer is one start").toEqual([]);
   expect(start).toMatchObject({ workspace_id: "shop", task_key: key, agent_kind: "claude", words: "밝은 것부터", worktree: true });
-  const answer = (phase: string, failure: unknown = null) => act(async () => useShellStore.setState({ rest: { ...rest, issue_work: { start: { request_id: start!.request_id, task_key: key, phase, failure } } } as never }));
-  await answer("failed", { code: "todo_unavailable" });
+  const answer = (phase: string, stands: Partial<TodoSnapshot>, failure: unknown = null, agents: AgentRow[] = []) => act(async () => useShellStore.setState({ agents, rest: { ...snapshot(agents, agents.map((row) => card(row.pane_id, "working")), [{ ...todo(key, "사진 바꾸기", "todo", now), ...stands }]), issue_work: { start: { request_id: at.of("todo_start").at(-1)!.request_id, task_key: key, phase, failure } } } as never }));
+  // The folder is being made, and then it fails: the place stands with its choices the whole time.
+  await answer("working", { column: "working", why: { kind: "starting" } });
+  expect(at.find("[data-board-start]").dataset.boardStart).toBe("starting");
+  await answer("failed", { why: { kind: "start_failed", code: "todo_unavailable" } }, { code: "todo_unavailable" });
   expect(at.find("[data-board-start-failed]").textContent).not.toBe("");
   expect(at.find<HTMLTextAreaElement>("[data-board-words]").value, "the choices stand as they were").toBe("밝은 것부터");
   await at.press("[data-board-start]");
   expect(at.of("todo_start")).toHaveLength(2);
   expect(at.of("todo_start")[1]!.request_id).not.toBe(start!.request_id);
+  const works = [agent("works", "working")];
+  await answer("ready", { column: "working", pane_id: "works" }, null, works);
+  expect(at.find("[data-board-place]").dataset.boardPlace).toBe("agent");
+  await answer("ready", {}, null, works);
+  expect(at.find("[data-board-place]").dataset.boardPlace, "taken back, it is a to-do to read again").toBe("todo");
 });
 
 it("asks for a project only where 시작 waits for it, and the to-do takes its waiting words along", async () => {
