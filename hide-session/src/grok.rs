@@ -104,6 +104,7 @@ pub(crate) static STORE: Store = Store {
 };
 
 static FOLDERS: Checkouts = Checkouts {
+    scoped: None,
     agent: Agent::Grok,
     folder: |root, _, cwd| Ok(root.place.join(group_name(cwd)?)),
     folder_of: group_of,

@@ -30,6 +30,9 @@ pub(crate) static PI: Store = Store {
     locate: |accounts, identity, cwd, budget| PI_FOLDERS.locate(accounts, identity, cwd, budget),
     proof: |accounts, path, reported_id, cwd| {
         prove_file(Agent::Pi, path, reported_id, |file| {
+            if !session_file(path) {
+                return Err(anyhow!("label_session_file_unavailable"));
+            }
             let mut remaining = SESSION_INCREMENT_READ_LIMIT_BYTES;
             let header = native_header(Agent::Pi, file, &mut remaining)?;
             PI_FOLDERS.owner(header, path, cwd, accounts)
@@ -41,7 +44,10 @@ pub(crate) static PI: Store = Store {
     account: session_account::of_file,
     records: Records::Lines,
     catalog: Catalog::Files(Files {
-        walk: |root, files, walk| collect(root, 1, false, jsonl, files, walk),
+        walk: |root, files, walk| {
+            let listed = |path: PathBuf| session_file(&path).then_some(path);
+            collect(root, 1, false, listed, files, walk)
+        },
         folder: |_, path| header_folder(header(Agent::Pi, path, &mut { u64::MAX })),
         row: |accounts, path, cwd, _| {
             read_whole(accounts, Agent::Pi, path, cwd, |_, contents, _| {
@@ -52,7 +58,7 @@ pub(crate) static PI: Store = Store {
     }),
     links: Links::Files {
         depth: 1,
-        files: SessionFiles::Named(is_jsonl),
+        files: SessionFiles::Named(session_file),
     },
     usage: Some(Counted::RECORDS),
     title: |_, _, _, parsed| parsed.title.clone(),
@@ -64,10 +70,27 @@ pub(crate) static PI: Store = Store {
 pub(crate) static PI_FOLDERS: Checkouts = Checkouts {
     agent: Agent::Pi,
     folder: |root, _, cwd| Ok(root.place.join(absolute_directory_name(cwd))),
+    scoped: Some(|root, cwd| Ok(root.place.join(scoped_directory_name(cwd)?))),
     folder_of: Path::parent,
-    files: |folder, _, budget| crate::jsonl_files(folder, budget),
+    files: |folder, _, budget| {
+        let mut files = crate::jsonl_files(folder, budget)?;
+        files.retain(|path| session_file(path));
+        Ok(files)
+    },
     header: |path, remaining| header(Agent::Pi, path, remaining),
 };
+
+/// Whether `path` is a session's file by its name. A program of the family
+/// keeps a copy it has not yet put in its session's place beside it, under a
+/// name that begins with a dot (Gajae-Code's recovery copy, which it leaves
+/// out of its own lists): that is no session, whatever id and folder it
+/// says.
+fn session_file(path: &Path) -> bool {
+    is_jsonl(path)
+        && path
+            .file_name()
+            .is_some_and(|name| !name.to_string_lossy().starts_with('.'))
+}
 
 pub(crate) static OMP: Store = Store {
     below_home: None,
@@ -113,6 +136,7 @@ pub(crate) static OMP: Store = Store {
 };
 
 pub(crate) static OMP_FOLDERS: Checkouts = Checkouts {
+    scoped: None,
     agent: Agent::Omp,
     folder: |root, home, cwd| Ok(root.place.join(omp_directory(home, cwd)?.name)),
     folder_of: Path::parent,
@@ -155,6 +179,51 @@ fn absolute_directory_name(cwd: &Path) -> String {
     let spelling = cwd.to_string_lossy();
     let spelling = spelling.strip_prefix(['/', '\\']).unwrap_or(&spelling);
     format!("--{}--", encode_path(Path::new(spelling)))
+}
+
+/// The name of the folder a program of Pi's family keeps a checkout's
+/// sessions in when it names it by a digest of the checkout's path and not
+/// by the path's own words: `v2-` and the digest (Gajae-Code 0.24.1, whose
+/// folders on macOS the tests below name).
+fn scoped_directory_name(cwd: &Path) -> Result<String> {
+    // On Windows the program takes the path by its volume's name, not its
+    // drive letter: read from its program text, and not measured there.
+    let path = hide_platform::fs::identity::volume_path(cwd)
+        .map_err(|_| anyhow!("label_session_default_directory_unconfirmed"))?;
+    let path = path
+        .to_str()
+        .ok_or_else(|| anyhow!("label_session_default_directory_unconfirmed"))?;
+    let system = if cfg!(windows) { "win32" } else { "posix" };
+    Ok(format!("v2-{}", scope_digest(system, path)))
+}
+
+/// That program's digest of a checkout: SHA-256 of its salt, the system and
+/// the path, in base32's lowercase letters, unpadded.
+fn scope_digest(system: &str, path: &str) -> String {
+    const LETTERS: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+    let mut hash = Sha256::new();
+    for part in [
+        "gjc-managed-session-scope\0identity-v1\0",
+        system,
+        "\0",
+        path,
+    ] {
+        hash.update(part.as_bytes());
+    }
+    let mut name = String::with_capacity(52);
+    let (mut held, mut bits) = (0_u32, 0);
+    for byte in hash.finalize() {
+        held = (held << 8) | u32::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            name.push(char::from(LETTERS[(held >> bits) as usize & 31]));
+        }
+    }
+    if bits > 0 {
+        name.push(char::from(LETTERS[(held << (5 - bits)) as usize & 31]));
+    }
+    name
 }
 
 fn relative_directory_name(prefix: &str, relative: &Path) -> String {
@@ -336,8 +405,19 @@ fn confirm_route(
         SessionError::Capacity { .. } => anyhow!("session_route_capacity"),
         _ => anyhow!("session_route_unconfirmed"),
     })?;
+    // In the folder a checkout's digest names, the program lists no copy it
+    // has not yet put in a session's place (`session_file`), so none is a
+    // second file of the id there. Pi's own folder is judged as it was.
+    let lists_no_staged = agent == Agent::Pi
+        && PI_FOLDERS.scoped.is_some_and(|scoped| {
+            let canonical = |folder: &Path| hide_platform::fs::identity::canonical(folder).ok();
+            scoped(root, cwd).is_ok_and(|folder| canonical(&folder) == canonical(directory))
+        });
     let mut matches = 0;
     for candidate in paths {
+        if lists_no_staged && is_jsonl(&candidate) && !session_file(&candidate) {
+            continue;
+        }
         if agent == Agent::Omp
             && let Some(primary) = candidate
                 .file_name()
@@ -409,6 +489,22 @@ fn confirm_route(
     Ok(())
 }
 
+/// Whether `item` is a session's header in a version this reader knows. 3 is
+/// Pi's and omp's. 4 to 6 are those of a program of the family whose header
+/// carries the title and is changed by the `header_patch` records after it:
+/// Gajae-Code 0.24.1 writes 5, and its program text says it takes a patch
+/// from 4 on and writes 6, with `filesystemScope` `cwd`, for a session held
+/// to its folder; no file of 4 or 6 was seen.
+pub(crate) fn session_header(item: &Value) -> bool {
+    item["type"] == "session"
+        && match item["version"].as_u64() {
+            Some(3..=5) => true,
+            // Its own program refuses a 6 that does not say so.
+            Some(6) => item["filesystemScope"] == "cwd",
+            _ => false,
+        }
+}
+
 /// Only the physical first slot/header may be applied by the parser/cursor.
 /// title_change is audit history and never overrides this current snapshot.
 pub(crate) fn title_snapshot(item: &Value) -> Option<(String, String)> {
@@ -464,6 +560,28 @@ pub(crate) fn parse_line(agent: Agent, item: &Value) -> LineResult {
             title,
             custom_title,
         };
+    }
+    // Pi's own header names no title. One past version 3 does, and a
+    // `header_patch` after it names the one that took its place. Who named
+    // it is not kept: Pi's names have one slot, which `/name` and an
+    // extension share, and the title of such a session goes there too, so an
+    // empty one clears it.
+    if agent == Agent::Pi {
+        match item["type"].as_str() {
+            Some("session") if session_header(item) && item["version"] != 3 => {
+                return item["title"].as_str().map_or(LineResult::Ignore, |title| {
+                    LineResult::HeaderTitle(title.to_owned())
+                });
+            }
+            Some("header_patch") => {
+                return item["patch"]["title"]
+                    .as_str()
+                    .map_or(LineResult::Ignore, |title| {
+                        LineResult::HeaderPatch(title.to_owned())
+                    });
+            }
+            _ => {}
+        }
     }
     match item["type"].as_str() {
         Some("session_info") if agent == Agent::Pi => {

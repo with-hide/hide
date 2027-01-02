@@ -130,6 +130,219 @@ fn a_program_built_on_pi_with_a_prompt_glyph_reads_as_pi_does() {
     );
 }
 
+/// A program of Pi's family that draws a box for its prompt is read by that
+/// box where Pi's two rules are not on the screen: Gajae-Code 0.24.1, the
+/// same steps captured on 2026-12-29 at 60 and 18 columns in a private
+/// terminal. Its mark for a paste is text, and two Backspaces take two of its
+/// characters. At 18 columns it cuts its hint with `…`, which is not read as
+/// the hint, so the empty prompt there reads as held.
+#[test]
+fn a_program_of_pis_family_that_boxes_its_prompt_is_read_by_its_box() {
+    use Verdict::{Empty, Holds};
+    let composer = AgentId::Pi.adapter().composer.supported().unwrap();
+    let shot = |step: &str| screen(&format!("gjc-{step}"));
+    for (step, want) in [
+        ("0-empty", Empty),
+        ("1-typed", Holds),
+        ("2-erased", Empty),
+        ("3-pasted", Holds),
+        ("4-pasted-bs2", Holds),
+        ("5-cleared", Empty),
+        ("18-columns-0-empty", Holds),
+        ("18-columns-1-typed", Holds),
+        ("18-columns-2-erased", Holds),
+        ("18-columns-3-pasted", Holds),
+        ("18-columns-4-pasted-bs2", Holds),
+        ("18-columns-5-cleared", Holds),
+    ] {
+        assert_eq!(composer.judge(&shot(step)), want, "{step}");
+    }
+    assert_eq!(
+        composer.input(&shot("1-typed")),
+        Input::Typed("hello 안녕하세요".to_owned())
+    );
+    for typed in ["1-typed", "18-columns-1-typed"] {
+        assert!(composer.holds(&shot(typed), "hello 안녕하세요"), "{typed}");
+    }
+    let twelve = ["line"; 12].join("\n");
+    assert!(composer.holds(&shot("3-pasted"), &twelve));
+    assert!(!composer.holds(&shot("3-pasted"), &format!("{twelve}\nline")));
+    // The mark counts the parts a new line divides the paste into, so eleven
+    // lines and the new line that ends them are its twelve too.
+    let eleven = format!("{}\n", ["line"; 11].join("\n"));
+    assert!(composer.holds(&shot("3-pasted"), &eleven));
+}
+
+/// A draft that begins with the box's own hint is a person's: it is in the
+/// terminal's own colour, where the whole hint is in one colour of the theme.
+#[test]
+fn a_draft_that_reads_like_the_boxs_hint_is_no_empty_prompt() {
+    let composer = AgentId::Pi.adapter().composer.supported().unwrap();
+    let hint = "Type your message... ⌥Q: Queue (busy) · ⇧⇥: Thinking…";
+    let screen = screen("gjc-0-empty");
+    let faint = "\u{1b}[38;2;111;71;67m";
+    let drawn = format!("{faint}{hint}");
+    assert!(screen.contains(&drawn));
+    for typed in [
+        hint.to_owned(),
+        hint.replace("message...", "message... and fix it"),
+        // A part of it in a colour of its own, as a mention is drawn.
+        format!("Type your message... {faint}and\u{1b}[39m more"),
+    ] {
+        let width = |text: &str| text.chars().count();
+        let pad = " ".repeat(width(hint).saturating_sub(width(&typed)));
+        let screen = screen.replace(&drawn, &format!("{typed}{pad}{faint}"));
+        assert_eq!(composer.judge(&screen), Verdict::Holds, "{typed}");
+        let plain = typed.replace(faint, "").replace("\u{1b}[39m", "");
+        assert_eq!(composer.shown(&screen), Ok(Some(plain)), "{typed}");
+    }
+}
+
+/// The box reads empty only with its own hint in it and nothing under it.
+/// Blanks a person typed leave no hint, a list or a question under the box
+/// takes the keys, and a box quoted above a dialog is no prompt at all; and
+/// where Pi's two rules stand on the screen with nothing between them, a box
+/// that holds a draft still holds it. A letter typed into any of these would
+/// go into a person's text or answer a dialog.
+#[test]
+fn a_box_without_its_hint_or_above_a_list_and_a_draft_under_empty_rules_are_never_empty() {
+    let composer = AgentId::Pi.adapter().composer.supported().unwrap();
+    let rest = screen("gjc-0-empty");
+    assert_eq!(composer.judge(&rest), Verdict::Empty);
+
+    let hint = "Type your message... ⌥Q: Queue (busy) · ⇧⇥: Thinking…";
+    let blanks = rest.replace(hint, &" ".repeat(hint.chars().count()));
+    assert_ne!(blanks, rest);
+    assert_ne!(composer.judge(&blanks), Verdict::Empty, "blanks typed");
+
+    let under = format!("{}\n  one\n  two\n", rest.trim_end());
+    assert_ne!(composer.judge(&under), Verdict::Empty, "a list under it");
+
+    let quoted = "╭──────╮\n│ >    │\n╰──────╯\n Enter to confirm · Esc to cancel\n";
+    assert_ne!(composer.judge(quoted), Verdict::Empty, "a quoted box");
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/composer/scenes/gjc-0.24.1.json");
+    let scenes: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let rule = "─".repeat(80);
+    let ruled = format!("{rule}\n{rule}\n{}", scenes["rest_draft"]);
+    assert_eq!(
+        composer.judge(&ruled),
+        Verdict::Holds,
+        "rules above a draft"
+    );
+    assert_eq!(composer.shown(&ruled), Ok(Some("half a draft".to_owned())));
+    // The same rules above the empty box leave it empty.
+    let ruled = format!("{rule}\n{rule}\n{}", scenes["rest"]);
+    assert_eq!(composer.judge(&ruled), Verdict::Empty);
+    // A box the transcript quotes above Pi's own empty prompt holds no letter.
+    let quoted = format!("╭──────────╮\n│ > quoted │\n╰──────────╯\n{rule}\n\n{rule}\n");
+    assert_eq!(
+        composer.judge(&quoted),
+        Verdict::Empty,
+        "a box above the rules"
+    );
+}
+
+/// Every screen a letter's bell met in Gajae-Code 0.24.1, added by its file
+/// alone and opened in an isolated Hide on the fake model at 80 columns on
+/// 2027-01-02 (the last 26 rows, trailing blanks and the machine's paths
+/// taken out). Which of them read empty is listed whole. A draft and the
+/// lists a `/` and an `@` open are text in the box; its model list, its
+/// question and its first start draw Pi's two rules around what they show and
+/// no box, so they read as Pi's composer holding that text, and a letter
+/// waits on each.
+#[test]
+fn only_the_boxs_own_empty_prompt_reads_empty_among_the_screens_a_bell_can_meet() {
+    let composer = AgentId::Pi.adapter().composer.supported().unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/composer/scenes/gjc-0.24.1.json");
+    let scenes: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(scenes.len(), 11);
+    let empty: Vec<&str> = scenes
+        .iter()
+        .filter(|(_, screen)| composer.judge(screen) == Verdict::Empty)
+        .map(|(scene, _)| scene.as_str())
+        .collect();
+    // At rest, after a draft was erased, while a turn runs, after one was
+    // stopped, and after a question was answered.
+    assert_eq!(
+        empty,
+        [
+            "erased",
+            "interrupted",
+            "question_answered",
+            "rest",
+            "working"
+        ]
+    );
+    for (scene, text) in [
+        ("rest_draft", "half a draft"),
+        ("popup_commands", "/"),
+        ("popup_files", "@"),
+    ] {
+        assert_eq!(composer.judge(&scenes[scene]), Verdict::Holds, "{scene}");
+        assert_eq!(
+            composer.shown(&scenes[scene]),
+            Ok(Some(text.to_owned())),
+            "{scene}"
+        );
+    }
+    for scene in ["model_picker", "question", "first_run"] {
+        assert_eq!(composer.judge(&scenes[scene]), Verdict::Holds, "{scene}");
+    }
+}
+
+/// The boxed form is read where Pi's rules are not on the screen, or where
+/// they read empty beside a box that holds something, so it changes what no
+/// screen of Pi, of omp or of a program that draws Pi's rules says: every one
+/// captured from them, dialogs, pickers and first starts included, reads the
+/// same with that form and without it.
+#[test]
+fn the_boxed_form_changes_the_read_of_no_screen_of_pi_omp_or_a_program_that_draws_pis_rules() {
+    let with = AgentId::Pi.adapter().composer.supported().unwrap();
+    assert!(with.other.is_some());
+    let without = hide_agent_adapter::composer::Composer {
+        other: None,
+        ..with
+    };
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/composer");
+    let theirs = |name: &str| {
+        ["pi-", "omp-", "omo-"]
+            .iter()
+            .any(|own| name.starts_with(own))
+    };
+    let mut screens = Vec::new();
+    for entry in std::fs::read_dir(&folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if theirs(&name) && name.ends_with(".ansi") {
+            screens.push((name, std::fs::read_to_string(&path).unwrap()));
+        }
+    }
+    for entry in std::fs::read_dir(folder.join("scenes")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if theirs(&name) {
+            let scenes: std::collections::BTreeMap<String, String> =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            screens.extend(
+                scenes
+                    .into_iter()
+                    .map(|(scene, screen)| (format!("{name} {scene}"), screen)),
+            );
+        }
+    }
+    assert!(screens.len() > 80, "{}", screens.len());
+    for (name, screen) in &screens {
+        assert_eq!(with.explain(screen), without.explain(screen), "{name}");
+        assert_eq!(with.input(screen), without.input(screen), "{name}");
+        assert_eq!(with.shown(screen), without.shown(screen), "{name}");
+    }
+}
+
 /// Every declared composer at the pane floor's width, captured on 2026-11-27
 /// from the installed agents (Claude Code 2.1.332, Codex 0.172.0, Grok
 /// 1.0.92, Pi 1.0.4, omp 18.7.0 and Antigravity 1.5.18, and Hermes 1.1.1 on

@@ -909,6 +909,14 @@ enum LineResult {
         title: String,
         custom_title: String,
     },
+    /// The title a session's header names, where its later `header_patch`
+    /// records change it. It counts as the file's first record only.
+    HeaderTitle(String),
+    /// The title a `header_patch` record gives in the header's place,
+    /// wherever it stands. A reader that goes on from the middle of a file
+    /// knows nothing of its header, so the record is not held to the
+    /// header's version: Pi and omp write none of that name.
+    HeaderPatch(String),
     /// A tool's output, which is no turn, and the pull request addresses it
     /// printed.
     Sightings(GithubSightings),
@@ -1408,6 +1416,9 @@ fn parse_value(
             parsed.custom_title = Some(custom_title);
         }
         LineResult::TitleSnapshot { .. } => {}
+        LineResult::HeaderTitle(title) if line_offset == 0 => parsed.title = Some(title),
+        LineResult::HeaderTitle(_) => {}
+        LineResult::HeaderPatch(title) => parsed.title = Some(title),
         LineResult::Sightings(sightings) => printed(sightings, parsed),
     }
     false

@@ -59,7 +59,7 @@ pub(crate) static STORE: Store = Store {
                 cwd,
                 Some(accounts),
                 directory_of(path),
-                |_, id, _| Ok(root.place.join(id)),
+                |_, id, _, _| Ok(root.place.join(id)),
             )
         })
     },

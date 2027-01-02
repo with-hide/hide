@@ -104,6 +104,14 @@ pub fn canonical(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     sys::canonical(path.as_ref())
 }
 
+/// The path with every link followed, its volume named by what stays the
+/// volume's when its drive letter changes: `\\?\Volume{…}\…` on Windows,
+/// [`canonical`]'s own path elsewhere, where a volume has no second name. A
+/// program that keeps something per folder may name the folder so.
+pub fn volume_path(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+    sys::volume_path(path.as_ref())
+}
+
 /// The part of `path` below `folder`, judged by identity rather than by
 /// text: the rest of `path` past its nearest ancestor, itself included, that
 /// leads to `folder`, so another spelling of the folder still counts (a link
@@ -371,6 +379,10 @@ mod sys {
         Ok(firmlink_spelling(real))
     }
 
+    pub(super) fn volume_path(path: &Path) -> io::Result<PathBuf> {
+        canonical(path)
+    }
+
     /// macOS names a folder of the user's data both `/Users/me` and
     /// `/System/Volumes/Data/Users/me`, and a link followed to the second
     /// spelling stays there. The one spelling is the one without the prefix,
@@ -548,6 +560,14 @@ mod sys {
     )]
     pub(super) fn canonical(path: &Path) -> io::Result<PathBuf> {
         Ok(short(fs::canonicalize(path)?))
+    }
+
+    pub(super) fn volume_path(path: &Path) -> io::Result<PathBuf> {
+        let folder = crate::fs::open_for_query(path, true)?;
+        crate::fs::final_path(
+            &folder,
+            windows_sys::Win32::Storage::FileSystem::VOLUME_NAME_GUID,
+        )
     }
 
     pub(super) fn path_of(handle: &impl Handle) -> io::Result<PathBuf> {
