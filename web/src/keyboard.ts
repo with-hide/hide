@@ -605,7 +605,7 @@ export function installKeyboard(actions: Actions): () => void {
   // what a chord would select, and a sheet, a menu, a dialog or a cycle
   // is what the keyboard now belongs to.
   const layerOpen = (state: ReturnType<typeof ui>) =>
-    state.overlay !== "none" || state.escapeLayers.length > 0 || state.workspaceDialog !== null || state.pendingClose !== null || state.pendingTrash !== null || state.cycle !== null;
+    state.overlay !== "none" || coveringLayer(state.escapeLayers) !== null || state.workspaceDialog !== null || state.pendingClose !== null || state.pendingTrash !== null || state.cycle !== null;
   // On another computer's screen the keys are the showing window's set
   // (`screenShortcuts`), heard from the start; a new set redraws the keycaps
   // a hold reveals, since they name its chords.

@@ -305,6 +305,17 @@ it("takes the keyboard from the card that opened the place and gives it back", a
   expect(document.activeElement).toBe(at.find("[data-board-card-open]"));
 });
 
+it("leaves for the Overview with its place open, as every other way out of the board does", async () => {
+  const at = await openTodo();
+  const actions = createActions(() => true);
+  await act(async () => actions.toggleOverview());
+  expect(useUiStore.getState().screen).toMatchObject({ kind: "main" });
+  useUiStore.setState({ screen: { kind: "board", back: null } });
+  await act(async () => actions.openUsageHistory());
+  expect(useUiStore.getState().screen).toMatchObject({ kind: "main" });
+  expect(at.find("[data-board-place]")).not.toBeNull();
+});
+
 it("opens a web address of a conversation beside its pane, as the same press over the pane does", async () => {
   const agents = [agent("ask", "needs_you")];
   const opened = vi.spyOn(window, "open").mockReturnValue(null);

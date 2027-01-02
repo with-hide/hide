@@ -199,7 +199,8 @@ describe("Desk with a session open beside it", () => {
     expect(stop).not.toHaveBeenCalled();
   });
 
-  it("reveals ⌥'s keycaps, opens the Overview and leaves ⌘W to the pane while it is open", () => {
+  it.each([["nothing open", false], ["a place or a filter open inside the screen", true]])("reveals ⌥'s keycaps, opens the Overview and leaves ⌘W to the pane, with %s", (_, inside) => {
+    if (inside) useUiStore.getState().pushEscape(() => undefined, false, true);
     emit("keydown", "Alt", { altKey: true });
     wake(1200);
     expect(useUiStore.getState().hint).not.toBeNull();
