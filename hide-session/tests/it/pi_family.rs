@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use hide_session::label_transcript::{
     LabelEventKind, LabelTranscript, LabelTranscriptRequest, read,
 };
-use hide_session::thread::read_thread;
+use hide_session::thread::{read_thread, read_thread_from};
 use hide_session::{Accounts, Agent, ReadRefusal, SessionReadScope};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -95,6 +95,20 @@ impl Native {
     fn read(&self) -> Result<LabelTranscript, ReadRefusal> {
         read(&self.accounts(), &self.request)
     }
+
+    /// Puts `text` in the session's place as that program does: a new file,
+    /// renamed over the old one.
+    fn replace(&self, text: &str) {
+        let next = self.path.with_extension("next");
+        fs::write(&next, text).unwrap();
+        fs::rename(&next, &self.path).unwrap();
+    }
+}
+
+fn said(role: &str, text: &str) -> Value {
+    json!({"type":"message","id":"b0000001","parentId":"a000000b",
+        "timestamp":"2026-10-03T01:03:00.000Z",
+        "message":{"role":role,"content":[{"type":"text","text":text}],"attribution":"user","stopReason":"stop"}})
 }
 
 #[test]
@@ -182,4 +196,70 @@ fn a_header_past_version_3_names_the_title_and_a_patch_after_it_the_one_that_too
     assert_eq!(hide_session::parse_events(Agent::Pi, &pi).custom_title, None);
     let omp = hide_session::parse_events(Agent::Omp, &text.replace(r#""version":5"#, r#""version":3"#));
     assert_eq!(omp.custom_title.as_deref(), Some("Hand title"));
+}
+
+/// That program puts a new file in its session's place with every record
+/// (0.24.1 on macOS, a new inode each time). A file is told by what the disk
+/// says of it, so a reader's place in the old one is no place in the new:
+/// the page a window holds is refused as stale, newer and older alike, and
+/// what is read then is the new file whole, with more records or with fewer,
+/// never a record it no longer has and never two files' joined. The label
+/// reader starts over too, and finds the letter Hide handed in again.
+#[test]
+fn a_file_replaced_with_every_record_is_read_anew_whole_and_never_joined_to_the_old_one() {
+    let mut native = Native::new(scoped, |_| {});
+    let accounts = native.accounts();
+    let scope = SessionReadScope {
+        id: ID.to_owned(),
+        cwd: native.cwd.display().to_string(),
+    };
+    let newest = || read_thread(&accounts, Agent::Pi, Some(&native.path), &scope, None).unwrap();
+    let stale = |page: &hide_session::thread::ThreadPage| {
+        let newer = read_thread_from(&accounts, Agent::Pi, Some(&native.path), &scope, &page.end);
+        let older = read_thread(&accounts, Agent::Pi, Some(&native.path), &scope, Some(&page.start));
+        for read in [newer.map(|_| ()), older.map(|_| ())] {
+            assert_eq!(
+                read.unwrap_err(),
+                ReadRefusal::Refused("thread_cursor_stale".into())
+            );
+        }
+    };
+    let letters = |transcript: &LabelTranscript| {
+        transcript
+            .events
+            .iter()
+            .filter(|event| event.sender.as_deref() == Some("ci-lead"))
+            .count()
+    };
+    let base = fs::read_to_string(&native.path).unwrap();
+    let first = native.read().unwrap();
+    assert_eq!((first.rescanned.as_deref(), letters(&first)), (None, 1));
+    let page = newest();
+
+    // With more records.
+    let more = format!(
+        "{base}{}\n{}\n",
+        said("user", "one more thing"),
+        said("assistant", "done")
+    );
+    native.replace(&more);
+    stale(&page);
+    let longer = newest();
+    assert_eq!(longer.updates.len(), page.updates.len() + 2);
+    native.request.checkpoint = Some(first.checkpoint);
+    let next = native.read().unwrap();
+    assert!(next.rescanned.is_some());
+    assert_eq!(letters(&next), 1, "the letter's record is found again");
+    assert!(next.events.iter().any(|event| event.text == "one more thing"));
+
+    // By a shorter one: the file as it first was.
+    native.replace(&base);
+    stale(&longer);
+    let shorter = newest();
+    assert_eq!(shorter.updates, page.updates);
+    native.request.checkpoint = Some(next.checkpoint);
+    let last = native.read().unwrap();
+    assert!(last.rescanned.is_some());
+    assert_eq!(letters(&last), 1);
+    assert!(!last.events.iter().any(|event| event.text == "one more thing"));
 }
