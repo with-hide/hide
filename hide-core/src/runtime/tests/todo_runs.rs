@@ -125,6 +125,14 @@ fn start(runtime: &mut Runtime) {
         task,
         crate::worktree_control::TaskAgentOutcome::Started(None),
     );
+    agent(runtime, PANE, "idle", "one");
+    runtime.snapshot.navigator.agents[0].turn.ended = Some(crate::model::TurnEnd::NeverRan);
+    runtime.refresh_todos();
+    assert_eq!(
+        stands(runtime),
+        (TodoColumn::Working, Some(TodoWhy::Starting)),
+        "it is up and has not taken its first words yet"
+    );
     agent(runtime, PANE, "working", "one");
     assert_eq!(stands(runtime), (TodoColumn::Working, None));
 }

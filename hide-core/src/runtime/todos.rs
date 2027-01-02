@@ -320,8 +320,14 @@ impl Runtime {
             };
             let row = &mut rows[index];
             let asks = row.demand != "none" || row.declared_human_turn.is_some();
-            let begun =
-                run.begun || crate::agent_state::is_running(row) || row.turn.ended.is_some();
+            // An agent that is up and has not taken its first words yet rests
+            // as one that never ran.
+            let begun = run.begun
+                || crate::agent_state::is_running(row)
+                || row
+                    .turn
+                    .ended
+                    .is_some_and(|end| end != crate::model::TurnEnd::NeverRan);
             // Words given after it spoke started another turn, which takes
             // its word back.
             let said = run
