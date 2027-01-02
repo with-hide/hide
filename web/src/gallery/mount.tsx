@@ -10,6 +10,7 @@ import { GALLERY, type Section } from "./manifest";
 import { layGalleryNotices } from "./notices";
 import { ServerSessionScene } from "./ServerSessionScene";
 import { MissionScreenScene, missionScreenSceneParams } from "./MissionScreenScene";
+import { TaskBoardScene, taskBoardSceneParams } from "./TaskBoardScene";
 import { AutomationScreenScene, automationScreenSceneParams } from "./AutomationScreenScene";
 import { RightLaneScene, rightLaneSceneParams } from "./RightLaneScene";
 import { GroupTabsScene } from "./GroupTabsScene";
@@ -251,6 +252,11 @@ export function mountGallery(root: Root) {
     if (scene === "automation-screen") {
       document.title = "hide · Automation screen scene";
       root.render(<StrictMode><AutomationScreenScene {...automationScreenSceneParams(params)} /></StrictMode>);
+      return;
+    }
+    if (scene === "task-board") {
+      document.title = "hide · Task board scene";
+      root.render(<StrictMode><TaskBoardScene {...taskBoardSceneParams(params)} /></StrictMode>);
       return;
     }
     if (scene === "mission-screen") {

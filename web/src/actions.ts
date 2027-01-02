@@ -66,6 +66,7 @@ import {
   checkoutOfPane,
   nextSidebarLens,
   sameDetailItem,
+  sidebarLensOf,
   visibleTab,
   type AgentRow,
   type BotConversation,
@@ -117,7 +118,9 @@ import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
 import { stripToClose } from "./stripClose";
-import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
+import { ALL_CARDS } from "./boardModel";
+import { sidebarProjectOf } from "./frontTasks";
+import { AUTOMATION_ENTRY, BOARD_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { submitPaneAnswers, submitTakeBack } from "./attachments";
 import { type AnswersOwner, dropReturned, refuseAnswers, sendAnswers, visitAnswersTerminal, type WaitingAnswers } from "./paneAnswers";
 import { visitSessionTerminal } from "./sessionDrafts";

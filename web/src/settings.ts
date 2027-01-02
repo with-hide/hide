@@ -28,14 +28,9 @@ export type SettingsTab = "general" | "notifications" | "usage" | "devices" | "s
  * apart at the foot. A group's name is a label, never a page.
  */
 export const SETTINGS_GROUPS: readonly { id: "app" | "machine"; tabs: readonly SettingsTab[] }[] = [
-  { id: "app", tabs: ["general", "notifications", "usage", "devices", "shortcuts"] },
+  { id: "app", tabs: ["general", "notifications", "usage", "devices", "shortcuts", "labs"] },
   { id: "machine", tabs: ["agents", "delegation", "skills", "hideAi", "conductor", "bots", "github"] },
 ];
-
-/** The list with Labs at the end of the App group where the page has something in it (`labsPage`), and without it anywhere else: an empty Labs is never shown. */
-export function settingsGroups(labs: boolean): typeof SETTINGS_GROUPS {
-  return labs ? SETTINGS_GROUPS.map((group) => (group.id === "app" ? { ...group, tabs: [...group.tabs, "labs"] } : group)) : SETTINGS_GROUPS;
-}
 
 /**
  * The Sleep idle agents choices, in the hours the core accepts; 12 hours is

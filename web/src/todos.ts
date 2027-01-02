@@ -4,8 +4,7 @@
 // (`column`, there only while the board is on); this joins each to its
 // project and puts the newest first across projects.
 
-import { localDeviceId, type SnapshotRest, type Task, type TodoCriterion, type Workspace } from "./snapshot";
-import type { TodoColumn } from "./generated/snapshot";
+import { localDeviceId, type SnapshotRest, type Task, type TodoColumn, type TodoCriterion, type Workspace } from "./snapshot";
 
 /** What an event names a to-do of no project's project with. */
 export const NO_PROJECT = "";

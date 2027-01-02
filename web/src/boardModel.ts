@@ -6,7 +6,8 @@
 
 import type { PeerMachine } from "./guestWork";
 import { ownAskProject } from "./ownAsks";
-import type { Workspace } from "./snapshot";
+import type { TaskGroup } from "./agentScope";
+import type { SnapshotRest, Workspace } from "./snapshot";
 import type { BandRow, TaskGroupState, TaskList } from "./taskList";
 import type { Todo } from "./todos";
 
@@ -50,6 +51,15 @@ export function boardOf(list: TaskList, todos: readonly Todo[], peers: { needs_y
     ended: mine.filter(({ column }) => column === "ended_today"),
     past: mine.filter(({ column }) => column === "past"),
   };
+}
+
+/** The group the task of `paneId`, a task's own agent, stands in on whichever device holds it; null for any other pane. */
+export function paneGroup(rest: SnapshotRest | null, paneId: string): TaskGroup | null {
+  for (const device of rest?.navigator?.devices ?? []) {
+    const card = device.agent_scope.tasks?.cards.find((one) => one.root === paneId);
+    if (card) return card.group;
+  }
+  return null;
 }
 
 /** The chips that have a card on `board`, the whole one: 내 일 and the projects, in the catalog's order. */

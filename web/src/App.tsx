@@ -62,6 +62,9 @@ import { WorkspaceScreen } from "./WorkspaceScreen";
 import { DeskScreen } from "./DeskScreen";
 import { MissionScreen } from "./MissionScreen";
 import { AutomationScreen } from "./AutomationScreen";
+import { TaskBoard } from "./TaskBoard";
+import { taskBoardOn } from "./todos";
+import { configureTodoEdits } from "./todoEdits";
 import { configureAccessCalls } from "./accessCall";
 import { configureAutomationCalls } from "./automationCall";
 import { configureDeskThreadCalls } from "./deskThreadCall";
@@ -140,6 +143,7 @@ export function App() {
     configureDeskThreadCalls(session.dispatch);
     configureAccessCalls(session.dispatch);
     configureGuestCloseCalls(session.dispatch);
+    configureTodoEdits(actions.updateLocalIssue);
     configurePlaceVisits(actions.placeVisit);
     // Dictation speaks to this window's own daemon through its actions, its audio on the same socket.
     configureVoice({ events: actions, sendAudio: session.sendBinary });
@@ -506,6 +510,11 @@ function CenterScreen({ actions }: { actions: Actions }) {
     }, remoteFront ? 15_000 : 3000);
     return () => window.clearTimeout(timer);
   }, [screen, loaded, first, remoteFront, restoring]);
+  // The board turned off in Settings while it is in front gives way to the screen it was widened over.
+  const boardOff = useShellStore((s) => s.rest !== null && !taskBoardOn(s.rest));
+  useEffect(() => {
+    if (screen?.kind === "board" && boardOff) useUiStore.getState().restoreScreen(screen.back ?? { kind: "main" });
+  }, [screen, boardOff]);
   if (screen === null) {
     return (
       <div className="flex flex-1 items-center justify-center text-caption text-muted-foreground" data-center-screen="starting">
@@ -520,7 +529,7 @@ function CenterScreen({ actions }: { actions: Actions }) {
   return (
     <>
       <OpeningStatus actions={actions} />
-      {screen.kind === "desk" ? <DeskScreen actions={actions} /> : screen.kind === "missions" ? <MissionScreen actions={actions} /> : screen.kind === "automations" ? <AutomationScreen actions={actions} /> : <OverviewPage actions={actions} />}
+      {screen.kind === "desk" ? <DeskScreen actions={actions} /> : screen.kind === "missions" ? <MissionScreen actions={actions} /> : screen.kind === "automations" ? <AutomationScreen actions={actions} /> : screen.kind === "board" ? <TaskBoard actions={actions} /> : <OverviewPage actions={actions} />}
     </>
   );
 }

@@ -27,7 +27,7 @@ import type { EscapeStop } from "./escapeStops";
 import { NO_CALLS_SEEN, NO_DRAWN_PAGES, type CallsSeen, type DrawnPages, type LaneMode, type LaneSide, type LaneView } from "./workspace";
 import type { Tool } from "./laneTools";
 import type { AutomationExample } from "./automationDraft";
-import { ALL_CARDS, type BoardChip } from "./taskBoard";
+import { ALL_CARDS, type BoardChip } from "./boardModel";
 import type { TodoEdits } from "./todoEdits";
 
 import type { SessionThreadSection, SessionThreadHistorySection } from "./snapshot";
