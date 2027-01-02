@@ -1,10 +1,10 @@
 //! The operator's to-dos on the task board (`docs/ui-behavior/task-board.md`).
 //!
-//! A to-do is a Local issue (`local_issues.rs`): a project's stands among
-//! that project's tasks and one of no project (`내 일`) in
-//! `navigator.own_todos`. This module owns what the board adds to them: its
-//! switch, which column each stands in as this machine's day turns, and the
-//! place an event names a to-do of no project by, which is no project's id.
+//! A to-do is a Local issue (`local_issues.rs`), of a project or of none
+//! (`내 일`), and `tasks::task_board` stands them in the board's order. This
+//! module owns when that is done: the board's switch, each change of the
+//! store, and this machine's midnight; and the place an event names a to-do
+//! of no project by, which is no project's id.
 
 use serde::Deserialize;
 
@@ -20,7 +20,7 @@ pub(super) struct TaskBoardPayload {
 }
 
 /// This machine's last midnight while the board is `on`; none while it is
-/// off, which leaves every to-do without a column.
+/// off, which publishes nothing of it.
 pub(super) fn day_start(on: bool, now_unix_ms: u64) -> Option<u64> {
     on.then(|| day_start_in(&jiff::tz::TimeZone::system(), now_unix_ms))
 }
@@ -55,39 +55,16 @@ impl Runtime {
             return false;
         }
         self.todo_day = day;
-        let nodes: Vec<String> = self
-            .node_sessions()
-            .map(|(node, _)| node.to_owned())
-            .collect();
-        self.refresh_issue_rows(None);
-        for node in nodes {
-            self.refresh_issue_rows(Some(&node));
-        }
+        self.sync_task_board();
         true
     }
 
-    /// The to-dos of no project, projected with the projects' tasks. A store
-    /// that could not be read keeps the ones shown.
-    pub(super) fn sync_own_todos(&mut self) -> bool {
-        let Ok(store) = &self.local_issues else {
-            return false;
-        };
-        let own = self.todo_day.map_or_else(Vec::new, |day| {
-            crate::tasks::local_tasks(
-                crate::local_issues::NO_PROJECT,
-                crate::tasks::LocalRead::Ready(
-                    store.project(None, crate::local_issues::NO_PROJECT),
-                ),
-                false,
-                Some(day),
-            )
-            .tasks
+    /// Stands the to-dos again from the store, in memory; nothing while the
+    /// board is off.
+    pub(super) fn sync_task_board(&mut self) {
+        self.snapshot.navigator.task_board = self.todo_day.map(|day| {
+            crate::tasks::task_board(self.local_issues.as_ref(), self.node.as_str(), day)
         });
-        if self.snapshot.navigator.own_todos == own {
-            return false;
-        }
-        self.snapshot.navigator.own_todos = own;
-        true
     }
 }
 

@@ -3114,6 +3114,7 @@ impl Runtime {
             #[cfg(test)]
             test_dirs: Vec::new(),
         };
+        runtime.sync_task_board();
         runtime.refresh_start_profiles();
         // A device that dials in and a paused paired machine are connected by
         // nothing at the start, so the first frame's rows are read here.

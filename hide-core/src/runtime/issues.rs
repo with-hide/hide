@@ -199,7 +199,6 @@ impl Runtime {
         let settings = &self.snapshot.ui_state.project_settings;
         let keeps_issues = self.local_keeps_issues();
         let store = &self.local_issues;
-        let day = self.todo_day;
         let github = &self.github;
         for workspace in &mut self.snapshot.navigator.workspaces {
             if workspace.remote_target_id.is_some() {
@@ -228,10 +227,9 @@ impl Runtime {
                 store,
                 None,
                 &self.local_issue_links,
-                day,
             );
         }
-        changed | self.sync_own_todos()
+        changed
     }
 
     pub(super) fn set_checkout_issue(&mut self, payload: SetCheckoutPurposePayload) -> bool {
@@ -1734,8 +1732,8 @@ impl Runtime {
     /// `local_issue_update`: the parts of a Local issue edited in its place.
     /// The store changes under the lock and is written by the save thread;
     /// the answer, or why it was refused, is in `issue_work.update` for the
-    /// web's request id, and the detail a window shows of it reads the new
-    /// parts at once. There is no GitHub counterpart.
+    /// web's request id, with the item's new parts in `issue_work.detail`.
+    /// There is no GitHub counterpart.
     pub(super) fn update_local_issue(&mut self, payload: LocalIssueUpdatePayload) -> bool {
         let now = unix_milliseconds();
         let edit = crate::local_issues::IssueEdit {
@@ -1768,21 +1766,22 @@ impl Runtime {
             "request": payload.request_id, "task": payload.task_key, "ok": updated.is_ok(),
             "reason": updated.as_ref().err().map(|(_, detail)| detail),
         }));
-        if matches!(updated, Ok(true)) {
-            self.persist_local_issues();
+        if let Ok(changed) = updated {
             let node = node.and_then(Result::ok).flatten();
-            self.refresh_issue_rows(node.as_deref());
-            let shown = self.snapshot.issue_work.detail.as_ref().filter(|detail| {
-                detail.workspace_id == payload.workspace_id && detail.task_key == payload.task_key
-            });
-            if let Some(device_id) = shown.map(|detail| detail.device_id.clone()) {
-                self.read_local_issue_detail(
-                    node.as_deref(),
-                    payload.workspace_id,
-                    device_id,
-                    payload.task_key.clone(),
-                );
+            if changed {
+                self.persist_local_issues();
+                self.refresh_issue_rows(node.as_deref());
             }
+            // The edit's answer carries the parts as they are kept now, so a
+            // field shows them from the moment the edit stops waiting, also
+            // when another item had been read since.
+            let device_id = node.clone().unwrap_or_else(|| self.node.as_str().to_owned());
+            self.read_local_issue_detail(
+                node.as_deref(),
+                payload.workspace_id,
+                device_id,
+                payload.task_key.clone(),
+            );
         }
         self.snapshot.issue_work.update = Some(crate::model::IssueUpdateSnapshot {
             request_id: payload.request_id,
@@ -1800,6 +1799,8 @@ impl Runtime {
     /// Writes the Local store off the lock: one save thread at a time, and
     /// a change made while it writes is written after it (`write_ui_state`).
     pub(super) fn persist_local_issues(&mut self) {
+        // Every change of the store comes here, so the board follows each.
+        self.sync_task_board();
         let Some(path) = self.local_issues_path.clone() else {
             return;
         };
@@ -2004,7 +2005,6 @@ impl Runtime {
                 &self.local_issues,
                 Some(target),
                 &local_links,
-                self.todo_day,
             );
         }
     }
@@ -2315,8 +2315,7 @@ struct HostIssues {
 /// alike. `issues` is the project's GitHub list when its row does not carry
 /// it (a node's); `local_links` are the Local issue numbers the chain named,
 /// by checkout; a GitHub checkout's task is the issue `sync_issues` or
-/// `project_node_issues` linked it to. `day_start_unix_ms` stands the
-/// project's to-dos in their board columns (`runtime/todos.rs`).
+/// `project_node_issues` linked it to.
 #[allow(clippy::too_many_arguments)]
 fn project_tasks(
     workspace: &mut crate::model::WorkspaceSnapshot,
@@ -2326,7 +2325,6 @@ fn project_tasks(
     store: &Result<crate::local_issues::LocalIssueStore, String>,
     node: Option<&str>,
     local_links: &BTreeMap<String, u32>,
-    day_start_unix_ms: Option<u64>,
 ) -> bool {
     let mut changed = false;
     let status = workspace
@@ -2343,7 +2341,6 @@ fn project_tasks(
         &workspace.path,
         read,
         choice == Some(crate::tasks::LOCAL),
-        day_start_unix_ms,
     );
     if store.is_err() {
         tasks.tasks.extend(

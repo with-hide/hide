@@ -37,23 +37,40 @@ fn with_memo(file: &std::path::Path) {
     .unwrap();
 }
 
-fn rows(tasks: &[crate::tasks::TaskSnapshot]) -> Vec<(&str, Option<TodoColumn>)> {
-    tasks
-        .iter()
-        .map(|task| (task.title.as_str(), task.column))
+/// The board's to-dos of the project at `path`, as it stands them.
+fn of<'a>(runtime: &'a Runtime, path: &str) -> Vec<(&'a str, TodoColumn)> {
+    board(runtime)
+        .into_iter()
+        .filter(|(of, ..)| *of == path)
+        .map(|(_, title, column)| (title, column))
         .collect()
 }
 
-fn notes(runtime: &Runtime) -> Vec<(&str, Option<TodoColumn>)> {
-    rows(&runtime.snapshot.navigator.workspaces[0].tasks.tasks)
+/// Every to-do on the board: its project's folder, its title and its column.
+fn board(runtime: &Runtime) -> Vec<(&str, &str, TodoColumn)> {
+    let board = runtime.snapshot.navigator.task_board.as_ref();
+    board
+        .expect("the board is on")
+        .todos
+        .iter()
+        .map(|todo| (todo.project_path.as_str(), todo.title.as_str(), todo.column))
+        .collect()
 }
 
-fn own(runtime: &Runtime) -> Vec<(&str, Option<TodoColumn>)> {
-    rows(&runtime.snapshot.navigator.own_todos)
+fn notes(runtime: &Runtime) -> Vec<(&str, TodoColumn)> {
+    of(runtime, "/notes")
 }
 
-/// E1, T1: while the board is off no to-do names a column and none of no
-/// project is published; turned on, the memos kept before stand in 할 일 as
+fn own(runtime: &Runtime) -> Vec<(&str, TodoColumn)> {
+    of(runtime, "")
+}
+
+fn switch(runtime: &mut Runtime, on: bool) -> bool {
+    send(runtime, "task_board_set", serde_json::json!({ "on": on }))
+}
+
+/// E1, T1: while the board is off nothing of it is published and no to-do of
+/// no project is made; turned on, the memos kept before stand in 할 일 as
 /// they are, and turning it off again loses nothing.
 #[test]
 fn the_board_shows_the_memos_kept_before_it_and_nothing_while_it_is_off() {
@@ -61,43 +78,56 @@ fn the_board_shows_the_memos_kept_before_it_and_nothing_while_it_is_off() {
     let file = folder.path().join("local-issues.json");
     with_memo(&file);
     let mut runtime = board_runtime(&file);
-    send(
-        &mut runtime,
-        "backlog_add",
-        serde_json::json!({"intent": "a", "workspace_id": "", "title": "Book the dentist"}),
-    );
-    assert_eq!(notes(&runtime), [("Old memo", None)]);
-    assert!(own(&runtime).is_empty());
+    let add = |runtime: &mut Runtime, intent: &str| {
+        send(
+            runtime,
+            "backlog_add",
+            serde_json::json!({"intent": intent, "workspace_id": "", "title": "Book the dentist"}),
+        );
+        let store = crate::local_issues::load(&file).unwrap();
+        store
+            .issue(None, "", 1)
+            .map(|issue| issue.title.clone())
+    };
+    assert_eq!(runtime.snapshot.navigator.task_board, None);
+    assert_eq!(add(&mut runtime, "a"), None, "the core refuses it");
 
-    assert!(send(
-        &mut runtime,
-        "task_board_set",
-        serde_json::json!({"on": true})
-    ));
-    assert_eq!(notes(&runtime), [("Old memo", Some(TodoColumn::Todo))]);
-    assert_eq!(
-        own(&runtime),
-        [("Book the dentist", Some(TodoColumn::Todo))]
-    );
+    assert!(switch(&mut runtime, true));
+    assert_eq!(notes(&runtime), [("Old memo", TodoColumn::Todo)]);
     assert!(
         persistence::load(&runtime.state_path).0.task_board,
         "the switch is kept"
     );
-    assert!(!send(
-        &mut runtime,
-        "task_board_set",
-        serde_json::json!({"on": true})
-    ));
+    assert!(!switch(&mut runtime, true));
+    assert_eq!(add(&mut runtime, "b").as_deref(), Some("Book the dentist"));
+    assert_eq!(own(&runtime), [("Book the dentist", TodoColumn::Todo)]);
 
-    send(
-        &mut runtime,
-        "task_board_set",
-        serde_json::json!({"on": false}),
+    switch(&mut runtime, false);
+    assert_eq!(runtime.snapshot.navigator.task_board, None);
+    switch(&mut runtime, true);
+    assert_eq!(
+        board(&runtime),
+        [
+            ("", "Book the dentist", TodoColumn::Todo),
+            ("/notes", "Old memo", TodoColumn::Todo)
+        ],
+        "the newest stands first, whatever project it is of"
     );
-    assert_eq!(notes(&runtime), [("Old memo", None)]);
-    assert!(own(&runtime).is_empty());
-    let store = crate::local_issues::load(&file).unwrap();
-    assert_eq!(store.issue(None, "", 1).unwrap().title, "Book the dentist");
+}
+
+/// A file that cannot be read says so, rather than reading as nothing to do,
+/// and turning the board off takes that with it.
+#[test]
+fn a_store_that_cannot_be_read_is_said_on_the_board() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("local-issues.json");
+    std::fs::write(&file, "{not json").unwrap();
+    let mut runtime = board_runtime(&file);
+    switch(&mut runtime, true);
+    let board = runtime.snapshot.navigator.task_board.clone().unwrap();
+    assert!(board.unread && board.todos.is_empty());
+    switch(&mut runtime, false);
+    assert_eq!(runtime.snapshot.navigator.task_board, None);
 }
 
 /// T3, T4, T5: a to-do of no project is edited part by part, ended and
@@ -107,11 +137,7 @@ fn a_to_do_of_no_project_is_edited_ended_and_brought_back_across_a_restart() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("local-issues.json");
     let mut runtime = board_runtime(&file);
-    send(
-        &mut runtime,
-        "task_board_set",
-        serde_json::json!({"on": true}),
-    );
+    switch(&mut runtime, true);
     for (intent, title) in [("a", "First"), ("b", "Second")] {
         send(
             &mut runtime,
@@ -122,12 +148,12 @@ fn a_to_do_of_no_project_is_edited_ended_and_brought_back_across_a_restart() {
     assert_eq!(
         own(&runtime),
         [
-            ("Second", Some(TodoColumn::Todo)),
-            ("First", Some(TodoColumn::Todo))
+            ("Second", TodoColumn::Todo),
+            ("First", TodoColumn::Todo)
         ],
         "the newest stands first"
     );
-    let key = runtime.snapshot.navigator.own_todos[1].key.clone();
+    let key = "local:#1".to_owned();
     assert!(send(
         &mut runtime,
         "issue_detail_request",
@@ -177,30 +203,65 @@ fn a_to_do_of_no_project_is_edited_ended_and_brought_back_across_a_restart() {
         serde_json::json!({"workspace_id": "", "task_key": key, "open": false}),
     );
     assert_eq!(
-        own(&runtime)[1],
-        ("First", Some(TodoColumn::EndedToday)),
+        own(&runtime),
+        [
+            ("Second", TodoColumn::Todo),
+            ("First", TodoColumn::EndedToday)
+        ],
         "ended, it leaves 할 일"
     );
 
     let mut runtime = board_runtime(&file);
-    send(
-        &mut runtime,
-        "task_board_set",
-        serde_json::json!({"on": true}),
-    );
-    assert_eq!(own(&runtime)[1], ("First", Some(TodoColumn::EndedToday)));
+    switch(&mut runtime, true);
+    assert_eq!(own(&runtime)[1], ("First", TodoColumn::EndedToday));
     send(
         &mut runtime,
         "issue_set_open",
         serde_json::json!({"workspace_id": "", "task_key": key, "open": true}),
     );
-    assert_eq!(own(&runtime)[1], ("First", Some(TodoColumn::Todo)));
+    assert_eq!(own(&runtime)[1], ("First", TodoColumn::Todo));
     send(
         &mut runtime,
         "issue_detail_request",
         serde_json::json!({"workspace_id": "", "task_key": key}),
     );
     assert_eq!(detail(&runtime), written);
+}
+
+/// An edit answers with its item's parts as they are kept, also when a window
+/// read another item since, so the words just typed never leave their field.
+#[test]
+fn an_edit_answers_with_its_own_parts_when_another_item_was_read_since() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("local-issues.json");
+    with_memo(&file);
+    let mut runtime = board_runtime(&file);
+    switch(&mut runtime, true);
+    send(
+        &mut runtime,
+        "backlog_add",
+        serde_json::json!({"intent": "a", "workspace_id": "", "title": "First"}),
+    );
+    send(
+        &mut runtime,
+        "issue_detail_request",
+        serde_json::json!({"workspace_id": "n", "task_key": "local:/notes#1"}),
+    );
+    send(
+        &mut runtime,
+        "local_issue_update",
+        serde_json::json!({"request_id": "1", "workspace_id": "", "task_key": "local:#1", "work": "Call"}),
+    );
+    let detail = runtime.snapshot.issue_work.detail.as_ref().unwrap();
+    assert_eq!(
+        (
+            detail.workspace_id.as_str(),
+            detail.task_key.as_str(),
+            detail.work.as_deref()
+        ),
+        ("", "local:#1", Some("Call"))
+    );
+    assert_eq!(detail.device_id, runtime.node.as_str());
 }
 
 /// B3: what ended stands in 오늘 끝남 until this machine's midnight, and then
@@ -211,11 +272,7 @@ fn what_ended_today_is_past_once_the_day_turns() {
     let file = folder.path().join("local-issues.json");
     with_memo(&file);
     let mut runtime = board_runtime(&file);
-    send(
-        &mut runtime,
-        "task_board_set",
-        serde_json::json!({"on": true}),
-    );
+    switch(&mut runtime, true);
     send(
         &mut runtime,
         "issue_set_open",
@@ -223,11 +280,11 @@ fn what_ended_today_is_past_once_the_day_turns() {
     );
     assert_eq!(
         notes(&runtime),
-        [("Old memo", Some(TodoColumn::EndedToday))]
+        [("Old memo", TodoColumn::EndedToday)]
     );
     let now = unix_milliseconds();
     runtime.tick_work_clock(now + 2 * DAY_MS);
-    assert_eq!(notes(&runtime), [("Old memo", Some(TodoColumn::Past))]);
+    assert_eq!(notes(&runtime), [("Old memo", TodoColumn::Past)]);
 }
 
 /// A to-do of no project is only named by no project: a project's memo is

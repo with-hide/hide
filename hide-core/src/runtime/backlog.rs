@@ -392,7 +392,10 @@ impl Runtime {
         };
         // A device the core dials keeps its issues there, so it has no
         // backlog here and is not found (D-33).
-        let own = payload.workspace_id == todos::NO_PROJECT_ID && payload.missed.is_none();
+        // Only the board shows one of no project, so none is made while it is off.
+        let own = payload.workspace_id == todos::NO_PROJECT_ID
+            && payload.missed.is_none()
+            && self.snapshot.ui_state.task_board;
         let place = if own {
             // A to-do of no project, kept on this machine.
             Some((

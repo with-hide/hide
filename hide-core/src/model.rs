@@ -1204,9 +1204,10 @@ pub struct NavigatorSnapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peer_work: Vec<crate::peer_work::PeerWork>,
     pub workspaces: Vec<WorkspaceSnapshot>,
-    /// The operator's to-dos of no project (`내 일`), newest first, while the
-    /// task board is on; a project's are among its `tasks`.
-    pub own_todos: Vec<crate::tasks::TaskSnapshot>,
+    /// The operator's to-dos in the board's order; absent while the task
+    /// board is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_board: Option<crate::tasks::TaskBoardSnapshot>,
     /// Project rows the core grouped at the bottom of each device's Projects
     /// list. `workspaces` remains the one authoritative row collection so
     /// search, focus, and project navigation never lose a folded project.
@@ -11091,7 +11092,7 @@ impl Snapshot {
                 own_updates: None,
                 guest_panes: Vec::new(),
                 peer_work: Vec::new(),
-                own_todos: Vec::new(),
+                task_board: None,
                 workspaces: Vec::new(),
                 inactive_projects: Vec::new(),
                 agents: Vec::new(),

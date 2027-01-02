@@ -26,8 +26,8 @@ use crate::model::{
     WorktreeNameSnapshot, WritePhase,
 };
 use crate::tasks::{
-    ProjectTasksSnapshot, TaskComment, TaskLabel, TaskRefSnapshot, TaskSnapshot,
-    TaskSourceSnapshot, TaskSubIssueSnapshot, TaskSubIssuesSnapshot,
+    ProjectTasksSnapshot, TaskBoardSnapshot, TaskComment, TaskLabel, TaskRefSnapshot, TaskSnapshot,
+    TaskSourceSnapshot, TaskSubIssueSnapshot, TaskSubIssuesSnapshot, TodoColumn, TodoSnapshot,
 };
 use hide_node_link::change_request::PrMergeMethod;
 use hide_node_link::gh::GithubFailureCategory;
@@ -52,6 +52,7 @@ pub(super) fn written() -> Vec<Written> {
         ("ProjectIssues", value(ProjectIssuesSnapshot::default())),
         ("ProjectTasks", value(project_tasks_snapshot())),
         ("ProjectTasks", value(ProjectTasksSnapshot::default())),
+        ("TaskBoardSnapshot", value(task_board_snapshot())),
         (
             "IssueLink",
             value(IssueLinkSnapshot {
@@ -613,6 +614,21 @@ fn task_sub_issues_snapshot() -> TaskSubIssuesSnapshot {
     }
 }
 
+fn task_board_snapshot() -> TaskBoardSnapshot {
+    TaskBoardSnapshot {
+        todos: vec![TodoSnapshot {
+            device_id: text("device_id"),
+            project_path: text("project_path"),
+            key: text("key"),
+            title: text("title"),
+            column: TodoColumn::EndedToday,
+            since_unix_ms: Some(1),
+            updated_at_unix_ms: 1,
+        }],
+        unread: true,
+    }
+}
+
 fn task_snapshot() -> TaskSnapshot {
     TaskSnapshot {
         key: text("key"),
@@ -629,7 +645,6 @@ fn task_snapshot() -> TaskSnapshot {
         labels: vec![task_label()],
         author: Some(text("author")),
         assignees: vec![text("assignees")],
-        column: Some(crate::tasks::TodoColumn::Todo),
     }
 }
 

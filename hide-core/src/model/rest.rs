@@ -170,7 +170,7 @@ section!(whole NavigatorSections, NavigatorSnapshot, s, {
     guest_panes: Vec<crate::guest_panes::GuestPanes> => s.guest_panes,
     peer_work: Vec<crate::peer_work::PeerWork> => s.peer_work,
     workspaces: Vec<WorkspaceSnapshot> => s.workspaces,
-    own_todos: Vec<crate::tasks::TaskSnapshot> => s.own_todos,
+    task_board: Option<crate::tasks::TaskBoardSnapshot> => s.task_board,
     inactive_projects: Vec<InactiveProjectGroupSnapshot> => s.inactive_projects,
     agents: Vec<SidebarAgentSnapshot> => s.agents,
     hide_ai_checkouts: Vec<HideAiCheckoutSnapshot> => s.hide_ai_checkouts,
